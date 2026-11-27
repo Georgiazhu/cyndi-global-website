@@ -166,6 +166,11 @@ tr:last-child td{border-bottom:0}
 .badge.paused{color:#A85E2C;border-color:#E8C9AC;background:#FFF4E9}
 .badge.archived{color:var(--muted);border-color:var(--line);background:var(--band)}
 .badge.pending{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
+.badge.draft{color:var(--muted);border-color:var(--line);background:#fff}
+.badge.test{color:#7A5B00;border-color:#E8C96B;background:#FFF4D6}
+.badge.closed{color:#8a3b3b;border-color:#e3bcbc;background:#fbeeee}
+.testbar{background:#FFF4D6;border:1px solid #E8C96B;color:#7A5B00;border-radius:9px;padding:9px 12px;font-size:11.6px;margin-bottom:10px}
+.state-err{color:#B42318;font-size:11.2px;margin-top:8px;white-space:pre-wrap}
 .cfg-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
 @media(max-width:760px){.cfg-grid{grid-template-columns:1fr}}
 .cfg-grid .full{grid-column:1/-1}
@@ -192,9 +197,9 @@ tr:last-child td{border-bottom:0}
 <div class="mainnav">
   <a class="logo" href="/portal/login/" aria-label="Cyndi — back to homepage" onclick="portalExit(event)"><img src="https://www.cyndiglobal.com/cyndi-logo-mark-v5.png" alt="Cyndi" /><img src="https://www.cyndiglobal.com/cyndi-logo-word-v5.png" alt="Cyndiglobal" /></a>
   <nav>
+    <a href="/showcase/">Showcase</a>
     <button data-view="projects" class="active">Projects</button>
     <button data-view="purchase-orders">Purchase Orders</button>
-    <a href="/showcase/">Showcase</a>
     <button data-view="requisitions">Requisitions</button>
     <button data-view="inventory">Inventory</button>
   </nav>
@@ -250,7 +255,7 @@ tr:last-child td{border-bottom:0}
   <div class="info">Remove designs you dislike and give a reason, or upload a mockup you want. Confirm to continue to Go To Purchase Order.</div>
   <div class="section"><h2>Designs for review</h2><div class="body tight"><table><thead><tr><th></th><th>Design</th><th>Reason for removal</th><th></th></tr></thead><tbody id="mkRows"></tbody></table></div></div>
   <div class="section"><h2>Upload a mockup you want</h2><div class="body">
-    <div class="upload"><input type="file" id="mkFile" accept="image/*" onchange="document.getElementById('mkFileName').textContent=this.files[0]?this.files[0].name:''" /><div id="mkFileName" style="margin-top:6px;color:var(--ink)"></div></div>
+    <div class="upload"><input type="file" id="mkFile" accept="image/png,image/jpeg,image/webp" onchange="document.getElementById('mkFileName').textContent=this.files[0]?this.files[0].name:''" /><div id="mkFileName" style="margin-top:6px;color:var(--ink)"></div></div>
     <button class="btn line small" style="margin-top:10px" onclick="uploadMockup()">Upload Mockup</button>
   </div></div>
   <div class="section"><h2>Send back with notes</h2><div class="body">
@@ -269,6 +274,7 @@ tr:last-child td{border-bottom:0}
   <div class="section"><h2>Purchase order items</h2><div class="body tight"><table><thead><tr><th></th><th>Product</th><th>SKU</th><th>Color</th><th>Size</th><th>Quantity</th><th>Unit</th><th>Line total</th><th></th></tr></thead><tbody id="ofRows"></tbody></table></div></div>
   <div class="footbar"><button class="btn" onclick="confirmOrder()">Confirm Purchase Order</button><span class="note" id="ofNote"></span><span class="note" id="ofTotal" style="font-weight:700;color:var(--ink)"></span></div>
 </section>
+
 
 <!-- PURCHASE ORDERS -->
 <section class="view" id="view-orders">
@@ -295,7 +301,7 @@ tr:last-child td{border-bottom:0}
       <span class="wtag">M2</span>
       <h3>Employee rewards store</h3>
       <p>You issue points; employees redeem gifts from a company-controlled catalog. Each redemption is a requisition that draws down stock.</p>
-      <div class="way-actions"><button class="btn line small" onclick="startPortal('REWARDS_STORE')">Set up store</button></div>
+      <div class="way-actions"><button class="btn line small" disabled title="Coming soon">Coming soon</button></div>
     </div>
     <div class="way">
       <span class="wtag">M3</span>
@@ -319,7 +325,9 @@ tr:last-child td{border-bottom:0}
         <div class="field"><label>Requisition portal name (internal)</label><input id="ptName" placeholder="e.g. Holiday 2026 Gifts" /></div>
         <div class="field"><label>Page title (shown to recipients)</label><input id="ptTitle" placeholder="e.g. Pick your holiday gift" /></div>
         <div class="field full"><label>Description</label><textarea id="ptDesc" placeholder="A short note for recipients…"></textarea></div>
-        <div class="field" id="ptSlugField"><label>Shared link slug</label><input id="ptSlug" placeholder="e.g. holiday-2026" /></div>
+        <div class="field full" id="ptApprovalField"><label><input type="checkbox" id="ptApproval" style="width:auto;margin-right:6px" /> Require your approval before an order is dispatched</label><small id="ptApprovalNote" style="color:var(--muted)"></small></div>
+        <div class="field"><label>Total order limit (optional)</label><input id="ptCap" type="number" min="1" max="100000" placeholder="e.g. 200 (empty = no limit)" /></div>
+        <div class="field"><label>Allowed countries (none selected = all)</label><select id="ptCountries" multiple size="5"></select></div>
       </div>
       <h3 style="font-size:11.6px;margin:18px 0 6px;color:var(--muted)">Products people can choose from</h3>
       <div id="ptItems"></div>
@@ -336,12 +344,14 @@ tr:last-child td{border-bottom:0}
   <div class="section hidden" id="portalDetail">
     <h2 id="ptDetailTitle">Requisition portal</h2>
     <div class="body">
+      <div id="ptTestBar" class="testbar hidden"></div>
       <div id="ptDetailLinks"></div>
       <div class="footbar" style="margin-top:8px">
         <button class="btn line small" onclick="copyPortalLink()">Copy link</button>
-        <button class="btn gray small" onclick="togglePortalStatus()">Pause / Resume</button>
-        <button class="btn gray small" onclick="closePortalDetail()">Close</button>
+        <span id="ptStateBtns"></span>
+        <button class="btn gray small" onclick="closePortalDetail()">Close panel</button>
       </div>
+      <div class="state-err hidden" id="ptStateErr"></div>
       <div id="ptInviteBlock" class="hidden" style="margin-top:20px">
         <h3 style="font-size:13.7px;font-weight:600;margin-bottom:8px">Personal links — recipient list</h3>
         <div class="field"><label>Paste recipients, one per line: Name, email</label><textarea id="ptInviteText" placeholder="Jane Doe, jane@example.com&#10;John Smith, john@example.com" style="min-height:80px"></textarea></div>
@@ -412,7 +422,9 @@ const DEMO={
 let projects=[],orders=[],inventory=[],showcases=[],showcase=[],portals=[],currentProject=null,live=false,orderLines=[],lineSeq=0;
 const labels=['Shortlist','Mockup','Purchase Order'];
 const $ = id=>document.getElementById(id);
-const esc = s => String(s==null?'':s).replace(/[&<>\"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// Server-supplied URLs used in href/src: http(s) or a relative/same-origin path only, never javascript:/data:/protocol-relative.
+const safeUrl = u => { const v=String(u==null?'':u).trim(); if(/^https?:\/\//i.test(v))return v; if(/^[\\/\\\\]{2}/.test(v)||/^[^/?#]*:/.test(v))return ''; return v; };
 
 // Showcase option helpers — the order form uses the same colour/size data
 // that the customer sees on the product detail page.
@@ -458,6 +470,12 @@ function apply(d){
 async function load(){
   try{
     const r=await fetch('/api/portal/dashboard/',{cache:'no-store'});
+    if(r.status===403){
+      // P2: 403 carries a code. No company / disabled -> the no-access page; a role without project access still gets the other tabs.
+      const e=await r.json().catch(()=>({}));
+      if(e.code==='NO_MEMBERSHIP'||e.code==='MEMBER_DISABLED'){location.replace('/portal/no-access/'+(e.code==='MEMBER_DISABLED'?'?reason=disabled':''));return;}
+      if(e.code==='NO_CAPABILITY'){apply({user:true,projects:[],orders:[],inventory:[],showcase:[],showcases:[],portals:[]});return;}
+    }
     if(!r.ok)throw new Error('HTTP '+r.status);
     const d=await r.json();
     if(d.error)throw new Error(d.error);
@@ -522,11 +540,11 @@ function projectCard(p){
     const cur=step===p.stage && !done, fin=step<p.stage || done;
     const fn=['openShortlist','openMockup','openOrderForm'][i];
     const text=fin?'Completed':cur?({1:'View Shortlist',2:'Review Mockup',3:'Go To Purchase Order'})[step]:'Available to view';
-    const detail=(step===3&&done)?((p.orderCount||0)+' purchase order(s) created'):text;
+    const detail=(step===3&&done)?(esc(Number(p.orderCount)||0)+' purchase order(s) created'):text;
     const pillClass=fin?'green':cur?'orange':'';
     const pillText=fin?'Done':cur?'Current':'Open';
     const linkText=(step===3&&done)?'New / view purchase orders →':'View details →';
-    return `<button type="button" class="act ${cur?'current':fin?'done':''}" onclick="${fn}('${p.id}')" aria-label="Open ${l} for ${p.id}"><b>0${step} ${l}</b><span>${detail}</span><span class="act-foot"><span class="pill ${pillClass}">${pillText}</span><span class="view-link">${linkText}</span></span></button>`;
+    return `<button type="button" class="act ${cur?'current':fin?'done':''}" data-act="${fn}" data-id="${esc(p.id)}" aria-label="Open ${l} for ${esc(p.id)}"><b>0${step} ${l}</b><span>${detail}</span><span class="act-foot"><span class="pill ${pillClass}">${pillText}</span><span class="view-link">${linkText}</span></span></button>`;
   }).join('');
   let latest='';
   if(p.latest){
@@ -535,7 +553,7 @@ function projectCard(p){
     latest='<div class="latest"><span class="newdot"></span><b>Latest action</b> · '+esc(who)+' — '+detail+' <span class="when">'+esc((p.latest.at||'').slice(0,16).replace('T',' '))+'</span></div>';
   }
   const city=p.deliveryCity?' · Delivery City: <b>'+esc(p.deliveryCity)+'</b>':'';
-  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+p.name+'</h3><span class="pid">'+p.id+'</span></div><div class="pmeta">Created by <b>'+p.creator+'</b> · '+p.created+city+'</div>'+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
+  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+esc(p.name)+'</h3><span class="pid">'+esc(p.id)+'</span></div><div class="pmeta">Created by <b>'+esc(p.creator)+'</b> · '+esc(p.created)+city+'</div>'+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
 }
 function renderProjects(){
   $('activeProjects').innerHTML=projects.filter(p=>!p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No current projects.</div></div>';
@@ -580,7 +598,7 @@ function renderShortlistPicker(p){
   const existing=new Set(p.shortlist.map(s=>String(s[1])));
   const items=showcase.filter(x=>!existing.has(String(x.sku)));
   $('slPicker').innerHTML=items.length
-    ?'<div class="hint" style="margin-bottom:8px">Available in your company\'s Showcase ('+items.length+'):</div><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">'+items.map(x=>'<label style="display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:7px 9px;cursor:pointer"><input type="checkbox" data-sl-pid="'+esc(x.id)+'" style="width:auto">'+(x.image?'<img class="thumb" src="'+esc(x.image)+'" alt="">':'<span class="thumb">'+esc(String(x.sku).slice(0,2))+'</span>')+'<span><b>'+esc(x.name)+'</b><br><span style="color:var(--muted);font-size:10.5px">'+esc(x.sku)+'</span></span></label>').join('')+'</div>'
+    ?'<div class="hint" style="margin-bottom:8px">Available in your company\'s Showcase ('+items.length+'):</div><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">'+items.map(x=>'<label style="display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:7px 9px;cursor:pointer"><input type="checkbox" data-sl-pid="'+esc(x.id)+'" style="width:auto">'+(x.image?'<img class="thumb" src="'+esc(safeUrl(x.image))+'" alt="">':'<span class="thumb">'+esc(String(x.sku).slice(0,2))+'</span>')+'<span><b>'+esc(x.name)+'</b><br><span style="color:var(--muted);font-size:10.5px">'+esc(x.sku)+'</span></span></label>').join('')+'</div>'
     :'<div style="color:var(--muted)">'+(showcase.length?'All your showcase products are already in this shortlist.':'Your showcase is empty — ask Cyndi to add products for your company.')+'</div>';
 }
 function addPickedShortlist(){
@@ -590,8 +608,8 @@ function addPickedShortlist(){
 }
 function openShortlist(id){
   currentProject=id;const p=projects.find(x=>x.id===id);if(!p)return;
-  $('slMeta').innerHTML='<b>'+p.name+'</b> · '+p.id+' · '+p.shortlist.length+' products';
-  $('slRows').innerHTML=p.shortlist.map((s,i)=>'<tr><td>'+(s[3]?'<img class="thumb" src="'+esc(s[3])+'" alt="">':'<span class="thumb">'+esc(String(s[1]).slice(0,2))+'</span>')+'</td><td><b>'+esc(s[0])+'</b></td><td>'+esc(s[1])+'</td><td><button class="link-btn" onclick="removeShortlist('+i+')">Remove</button></td></tr>').join('')||'<tr><td colspan="4" style="color:var(--muted)">No products in shortlist yet — add some from your Showcase below.</td></tr>';
+  $('slMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · '+esc(p.shortlist.length)+' products';
+  $('slRows').innerHTML=p.shortlist.map((s,i)=>'<tr><td>'+(s[3]?'<img class="thumb" src="'+esc(safeUrl(s[3]))+'" alt="">':'<span class="thumb">'+esc(String(s[1]).slice(0,2))+'</span>')+'</td><td><b>'+esc(s[0])+'</b></td><td>'+esc(s[1])+'</td><td><button class="link-btn" onclick="removeShortlist('+i+')">Remove</button></td></tr>').join('')||'<tr><td colspan="4" style="color:var(--muted)">No products in shortlist yet — add some from your Showcase below.</td></tr>';
   renderShortlistPicker(p);
   setView('shortlist');
 }
@@ -599,14 +617,14 @@ function removeShortlist(i){act({action:'removeShortlist',projectNo:currentProje
 function confirmShortlist(){act({action:'confirmShortlist',projectNo:currentProject},()=>setView('projects'));}
 function openMockup(id){
   currentProject=id;const p=projects.find(x=>x.id===id);if(!p)return;
-  $('mkMeta').innerHTML='<b>'+p.name+'</b> · '+p.id+' · '+p.mockups.length+' design(s)';
-  $('mkRows').innerHTML=p.mockups.map((m,i)=>{const o=(m&&typeof m==='object')?m:{label:String(m),image:''};const preview=o.kind==='pdf'?'<a href="'+esc(o.pdfUrl||o.image)+'" target="_blank" rel="noopener">PDF</a>':(o.image?'<img class="thumb" src="'+esc(o.image)+'" alt="">':'<span class="thumb">MK</span>');return '<tr><td>'+preview+'</td><td><b>'+esc(o.label)+'</b>'+(o.sku?'<div style="font-size:10.5px;color:var(--muted)">SKU '+esc(o.sku)+'</div>':'')+(o.by?'<div style="font-size:10.5px;color:var(--muted)">by '+esc(o.by)+'</div>':'')+'</td><td><input data-mk="'+i+'" placeholder="Reason, e.g. logo too small" /></td><td><button class="link-btn" onclick="removeMockup('+i+')">Remove with reason</button></td></tr>';}).join('')||'<tr><td colspan="4" style="color:var(--muted)">No designs to review.</td></tr>';
+  $('mkMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · '+esc(p.mockups.length)+' design(s)';
+  $('mkRows').innerHTML=p.mockups.map((m,i)=>{const o=(m&&typeof m==='object')?m:{label:String(m),image:''};const preview=o.kind==='pdf'?'<a href="'+esc(safeUrl(o.pdfUrl||o.image))+'" target="_blank" rel="noopener">PDF</a>':(o.image?'<img class="thumb" src="'+esc(safeUrl(o.image))+'" alt="">':'<span class="thumb">MK</span>');return '<tr><td>'+preview+'</td><td><b>'+esc(o.label)+'</b>'+(o.sku?'<div style="font-size:10.5px;color:var(--muted)">SKU '+esc(o.sku)+'</div>':'')+(o.by?'<div style="font-size:10.5px;color:var(--muted)">by '+esc(o.by)+'</div>':'')+'</td><td><input data-mk="'+i+'" placeholder="Reason, e.g. logo too small" /></td><td><button class="link-btn" onclick="removeMockup('+i+')">Remove with reason</button></td></tr>';}).join('')||'<tr><td colspan="4" style="color:var(--muted)">No designs to review.</td></tr>';
   $('mkFile').value='';$('mkFileName').textContent='';$('mkReturnNote').value='';setView('mockup');
 }
 function removeMockup(i){act({action:'removeMockup',projectNo:currentProject,index:i,reason:document.querySelector('[data-mk="'+i+'"]')?.value||''},()=>openMockup(currentProject));}
 async function uploadMockup(){
   const f=$('mkFile').files[0];if(!f){toast('Choose a file first');return;}
-  if(!f.type.startsWith('image/')){toast('Only image files can be uploaded');return;}
+  if(!['image/png','image/jpeg','image/webp'].includes(f.type)){toast('Only PNG, JPEG or WebP images can be uploaded');return;}
   try{
     const fd=new FormData();fd.append('projectNo',currentProject);fd.append('file',f);
     const r=await fetch('/api/portal/mockup-upload',{method:'POST',body:fd});
@@ -625,7 +643,7 @@ function sendBackMockup(){
 function confirmMockup(){act({action:'confirmMockup',projectNo:currentProject},()=>openOrderForm(currentProject));}
 function openOrderForm(id){
   currentProject=id;const p=projects.find(x=>x.id===id);if(!p)return;
-  $('ofMeta').innerHTML='<b>'+p.name+'</b> · '+p.id+' · this will be order #'+(p.orderCount+1);
+  $('ofMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · this will be order #'+esc((Number(p.orderCount)||0)+1);
   $('ofNote').textContent='New order ID: '+nextOrderId(p.id);
   orderLines=p.shortlist.map((_,i)=>newOrderLine(i));
   renderOrderLines();
@@ -645,7 +663,7 @@ function renderOrderLines(){
     const unit=unitPriceFor(sku,ln.qty),line=unit*ln.qty;estimated+=line;
     const select=(field,values,current)=>'<select onchange="updateOrderLine(\''+ln.id+'\',\''+field+'\',this.value)">'+values.map(v=>'<option'+(String(v)===String(current)?' selected':'')+'>'+esc(v)+'</option>').join('')+'</select>';
     return '<tr>'
-      +'<td>'+(image?'<img class="thumb" src="'+esc(image)+'" alt="">':'<span class="thumb">'+esc(String(sku).slice(0,2))+'</span>')+'</td>'
+      +'<td>'+(image?'<img class="thumb" src="'+esc(safeUrl(image))+'" alt="">':'<span class="thumb">'+esc(String(sku).slice(0,2))+'</span>')+'</td>'
       +'<td><b>'+esc(name)+'</b></td>'
       +'<td>'+esc(sku)+'</td>'
       +'<td><div class="field">'+select('color',colors,ln.color)+'</div></td>'
@@ -694,12 +712,12 @@ function approvalPill(status){
 }
 function personalRequestCard(o){
   const sh=o.shipping||{},addr=[sh.address1,sh.address2,sh.city,sh.state,sh.postalCode,sh.countryCode].filter(Boolean).join(', ');
-  const items=(o.items||[]).map(i=>esc(i.name)+' ('+esc(i.color||'')+' · '+esc(i.size||'')+') × '+i.qty).join('<br>');
-  return '<div class="review-card"><div class="rh"><b>Requisition '+esc(o.orderNo)+' · '+esc(o.name||'')+'</b><span>'+channelPill(o.channel||'M4')+' '+esc(o.created)+' · '+money(o.total)+'</span></div>'
+  const items=(o.items||[]).map(i=>esc(i.name)+' ('+esc(i.color||'')+' · '+esc(i.size||'')+') × '+esc(i.qty)).join('<br>');
+  return '<div class="review-card"><div class="rh"><b>Requisition '+esc(o.orderNo)+' · '+esc(o.name||'')+(o.isTest?' <span class="badge test">test</span>':'')+'</b><span>'+channelPill(o.channel||'M4')+' '+esc(o.created)+(o.expiresAt?' · expires '+esc(String(o.expiresAt).slice(0,10)):'')+'</span></div>'
     +'<div class="addr">'+esc(addr||'—')+' · '+esc(o.email||'')+' · '+esc(o.phone||'')+'</div>'
     +'<div class="ritems">'+items+'</div>'
-    +'<div class="footbar"><button class="btn small" onclick="reviewOrder(\''+o.orderNo+'\',\'approve\')">Approve for dispatch</button>'
-    +'<button class="btn gray small" onclick="reviewOrder(\''+o.orderNo+'\',\'reject\')">Reject & release stock</button></div></div>';
+    +'<div class="footbar"><button class="btn small" data-review="approve" data-order="'+esc(o.orderNo)+'">Approve for dispatch</button>'
+    +'<button class="btn gray small" data-review="reject" data-order="'+esc(o.orderNo)+'">Reject & release stock</button></div></div>';
 }
 function isReqOrder(o){return o?.kind==='REQUISITION'||(!o?.kind&&!!o?.portalId);}
 function renderOrders(){
@@ -707,16 +725,16 @@ function renderOrders(){
   $('orderRows').innerHTML=purchase.map(o=>{
     const items=o.items.map(i=>{
       const fees=[i[7]?('setup '+money(i[7])):'',i[8]?('print '+money(i[8])+'/pc'):''].filter(Boolean).join(', ');
-      return esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+i[3]+') · '+money(i[6]||0)+(fees?' ['+esc(fees)+']':'');
+      return esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+esc(i[3])+') · '+money(i[6]||0)+(fees?' ['+esc(fees)+']':'');
     }).join('<br>');
     const cancelled=String(o.status||'').toLowerCase()==='cancelled';
     return '<tr><td><b>'+esc(o.id)+'</b></td><td>'+channelPill(o.channel||'M1')+'</td><td>'+esc(o.project||'—')+'</td><td>'+items+'</td>'
-      +'<td><b>'+o.items.reduce((a,b)=>a+b[3],0)+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
+      +'<td><b>'+esc(o.items.reduce((a,b)=>a+(Number(b[3])||0),0))+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
       +'<td><span class="pill '+(cancelled?'orange':'green')+'">'+esc(o.status||'Confirmed')+'</span></td>'
       +'<td>'+(cancelled?'<span style="color:var(--muted)">No change</span>':'<span class="pill ok">+ Add to stock</span>')+'</td></tr>';
   }).join('')||'<tr><td colspan="9" style="color:var(--muted)">No purchase orders yet. Create one from a project.</td></tr>';
-  const units=purchase.filter(o=>String(o.status||'').toLowerCase()!=='cancelled').reduce((a,o)=>a+o.items.reduce((x,i)=>x+i[3],0),0);
-  $('idInfo').innerHTML=purchase.length+' purchase orders · '+units+' units added to stock. Individual requests are under Requisitions, where they reduce stock.';
+  const units=purchase.filter(o=>String(o.status||'').toLowerCase()!=='cancelled').reduce((a,o)=>a+o.items.reduce((x,i)=>x+(Number(i[3])||0),0),0);
+  $('idInfo').innerHTML=esc(purchase.length)+' purchase orders · '+esc(units)+' units added to stock. Individual requests are under Requisitions, where they reduce stock.';
 }
 function renderRequisitions(){
   const reqs=orders.filter(isReqOrder);
@@ -725,21 +743,21 @@ function renderRequisitions(){
   $('reqRows').innerHTML=reqs.map(o=>{
     const approval=approvalPill(o.approvalStatus);
     const statusClass=['pending','cancelled'].includes(o.status)?'orange':'green';
-    const items=o.items.map(i=>esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+i[3]+')').join('<br>');
+    const items=o.items.map(i=>esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+esc(i[3])+')').join('<br>');
     const destination=o.shipping?.city?('Ship to '+esc(o.shipping.city)+', '+esc(o.shipping.countryCode)):'Portal requisition';
     const a=String(o.approvalStatus||'').toUpperCase();
     let action='<span style="color:var(--muted)">Cyndi handles fulfilment</span>';
-    if(a==='PENDING')action='<button class="btn small" onclick="reviewOrder(\''+o.id+'\',\'approve\')">Approve</button> '
-      +'<button class="btn gray small" onclick="reviewOrder(\''+o.id+'\',\'reject\')">Reject & release stock</button>';
+    if(a==='PENDING')action='<button class="btn small" data-review="approve" data-order="'+esc(o.id)+'">Approve</button> '
+      +'<button class="btn gray small" data-review="reject" data-order="'+esc(o.id)+'">Reject & release stock</button>';
     else if(a==='APPROVED')action='<span class="pill ok">Approved · queued for dispatch</span>';
     else if(a==='NOT_REQUIRED')action='<span class="pill ok">Pre-approved · stock reserved</span>';
     else if(a==='REJECTED')action='<span style="color:var(--muted)">Stock released</span>';
     return '<tr><td><b>'+esc(o.id)+'</b></td><td>'+channelPill(o.channel||'M4')+'</td><td>'+destination+'</td><td>'+items+'</td>'
-      +'<td><b>'+o.items.reduce((a,b)=>a+b[3],0)+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
+      +'<td><b>'+esc(o.items.reduce((a,b)=>a+(Number(b[3])||0),0))+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
       +'<td>'+approval+'</td><td><span class="pill '+statusClass+'">'+esc(o.status||'Received')+'</span></td><td>'+action+'</td></tr>';
   }).join('')||'<tr><td colspan="10" style="color:var(--muted)">No requisitions yet.</td></tr>';
 }
-function renderInventory(){$('invRows').innerHTML=inventory.map(r=>'<tr><td><b>'+esc(r.sku)+'</b></td><td>'+esc(r.name)+'</td><td>'+esc(r.color||'—')+'</td><td>'+esc(r.size)+'</td><td>'+(r.purchaseOrders||0).toLocaleString()+'</td><td>'+(r.requisitions||0).toLocaleString()+'</td><td><b>'+r.onHand.toLocaleString()+'</b></td></tr>').join('')||'<tr><td colspan="7" style="color:var(--muted)">No stock yet.</td></tr>';}
+function renderInventory(){$('invRows').innerHTML=inventory.map(r=>'<tr><td><b>'+esc(r.sku)+'</b></td><td>'+esc(r.name)+'</td><td>'+esc(r.color||'—')+'</td><td>'+esc(r.size)+'</td><td>'+esc((Number(r.purchaseOrders)||0).toLocaleString())+'</td><td>'+esc((Number(r.requisitions)||0).toLocaleString())+'</td><td><b>'+esc((Number(r.onHand)||0).toLocaleString())+'</b></td></tr>').join('')||'<tr><td colspan="7" style="color:var(--muted)">No stock yet.</td></tr>';}
 /* ---- Requisition portals (M1–M4) ---- */
 const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Open portal'};
 let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
@@ -762,20 +780,22 @@ async function loadPortals(){
 async function portalPost(body){
   const r=await fetch('/api/portal/portals/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||d.error)throw new Error(d.error||('HTTP '+r.status));
+  if(!r.ok||d.error){const err=new Error(d.error||('HTTP '+r.status));err.code=d.code;err.details=d.details;throw err;}
   return d;
 }
+function portalLinkOf(p){return p.openLink?location.origin+p.openLink:'';}
 function renderPortals(){
   const list=portalData.portals||[];
   $('portalRows').innerHTML=list.map(p=>{
-    const badge='<span class="badge '+p.status.toLowerCase()+'">'+esc(p.status.toLowerCase())+'</span>';
-    const link=p.slug?('<div class="pc-sub">Link: /redeem/?slug='+esc(p.slug)+'</div>'):'';
+    const badge='<span class="badge '+esc(String(p.status||'').toLowerCase())+'">'+esc(String(p.status||'').toLowerCase())+'</span>';
+    const link=p.openLink?('<div class="pc-sub">Link: '+esc(p.openLink)+'</div>'):'';
+    const extra=(p.requiresApproval?' · approval required':' · no approval')+(p.maxTotalOrders?(' · limit '+esc(Number(p.maxTotalOrders))):'')+(p.status==='TEST'&&Number(p.testOrderCount)?(' · '+esc(Number(p.testOrderCount))+' test order(s)'):'');
     return '<div class="portal-card"><div class="pc-main"><b>'+esc(p.name||p.id)+'</b> '
       +'<span class="badge" style="border-color:var(--line);background:var(--band)">'+esc(METHOD_LABELS[p.type]||p.type)+'</span> '+badge
-      +'<div class="pc-sub">'+esc(METHOD_LABELS[p.type]||p.type)+' · created '+esc(p.created||'')+'</div>'+link+'</div>'
-      +'<div class="pc-stats"><div><b>'+p.inviteCount+'</b>invites</div><div><b>'+p.redeemedCount+'</b>redeemed</div><div><b>'+p.pendingCount+'</b>pending</div></div>'
-      +'<div class="pc-actions"><button class="btn line small" onclick="openPortalDetail(\''+p.id+'\')">Manage</button>'
-      +'<button class="btn gray small" onclick="editPortal(\''+p.id+'\')">Edit</button></div></div>';
+      +'<div class="pc-sub">'+esc(METHOD_LABELS[p.type]||p.type)+' · created '+esc(p.created||'')+esc(extra)+'</div>'+link+'</div>'
+      +'<div class="pc-stats"><div><b>'+esc(Number(p.inviteCount)||0)+'</b>invites</div><div><b>'+esc(Number(p.redeemedCount)||0)+'</b>redeemed</div><div><b>'+esc(Number(p.pendingCount)||0)+'</b>pending</div></div>'
+      +'<div class="pc-actions"><button class="btn line small" data-act="openPortalDetail" data-id="'+esc(p.id)+'">Manage</button>'
+      +'<button class="btn gray small" data-act="editPortal" data-id="'+esc(p.id)+'">Edit</button></div></div>';
   }).join('')||'<div style="color:var(--muted);font-size:11.6px">No portals yet — choose a method above to set one up.</div>';
 
   $('portalPending').innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
@@ -783,11 +803,12 @@ function renderPortals(){
 
 function startBulkPortal(){toast('Bulk shipments use a purchase order — go to a project and use Go To Purchase Order.');setView('projects');}
 function startPortal(type){
+  if(!['PERSONAL_LINK','OPEN_PORTAL'].includes(type)){toast('This delivery method is not available yet');return;}
   editingPortal={type};activePortal=null;
   $('portalEditorTitle').textContent='Set up a '+(METHOD_LABELS[type]||type).toLowerCase();
-  $('ptName').value='';$('ptTitle').value='';$('ptDesc').value='';$('ptSlug').value='';
-  $('ptSlugField').classList.toggle('hidden',type==='PERSONAL_LINK');
-  $('ptNote').textContent=type==='PERSONAL_LINK'?'One unique link per recipient — add the list after saving.':type==='OPEN_PORTAL'?'One shared link — every order waits for your approval.':'';
+  $('ptName').value='';$('ptTitle').value='';$('ptDesc').value='';
+  setupEditorFields({type,requiresApproval:type==='OPEN_PORTAL',maxTotalOrders:null,countries:null});
+  $('ptNote').textContent=type==='PERSONAL_LINK'?'One unique link per recipient — add the list after saving. New channels start as a draft.':type==='OPEN_PORTAL'?'One shared link — every order waits for your approval. New channels start as a draft.':'';
   $('ptError').classList.add('hidden');
   renderItemPicker([]);
   $('portalEditor').classList.remove('hidden');
@@ -795,11 +816,23 @@ function startPortal(type){
   $('portalEditor').scrollIntoView({behavior:'smooth',block:'start'});
 }
 function closePortalEditor(){$('portalEditor').classList.add('hidden');editingPortal=null;}
+// Approval switch (M3 only), order cap and allowed countries. Options are built with the DOM API, not HTML strings.
+function setupEditorFields(p){
+  const open=p.type==='OPEN_PORTAL';
+  const box=$('ptApproval');
+  box.checked=open?true:!!p.requiresApproval;
+  box.disabled=open;
+  $('ptApprovalNote').textContent=open?' Always on for an open portal: it cannot be switched off.':' Off by default. Turn on to review every personal-link order.';
+  $('ptCap').value=p.maxTotalOrders?String(Number(p.maxTotalOrders)):'';
+  const sel=$('ptCountries');sel.textContent='';
+  const chosen=new Set(Array.isArray(p.countries)?p.countries:[]);
+  (portalData.countries||[]).forEach(c=>{const o=document.createElement('option');o.value=String(c.code);o.textContent=String(c.name);o.selected=chosen.has(c.code);sel.appendChild(o);});
+}
 function renderItemPicker(selected){
   const picked=new Map((selected||[]).map(x=>[String(x.productId||x.id),x.maxQty]));
   $('ptItems').innerHTML=(portalData.products||[]).map(p=>{
     const sel=picked.has(String(p.id)),val=picked.get(String(p.id));
-    return '<label class="item-pick">'+(p.image?'<img src="'+esc(p.image)+'" alt="" />':'')
+    return '<label class="item-pick">'+(p.image?'<img src="'+esc(safeUrl(p.image))+'" alt="" />':'')
       +'<span class="nm">'+esc(p.name)+'<small>'+esc(p.sku)+' · '+money(p.price)+'</small></span>'
       +'<input type="checkbox" data-pid="'+esc(p.id)+'" '+(sel?'checked':'')+' onchange="togglePickItem(this)" />'
       +'<input type="number" min="1" placeholder="limit" data-max="'+esc(p.id)+'" value="'+(val===null||val===undefined?'':esc(val))+'" '+(sel?'':'disabled')+' title="Leave empty for unlimited" />'
@@ -819,12 +852,15 @@ async function savePortal(){
     const raw=(maxEl?.value||'').trim();
     return {productId:box.dataset.pid,maxQty:raw===''?null:Number(raw)};
   });
-  const payload={name,customTitle:$('ptTitle').value.trim(),customDescription:$('ptDesc').value.trim(),items};
+  const capRaw=$('ptCap').value.trim();
+  const countries=[...$('ptCountries').selectedOptions].map(o=>o.value);
+  const payload={name,customTitle:$('ptTitle').value.trim(),customDescription:$('ptDesc').value.trim(),items,
+    maxTotalOrders:capRaw===''?null:Number(capRaw),countries:countries.length?countries:null};
+  if(editingPortal.type==='PERSONAL_LINK')payload.requiresApproval=$('ptApproval').checked;
   if(editingPortal.id){
     payload.action='updatePortal';payload.portalId=editingPortal.id;
-    if($('ptSlug').value.trim())payload.slug=$('ptSlug').value.trim();
   }else{
-    payload.action='createPortal';payload.type=editingPortal.type;payload.slug=$('ptSlug').value.trim();
+    payload.action='createPortal';payload.type=editingPortal.type;
   }
   const btn=$('ptSaveBtn');btn.disabled=true;btn.textContent='Saving…';
   try{
@@ -843,7 +879,7 @@ async function editPortal(id){
   editingPortal={type:p.type,id:p.id};
   $('portalEditorTitle').textContent='Edit '+p.name;
   $('ptName').value=p.name;$('ptTitle').value=p.customTitle;$('ptDesc').value=p.customDescription;
-  $('ptSlug').value=p.slug;$('ptSlugField').classList.toggle('hidden',p.type==='PERSONAL_LINK');
+  setupEditorFields(p);
   $('ptNote').textContent='';$('ptError').classList.add('hidden');
   renderItemPicker(p.items||[]);
   $('portalEditor').classList.remove('hidden');
@@ -853,8 +889,9 @@ async function openPortalDetail(id){
   const p=portalData.portals.find(x=>x.id===id);if(!p)return;
   activePortal=p;
   $('ptDetailTitle').textContent=p.name+' · '+(METHOD_LABELS[p.type]||p.type);
-  const link=p.slug?location.origin+'/redeem/?slug='+encodeURIComponent(p.slug):'Add recipients to generate personal links';
+  const link=portalLinkOf(p)||'Add recipients to generate personal links';
   $('ptDetailLinks').innerHTML='<div class="link-box"><code id="ptLinkText">'+esc(link)+'</code></div>';
+  renderPortalState(p);
   const isPersonal=p.type==='PERSONAL_LINK';
   $('ptInviteBlock').classList.toggle('hidden',!isPersonal);
   $('portalDetail').classList.remove('hidden');
@@ -869,11 +906,11 @@ async function openPortalDetail(id){
 }
 function closePortalDetail(){$('portalDetail').classList.add('hidden');activePortal=null;}
 function renderInvites(list){
-  $('ptInviteRows').innerHTML=list.length?('<table><thead><tr><th>Name</th><th>Email</th><th>Email</th><th>Status</th><th>Link</th></tr></thead><tbody>'+list.map(i=>{
+  $('ptInviteRows').innerHTML=list.length?('<table><thead><tr><th>Name</th><th>Email</th><th>Mail</th><th>Status</th><th>Link</th></tr></thead><tbody>'+list.map(i=>{
     const badge=i.redeemed?'<span class="badge active">redeemed</span>':'<span class="badge pending">open</span>';
-    const mail=i.emailStatus==='SENT'?'<span class="badge active">sent</span>':i.emailStatus==='FAILED'?'<span class="badge paused">failed</span>':'<span class="badge archived">pending</span>';
-    return '<tr><td>'+esc(i.name)+'</td><td>'+esc(i.email)+'</td><td>'+mail+'</td><td>'+badge+'</td>'
-      +'<td><button class="link-btn" onclick="copyInviteLink(\''+i.id+'\')">Copy</button></td></tr>';
+    const mail=i.emailStatus==='SENT'?'<span class="badge active">sent</span>':i.emailStatus==='FAILED'?'<span class="badge paused">failed</span>':i.emailStatus==='SENDING'?'<span class="badge pending">sending</span>':'<span class="badge archived">not sent</span>';
+    return '<tr><td>'+esc(i.name)+(i.isTest?' <span class="badge test">test</span>':'')+'</td><td>'+esc(i.email)+'</td><td>'+mail+'</td><td>'+badge+'</td>'
+      +'<td><button class="link-btn" data-act="copyInviteLink" data-id="'+esc(i.id)+'">Copy</button></td></tr>';
   }).join('')+'</tbody></table>'):'<div style="color:var(--muted);font-size:11.6px">No recipients yet.</div>';
 }
 async function addInvites(){
@@ -896,10 +933,18 @@ async function addInvites(){
 }
 async function sendInvites(){
   if(!activePortal)return;
+  let sent=0,failed=0,reason='',rounds=0;
   try{
-    const r=await portalPost({action:'sendInvites',portalId:activePortal.id});
-    if(r.reason==='not_configured')toast('Mail service is not configured yet — copy the links instead');
-    else toast(r.sent+' sent'+(r.failed?' · '+r.failed+' failed':''));
+    // The server sends at most 10 per call; repeat while it reports more waiting.
+    for(;rounds<200;rounds++){
+      const r=await portalPost({action:'sendInvites',portalId:activePortal.id});
+      sent+=Number(r.sent)||0;failed+=Number(r.failed)||0;reason=r.reason||reason;
+      if(r.reason==='not_configured'||r.reason==='daily_limit'||r.reason==='test_mode'||!(Number(r.remaining)>0)||!((Number(r.sent)||0)+(Number(r.failed)||0)))break;
+    }
+    if(reason==='not_configured')toast('Mail service is not configured yet — copy the links instead');
+    else if(reason==='daily_limit')toast(sent+' sent — today\'s mail limit was reached, try again tomorrow');
+    else if(reason==='test_mode')toast('Test mode: '+sent+' test e-mail(s) sent to you only');
+    else toast(sent+' sent'+(failed?' · '+failed+' failed':''));
     const rr=await fetch('/api/portal/portals/?portalId='+encodeURIComponent(activePortal.id),{cache:'no-store'});
     renderInvites(((await rr.json()).invites)||[]);
   }catch(e){toast(e.message);}
@@ -919,11 +964,49 @@ function copyText(value,message){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(()=>toast(message)).catch(()=>toast('Copy failed'));}
   else{const t=document.createElement('textarea');t.value=value;document.body.appendChild(t);t.select();try{document.execCommand('copy');toast(message);}catch(e){toast('Copy failed');}t.remove();}
 }
-async function togglePortalStatus(){
-  if(!activePortal)return;
-  const next=activePortal.status==='ACTIVE'?'PAUSED':'ACTIVE';
-  try{await portalPost({action:'updatePortal',portalId:activePortal.id,status:next});await loadPortals();closePortalDetail();toast('Portal '+(next==='ACTIVE'?'resumed':'paused'));}
-  catch(e){toast(e.message);}
+// Buttons for the channel state machine (DRAFT -> TEST/ACTIVE, TEST -> ACTIVE, ACTIVE <-> PAUSED, any -> CLOSED).
+// Built with the DOM API; the server decides what is allowed and answers 409 with a code otherwise.
+function renderPortalState(p){
+  const box=$('ptStateBtns');box.textContent='';
+  $('ptStateErr').classList.add('hidden');
+  const add=(label,act,to,cls)=>{const b=document.createElement('button');b.type='button';b.className='btn '+(cls||'gray')+' small';b.textContent=label;b.dataset.act=act;b.dataset.id=p.id;if(to)b.dataset.to=to;b.style.marginLeft='6px';box.appendChild(b);};
+  const st=p.status;
+  if(st==='DRAFT'){add('Start test','portalState','TEST','line');add('Activate','portalState','ACTIVE','');}
+  if(st==='TEST'){add('Clear test data','clearTest','','line');add('Activate','portalState','ACTIVE','');}
+  if(st==='ACTIVE')add('Pause','portalState','PAUSED','');
+  if(st==='PAUSED')add('Resume','portalState','ACTIVE','');
+  if(p.type==='OPEN_PORTAL'&&st!=='CLOSED')add('Rotate link','rotateLink','','gray');
+  if(st!=='CLOSED')add('Close channel','portalState','CLOSED','gray');
+  const bar=$('ptTestBar');
+  bar.classList.toggle('hidden',st!=='TEST');
+  if(st==='TEST')bar.textContent='TEST: orders placed now reserve no stock and cannot be shipped. Clear the test data before you activate. Testers get no real e-mail.';
+}
+function showStateError(e){
+  const el=$('ptStateErr');
+  let msg=e.message||'Could not change the channel';
+  if(e.code==='MISSING_STOCK_ROWS'&&Array.isArray(e.details)){
+    msg+='\nMissing a stock record: '+e.details.map(d=>[d.name,[d.colorName,d.size].filter(Boolean).join(' / ')].filter(Boolean).join(' ')).join('; ');
+  }
+  el.textContent=msg;el.classList.remove('hidden');
+}
+async function portalState(id,to){
+  if(!activePortal||activePortal.id!==id||!['TEST','ACTIVE','PAUSED','CLOSED'].includes(to))return;
+  if(to==='CLOSED'&&!confirm('Close this channel? A closed channel cannot be reopened.'))return;
+  try{await portalPost({action:'updatePortal',portalId:id,status:to});await loadPortals();
+    const p=portalData.portals.find(x=>x.id===id);if(p)openPortalDetail(id);toast('Channel is now '+to.toLowerCase());}
+  catch(e){showStateError(e);}
+}
+async function clearTest(id){
+  if(!activePortal||activePortal.id!==id)return;
+  if(!confirm('Delete every test order and test recipient of this channel?'))return;
+  try{const r=await portalPost({action:'clearTestData',portalId:id});await loadPortals();openPortalDetail(id);toast(Number(r.removedOrders||0)+' test order(s) removed');}
+  catch(e){showStateError(e);}
+}
+async function rotateLink(id){
+  if(!activePortal||activePortal.id!==id)return;
+  if(!confirm('Create a new link? The current link stops working immediately and must be shared again.'))return;
+  try{await portalPost({action:'rotateOpenToken',portalId:id});await loadPortals();openPortalDetail(id);toast('New link created');}
+  catch(e){showStateError(e);}
 }
 async function reviewOrder(orderNo,decision){
   try{
@@ -936,6 +1019,16 @@ let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('sho
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
 function renderAll(){safeRender(renderProjects,'projects');safeRender(renderOrders,'purchase-orders');safeRender(renderRequisitions,'requisitions');safeRender(renderInventory,'inventory');safeRender(renderPortals,'portals');loadPortals();}
 load();
+// Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
+// and are dispatched here against a fixed allow-list of functions.
+const CLICK_ACTIONS={openShortlist,openMockup,openOrderForm,openPortalDetail,editPortal,copyInviteLink,portalState,clearTest,rotateLink};
+document.addEventListener('click',e=>{
+  const t=e.target&&e.target.closest?e.target:null;if(!t)return;
+  const act=t.closest('[data-act]');
+  if(act&&Object.prototype.hasOwnProperty.call(CLICK_ACTIONS,act.dataset.act)){CLICK_ACTIONS[act.dataset.act](act.dataset.id,act.dataset.to);return;}
+  const rv=t.closest('[data-review]');
+  if(rv&&(rv.dataset.review==='approve'||rv.dataset.review==='reject'))reviewOrder(rv.dataset.order,rv.dataset.review);
+});
 // Keep admin pushes visible without a manual refresh.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 setInterval(()=>{if(!document.hidden)load()},30000);
@@ -947,7 +1040,7 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 <script>
 /* Portal session guard: this dashboard is only available after sign-in. */
 (function(){
-  function esc(s){return String(s==null?'':s).replace(/[&<>"]/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c];});}
+  function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
   fetch('/api/me',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     var u=d&&d.user;
     if(!u){location.replace('/portal/login/');return;}
@@ -958,5 +1051,6 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
+<script src="/portal/dashboard/access.js"></script>
 </body>
 </html>

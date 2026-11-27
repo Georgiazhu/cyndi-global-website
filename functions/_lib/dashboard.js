@@ -11,6 +11,7 @@
 
 import { logActivity, listActivity } from './project-activity.js';
 import { getCustomerPool, filterByPool } from './client-showcase.js';
+import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly, tagClient } from './client-scope.js';
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, channelLabel, orderKind,
 } from './order-channels.js';
@@ -210,14 +211,23 @@ async function seedIfEmpty(db, user) {
 
 // The client's showcase = their curated slice of the global product catalogue.
 // These are the ONLY products a client may pick into a project shortlist.
-async function showcaseForDashboard(db, customerId) {
+async function showcaseForDashboard(db, customerId, scope = null) {
   try {
-    const pool = await getCustomerPool(db, customerId);
-    const cats = await db.prepare('SELECT id, name FROM showcase_categories ORDER BY sort ASC, name ASC').all();
-    const prods = await db.prepare(
-      `SELECT id, category_id, sku, name, image, colors_json, sizes_json, pricing_json
-       FROM showcase_products ORDER BY sort ASC, name ASC`
-    ).all();
+    let cats, prods, pool = null;
+    if (scope) {
+      // Client tier (P2): this client's own categories and products, its showcase pool applied inside the helper.
+      const c = await loadClientCatalog(db, { clientId: scope.clientId, customer: { id: customerId } },
+        'id, category_id, sku, name, image, colors_json, sizes_json, pricing_json');
+      cats = { results: c.categories };
+      prods = { results: c.products };
+    } else {
+      pool = await getCustomerPool(db, customerId);
+      cats = await db.prepare('SELECT id, name FROM showcase_categories ORDER BY sort ASC, name ASC').all();
+      prods = await db.prepare(
+        `SELECT id, category_id, sku, name, image, colors_json, sizes_json, pricing_json
+         FROM showcase_products ORDER BY sort ASC, name ASC`
+      ).all();
+    }
     const names = new Map((cats.results || []).map((c) => [c.id, c.name]));
     const list = (prods.results || []).map((p) => {
       let price = 0;
@@ -233,26 +243,49 @@ async function showcaseForDashboard(db, customerId) {
         pricing: arrayOf(parseJson(p.pricing_json, [])),
       };
     });
-    return filterByPool(list, pool);
+    return scope ? list : filterByPool(list, pool);
   } catch (e) {
     console.error('dashboard showcase:', e?.message);
     return [];
   }
 }
 
+// Capability each client-tier action needs (user-permission-design.md §5.4). Enforced inside mutateDashboard
+// when a scope is passed, so no caller can skip it; unknown actions are a plain 400.
+export const DASHBOARD_ACTION_CAPS = Object.freeze({
+  createProject: 'project.create',
+  addShortlist: 'selection.edit',
+  removeShortlist: 'selection.edit',
+  confirmShortlist: 'selection.confirm',
+  uploadMockup: 'asset.upload',
+  confirmMockup: 'mockup.approve',
+  returnMockup: 'mockup.approve',
+  removeMockup: 'mockup.approve',
+  confirmOrder: 'order.confirm',
+});
+// Activity lines whose text carries an amount ("$123.00 · 600 pcs").
+const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
+
 // One read assembles every dashboard section from real D1 rows.
-export async function loadDashboard(db, user) {
+// `scope` = { clientId, caps } from requireClientCapability (the client tier, P2): projects and orders are
+// read by client_id (every member of the company sees the same projects), and the sections a role may not see
+// are not generated at all: orders and inventory need order.view / inventory.view, amounts need price.view.
+// Without a scope (admin tooling, old callers) the legacy per-account behaviour is unchanged.
+export async function loadDashboard(db, user, scope = null) {
   await ensureDashboardSchema(db);
   // New accounts start with an empty project list. Demo seeding was removed
   // because "Projects" must be the real starting point for every client event.
   const id = uid(user);
-  const pRes = await db.prepare(
-    'SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC'
-  ).bind(id).all();
-  const oRes = await db.prepare(
-    'SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200'
-  ).bind(Number(id)).all();
-
+  const caps = scope?.caps || null;
+  const pRes = scope
+    ? await db.prepare('SELECT * FROM client_projects WHERE client_id = ?1 ORDER BY created_at DESC').bind(Number(scope.clientId)).all()
+    : await db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
+  // Orders carry amounts: the section needs order.view AND price.view (no role has the first without the second).
+  const withOrders = !scope || (caps.has('order.view') && hasPrice(caps));
+  const oRes = !withOrders ? { results: [] }
+    : scope
+      ? await db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
+      : await db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
   const orders = (oRes.results || []).map((r) => {
     const channel = normalizeChannel(r.order_channel, r.source_type === 'REWARDS_STORE' ? 'M2'
       : r.source_type === 'PERSONAL_LINK' ? 'M3' : r.source_type === 'OPEN_PORTAL' ? 'M4' : 'M1');
@@ -268,6 +301,7 @@ export async function loadDashboard(db, user) {
       channelLabel: channelLabel(channel),
       kind: orderKind(r),
       portalId: r.portal_id || '',
+      isTest: Number(r.is_test) === 1,
       origin: r.origin_type || meta.origin,
       sourceType: r.source_type || meta.sourceType,
       approvalStatus: r.approval_status || 'NOT_REQUIRED',
@@ -289,34 +323,50 @@ export async function loadDashboard(db, user) {
     byProject.get(a.project).push(a);
   }
 
-  const projects = projectRows.map((r) => ({
-    id: r.project_no,
-    name: r.title,
-    creator: r.created_by,
-    created: day(r.created_at),
-    updated: day(r.updated_at),
-    brief: text(r.brief, 600),
-    deliveryCity: text(r.delivery_city, 120),
-    stage: int(r.stage, 1),
-    done: r.status === 'completed',
-    status: r.status || 'active',
-    shortlist: arrayOf(parseJson(r.shortlist_json, [])),
-    mockups: arrayOf(parseJson(r.mockups_json, [])),
-    orderCount: orders.filter((o) => o.project === r.project_no).length,
-    activity: byProject.get(r.project_no) || [],
-    latest: (byProject.get(r.project_no) || [])[0] || null,
-  }));
+  // Whitelist per capability (client tier): the shortlist keeps its [name, sku, price, image] shape but the
+  // price slot is null without price.view; mockups need mockup.view; the order count needs order.view; activity
+  // lines that print an amount are dropped without price.view.
+  const shapeShortlist = (raw) => {
+    const list = arrayOf(parseJson(raw, []));
+    if (!scope || hasPrice(caps)) return list;
+    return list.map((row) => (Array.isArray(row) ? [row[0], row[1], null, row[3]] : row));
+  };
+  const shapeActivity = (list) => (!scope || (hasPrice(caps) && caps.has('order.view'))
+    ? list : list.filter((a) => !PRICED_ACTIVITY.has(a.action)));
+  const projects = projectRows.map((r) => {
+    const activity = shapeActivity(byProject.get(r.project_no) || []);
+    return {
+      id: r.project_no,
+      name: r.title,
+      creator: r.created_by,
+      created: day(r.created_at),
+      updated: day(r.updated_at),
+      brief: text(r.brief, 600),
+      deliveryCity: text(r.delivery_city, 120),
+      stage: int(r.stage, 1),
+      done: r.status === 'completed',
+      status: r.status || 'active',
+      shortlist: shapeShortlist(r.shortlist_json),
+      mockups: !scope || caps.has('mockup.view') ? arrayOf(parseJson(r.mockups_json, [])) : [],
+      ...(withOrders ? { orderCount: orders.filter((o) => o.project === r.project_no).length } : {}),
+      activity,
+      latest: activity[0] || null,
+    };
+  });
 
   // Dashboard stock is the net of purchase orders (in) and requisitions (out).
   // The warehouse table is the source of truth for admin; this is the client-facing view.
   // Never let a stock-shaping edge case take down the whole Projects page.
   let inventory = [];
-  try {
+  // Client tier: the stock view is built from orders, so it needs inventory.view on top of the orders section.
+  const withInventory = !scope || (hasStock(caps) && withOrders);
+  if (withInventory) try {
     const stock = new Map();
     for (const o of orders) {
       const cancelled = ['cancelled', 'rejected'].includes(String(o.status || '').toLowerCase())
         || String(o.approvalStatus || '').toUpperCase() === 'REJECTED';
-      if (cancelled) continue;
+      // TEST orders never touched stock (workflow-redesign §9.5), so they are not part of the net.
+      if (cancelled || o.isTest) continue;
       const isReq = o.kind === 'REQUISITION';
       for (const it of o.items) {
         const color = it[4] || '';
@@ -358,12 +408,18 @@ export async function loadDashboard(db, user) {
     }
   }
 
+  // Product picker: id, sku, name, image, category, colours, sizes always; price and tiers only with price.view.
+  const catalogue = await showcaseForDashboard(db, id, scope);
+  const pickable = scope ? catalogue.map((p) => ({
+    id: p.id, sku: p.sku, name: p.name, image: p.image, category: p.category, colors: p.colors, sizes: p.sizes,
+    ...priceOnly(caps, { price: p.price, pricing: p.pricing }),
+  })) : catalogue;
   return {
     user: { id: user.id, email: user.email, displayName: user.displayName || user.display_name },
     projects,
-    showcase: await showcaseForDashboard(db, id),
-    orders,
-    inventory,
+    showcase: pickable,
+    ...(withOrders ? { orders } : {}),
+    ...(withInventory ? { inventory } : {}),
     showcases: [
       ['Cyndi Design | Global Onboarding', '74', '04/08/2026'],
       ['Brand Refresh | Holiday Event', '73', '04/02/2026'],
@@ -378,19 +434,26 @@ export async function loadDashboard(db, user) {
   };
 }
 
-async function getProject(db, user, projectNo) {
-  const r = await db.prepare(
-    'SELECT * FROM client_projects WHERE project_no = ?1 AND user_id = ?2'
-  ).bind(projectNo, uid(user)).first();
+// Client tier: a project is found by its client_id (the caller's company), not by the account that created it;
+// a project of another company is a plain 404 (same as an unknown number). Legacy callers: by user_id.
+async function getProject(db, user, projectNo, scope = null) {
+  const r = scope
+    ? await db.prepare('SELECT * FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, Number(scope.clientId)).first()
+    : await db.prepare('SELECT * FROM client_projects WHERE project_no = ?1 AND user_id = ?2').bind(projectNo, uid(user)).first();
   if (!r) throw Object.assign(new Error('Project not found'), { status: 404 });
   return r;
 }
 
 // POST /api/portal/dashboard/ — every dashboard action, written back to D1.
-export async function mutateDashboard(db, user, body) {
+export async function mutateDashboard(db, user, body, scope = null) {
   await ensureDashboardSchema(db);
   const action = text(body?.action, 40);
-
+  // Client tier: the capability for this action, checked here as well as at the endpoint (default deny).
+  if (scope) {
+    const need = DASHBOARD_ACTION_CAPS[action];
+    if (!need) throw Object.assign(new Error('Unknown action'), { status: 400 });
+    if (!scope.caps.has(need)) throw Object.assign(new Error('You do not have permission to do this'), { status: 403, code: 'NO_CAPABILITY' });
+  }
   // Clients can start a project themselves; it starts empty and the first step
   // is picking products from their own showcase pool.
   if (action === 'createProject') {
@@ -400,25 +463,25 @@ export async function mutateDashboard(db, user, body) {
     const no = await nextProjectNo(db);
     const at = now();
     await db.prepare(`INSERT INTO client_projects
-      (project_no,user_id,title,created_by,created_at,stage,status,shortlist_json,mockups_json,brief,delivery_city,updated_at)
-      VALUES (?1,?2,?3,?4,?5,1,'active','[]','[]',?6,?7,?8)`).bind(
-      no, uid(user), title, uname(user), at, brief, deliveryCity, at
+      (project_no,user_id,title,created_by,created_at,stage,status,shortlist_json,mockups_json,brief,delivery_city,updated_at${scope ? ',client_id' : ''})
+      VALUES (?1,?2,?3,?4,?5,1,'active','[]','[]',?6,?7,?8${scope ? ',?9' : ''})`).bind(
+      no, uid(user), title, uname(user), at, brief, deliveryCity, at, ...(scope ? [Number(scope.clientId)] : [])
     ).run();
     await logActivity(db, no, uname(user), 'project_created', `Client created project ${title}`, 'client');
     return { ok: true, projectNo: no, message: `${no} created · pick products from your showcase` };
   }
 
   const projectNo = text(body?.projectNo, 40);
-  const row = await getProject(db, user, projectNo);
+  const row = await getProject(db, user, projectNo, scope);
   const ts = now();
 
   const save = (patch) => {
     const shortlist = patch.shortlist !== undefined ? patch.shortlist : parseJson(row.shortlist_json, []);
     const mockups = patch.mockups !== undefined ? patch.mockups : parseJson(row.mockups_json, []);
     return db.prepare(`UPDATE client_projects SET stage=?1,status=?2,shortlist_json=?3,mockups_json=?4,updated_at=?5
-      WHERE project_no=?6 AND user_id=?7`).bind(
+      WHERE project_no=?6 AND ${scope ? 'client_id' : 'user_id'}=?7`).bind(
       patch.stage ?? int(row.stage, 1), patch.status ?? row.status,
-      JSON.stringify(shortlist), JSON.stringify(mockups), ts, projectNo, uid(user)
+      JSON.stringify(shortlist), JSON.stringify(mockups), ts, projectNo, scope ? Number(scope.clientId) : uid(user)
     ).run();
   };
 
@@ -427,12 +490,13 @@ export async function mutateDashboard(db, user, body) {
       const ids = (Array.isArray(body?.productIds) ? body.productIds : [body?.productId])
         .map((x) => text(x, 80)).filter(Boolean);
       if (!ids.length) throw Object.assign(new Error('Choose a product first'), { status: 400 });
-      const pool = await showcaseForDashboard(db, uid(user));
+      const pool = await showcaseForDashboard(db, uid(user), scope);
       const list = arrayOf(parseJson(row.shortlist_json, []));
       const picked = [];
       for (const id of ids) {
         const item = pool.find((x) => x.id === id);
-        if (!item) throw Object.assign(new Error('That product is not in your showcase'), { status: 403 });
+        // Client tier: another company's product and an unknown id look the same (404); legacy callers keep 403.
+        if (!item) throw Object.assign(new Error('That product is not in your showcase'), { status: scope ? 404 : 403 });
         if (list.some((s) => String(s[1]) === String(item.sku))) continue;
         list.push([item.name, item.sku, item.price, item.image]);
         picked.push(item.name);
@@ -475,6 +539,10 @@ export async function mutateDashboard(db, user, body) {
       const list = arrayOf(parseJson(row.mockups_json, []));
       const fileName = text(body?.fileName, 120);
       const imageUrl = text(body?.imageUrl, 500);
+      // Only URLs handed out by /api/portal/mockup-upload are stored; anything else (javascript:, foreign hosts) is refused.
+      if (imageUrl && !/^\/api\/media\?(?:key|id)=/.test(imageUrl)) {
+        throw Object.assign(new Error('Invalid image URL'), { status: 400 });
+      }
       if (!imageUrl && !fileName) throw Object.assign(new Error('Choose a file first'), { status: 400 });
       list.push({ label: fileName || 'Client design', image: imageUrl, by: uname(user), role: 'client' });
       await save({ mockups: list });
@@ -500,7 +568,7 @@ export async function mutateDashboard(db, user, body) {
       const selections = Array.isArray(body?.items) ? body.items : [];
       if (!selections.length) throw Object.assign(new Error('No items to order'), { status: 400 });
       const shortlist = arrayOf(parseJson(row.shortlist_json, []));
-      const catalogue = await showcaseForDashboard(db, uid(user));
+      const catalogue = await showcaseForDashboard(db, uid(user), scope);
       const items = selections.map((sel, i) => {
         // A line can duplicate a shortlist product (different colour/size), so
         // the client sends productIndex explicitly. Legacy clients fall back to
@@ -528,11 +596,11 @@ export async function mutateDashboard(db, user, body) {
       }));
       await db.prepare(`INSERT INTO orders
         (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-         source_type,approval_status,fulfilment_status,order_channel,origin_type)
-        VALUES (?1,?2,?3,?4,?5,?6,?7,'confirmed',?8,?8,?9,?10,'NOT_REQUIRED','READY_FOR_DISPATCH',?11,?12)`).bind(
+         source_type,approval_status,fulfilment_status,order_channel,origin_type${scope ? ',client_id' : ''})
+        VALUES (?1,?2,?3,?4,?5,?6,?7,'confirmed',?8,?8,?9,?10,'NOT_REQUIRED','READY_FOR_DISPATCH',?11,?12${scope ? ',?13' : ''})`).bind(
         orderNo, Number(uid(user)), uname(user), user.email,
         JSON.stringify(snapshot), units(items), orderTotal(items), ts, projectNo,
-        meta.sourceType, channel, meta.origin
+        meta.sourceType, channel, meta.origin, ...(scope ? [Number(scope.clientId)] : [])
       ).run();
       await save({ status: 'completed' });
       await logActivity(db, projectNo, uname(user), 'order_created',
@@ -624,6 +692,9 @@ export async function adminCreateProject(db, customer, data, adminName) {
     VALUES (?1,?2,?3,?4,?5,1,'active','[]','[]',?6,?7,?8)`).bind(
     projectNo, String(customer.id), title, adminName, ts, brief, deliveryCity, ts
   ).run();
+  // The project belongs to the company of the account it is created for (membership row); without one it
+  // stays unassigned and no client sees it until Cyndi assigns it.
+  await tagClient(db, 'client_projects', projectNo, await clientIdOfMember(db, customer.id));
   await logActivity(db, projectNo, adminName, 'project_created', `Project created for ${customer.email || 'customer'}`, 'admin');
   return { ok: true, projectNo };
 }
@@ -778,6 +849,7 @@ export async function adminCreateOrder(db, projectNo, items, adminName, channelI
     meta.sourceType, channel, meta.origin
   ).run();
   await db.prepare("UPDATE client_projects SET stage=3, status='completed', updated_at=?1 WHERE project_no=?2").bind(ts, projectNo).run();
+  await tagClient(db, 'orders', orderNo, row.client_id ?? null);
   await logActivity(db, projectNo, adminName, 'order_created',
     `Cyndi created order ${orderNo} · $${orderTotal(mapped).toFixed(2)} · ${units(mapped)} pcs`, 'admin');
   return { ok: true, orderNo, total: orderTotal(mapped), units: units(mapped) };
@@ -788,6 +860,10 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
   await ensureDashboardSchema(db);
   const row = await db.prepare('SELECT * FROM orders WHERE order_no = ?1').bind(orderNo).first();
   if (!row) throw Object.assign(new Error('Order not found'), { status: 404 });
+  // Only project purchase orders (ORD-) can be repriced; SHOWCASE-/SW-/RDM- numbers belong to other flows.
+  if (!/^ORD-/.test(String(row.order_no || ''))) {
+    throw Object.assign(new Error('Only project purchase orders (ORD-) can be repriced'), { status: 403 });
+  }
   if (['M3', 'M4'].includes(normalizeChannel(row.order_channel))) {
     throw Object.assign(new Error('Personal redemption prices are fixed; only company orders can be repriced'), { status: 403 });
   }
@@ -822,9 +898,17 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
 
 export async function adminDeleteProject(db, projectNo, adminName) {
   await ensureDashboardSchema(db);
+  // Delete only when no order references the project; the check and the delete are one statement.
+  const res = await db.prepare(
+    'DELETE FROM client_projects WHERE project_no = ?1 AND NOT EXISTS (SELECT 1 FROM orders WHERE project_no = ?1)'
+  ).bind(projectNo).run();
+  if (!Number(res?.meta?.changes || 0)) {
+    const still = await db.prepare('SELECT project_no FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+    if (still) throw Object.assign(new Error('Project has orders and cannot be deleted'), { status: 409 });
+    return { ok: true };
+  }
   await logActivity(db, projectNo, adminName, 'project_deleted', 'Project deleted by Cyndi Global', 'admin');
   await db.prepare('DELETE FROM client_project_activity WHERE project_no = ?1').bind(projectNo).run();
-  await db.prepare('DELETE FROM client_projects WHERE project_no = ?1').bind(projectNo).run();
   return { ok: true };
 }
 
