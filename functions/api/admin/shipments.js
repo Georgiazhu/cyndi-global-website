@@ -1,5 +1,6 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
-import { SHOWCASE_ORDER_NO_RE } from '../../_lib/orders.js';
+import { SHOWCASE_ORDER_NO_RE, isRedemptionOrderNo } from '../../_lib/orders.js';
+import { ensureOrderChannelSchema } from '../../_lib/order-channels.js';
 import { statusLabel } from '../../_lib/order-status.js';
 import { shipmentStatusOptions } from '../../_lib/shipment-status.js';
 import {
@@ -21,7 +22,8 @@ import {
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const SW_ORDER_NO_RE = /^SW-\d{8}-[A-Z0-9]{1,12}$/;
-const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no);
+// RDM- (outbound delivery orders from M1-M4 channels) can have shipments; ORD- purchase orders cannot.
+const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no) || isRedemptionOrderNo(no);
 const MAX_BODY_BYTES = 16 * 1024;
 
 const reply = (data, status = 200) => json(data, status, NO_STORE);
@@ -142,11 +144,18 @@ export async function onRequestPost({ request, env }) {
   const now = new Date().toISOString();
 
   try {
-    const order = await db.prepare('SELECT status FROM orders WHERE order_no = ?1').bind(no).first();
+    await ensureOrderChannelSchema(db);
+    const order = await db.prepare('SELECT status, is_test, approval_status FROM orders WHERE order_no = ?1').bind(no).first();
     if (!order) return reply({ error: 'Order not found' }, 404);
 
     if (op === 'create') {
       if (isCancelled(order.status)) return reply({ error: 'Cannot add a shipment to a cancelled order' }, 400);
+      if (isRedemptionOrderNo(no)) {
+        if (Number(order.is_test) === 1) return reply({ error: 'This is a TEST order. It cannot have shipments.' }, 409);
+        if (!['NOT_REQUIRED', 'APPROVED'].includes(String(order.approval_status))) {
+          return reply({ error: 'This order is not approved yet, so it cannot have shipments.' }, 409);
+        }
+      }
       const cnt = await db.prepare('SELECT COUNT(*) AS n FROM shipments WHERE order_no = ?1').bind(no).first();
       if (Number(cnt?.n || 0) >= SHP_LIMITS.shipmentsPerOrder) {
         return reply({ error: `An order can have at most ${SHP_LIMITS.shipmentsPerOrder} shipments` }, 400);

@@ -1,7 +1,12 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
 import { ORDER_STATUSES, allowedNext, statusLabel, transitionError } from '../../_lib/order-status.js';
-import { SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, isShowcaseOrderNo } from '../../_lib/orders.js';
+import {
+  REDEMPTION_ORDER_NO_RE, SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, isRedemptionOrderNo, isShowcaseOrderNo,
+} from '../../_lib/orders.js';
 import { invClassifyError, invStockEffect, invTransitionStatements } from '../../_lib/inventory.js';
+import { auditClientIdForCustomer, auditStatement } from '../../_lib/audit.js';
+import { rdxBind } from '../../_lib/batch-guard.js';
+import { ensureRedemptionSchema } from '../../_lib/redemption.js';
 import {
   CHANNELS, allowedNextStatuses, ensureOrderChannelSchema, isPersonalChannel,
   normalizeChannel, channelLabel,
@@ -24,7 +29,6 @@ import {
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const SW_ORDER_NO_RE = /^SW-\d{8}-[A-Z0-9]{1,12}$/;
-const REDEMPTION_ORDER_NO_RE = /^RDM-(?:PL-|OP-)?\d{4,}$/;
 const PROJECT_ORDER_NO_RE = /^ORD-\d{2,4}-\d+-\d{2,}$/;
 const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no)
   || REDEMPTION_ORDER_NO_RE.test(no) || PROJECT_ORDER_NO_RE.test(no);
@@ -78,6 +82,7 @@ function channelFields(row) {
     origin: row?.origin_type || meta.origin,
     approvalStatus,
     fulfilmentStatus: row?.fulfilment_status || 'READY_FOR_DISPATCH',
+    isTest: Number(row?.is_test) === 1,
     reviewedBy: row?.reviewed_by || '',
     reviewedAt: row?.reviewed_at || '',
     reviewNote: row?.review_note || '',
@@ -150,7 +155,7 @@ function rowToDetail(row) {
 const DETAIL_SQL = `SELECT o.order_no, o.customer_name, o.customer_email, o.customer_phone, o.company, o.notes,
                            o.items_json, o.item_count, o.total, o.status, o.created_at, o.status_updated_at, o.customer_id,
                            o.source_type, o.order_channel, o.origin_type, o.approval_status, o.fulfilment_status,
-                           o.reviewed_by, o.reviewed_at, o.review_note,
+                           o.reviewed_by, o.reviewed_at, o.review_note, o.is_test, o.pending_expires_at,
                            o.shipping_name, o.shipping_email, o.shipping_phone, o.shipping_country_code,
                            o.shipping_state, o.shipping_city, o.shipping_postal_code,
                            o.shipping_address_line1, o.shipping_address_line2,
@@ -239,7 +244,7 @@ export async function onRequestGet({ request, env }) {
     const res = await env.DB.prepare(
       `SELECT order_no, customer_name, customer_email, company, items_json, item_count, total,
               status, created_at, status_updated_at, source_type, order_channel, origin_type,
-              approval_status, fulfilment_status
+              approval_status, fulfilment_status, is_test
        FROM orders ${listWhere}
        ORDER BY created_at DESC, order_no DESC
        LIMIT ${limitP} OFFSET ${offsetP}`
@@ -358,8 +363,13 @@ async function adminDeleteCancelledOrders(db, media, orderNos, admin) {
         console.warn('admin orders: shipment photo lookup failed', no, e?.message);
         photos = [];
       }
-      const res = await db.prepare('DELETE FROM orders WHERE order_no = ?1 AND status = ?2')
-        .bind(no, row.status).run();
+      // The claim goes with the order (same batch, guarded), so its order number can never clash later.
+      const results = await db.batch([
+        db.prepare(`DELETE FROM redemption_claims WHERE order_no = ?1
+          AND EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND status = ?2)`).bind(no, row.status),
+        db.prepare('DELETE FROM orders WHERE order_no = ?1 AND status = ?2').bind(no, row.status),
+      ]);
+      const res = results[results.length - 1];
       if (res?.meta?.changes) {
         for (const p of photos) {
           try {
@@ -385,6 +395,7 @@ export async function onRequestPost({ request, env }) {
   const admin = await requireAdmin(request, env);
   if (!admin) return reply({ error: 'Unauthorized' }, 401);
   await ensureOrderChannelSchema(env.DB);
+  await ensureRedemptionSchema(env.DB); // claims / audit_log / batch_guard (0019), created if missing
 
   const parsed = await readJsonBody(request);
   if (parsed.error) return reply({ error: parsed.error }, parsed.status);
@@ -435,6 +446,10 @@ export async function onRequestPost({ request, env }) {
 
     const invalid = transitionError(from, to);
     if (invalid) return reply({ error: invalid }, 400);
+    // TEST orders never reserved stock and must never ship.
+    if (Number(row.is_test) === 1 && ['shipped', 'in_transit', 'delivered'].includes(to)) {
+      return reply({ error: 'This is a TEST order. It cannot be shipped.', order: rowToDetail(row) }, 409);
+    }
 
     const now = new Date().toISOString();
     const fulfilment = to === 'shipped' || to === 'in_transit' ? 'ON_THE_WAY'
@@ -449,7 +464,23 @@ export async function onRequestPost({ request, env }) {
     // Showcase orders only: release / ship / unship reserved stock in the same batch, with
     // the order UPDATE last (its meta.changes stays the optimistic lock). Shop orders and
     // transitions without a stock effect keep the single UPDATE.
-    const effect = (isShowcaseOrderNo(no) || isPersonalChannel(channel)) ? invStockEffect(from, to) : null;
+    // Every outbound (RDM-) order, whichever channel created it, has reserved stock to release / ship.
+    const isRdm = isRedemptionOrderNo(no);
+    const effect = (isShowcaseOrderNo(no) || isPersonalChannel(channel) || isRdm) ? invStockEffect(from, to) : null;
+    // RDM- orders also free their claim (one order per link / e-mail / total cap) when cancelled, and
+    // write an audit row, both guarded by the same status check and placed before the order UPDATE.
+    const statusGuard = 'EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?1 AND o.status = ?4)';
+    const rdmExtras = [];
+    if (isRdm) {
+      if (to === 'cancelled') {
+        rdmExtras.push(rdxBind(env.DB, `UPDATE redemption_claims SET counts = 0 WHERE order_no = ?1 AND ${statusGuard}`,
+          [no, now, `admin:${admin.username}`, from]));
+      }
+      rdmExtras.push(auditStatement(env.DB, {
+        at: now, actorKind: 'cyndi_admin', actorId: admin.username, clientId: await auditClientIdForCustomer(env.DB, row.customer_id),
+        entity: 'redemption_order', entityId: no, action: 'order.status', before: { status: from }, after: { status: to },
+      }, 'EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?12 AND o.status = ?13)', [no, from]));
+    }
     let res;
     if (effect) {
       try {
@@ -459,16 +490,18 @@ export async function onRequestPost({ request, env }) {
             orderNo: no,
             now,
             actor: `admin:${admin.username}`,
-            guardSql: 'EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?1 AND o.status = ?4)',
+            guardSql: statusGuard,
             guardBinds: [from],
           }),
+          ...rdmExtras,
           update,
         ]);
         res = results[results.length - 1];
       } catch (e) {
         const kind = invClassifyError(e);
         if (kind === 'missing_table') {
-          res = await update.run(); // inventory not migrated: behave as before
+          const results = await env.DB.batch([...rdmExtras, update]); // inventory not migrated: behave as before
+          res = results[results.length - 1];
         } else if (kind === 'inconsistent' || kind === 'insufficient') {
           console.error('admin orders: stock inconsistent', no, from, to, e?.message);
           return reply({ error: 'Inventory is inconsistent for this order, so the status was not changed. Check the inventory page and try again.' }, 500);
@@ -476,6 +509,9 @@ export async function onRequestPost({ request, env }) {
           throw e;
         }
       }
+    } else if (rdmExtras.length) {
+      const results = await env.DB.batch([...rdmExtras, update]);
+      res = results[results.length - 1];
     } else {
       res = await update.run();
     }

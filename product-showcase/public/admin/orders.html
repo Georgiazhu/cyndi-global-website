@@ -288,7 +288,8 @@ function renderPersonal(){
       h('div',{class:'row',style:'justify-content:space-between'},
         h('div',null,
           h('code',{text:o.orderNo}),h('span',{class:'pill '+(o.channel==='M4'?'ch-individual':'ch-company'),style:'margin-left:6px',text:o.channel||'M3'}),
-          h('span',{class:'sub',style:'margin-left:8px',text:(o.channel==='M4'?'Open portal':'Personal link')+' · '+o.created+' · '+fmtDate(o.created)+' · '+money(o.total)})),
+          o.isTest?h('span',{class:'pill',style:'margin-left:6px;background:#FFF4D6;color:#7A5B00;border:1px solid #E8C96B',text:'TEST'}):null,
+          h('span',{class:'sub',style:'margin-left:8px',text:(o.channel==='M4'?'Open portal':'Personal link')+' · '+o.created+' · '+fmtDate(o.created)+(o.approvalStatus==='PENDING'&&o.expiresAt?' · expires '+String(o.expiresAt).slice(0,10):'')})),
         approvalBadge(o.approvalStatus)),
       h('div',{class:'addr',text:addr+(sh.phone?' · '+sh.phone:'')}),
       h('div',{class:'sub',text:(o.items||[]).map(i=>(i.name||'Product')+' ('+(i.color||'')+' · '+(i.size||'')+') × '+i.qty).join(' · ')||'—'}),
@@ -298,9 +299,10 @@ function renderPersonal(){
       actions.appendChild(h('button',{type:'button',class:'small',onclick:()=>personalReview(o.orderNo,'approve')},'Approve for dispatch'));
       actions.appendChild(h('button',{type:'button',class:'secondary small',onclick:()=>personalReview(o.orderNo,'reject')},'Reject & release stock'));
     }else if(o.approvalStatus==='APPROVED'||o.approvalStatus==='NOT_REQUIRED'){
-      if(o.status==='processing')actions.appendChild(h('button',{type:'button',class:'small',onclick:()=>dispatchPersonal(o,'shipped')},'Mark dispatched'));
+      if(o.status==='processing'&&!o.isTest)actions.appendChild(h('button',{type:'button',class:'small',onclick:()=>openShipForm(o,card)},'Ship…'));
+      if(o.status==='processing'&&o.isTest)actions.appendChild(h('span',{class:'sub',text:'TEST order · cannot be shipped'}));
       if(['shipped','in_transit'].includes(o.status))actions.appendChild(h('button',{type:'button',class:'small',onclick:()=>dispatchPersonal(o,'delivered')},'Mark delivered'));
-      if(!['delivered','cancelled'].includes(o.status))actions.appendChild(h('button',{type:'button',class:'secondary small',onclick:()=>dispatchPersonal(o,'cancelled')},'Cancel & release stock'));
+      if(o.status==='processing')actions.appendChild(h('button',{type:'button',class:'secondary small',onclick:()=>dispatchPersonal(o,'cancelled')},'Cancel & release stock'));
       actions.appendChild(h('span',{class:'sub',text:o.approvalStatus==='NOT_REQUIRED'?'Pre-approved personal link':'Client org approved'+(o.reviewedBy?' by '+o.reviewedBy:'')}));
     }else{
       actions.appendChild(h('span',{class:'sub',text:'Rejected · stock released'}));
@@ -308,6 +310,30 @@ function renderPersonal(){
     actions.appendChild(h('button',{type:'button',class:'secondary small',onclick:()=>openOrder(o.orderNo,card)},'Open order'));
     box.appendChild(card);
   }
+}
+// Merged ship: one request creates the shipment, marks the order shipped and deducts the reserved stock.
+function openShipForm(o,card){
+  const old=card.querySelector('.shipform');if(old){old.remove();return;}
+  const field=(label,id,attrs)=>h('label',{style:'display:block;font-size:12px;margin:4px 0'},label+' ',h('input',{id:id+o.orderNo,...attrs}));
+  const form=h('div',{class:'shipform',style:'margin-top:10px;padding:10px;border:1px solid var(--line);border-radius:8px'},
+    field('Carrier','shc',{maxlength:80,placeholder:'e.g. DHL'}),
+    field('Tracking number','sht',{maxlength:80}),
+    field('Tracking URL (https://…)','shu',{maxlength:300,type:'url'}),
+    field('Expected arrival','she',{type:'date'}),
+    h('div',{class:'row',style:'margin-top:8px'},
+      h('button',{type:'button',class:'small',onclick:()=>submitShip(o)},'Confirm shipment'),
+      h('button',{type:'button',class:'secondary small',onclick:()=>form.remove()},'Cancel')));
+  card.appendChild(form);
+}
+async function submitShip(o){
+  const v=(id)=>{const el=document.getElementById(id+o.orderNo);return el?el.value.trim():''};
+  const body={expectedStatus:'processing',carrier:v('shc'),trackingNo:v('sht'),trackingUrl:v('shu'),eta:v('she')};
+  for(const k of Object.keys(body))if(body[k]==='')delete body[k];
+  try{
+    await api('../api/admin/orders/'+encodeURIComponent(o.orderNo)+'/ship',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    show($('msg'),o.orderNo+' shipped — stock deducted',false);
+    await refreshPersonal();
+  }catch(e){if(!(e instanceof AuthError))show($('msg'),e.message,true)}
 }
 async function refreshPersonal(){
   await loadPersonal();
