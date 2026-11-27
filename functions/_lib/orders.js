@@ -13,6 +13,13 @@ export function isShowcaseOrderNo(orderNo) {
   return s.startsWith('SC-') || s.startsWith('SHOWCASE-');
 }
 
+// Redemption (outbound) orders from M1-M4 channels: RDM-00001, legacy RDM-PL-/RDM-OP- prefixes.
+// Same rule as the admin orders list; keep both on this one constant.
+export const REDEMPTION_ORDER_NO_RE = /^RDM-(?:PL-|OP-)?\d{4,}$/;
+export function isRedemptionOrderNo(orderNo) {
+  return REDEMPTION_ORDER_NO_RE.test(String(orderNo || ''));
+}
+
 // Customer-facing order item: drops internal fields. The inventory sku code (stockSku)
 // stays in items_json for admin and reconciliation; customers only ever see availability.
 export function customerItem(it) {
@@ -76,13 +83,16 @@ export function normaliseShopItems(items) {
 
 // The prepared INSERT for one order row, so a caller can run it inside a db.batch()
 // (showcase orders reserve stock in the same batch). Returns { stmt, createdAt }.
-export function prepareInsertOrder(db, { orderNo, name, email, phone, company, notes, items, itemCount, total, customerId }) {
+export function prepareInsertOrder(db, { orderNo, name, email, phone, company, notes, items, itemCount, total, customerId, clientId }) {
   const now = new Date().toISOString();
+  // client_id (migration 0020) is written only when the caller knows it (a company member's Showcase order);
+  // shop orders stay as they were, so this works on a database that has not got the column yet.
+  const withClient = clientId != null;
   const stmt = db.prepare(
     `INSERT INTO orders
       (order_no, customer_name, customer_email, customer_phone, company, notes,
-       items_json, item_count, total, status, created_at, status_updated_at, customer_id)
-     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, ?10, ?11)`
+       items_json, item_count, total, status, created_at, status_updated_at, customer_id${withClient ? ', client_id' : ''})
+     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, 'pending', ?10, ?10, ?11${withClient ? ', ?12' : ''})`
   ).bind(
     orderNo,
     name,
@@ -94,11 +104,11 @@ export function prepareInsertOrder(db, { orderNo, name, email, phone, company, n
     itemCount,
     Number(total.toFixed(2)),
     now,
-    customerId || null
+    customerId || null,
+    ...(withClient ? [Number(clientId)] : [])
   );
   return { stmt, createdAt: now };
 }
-
 // INSERT one order row. Throws on DB failure; callers map that to a 500.
 export async function insertOrder(db, fields) {
   const { stmt, createdAt } = prepareInsertOrder(db, fields);

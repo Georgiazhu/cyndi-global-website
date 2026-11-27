@@ -1,0 +1,34 @@
+// D1-compatible wrapper over node:sqlite with batch() support (same shape as the
+// inline copy in tests/redemption.test.mjs). Needs Node >= 22.5.
+export function d1(sqlite) {
+  return {
+    prepare(sql) {
+      return {
+        sql,
+        args: [],
+        bind(...a) { this.args = a; return this; },
+        async run() {
+          const r = sqlite.prepare(sql).run(...this.args);
+          return { success: true, meta: { changes: Number(r.changes || 0), last_row_id: Number(r.lastInsertRowid || 0) } };
+        },
+        async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
+        async first() { return sqlite.prepare(sql).get(...this.args) || null; },
+      };
+    },
+    async batch(stmts) {
+      const results = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const s of stmts) {
+          const r = sqlite.prepare(s.sql).run(...s.args);
+          results.push({ success: true, meta: { changes: Number(r.changes || 0) } });
+        }
+        sqlite.exec('COMMIT');
+      } catch (e) {
+        sqlite.exec('ROLLBACK');
+        throw e;
+      }
+      return results;
+    },
+  };
+}

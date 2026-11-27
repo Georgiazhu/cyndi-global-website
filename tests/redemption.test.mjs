@@ -2,114 +2,33 @@
 // Run: node --test tests/redemption.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { DatabaseSync } from 'node:sqlite';
 import {
-  ensureRedemptionSchema, createPortal, listPortals, getPortal, setPortalItems,
-  importInvites, getInviteTokens, listInvites, getPublicRedemption, submitRedemption,
-  listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, shippingCountries,
+  createPortal, listPortals, getPortal, setPortalItems,
+  importInvites, getInviteTokens, getPublicRedemption, submitRedemption,
+  listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, shippingCountries, updatePortal,
 } from '../functions/_lib/redemption.js';
-import { ensureDashboardSchema, mutateDashboard, adminPublishMockups, loadDashboard } from '../functions/_lib/dashboard.js';
+import { mutateDashboard, adminPublishMockups, loadDashboard } from '../functions/_lib/dashboard.js';
 import { allowedNextStatuses } from '../functions/_lib/order-channels.js';
+import { fixture, addr, idem, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
 
-// D1-compatible wrapper over node:sqlite with batch() support.
-function d1(sqlite) {
-  return {
-    prepare(sql) {
-      return {
-        sql,
-        args: [],
-        bind(...a) { this.args = a; return this; },
-        async run() {
-          const r = sqlite.prepare(sql).run(...this.args);
-          return { success: true, meta: { changes: Number(r.changes || 0) } };
-        },
-        async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
-        async first() { return sqlite.prepare(sql).get(...this.args) || null; },
-      };
-    },
-    async batch(stmts) {
-      const results = [];
-      sqlite.exec('BEGIN');
-      try {
-        for (const s of stmts) {
-          const r = sqlite.prepare(s.sql).run(...s.args);
-          results.push({ success: true, meta: { changes: Number(r.changes || 0) } });
-        }
-        sqlite.exec('COMMIT');
-      } catch (e) {
-        sqlite.exec('ROLLBACK');
-        throw e;
-      }
-      return results;
-    },
-  };
-}
 
-async function fixture() {
-  const sqlite = new DatabaseSync(':memory:');
-  sqlite.exec(`
-    CREATE TABLE customers (id INTEGER PRIMARY KEY, email TEXT, display_name TEXT, username TEXT, status TEXT);
-    CREATE TABLE orders (order_no TEXT PRIMARY KEY, customer_id INTEGER, customer_name TEXT, customer_email TEXT,
-      customer_phone TEXT, company TEXT, notes TEXT, items_json TEXT, item_count INTEGER, total REAL,
-      status TEXT, created_at TEXT, status_updated_at TEXT);
-    CREATE TABLE showcase_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER DEFAULT 0, updated_at TEXT NOT NULL);
-    CREATE TABLE showcase_products (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, sku TEXT, name TEXT,
-      image TEXT, colors_json TEXT, sizes_json TEXT, pricing_json TEXT, sort INTEGER DEFAULT 0, updated_at TEXT NOT NULL);
-    CREATE TABLE inventory (
-      sku TEXT PRIMARY KEY, product_id TEXT NOT NULL, color_id TEXT NOT NULL DEFAULT '', size TEXT NOT NULL DEFAULT '',
-      available INTEGER NOT NULL DEFAULT 0 CONSTRAINT inv_available_nonneg CHECK (available >= 0),
-      reserved INTEGER NOT NULL DEFAULT 0 CONSTRAINT inv_reserved_nonneg CHECK (reserved >= 0),
-      incoming INTEGER NOT NULL DEFAULT 0 CONSTRAINT inv_incoming_nonneg CHECK (incoming >= 0),
-      damaged INTEGER NOT NULL DEFAULT 0 CONSTRAINT inv_damaged_nonneg CHECK (damaged >= 0),
-      low_stock_threshold INTEGER, created_by TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL,
-      UNIQUE (product_id, color_id, size));
-    CREATE TABLE order_stock_lines (
-      order_no TEXT NOT NULL REFERENCES orders(order_no) ON UPDATE CASCADE ON DELETE CASCADE,
-      sku TEXT NOT NULL REFERENCES inventory(sku) ON UPDATE CASCADE ON DELETE CASCADE,
-      qty INTEGER NOT NULL CONSTRAINT osl_qty_pos CHECK (qty > 0),
-      state TEXT NOT NULL DEFAULT 'reserved' CONSTRAINT osl_state CHECK (state IN ('reserved','shipped','released')),
-      created_at TEXT NOT NULL, updated_at TEXT NOT NULL, PRIMARY KEY (order_no, sku));
-    CREATE TABLE inventory_movements (
-      id INTEGER PRIMARY KEY AUTOINCREMENT, sku TEXT NOT NULL, type TEXT NOT NULL,
-      d_available INTEGER NOT NULL DEFAULT 0, d_reserved INTEGER NOT NULL DEFAULT 0,
-      d_incoming INTEGER NOT NULL DEFAULT 0, d_damaged INTEGER NOT NULL DEFAULT 0,
-      available_after INTEGER, reserved_after INTEGER, incoming_after INTEGER, damaged_after INTEGER,
-      reason TEXT, ref_order_no TEXT, actor TEXT NOT NULL, created_at TEXT NOT NULL);
-    INSERT INTO customers VALUES (1,'hrt@example.com','HRT','hrt','active');
-    INSERT INTO showcase_categories VALUES ('apparel','Apparel',10,'2026-01-01');
-    INSERT INTO showcase_products VALUES
-      ('p1','apparel','HD-01','Hoodie','','[{"id":"blk","name":"Black"}]','["S","M"]','[{"quantity":1,"price":38}]',10,'2026-01-01'),
-      ('p2','apparel','CP-02','Cap','','[]','["OS"]','[{"quantity":1,"price":14}]',20,'2026-01-01');
-    INSERT INTO inventory VALUES
-      ('HD-01-BLK-S','p1','blk','S',5,0,0,0,NULL,'admin','2026-01-01','2026-01-01'),
-      ('HD-01-BLK-M','p1','blk','M',2,0,0,0,NULL,'admin','2026-01-01','2026-01-01');
-  `);
-  const db = d1(sqlite);
-  await ensureDashboardSchema(db);
-  await ensureRedemptionSchema(db);
-  const customer = { id: 1, email: 'hrt@example.com', displayName: 'HRT' };
-  return { db, sqlite, customer };
-}
-
-function addr() {
-  return {
-    name: 'Jane Doe', email: 'jane@example.com', phone: '+1 212 555 0100',
-    countryCode: 'US', state: 'NY', city: 'New York', postalCode: '10001',
-    address1: '1 Broadway', address2: '',
-  };
-}
-
-test('createPortals: four methods, slug uniqueness, item catalogue gate', async () => {
+test('createPortal: only M3/M4 can be created, they start as DRAFT with a random open_token (no slug)', async () => {
   const { db, customer } = await fixture();
-  const created = [];
-  for (const type of ['BULK_SHIPMENT', 'REWARDS_STORE', 'PERSONAL_LINK', 'OPEN_PORTAL']) {
-    created.push(await createPortal(db, customer, { type, name: type, customTitle: 'Gift' }, 'admin'));
+  for (const type of ['BULK_SHIPMENT', 'REWARDS_STORE']) {
+    await assert.rejects(() => createPortal(db, customer, { type, name: type }, 'admin'), (e) => e.status === 400);
   }
-  assert.equal(created.length, 4);
+  const m3 = await createPortal(db, customer, { type: 'PERSONAL_LINK', name: 'PERSONAL_LINK', customTitle: 'Gift' }, 'admin');
+  const m4 = await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'OPEN_PORTAL', customTitle: 'Gift' }, 'admin');
+  assert.equal(m3.status, 'DRAFT');
+  assert.equal(m4.status, 'DRAFT');
+  assert.equal(m3.openToken, undefined, 'personal links have no shared link');
+  assert.match(m4.openToken, /^[a-f0-9]{48}$/);
   const list = await listPortals(db, customer);
-  assert.deepEqual(list.map((p) => p.type).sort(), ['BULK_SHIPMENT', 'OPEN_PORTAL', 'PERSONAL_LINK', 'REWARDS_STORE']);
-  assert.equal(new Set(list.map((p) => p.slug)).size, 4, 'slugs are unique');
+  assert.deepEqual(list.map((p) => p.type).sort(), ['OPEN_PORTAL', 'PERSONAL_LINK']);
   const open = list.find((p) => p.type === 'OPEN_PORTAL');
+  assert.equal(open.openLink, `/redeem/?open=${m4.openToken}`);
+  assert.ok(list.every((p) => !('slug' in p)), 'the guessable slug is gone from the API');
+  assert.equal((await db.prepare('SELECT slug FROM redemption_portals WHERE id=?1').bind(open.id).first()).slug, null);
   await setPortalItems(db, customer, open.id, [{ productId: 'p1', maxQty: 1 }, { productId: 'p2', maxQty: null }]);
   const detail = await getPortal(db, customer, open.id);
   assert.equal(detail.items.length, 2);
@@ -118,25 +37,21 @@ test('createPortals: four methods, slug uniqueness, item catalogue gate', async 
   await assert.rejects(() => setPortalItems(db, customer, open.id, [{ productId: 'missing' }]), /not in the catalogue/);
 });
 
-test('M3 personal link: token is high entropy, one redemption, direct to dispatch', async () => {
+test('M3 personal link: token is high entropy, one redemption, direct to dispatch, no prices', async () => {
   const { db, customer } = await fixture();
-  const { portalId } = await createPortal(db, customer, { type: 'PERSONAL_LINK', name: 'Candidates' }, 'admin');
-  await setPortalItems(db, customer, portalId, [{ productId: 'p1', maxQty: 1 }]);
-  const res = await importInvites(db, customer, portalId, [
-    { name: 'Jane', email: 'jane@example.com' },
-    { name: 'John', email: 'john@example.com' },
-  ], 'admin');
-  assert.equal(res.added, 2);
-  const tokens = await getInviteTokens(db, customer, portalId);
-  assert.equal(tokens.length, 2);
-  assert.ok(tokens.every((t) => t.token.length === 64), '256-bit hex token');
-  assert.notEqual(tokens[0].token, tokens[1].token);
-  const jane = tokens.find((t) => t.name === 'Jane');
+  const { portalId, invites } = await makeChannel(db, customer, {
+    type: 'PERSONAL_LINK', name: 'Candidates', items: [{ productId: 'p1', maxQty: 1 }],
+  });
+  assert.equal(invites.length, 2);
+  assert.ok(invites.every((t) => t.token.length === 64), '256-bit hex token');
+  assert.notEqual(invites[0].token, invites[1].token);
+  const jane = invites.find((t) => t.name === 'Jane');
 
   const view = await getPublicRedemption(db, { token: jane.token });
   assert.equal(view.redeemed, false);
   assert.equal(view.recipient.name, 'Jane');
   assert.equal(view.products.length, 1);
+  assert.ok(!JSON.stringify(view).match(/price|tier|unitPrice/i), 'no prices in the public payload');
 
   const submit = await submitRedemption(db, {}, {
     token: jane.token,
@@ -147,11 +62,14 @@ test('M3 personal link: token is high entropy, one redemption, direct to dispatc
   assert.equal(submit.approvalStatus, 'NOT_REQUIRED');
   assert.equal(submit.fulfilmentStatus, 'READY_FOR_DISPATCH');
   assert.equal(submit.status, 'processing');
+  const order = await db.prepare('SELECT total FROM orders WHERE order_no=?1').bind(submit.orderNo).first();
+  assert.equal(order.total, 0, 'recipient orders carry no amount');
 
   const after = await getPublicRedemption(db, { token: jane.token });
   assert.equal(after.redeemed, true, 'link becomes single-use');
   assert.equal(after.orderId, submit.orderNo);
-  assert.ok(!('shipping' in (after.recipient || {})), 'no address leaked after redemption');
+  assert.equal(after.track.state, 'preparing');
+  assert.ok(!JSON.stringify(after).includes('Broadway'), 'no address leaked after redemption');
 
   await assert.rejects(() => submitRedemption(db, {}, {
     token: jane.token,
@@ -159,27 +77,26 @@ test('M3 personal link: token is high entropy, one redemption, direct to dispatc
     items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }],
   }), /already been redeemed/);
 
-  // Stock was reserved once, never twice.
-  const stock = await db.prepare('SELECT available,reserved FROM inventory WHERE sku=?1').bind('HD-01-BLK-S').first();
+  const stock = await stockOf(db, 'HD-01-BLK-S');
   assert.equal(stock.available, 4);
   assert.equal(stock.reserved, 1);
+  assert.ok(portalId);
 });
 
 test('M4 open portal: pending approval, SPU limit, atomic stock rollback on reject', async () => {
   const { db, customer } = await fixture();
-  const { portalId, slug } = await createPortal(db, customer, {
-    type: 'OPEN_PORTAL', name: 'Holiday', slug: 'holiday-2026', customTitle: 'Holiday gifts',
-  }, 'admin');
-  await setPortalItems(db, customer, portalId, [{ productId: 'p1', maxQty: 2 }]);
+  const { openToken: open } = await makeChannel(db, customer, { items: [{ productId: 'p1', maxQty: 2 }] });
 
-  const view = await getPublicRedemption(db, { slug });
-  assert.equal(view.portal.title, 'Holiday gifts');
-  assert.equal(view.portal.slug, 'holiday-2026');
-  assert.equal(view.products[0].variants.find((v) => v.size === 'M').available, 2);
+  const view = await getPublicRedemption(db, { open });
+  assert.equal(view.portal.title, 'Gift');
+  const m = view.products[0].variants.find((v) => v.size === 'M');
+  assert.equal(m.inStock, true);
+  assert.equal(m.orderableMax, 2);
+  assert.ok(!('available' in m), 'no stock numbers');
 
   // SPU limit: three units across two sizes exceed max 2 for the same product.
   await assert.rejects(() => submitRedemption(db, {}, {
-    slug, contact: { name: 'A', email: 'a@example.com' }, shipping: addr(),
+    open, contact: { name: 'A', email: 'a@example.com' }, shipping: addr(),
     items: [
       { productId: 'p1', colorId: 'blk', size: 'S', qty: 2 },
       { productId: 'p1', colorId: 'blk', size: 'M', qty: 1 },
@@ -187,14 +104,14 @@ test('M4 open portal: pending approval, SPU limit, atomic stock rollback on reje
   }), /limit is 2 per order/);
 
   const submitted = await submitRedemption(db, {}, {
-    slug, contact: { name: 'A', email: 'a@example.com' }, shipping: addr(),
+    open, contact: { name: 'A', email: 'a@example.com' }, shipping: addr(),
     items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 2 }],
   });
   assert.equal(submitted.approvalStatus, 'PENDING');
   assert.equal(submitted.fulfilmentStatus, 'PENDING_APPROVAL');
   assert.equal(submitted.status, 'pending');
 
-  let stock = await db.prepare('SELECT available,reserved FROM inventory WHERE sku=?1').bind('HD-01-BLK-S').first();
+  let stock = await stockOf(db, 'HD-01-BLK-S');
   assert.equal(stock.available, 3, 'stock deducted on submit');
   assert.equal(stock.reserved, 2);
 
@@ -204,7 +121,7 @@ test('M4 open portal: pending approval, SPU limit, atomic stock rollback on reje
   assert.equal(queue[0].items[0].qty, 2);
 
   await reviewRedemptionOrder(db, submitted.orderNo, 'REJECT', 'admin', 'suspected duplicate');
-  stock = await db.prepare('SELECT available,reserved FROM inventory WHERE sku=?1').bind('HD-01-BLK-S').first();
+  stock = await stockOf(db, 'HD-01-BLK-S');
   assert.equal(stock.available, 5, 'stock rolled back atomically');
   assert.equal(stock.reserved, 0);
   assert.equal((await listPendingApprovals(db)).length, 0);
@@ -212,10 +129,9 @@ test('M4 open portal: pending approval, SPU limit, atomic stock rollback on reje
 
 test('M4 approve does not double-deduct stock; paused portals reject submissions', async () => {
   const { db, customer } = await fixture();
-  const { portalId, slug } = await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'Open' }, 'admin');
-  await setPortalItems(db, customer, portalId, [{ productId: 'p2', maxQty: null }]);
+  const { portalId, openToken: open } = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });
   const submitted = await submitRedemption(db, {}, {
-    slug, contact: { name: 'B', email: 'b@example.com' }, shipping: addr(),
+    open, contact: { name: 'B', email: 'b@example.com' }, shipping: addr(),
     items: [{ productId: 'p2', size: 'OS', qty: 1 }],
   });
   await reviewRedemptionOrder(db, submitted.orderNo, 'APPROVE', 'admin');
@@ -223,21 +139,17 @@ test('M4 approve does not double-deduct stock; paused portals reject submissions
   assert.equal(approved.approval_status, 'APPROVED');
   assert.equal(approved.fulfilment_status, 'READY_FOR_DISPATCH');
   assert.equal(approved.status, 'processing');
+  assert.equal((await stockOf(db, 'CP-02-OS')).reserved, 1, 'approval does not reserve a second time');
 
-  await updateStatus(db, customer, portalId, 'PAUSED');
-  await assert.rejects(() => getPublicRedemption(db, { slug }), /paused/);
+  await updatePortal(db, customer, portalId, { status: 'PAUSED' }, 'admin');
+  await assert.rejects(() => getPublicRedemption(db, { open }), /paused/);
   await assert.rejects(() => submitRedemption(db, {}, {
-    slug, contact: { name: 'C', email: 'c@example.com' }, shipping: addr(),
+    open, contact: { name: 'C', email: 'c@example.com' }, shipping: addr(),
     items: [{ productId: 'p2', size: 'OS', qty: 1 }],
   }), /paused/);
 
   assert.ok(shippingCountries().some((c) => c.code === 'US'));
 });
-
-async function updateStatus(db, customer, portalId, status) {
-  const { updatePortal } = await import('../functions/_lib/redemption.js');
-  await updatePortal(db, customer, portalId, { status }, 'admin');
-}
 
 test('company orders are M1/M2: pre-approved, no recipient approval', async () => {
   const { db, customer } = await fixture();
@@ -272,24 +184,18 @@ test('company orders are M1/M2: pre-approved, no recipient approval', async () =
 test('individual M3/M4 orders carry channel, owner and different approval rights', async () => {
   const { db, customer } = await fixture();
   // M3: named personal link — pre-approved and immediately dispatchable.
-  const m3 = await createPortal(db, customer, { type: 'PERSONAL_LINK', name: 'Candidates' }, 'admin');
-  await setPortalItems(db, customer, m3.portalId, [{ productId: 'p2', maxQty: 1 }]);
-  const [invite] = await getInviteTokens(db, customer, m3.portalId).then(async (tokens) => {
-    if (!tokens.length) {
-      await importInvites(db, customer, m3.portalId, [{ name: 'Jane', email: 'jane@example.com' }], 'admin');
-      return getInviteTokens(db, customer, m3.portalId);
-    }
-    return tokens;
+  const m3 = await makeChannel(db, customer, {
+    type: 'PERSONAL_LINK', name: 'Candidates', items: [{ productId: 'p2', maxQty: 1 }],
+    invites: [{ name: 'Jane', email: 'jane@example.com' }],
   });
   const personal = await submitRedemption(db, {}, {
-    token: invite.token, contact: { name: 'Jane', email: 'jane@example.com' }, shipping: addr(),
+    token: m3.invites[0].token, contact: { name: 'Jane', email: 'jane@example.com' }, shipping: addr(),
     items: [{ productId: 'p2', size: 'OS', qty: 1 }],
   });
   // M4: shared open portal — pending client approval.
-  const m4 = await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'Open', slug: 'gift-open' }, 'admin');
-  await setPortalItems(db, customer, m4.portalId, [{ productId: 'p2', maxQty: 1 }]);
+  const m4 = await makeChannel(db, customer, { name: 'Open', items: [{ productId: 'p2', maxQty: 1 }] });
   const open = await submitRedemption(db, {}, {
-    slug: m4.slug, contact: { name: 'Alex', email: 'alex@example.com' }, shipping: addr(),
+    open: m4.openToken, contact: { name: 'Alex', email: 'alex@example.com' }, shipping: addr(),
     items: [{ productId: 'p2', size: 'OS', qty: 1 }],
   });
 
@@ -310,8 +216,10 @@ test('individual M3/M4 orders carry channel, owner and different approval rights
 
   assert.deepEqual(allowedNextStatuses({ orderChannel: 'M3', approvalStatus: 'NOT_REQUIRED', status: 'processing' }), ['shipped', 'cancelled']);
   assert.deepEqual(allowedNextStatuses({ orderChannel: 'M4', approvalStatus: 'PENDING', status: 'pending' }), ['cancelled']);
+  assert.deepEqual(allowedNextStatuses({ orderChannel: 'M3', approvalStatus: 'NOT_REQUIRED', status: 'shipped' }), ['in_transit', 'delivered'],
+    'a dispatched order is not cancellable (dead rule removed)');
 
-  // Client approval is scoped to their own portal and only to pending M4 orders.
+  // Client approval is scoped to their own portal and only to pending orders.
   await assert.rejects(() => reviewRedemptionOrder(db, open.orderNo, 'APPROVE', 'client', '', {
     role: 'client', customerId: '999',
   }), /another customer|not found/);
@@ -327,6 +235,32 @@ test('individual M3/M4 orders carry channel, owner and different approval rights
   assert.equal(finalRow.review_note, 'looks good');
 });
 
+test('M3 approval can be switched on; M4 approval cannot be switched off', async () => {
+  const { db, customer } = await fixture();
+  const m3 = await makeChannel(db, customer, { type: 'PERSONAL_LINK', items: [{ productId: 'p2', maxQty: null }] });
+  assert.equal((await getPortal(db, customer, m3.portalId)).requiresApproval, false, 'M3 default: no approval');
+  await updatePortal(db, customer, m3.portalId, { requiresApproval: true }, 'admin');
+  const s1 = await submitRedemption(db, {}, {
+    token: m3.invites[0].token, contact: { name: 'Jane', email: 'jane@example.com' }, shipping: addr(),
+    items: [{ productId: 'p2', size: 'OS', qty: 1 }],
+  });
+  assert.equal(s1.approvalStatus, 'PENDING', 'M3 with the switch on waits like M4');
+  await updatePortal(db, customer, m3.portalId, { requiresApproval: false }, 'admin');
+  assert.equal((await getPortal(db, customer, m3.portalId)).requiresApproval, false);
+
+  const m4 = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });
+  await updatePortal(db, customer, m4.portalId, { requiresApproval: false }, 'admin');
+  assert.equal((await getPortal(db, customer, m4.portalId)).requiresApproval, true, 'input ignored for open portals');
+  // A legacy row whose column still says 0 is treated as approval-required by the code.
+  await db.prepare('UPDATE redemption_portals SET requires_approval = 0 WHERE id = ?1').bind(m4.portalId).run();
+  const sub = await submitRedemption(db, {}, {
+    open: m4.openToken, contact: { name: 'A', email: 'a@example.com' }, shipping: addr(),
+    items: [{ productId: 'p2', size: 'OS', qty: 1 }],
+  });
+  assert.equal(sub.approvalStatus, 'PENDING');
+  assert.ok(idem());
+});
+
 test('dashboard inventory nets purchase orders in and requisitions out', async () => {
   const { db, customer } = await fixture();
   const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Stock flow' });
@@ -338,10 +272,9 @@ test('dashboard inventory nets purchase orders in and requisitions out', async (
     items: [{ productIndex: 0, qty: 2, color: 'Black', size: 'S' }],
   });
 
-  const portal = await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'Req', slug: 'stock-req' }, 'admin');
-  await setPortalItems(db, customer, portal.portalId, [{ productId: 'p1', maxQty: 1 }]);
+  const portal = await makeChannel(db, customer, { name: 'Req', items: [{ productId: 'p1', maxQty: 1 }] });
   await submitRedemption(db, {}, {
-    slug: portal.slug, contact: { name: 'Jane', email: 'jane@example.com' }, shipping: addr(),
+    open: portal.openToken, contact: { name: 'Jane', email: 'jane@example.com' }, shipping: addr(),
     items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }],
   });
 
