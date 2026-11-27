@@ -90,3 +90,24 @@ POST /api/admin/upload
   该文件只能执行一次（含 `ALTER TABLE ADD COLUMN`）。**必须先执行迁移，再部署新代码**，否则登录会因为缺列报错。
 - 管理员会话 token 现在带 `aud:'admin'`，部署后所有已登录的管理员需要重新登录一次。
 
+
+## 兑换门户（M3 个人链接 / M4 开放链接）的环境变量与迁移 0019
+
+在 Cloudflare Pages 的环境变量里配置（Secret 用 Encrypt）。**不要把真实值写进仓库或 `.dev.vars` 以外的文件。**
+
+| 变量 | 必需 | 作用 |
+|---|---|---|
+| `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | 新建 M4 开放门户必需 | Cloudflare Turnstile 验证码。缺少时，新建的开放门户不能从草稿首次激活（已经上线的旧门户不受影响，暂停后仍能恢复）。 |
+| `RESEND_API_KEY` + `EMAIL_FROM` | 发邮件必需 | 邀请邮件、订单回执、批准/拒绝、发货通知。缺少时邮件记为失败，业务不中断。 |
+| `CUSTOMER_SESSION_SECRET` | 已有 | 客户登录。 |
+| `AUDIT_IP_SECRET` | 可选 | 对 `CF-Connecting-IP` 做 HMAC 后写入审计和限流键；不设则审计里不存 IP 哈希，限流键用截断的 SHA-256。 |
+| `REDEEM_PUBLIC_BASE_URL` | 可选 | 邮件里链接的域名（http/https 源），默认取请求域名。 |
+| `REDEEM_MAIL_DAILY_LIMIT` | 可选 | 每个客户每天的邀请邮件上限，默认 500。 |
+| `REDEEM_PENDING_DAYS` | 可选 | 待审批订单自动释放库存的天数，默认 14。 |
+| `REDEEM_ONE_ORDER_PER_EMAIL` | 可选 | 开放链接"每个邮箱同时只能有一张有效订单"，默认开；设为 `0` 关闭。 |
+| `REDEEM_MAIL_MODE=log` | **只用于本地** | 不真正发信，只在控制台打印邮件类型和收件人域名。**生产环境必须不设**，否则邮件会被静默吞掉。 |
+
+本地测试：用 Cloudflare 公布的 Turnstile 测试密钥（`1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` 总是通过，`2x0000000000000000000000000000000AA` 总是失败）放在 `.dev.vars` 或 `wrangler pages dev --binding`，不要用于线上。
+
+迁移 0019（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**），顺序和说明写在各文件头：
+`0019_redemption_hardening.sql`（A，整文件）→ `0019_redemption_hardening_columns.sql`（B，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0019_redemption_hardening_finish.sql`（C，整文件）→ 部署新代码并验证 → `0019b_redemption_hardening_after_deploy.sql`（D 触发器，整文件，文件末尾有回滚段）。每个文件末尾都有一条只读检查，`found` 必须等于 `expected`。
