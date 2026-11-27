@@ -79,11 +79,66 @@ export async function sendPasswordResetEmail(env, to, code) {
   return sendPortalCodeEmail(env, to, code, 'reset');
 }
 
-// Personal-link invitation email (M3 redemption portal). The link is unique per recipient.
-export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle) {
+// Generic transactional send used by the redemption flow (invites, receipts, approvals, shipping).
+//  - REDEEM_MAIL_MODE=log  prints "kind + recipient domain" to the console and sends nothing (local
+//    testing only: leave it UNSET in production, it silently stops real mail).
+//  - otherwise Resend (RESEND_API_KEY + EMAIL_FROM) or a JSON endpoint (MAIL_API_URL [+ MAIL_API_KEY]).
+// Resend gets an Idempotency-Key header (valid 24 h), so a retried send does not deliver twice.
+// Nothing here logs the recipient address, the subject or the body.
+const MAIL_ADDR_RE = /^[^@\s<>,;"'\r\n]+@[^@\s<>,;"'\r\n]+\.[^@\s<>,;"'\r\n]+$/;
+
+export function mailConfigured(env) {
+  return env?.REDEEM_MAIL_MODE === 'log' || !!(env?.RESEND_API_KEY || env?.MAIL_API_KEY || env?.MAIL_API_URL);
+}
+
+export async function mailSend(env, msg, fetchImpl = fetch) {
+  const to = String(msg?.to || '').trim();
+  if (!MAIL_ADDR_RE.test(to) || to.length > 254) return { sent: false, reason: 'invalid_recipient' };
+  const subject = String(msg?.subject || '').replace(/[\r\n]+/g, ' ').trim().slice(0, 200);
+  const kind = String(msg?.kind || 'mail').replace(/[^a-z0-9._-]/gi, '').slice(0, 40);
+  if (env?.REDEEM_MAIL_MODE === 'log') {
+    console.log(`mail[log] kind=${kind} to=@${to.split('@')[1]}`);
+    return { sent: true, mode: 'log' };
+  }
+  const apiKey = env?.RESEND_API_KEY || env?.MAIL_API_KEY;
+  const apiUrl = env?.MAIL_API_URL;
+  if (!apiKey && !apiUrl) return { sent: false, reason: 'not_configured' };
   const from = env?.EMAIL_FROM || DEFAULT_FROM;
+  const idem = msg?.idempotencyKey ? String(msg.idempotencyKey).slice(0, 256) : '';
+  try {
+    let res;
+    if (apiUrl) {
+      res = await fetchImpl(apiUrl, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
+        body: JSON.stringify({ from, to, subject, text: msg.text, html: msg.html }),
+      });
+    } else {
+      res = await fetchImpl('https://api.resend.com/emails', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${apiKey}`,
+          ...(idem ? { 'Idempotency-Key': idem } : {}),
+        },
+        body: JSON.stringify({ from, to: [to], subject, text: msg.text, html: msg.html }),
+      });
+    }
+    if (!res.ok) {
+      console.error(`mail ${kind}: provider returned ${res.status}`);
+      return { sent: false, reason: 'provider_error' };
+    }
+    return { sent: true };
+  } catch {
+    console.error(`mail ${kind}: send failed`);
+    return { sent: false, reason: 'send_failed' };
+  }
+}
+
+// Personal-link invitation email (M3 redemption portal). The link is unique per recipient.
+export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle, options = {}) {
   const title = portalTitle || 'Your Cyndi Global gift portal';
-  const subject = `Your personal gift link — ${title}`;
+  const subject = `${options.test ? '[TEST] ' : ''}Your personal gift link — ${title}`;
   const text = [
     `Hi ${recipientName || 'there'},`,
     '',
@@ -103,34 +158,9 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
       <p style="font-size:12px;color:#8C7B66">This link is unique to you and can be used once.</p>
       <p style="color:#8C7B66;font-size:12px">Cyndi Global</p>
     </div>`;
-  const apiKey = env?.RESEND_API_KEY || env?.MAIL_API_KEY;
-  const apiUrl = env?.MAIL_API_URL;
-  if (!apiKey && !apiUrl) return { sent: false, reason: 'not_configured' };
-  try {
-    let res;
-    if (apiUrl) {
-      res = await fetch(apiUrl, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}) },
-        body: JSON.stringify({ from, to, subject, text, html }),
-      });
-    } else {
-      res = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
-        body: JSON.stringify({ from, to: [to], subject, text, html }),
-      });
-    }
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      console.error(`redemption invite email: provider ${res.status}`, detail.slice(0, 300));
-      return { sent: false, reason: 'provider_error' };
-    }
-    return { sent: true };
-  } catch (e) {
-    console.error('redemption invite email: send failed', e?.message);
-    return { sent: false, reason: 'send_failed' };
-  }
+  return mailSend(env, {
+    to, subject, text, html, kind: 'redeem.invite', idempotencyKey: options.idempotencyKey,
+  }, options.fetchImpl || fetch);
 }
 
 function escapeHtml(s) {

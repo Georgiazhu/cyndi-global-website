@@ -1,0 +1,249 @@
+// Redemption e-mail: M3 invite state machine and the recipient notice outbox.
+// Mail text is fixed (no prices, no address, no free text from users); every variable is escaped.
+// Nothing here logs addresses, names, links or tokens: only counts and reason codes.
+import { mailConfigured, mailSend, sendRedemptionInviteEmail } from './mailer.js';
+import { sha256Hex, throttleAdd, throttleHit, throttlePeek } from './public-guard.js';
+import { auditClientIdForCustomer, auditWrite } from './audit.js';
+
+export const MAIL_DAILY_LIMIT_DEFAULT = 500;
+export const MAIL_PER_ADDRESS_DAILY = 3;
+export const INVITE_SEND_BATCH = 10;           // Cloudflare Pages subrequest budget per request
+export const SENDING_STALE_MS = 10 * 60 * 1000; // a SENDING claim older than this counts as failed
+
+const DAY_SEC = 86400;
+const escapeHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
+  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
+));
+const randHex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
+const dayKey = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+
+/** Origin used in e-mailed links: REDEEM_PUBLIC_BASE_URL (http/https origin only) or the request origin. */
+export function mailBaseUrl(env, requestUrl) {
+  const configured = String(env?.REDEEM_PUBLIC_BASE_URL || '').trim();
+  if (configured) {
+    try {
+      const u = new URL(configured);
+      if (u.protocol === 'https:' || u.protocol === 'http:') return u.origin;
+    } catch { /* fall through to the request origin */ }
+  }
+  try { return new URL(requestUrl).origin; } catch { return ''; }
+}
+
+export const dailyMailLimit = (env) => {
+  const n = Number.parseInt(env?.REDEEM_MAIL_DAILY_LIMIT, 10);
+  return Number.isFinite(n) && n > 0 ? n : MAIL_DAILY_LIMIT_DEFAULT;
+};
+
+// ---------------- Recipient notices ----------------
+
+const WORDING = {
+  'redeem.receipt': {
+    subject: (p) => `We received your request ${p.orderNo}`,
+    lines: (p) => [p.approval
+      ? 'Your request was received and is waiting for approval.'
+      : 'Your order was received and is being prepared for dispatch.'],
+  },
+  'redeem.approved': {
+    subject: (p) => `Your request ${p.orderNo} was approved`,
+    lines: () => ['Your request was approved and is being prepared for dispatch.'],
+  },
+  'redeem.rejected': {
+    subject: (p) => `Your request ${p.orderNo} was not approved`,
+    lines: () => ['Your request was not approved, so no gift will be sent for it. Please contact the person who shared the link if you have questions.'],
+  },
+  'redeem.shipped': {
+    subject: (p) => `Your order ${p.orderNo} is on its way`,
+    lines: (p) => ['Your order has been shipped.', ...(p.carrier ? [`Carrier: ${p.carrier}`] : []), ...(p.trackingNo ? [`Tracking number: ${p.trackingNo}`] : [])],
+  },
+};
+export const RECIPIENT_MAIL_KINDS = Object.keys(WORDING);
+
+export function renderRecipientMail(kind, p) {
+  const w = WORDING[kind];
+  if (!w) throw new Error('unknown mail kind');
+  const lines = w.lines(p);
+  const title = p.portalTitle || 'Cyndi Global gifts';
+  const text = [`Hi ${p.name || 'there'},`, '', ...lines, '', `Order number: ${p.orderNo}`,
+    ...(p.trackUrl ? ['', `Check the status here: ${p.trackUrl}`] : []), '', title, 'Cyndi Global'].join('\n');
+  const html = `<div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
+    <p>Hi ${escapeHtml(p.name || 'there')},</p>
+    ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
+    <p>Order number: <b>${escapeHtml(p.orderNo)}</b></p>
+    ${p.trackUrl ? `<p><a href="${escapeHtml(p.trackUrl)}" style="color:#C4763B">Check the status of your order</a></p>` : ''}
+    <p style="color:#8C7B66;font-size:12px">${escapeHtml(title)} · Cyndi Global</p></div>`;
+  return { subject: w.subject(p), text, html };
+}
+
+/**
+ * Queue and send one recipient notice. UNIQUE(kind, ref, to_email_norm) makes it exactly-once:
+ * a repeat call finds the row already claimed and does nothing. A failed send is NOT retried
+ * automatically. Never throws; returns {status:'sent'|'failed'|'skipped', reason?}.
+ */
+export async function sendRecipientNotice(db, env, {
+  kind, ref, to, clientId = null, params, fetchImpl,
+}) {
+  try {
+    const email = String(to || '').trim().toLowerCase();
+    if (!WORDING[kind] || !email) return { status: 'skipped', reason: 'invalid' };
+    const now = new Date().toISOString();
+    await db.prepare(`INSERT OR IGNORE INTO email_outbox (client_id, kind, ref, to_email_norm, status, created_at)
+      VALUES (?1, ?2, ?3, ?4, 'queued', ?5)`).bind(clientId, kind, ref, email, now).run();
+    const row = await db.prepare('SELECT id FROM email_outbox WHERE kind = ?1 AND ref = ?2 AND to_email_norm = ?3')
+      .bind(kind, ref, email).first();
+    if (!row) return { status: 'skipped', reason: 'no_row' };
+    const claim = await db.prepare(`UPDATE email_outbox SET status = 'sending', attempts = attempts + 1, idem_key = ?2
+      WHERE id = ?1 AND status = 'queued'`).bind(row.id, `rdm-${kind}-${row.id}`).run();
+    if (!Number(claim?.meta?.changes)) return { status: 'skipped', reason: 'already_handled' };
+    const finish = (status, error) => db.prepare(`UPDATE email_outbox SET status = ?2, last_error = ?3, sent_at = ?4 WHERE id = ?1`)
+      .bind(row.id, status, error ? String(error).slice(0, 200) : null, status === 'sent' ? new Date().toISOString() : null).run();
+    if (!mailConfigured(env)) { await finish('failed', 'not_configured'); return { status: 'failed', reason: 'not_configured' }; }
+    const hit = await throttleHit(db, `mail-to:${(await sha256Hex(email)).slice(0, 32)}`,
+      { limit: MAIL_PER_ADDRESS_DAILY, windowSec: DAY_SEC });
+    if (hit.limited) { await finish('failed', 'address_limit'); return { status: 'failed', reason: 'address_limit' }; }
+    const msg = renderRecipientMail(kind, params);
+    const res = await mailSend(env, { to: email, ...msg, kind, idempotencyKey: `rdm-${kind}-${row.id}` }, fetchImpl || fetch);
+    await finish(res.sent ? 'sent' : 'failed', res.sent ? null : res.reason);
+    return { status: res.sent ? 'sent' : 'failed', reason: res.reason };
+  } catch (e) {
+    console.error('recipient notice failed:', String(e?.message || e).slice(0, 120));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
+/**
+ * Mail for an order: loads the order and its portal, picks the right address (M3: the invite's
+ * imported address; M4: the address typed on the form), skips test orders and orders without a
+ * claim. Never throws.
+ */
+export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra = {}, fetchImpl } = {}) {
+  try {
+    const o = await db.prepare(`SELECT o.order_no, o.customer_name, o.customer_email, o.is_test, o.invite_id,
+        p.type AS portal_type, p.custom_title, p.name AS portal_name, p.customer_id AS portal_customer,
+        c.track_token, c.client_id AS claim_client
+      FROM orders o JOIN redemption_portals p ON p.id = o.portal_id
+      LEFT JOIN redemption_claims c ON c.order_no = o.order_no
+      WHERE o.order_no = ?1`).bind(orderNo).first();
+    if (!o || Number(o.is_test) === 1) return { status: 'skipped', reason: 'test_or_missing' };
+    let to = o.customer_email;
+    let name = o.customer_name;
+    if (o.portal_type === 'PERSONAL_LINK' && o.invite_id) {
+      const inv = await db.prepare('SELECT recipient_email, recipient_name FROM redemption_invites WHERE id = ?1').bind(o.invite_id).first();
+      if (inv?.recipient_email) { to = inv.recipient_email; name = inv.recipient_name || name; }
+    }
+    const trackUrl = o.track_token && baseUrl ? `${baseUrl}/redeem/?track=${o.track_token}` : '';
+    const ref = extra.shipmentId ? `${orderNo}:${extra.shipmentId}` : orderNo;
+    return await sendRecipientNotice(db, env, {
+      kind, ref, to, clientId: o.claim_client ?? null, fetchImpl,
+      params: {
+        orderNo, name, trackUrl, portalTitle: o.custom_title || o.portal_name || '',
+        approval: !!extra.approval, carrier: extra.carrier || '', trackingNo: extra.trackingNo || '',
+      },
+    });
+  } catch (e) {
+    console.error('order notice failed:', String(e?.message || e).slice(0, 120));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
+/** Run mail work after the response when the platform offers waitUntil, else wait for it. */
+export async function runAfterResponse(waitUntil, promise) {
+  const safe = Promise.resolve(promise).catch(() => {});
+  if (typeof waitUntil === 'function') { waitUntil(safe); return; }
+  await safe;
+}
+
+// ---------------- M3 invite state machine ----------------
+
+/**
+ * Claim and send up to INVITE_SEND_BATCH invitations. Each call moves rows
+ * PENDING|FAILED|stale SENDING -> SENDING (one conditional UPDATE) -> SENT|FAILED.
+ * A second click claims nothing that is already SENT or freshly SENDING. The caller repeats the
+ * call while `remaining > 0`.
+ */
+export async function sendPortalInvites(db, env, customer, portalId, {
+  ids = null, requestUrl = '', fetchImpl,
+} = {}) {
+  const customerId = String(customer?.id ?? '');
+  // Client tier (P2): the portal is found by the caller's company (customer.clientId); otherwise by owner account.
+  const portal = customer?.clientId != null
+    ? await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND client_id = ?2')
+      .bind(String(portalId || ''), Number(customer.clientId)).first()
+    : await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND customer_id = ?2')
+      .bind(String(portalId || ''), customerId).first();
+  if (!portal) throw Object.assign(new Error('Portal not found'), { status: 404 });
+  if (portal.type !== 'PERSONAL_LINK') throw Object.assign(new Error('Invitations are only for Personal links'), { status: 409 });
+  if (!['ACTIVE', 'TEST'].includes(portal.status)) {
+    throw Object.assign(new Error('Start the test or activate this channel before sending invitations'), { status: 409 });
+  }
+  const idList = Array.isArray(ids) && ids.length ? ids.slice(0, 1000).map(String) : null;
+  const base = mailBaseUrl(env, requestUrl);
+  const title = portal.custom_title || portal.name;
+  const pendingSql = `SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_redeemed = 0 AND email_status = 'PENDING'`;
+
+  if (!mailConfigured(env)) {
+    const n = await db.prepare(pendingSql).bind(portal.id).first();
+    return { ok: true, sent: 0, failed: 0, remaining: Number(n?.n) || 0, reason: 'not_configured' };
+  }
+
+  if (portal.status === 'TEST') {
+    // TEST: no recipient is ever mailed. At most 5 [TEST] mails go to the acting user's own address.
+    const rows = (await db.prepare(`SELECT id, recipient_name, token FROM redemption_invites
+      WHERE portal_id = ?1 AND is_redeemed = 0 ORDER BY id LIMIT 5`).bind(portal.id).all()).results || [];
+    let sent = 0, failed = 0;
+    for (const r of rows) {
+      const res = await sendRedemptionInviteEmail(env, customer.email, r.recipient_name,
+        `${base}/redeem/?token=${r.token}`, title, { test: true, fetchImpl });
+      if (res.sent) sent++; else failed++;
+    }
+    return { ok: true, sent, failed, remaining: 0, reason: 'test_mode' };
+  }
+
+  const clientId = customer?.clientId ?? await auditClientIdForCustomer(db, customerId);
+  const capKey = `mail-day:${clientId != null ? `c${clientId}` : `u${customerId}`}:${dayKey()}`;
+  const limit = dailyMailLimit(env);
+  const room = limit - await throttlePeek(db, capKey, DAY_SEC);
+  const pending = async () => Number((await db.prepare(pendingSql).bind(portal.id).first())?.n) || 0;
+  if (room <= 0) return { ok: true, sent: 0, failed: 0, remaining: await pending(), reason: 'daily_limit' };
+
+  const marker = `${new Date().toISOString()}#${randHex(2)}`;
+  const cutoff = new Date(Date.now() - SENDING_STALE_MS).toISOString();
+  const batch = Math.min(INVITE_SEND_BATCH, room);
+  const claimable = `portal_id = ?2 AND is_redeemed = 0
+      AND (email_status IN ('PENDING','FAILED') OR (email_status = 'SENDING' AND (sending_at IS NULL OR sending_at < ?3)))`;
+  const claim = idList
+    ? db.prepare(`UPDATE redemption_invites SET email_status = 'SENDING', sending_at = ?1, send_count = send_count + 1
+        WHERE id IN (SELECT id FROM redemption_invites WHERE ${claimable}
+          AND id IN (SELECT value FROM json_each(?5))
+          ORDER BY CASE email_status WHEN 'PENDING' THEN 0 ELSE 1 END, id LIMIT ?4)`)
+      .bind(marker, portal.id, cutoff, batch, JSON.stringify(idList))
+    : db.prepare(`UPDATE redemption_invites SET email_status = 'SENDING', sending_at = ?1, send_count = send_count + 1
+        WHERE id IN (SELECT id FROM redemption_invites WHERE ${claimable}
+          ORDER BY CASE email_status WHEN 'PENDING' THEN 0 ELSE 1 END, id LIMIT ?4)`)
+      .bind(marker, portal.id, cutoff, batch);
+  await claim.run();
+  const claimed = (await db.prepare(`SELECT id, recipient_name, recipient_email, token, send_count FROM redemption_invites
+    WHERE portal_id = ?1 AND sending_at = ?2 AND email_status = 'SENDING'`).bind(portal.id, marker).all()).results || [];
+  if (claimed.length) await throttleAdd(db, capKey, DAY_SEC, claimed.length);
+
+  let sent = 0, failed = 0;
+  for (const r of claimed) {
+    const res = await sendRedemptionInviteEmail(env, r.recipient_email, r.recipient_name,
+      `${base}/redeem/?token=${r.token}`, title, { idempotencyKey: `rdm-invite-${r.id}-${r.send_count}`, fetchImpl });
+    if (res.sent) {
+      await db.prepare(`UPDATE redemption_invites SET email_status = 'SENT', email_sent_at = ?3, email_error = NULL
+        WHERE id = ?1 AND sending_at = ?2`).bind(r.id, marker, new Date().toISOString()).run();
+      sent++;
+    } else {
+      await db.prepare(`UPDATE redemption_invites SET email_status = 'FAILED', email_error = ?3
+        WHERE id = ?1 AND sending_at = ?2`).bind(r.id, marker, String(res.reason || 'send_failed').slice(0, 40)).run();
+      failed++;
+    }
+  }
+  if (claimed.length) {
+    await auditWrite(db, {
+      actorKind: 'client_user', actorId: customerId, clientId, entity: 'channel', entityId: portal.id,
+      action: 'invites.send', after: { sent, failed },
+    });
+  }
+  return { ok: true, sent, failed, remaining: await pending(), reason: undefined };
+}
