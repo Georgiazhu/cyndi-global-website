@@ -9,6 +9,8 @@
 // The database columns are added defensively at runtime (same pattern as the
 // other D1 libs) so existing installs migrate on first request.
 
+import { rdxAddMissingColumns } from './redemption-schema.js';
+
 export const CHANNELS = {
   M1: {
     code: 'M1', label: 'Bulk shipment', sourceType: 'INTERNAL_TEAM',
@@ -86,8 +88,9 @@ export function allowedNextStatuses(order) {
   // Named personal links (M3) are pre-approved; open portal (M4) needs explicit approval.
   if (!['APPROVED', 'NOT_REQUIRED'].includes(approval)) return [];
   if (s === 'processing') return ['shipped', 'cancelled'];
-  if (s === 'shipped') return ['in_transit', 'delivered', 'cancelled'];
-  if (s === 'in_transit') return ['delivered', 'cancelled'];
+  // A dispatched order cannot be cancelled (order-status.js never allowed it either).
+  if (s === 'shipped') return ['in_transit', 'delivered'];
+  if (s === 'in_transit') return ['delivered'];
   return [];
 }
 
@@ -111,6 +114,8 @@ export async function ensureOrderChannelSchema(db) {
           }
         }
       }
+      // 0019 part B columns on orders (is_test, pending_expires_at); the admin orders screen reads them.
+      await rdxAddMissingColumns(db, ['orders']);
       // Backfill legacy rows by their source. New rows set both columns explicitly.
       for (const c of Object.values(CHANNELS)) {
         try {
