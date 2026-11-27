@@ -1,39 +1,56 @@
 // GET  /api/portal/dashboard/  — projects, orders, inventory from the real D1 database.
 // POST /api/portal/dashboard/  — shortlist / mockup / order actions, written back to D1.
 // Uses the same customer session as /api/me and /api/login (cookie: customer_session).
-import { corsHeaders, json } from '../../_lib/auth.js';
-import { NOT_CONFIGURED_ERROR, readCustomerSession } from '../../_lib/customer-auth.js';
-import { loadDashboard, mutateDashboard } from '../../_lib/dashboard.js';
-
-async function session(request, env) {
-  const cors = { ...corsHeaders(request), 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
-  if (!env.DB) return { error: json({ error: 'Database binding is not configured' }, 503, cors) };
-  const s = await readCustomerSession(request, env);
-  if (!s.configured) return { error: json({ error: NOT_CONFIGURED_ERROR }, 503, cors) };
-  if (!s.customer) return { error: json({ error: 'Not signed in' }, 401, cors) };
-  return { customer: s.customer, cors };
-}
-
+//
+// P2: a live company membership is required. GET needs shortlist.view; every POST action needs its own
+// capability (DASHBOARD_ACTION_CAPS in _lib/dashboard.js, enforced there too). Projects and orders are read by
+// the member's client_id; another company's project number is a 404. Without the matching capability the
+// price, order and stock sections are not generated.
+import { json } from '../../_lib/auth.js';
+import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
+import { ANY_MEMBER } from '../../_lib/capabilities.js';
+import { sameOriginOk } from '../../_lib/public-guard.js';
+import { DASHBOARD_ACTION_CAPS, loadDashboard, mutateDashboard } from '../../_lib/dashboard.js';
+const MAX_BODY_BYTES = 128 * 1024;
 export async function onRequestGet({ request, env }) {
-  const s = await session(request, env);
-  if (s.error) return s.error;
+  let ctx;
   try {
-    return json(await loadDashboard(env.DB, s.customer), 200, s.cors);
+    ctx = await requireClientCapability(request, env, 'shortlist.view');
   } catch (e) {
-    console.error('portal dashboard GET:', e?.message);
-    return json({ error: 'Could not load dashboard data' }, 500, s.cors);
+    return authErrorResponse(e, CLIENT_NO_STORE);
+  }
+  try {
+    return json(await loadDashboard(env.DB, ctx.customer, { clientId: ctx.clientId, caps: ctx.caps }), 200, CLIENT_NO_STORE);
+  } catch (e) {
+    console.error('portal dashboard GET:', String(e?.message || e).slice(0, 160));
+    return json({ error: 'Could not load dashboard data' }, 500, CLIENT_NO_STORE);
   }
 }
-
 export async function onRequestPost({ request, env }) {
-  const s = await session(request, env);
-  if (s.error) return s.error;
-  const body = await request.json().catch(() => ({}));
+  let ctx;
   try {
-    return json(await mutateDashboard(env.DB, s.customer, body), 200, s.cors);
+    // Membership first; the capability depends on the action in the body and is checked right after it is read.
+    ctx = await requireClientCapability(request, env, ANY_MEMBER);
+  } catch (e) {
+    return authErrorResponse(e, CLIENT_NO_STORE);
+  }
+  if (!sameOriginOk(request)) return json({ error: 'Cross-origin requests are not allowed' }, 403, CLIENT_NO_STORE);
+  if (!(request.headers.get('Content-Type') || '').toLowerCase().startsWith('application/json')) {
+    return json({ error: 'Content-Type must be application/json' }, 415, CLIENT_NO_STORE);
+  }
+  const raw = await request.text();
+  if (raw.length > MAX_BODY_BYTES) return json({ error: 'Request body too large' }, 413, CLIENT_NO_STORE);
+  let body;
+  try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON body' }, 400, CLIENT_NO_STORE); }
+  if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Invalid JSON body' }, 400, CLIENT_NO_STORE);
+  const need = DASHBOARD_ACTION_CAPS[String(body.action || '')];
+  if (!need) return json({ error: 'Unknown action' }, 400, CLIENT_NO_STORE);
+  if (!ctx.caps.has(need)) return json({ error: 'You do not have permission to do this', code: 'NO_CAPABILITY' }, 403, CLIENT_NO_STORE);
+  try {
+    return json(await mutateDashboard(env.DB, ctx.customer, body, { clientId: ctx.clientId, caps: ctx.caps }), 200, CLIENT_NO_STORE);
   } catch (e) {
     const status = Number(e?.status) || 500;
-    if (status >= 500) console.error('portal dashboard POST:', e?.message);
-    return json({ error: e?.message || 'Could not save change' }, status, s.cors);
+    if (status >= 500) console.error('portal dashboard POST:', String(e?.message || e).slice(0, 160));
+    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined }, status, CLIENT_NO_STORE);
   }
 }

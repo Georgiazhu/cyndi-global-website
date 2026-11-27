@@ -1,17 +1,18 @@
 // GET /api/portal/project — 当前登录客户读取自己的项目三阶段进度（只读）。
-import { corsHeaders, json } from '../../_lib/auth.js';
-import { NOT_CONFIGURED_ERROR, readCustomerSession, customerSessionsConfigured } from '../../_lib/customer-auth.js';
+// P2：需要能力 shortlist.view（暂留，S6 删除）。portal_projects 是按账号（customer_id）一行的旧表，读的永远是调用者自己的行。
+import { json } from '../../_lib/auth.js';
+import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { getProjectForCustomer } from '../../_lib/portal.js';
-
 export async function onRequestGet({ request, env }) {
-  const cors = { ...corsHeaders(request), 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
-  if (!env.DB) return json({ error: 'Database binding is not configured' }, 503, cors);
-  if (!customerSessionsConfigured(env)) return json({ error: NOT_CONFIGURED_ERROR }, 503, cors);
-  const session = await readCustomerSession(request, env);
-  if (!session.configured) return json({ error: NOT_CONFIGURED_ERROR }, 503, cors);
-  if (!session.customer) return json({ error: 'Not signed in' }, 401, cors);
+  let ctx;
   try {
-    const project = await getProjectForCustomer(env.DB, session.customer.id);
+    ctx = await requireClientCapability(request, env, 'shortlist.view');
+  } catch (e) {
+    return authErrorResponse(e, CLIENT_NO_STORE);
+  }
+  const cors = CLIENT_NO_STORE;
+  try {
+    const project = await getProjectForCustomer(env.DB, ctx.customer.id);
     return json({ project }, 200, cors);
   } catch (e) {
     console.error('portal project:', e?.message);

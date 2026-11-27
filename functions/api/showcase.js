@@ -1,8 +1,9 @@
 import { json } from '../_lib/auth.js';
 import { showcaseSeed } from '../_lib/showcaseSeed.js';
-import { requireShowcaseCustomer } from './showcase/auth-lib.js';
+import { authErrorResponse, requireClientCapability } from '../_lib/client-auth.js';
 import { invClassifyError } from '../_lib/inventory.js';
-import { getCustomerPool, filterByPool } from '../_lib/client-showcase.js';
+import { catalogClientId, hasPrice, hasStock, loadClientCatalog, priceOnly } from '../_lib/client-scope.js';
+import { ensureTenancyColumns } from '../_lib/tenancy-schema.js';
 
 const parse = (raw, fallback) => {
   if (!raw) return fallback;
@@ -120,6 +121,17 @@ async function seedIfEmpty(env) {
     );
 
     await env.DB.batch(statements);
+    // Seed rows belong to the only client on a single-client install, else to nobody (unassigned).
+    const seedClient = await catalogClientId(env.DB, null);
+    if (seedClient != null) {
+      try {
+        await env.DB.prepare('INSERT OR IGNORE INTO showcase_meta_client (client_id, data_json, updated_at) VALUES (?1, ?2, ?3)')
+          .bind(seedClient, JSON.stringify(showcaseSeed.meta), ts).run();
+      } catch (e) { console.error('showcase seed meta:', e?.message); }
+      for (const table of ['showcase_categories', 'showcase_products']) {
+        try { await env.DB.prepare(`UPDATE ${table} SET client_id = ?1 WHERE client_id IS NULL`).bind(seedClient).run(); } catch {}
+      }
+    }
     return true;
   } catch (e) {
     console.error('showcase seed:', e?.message);
@@ -127,50 +139,52 @@ async function seedIfEmpty(env) {
   }
 }
 
-// GET /api/showcase — categories + products + global settings.
+// GET /api/showcase — the signed-in client's categories + products + settings.
 // Used by https://www.cyndiglobal.com/showcase/.
-// Requires a customer session with Showcase access (401 signed out, 403 no access).
+// Capability catalog.view (a live client_users row). 401 signed out, 403 NO_MEMBERSHIP / NO_CAPABILITY.
+// Every query is scoped by the member's client_id; price keys exist only with price.view and stock keys
+// only with inventory.view (they are not generated otherwise, see client-scope.js).
+const SHOWCASE_HEADERS = {
+  // Protected content must never be cached: private + no-store.
+  'Cache-Control': 'private, no-store, no-cache, must-revalidate',
+  Vary: 'Cookie',
+};
+// Settings are per client (showcase_meta_client, read with the member's client_id; spec §5.4). A client without a
+// row gets meta: null. Only these keys leave the server; recipients are cut down to name and company (no e-mail).
+const META_KEYS = ['title', 'subtitle', 'projectName', 'date'];
 export async function onRequestGet({ request, env }) {
-  if (!env.DB) return json({ error: 'Database binding is not configured' }, 503);
-
-  // Reject every request without access so the data cannot be fetched around the front end
-  const gate = await requireShowcaseCustomer(request, env);
-  if (gate.response) return gate.response;
-
+  let ctx;
+  try {
+    ctx = await requireClientCapability(request, env, 'catalog.view');
+  } catch (e) {
+    return authErrorResponse(e, SHOWCASE_HEADERS);
+  }
   try {
     await ensureSchema(env);
+    await ensureTenancyColumns(env.DB);
     await seedIfEmpty(env);
-
-    // This client's showcase is a curated pool carved out of the global catalogue.
-    // Customers without a saved pool keep seeing the whole catalogue (legacy behaviour).
-    const pool = await getCustomerPool(env.DB, gate.customer?.id ?? gate.customer?.user_id);
-
-    const catRows = await env.DB.prepare(
-      'SELECT id, name, sort FROM showcase_categories ORDER BY sort ASC, name ASC'
-    ).all();
-    const prodRows = await env.DB.prepare(
-      `SELECT id, category_id, sku, name, description, features_json, materials,
-              image, gallery_json, colors_json, sizes_json, pricing_json,
-              price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort
-       FROM showcase_products ORDER BY sort ASC, name ASC`
-    ).all();
-
+    const { categories: catRows, products } = await loadClientCatalog(env.DB, ctx,
+      `id, category_id, sku, name, description, features_json, materials,
+       image, gallery_json, colors_json, sizes_json, pricing_json,
+       price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort`);
     // Customer-visible stock: only `available` per tracked variant (no sku, reserved,
     // incoming, damaged or threshold). Any failure degrades to "no stock" (untracked).
+    // Only read at all for a role that may see stock.
     const stockByProduct = new Map();
-    try {
-      const stockRows = await env.DB.prepare('SELECT product_id, color_id, size, available FROM inventory').all();
-      for (const r of stockRows.results || []) {
-        if (!stockByProduct.has(r.product_id)) stockByProduct.set(r.product_id, []);
-        stockByProduct.get(r.product_id).push({ colorId: r.color_id, size: r.size, available: r.available });
+    if (hasStock(ctx.caps)) {
+      try {
+        const stockRows = await env.DB.prepare('SELECT product_id, color_id, size, available FROM inventory').all();
+        for (const r of stockRows.results || []) {
+          if (!stockByProduct.has(r.product_id)) stockByProduct.set(r.product_id, []);
+          stockByProduct.get(r.product_id).push({ colorId: r.color_id, size: r.size, available: r.available });
+        }
+      } catch (e) {
+        stockByProduct.clear();
+        if (invClassifyError(e) !== 'missing_table') console.error('showcase: stock lookup', e?.message);
       }
-    } catch (e) {
-      stockByProduct.clear();
-      if (invClassifyError(e) !== 'missing_table') console.error('showcase: stock lookup', e?.message);
     }
-
     const byCategory = {};
-    for (const p of filterByPool(prodRows.results || [], pool)) {
+    for (const p of products) {
       const stock = stockByProduct.get(p.id);
       (byCategory[p.category_id] ||= []).push({
         id: p.id,
@@ -183,36 +197,42 @@ export async function onRequestGet({ request, env }) {
         gallery: parse(p.gallery_json, []),
         colors: parse(p.colors_json, []),
         sizes: parse(p.sizes_json, []),
-        pricing: parse(p.pricing_json, []),
-        priceIncludes: p.price_includes,
-        priceNotes: parse(p.price_notes_json, []),
-        currency: p.currency || '$',
         spec: p.spec,
         moq: p.moq ?? null,
         leadTime: p.lead_time ?? null,
         sizeChart: parseCharts(p.size_chart),
+        ...priceOnly(ctx.caps, {
+          pricing: parse(p.pricing_json, []),
+          priceIncludes: p.price_includes,
+          priceNotes: parse(p.price_notes_json, []),
+          currency: p.currency || '$',
+        }),
         ...(stock ? { stock } : {}),
       });
     }
-
-    const categories = (catRows.results || []).map((c) => ({
+    const categories = catRows.map((c) => ({
       id: c.id,
       name: c.name,
       products: byCategory[c.id] || [],
     })).filter((c) => c.products.length > 0);
-
     let meta = null;
-    const metaRow = await env.DB.prepare('SELECT data_json FROM showcase_meta WHERE id = 1').first();
-    if (metaRow?.data_json) meta = parse(metaRow.data_json, null);
-
-    // Protected content must never be cached:
-    //  public lets browsers and intermediaries cache the response, so content stays
-    //  readable after sign-out and on shared machines. It must be private + no-store.
-    return json({ meta, categories }, 200, {
-      'Cache-Control': 'private, no-store, no-cache, must-revalidate',
-      Vary: 'Cookie',
-    });
+    const metaRow = await env.DB.prepare('SELECT data_json FROM showcase_meta_client WHERE client_id = ?1')
+      .bind(Number(ctx.clientId)).first();
+    const rawMeta = metaRow?.data_json ? parse(metaRow.data_json, null) : null;
+    if (rawMeta && typeof rawMeta === 'object') {
+      meta = {};
+      for (const k of META_KEYS) if (typeof rawMeta[k] === 'string') meta[k] = rawMeta[k];
+      if (Array.isArray(rawMeta.recipients)) {
+        meta.recipients = rawMeta.recipients.slice(0, 10)
+          .filter((r) => r && typeof r === 'object')
+          .map((r) => ({ name: String(r.name || '').slice(0, 120), company: String(r.company || '').slice(0, 160) }));
+      }
+      // The disclaimer talks about prices: it goes only to roles that see prices.
+      if (hasPrice(ctx.caps) && typeof rawMeta.disclaimer === 'string') meta.disclaimer = rawMeta.disclaimer;
+    }
+    return json({ meta, categories }, 200, SHOWCASE_HEADERS);
   } catch (e) {
-    return json({ error: e?.message || 'Failed to load showcase', categories: [], meta: null }, 500);
+    console.error('showcase GET:', String(e?.message || e).slice(0, 160));
+    return json({ error: 'Failed to load showcase', categories: [], meta: null }, 500, SHOWCASE_HEADERS);
   }
 }

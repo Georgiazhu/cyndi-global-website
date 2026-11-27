@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>No access | Cyndi Global Portal</title>
+<style>
+:root{--ink:#1c1917;--oat:#8C7B66;--bg:#F5F1EA;--line:#e4ddd1;--muted:#6b6258}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font-family:"Segoe UI",system-ui,-apple-system,"Helvetica Neue",Arial,sans-serif;min-height:100vh;display:flex;flex-direction:column}
+.topbar{height:70px;display:flex;align-items:center;justify-content:space-between;padding:0 6%;border-bottom:1px solid var(--line);background:#fff}
+.topbar img{height:30px;width:auto;display:block}
+.wrap{flex:1;display:flex;align-items:center;justify-content:center;padding:48px 20px}
+.card{width:100%;max-width:520px;background:#fff;border:1px solid var(--line);border-radius:14px;padding:32px;box-shadow:0 16px 40px rgba(28,25,23,.06)}
+h1{font-size:20px;margin:0 0 12px}p{font-size:14px;line-height:1.7;color:var(--muted);margin:0 0 14px}
+.actions{display:flex;gap:12px;margin-top:22px;flex-wrap:wrap}
+.btn{display:inline-block;padding:12px 18px;border-radius:9px;background:var(--ink);color:#fff;font-weight:700;font-size:14px;text-decoration:none;border:0;cursor:pointer}
+.btn.line{background:#fff;color:var(--ink);border:1px solid #ddd5c7}
+.hidden{display:none}
+</style>
+</head>
+<body>
+<div class="topbar"><a href="/"><img src="/cyndi-logo-full-v5.png" alt="Cyndi Global"></a></div>
+<div class="wrap">
+  <div class="card">
+    <div id="noCompany">
+      <h1>Your account is not linked to a company yet</h1>
+      <p>You are signed in, but the project workspace is only open to people who were invited by their company's administrator. Ask your company administrator to send you an invitation, or contact Cyndi Global.</p>
+      <p>Your shop account keeps working as before.</p>
+    </div>
+    <div id="disabled" class="hidden">
+      <h1>Your access has been turned off</h1>
+      <p>Access to the project workspace was disabled for this account, or the shared company login has expired. Please contact your company administrator. If your company's access was paused, contact Cyndi Global.</p>
+    </div>
+    <div class="actions">
+      <a class="btn" href="/">Back to the shop</a>
+      <button class="btn line" id="out" type="button">Sign out</button>
+    </div>
+  </div>
+</div>
+<script>
+(function(){
+  if (new URLSearchParams(location.search).get('reason') === 'disabled') {
+    document.getElementById('noCompany').classList.add('hidden');
+    document.getElementById('disabled').classList.remove('hidden');
+  }
+  document.getElementById('out').addEventListener('click', function(){
+    fetch('/api/logout', { method: 'POST', credentials: 'same-origin' }).catch(function(){}).then(function(){ location.replace('/portal/login/'); });
+  });
+})();
+</script>
+</body>
+</html>

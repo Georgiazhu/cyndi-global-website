@@ -1,7 +1,9 @@
 import { json } from '../../_lib/auth.js';
 import { SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, sgonNextShowcaseOrderNo, insertOrder, prepareInsertOrder, customerItem } from '../../_lib/orders.js';
 import { ensureSchema } from '../showcase.js';
-import { requireShowcaseCustomer } from './auth-lib.js';
+import { authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
+import { getClientPool, hasPrice, loadClientProductsById, withoutLinePrices } from '../../_lib/client-scope.js';
+import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
 import { shpLoadForOrderSafe } from '../../_lib/shipments.js';
 import { CUSTOMER_CANCELLABLE_STATUSES, DISPATCHED_STATUSES } from '../../_lib/order-status.js';
 import {
@@ -23,9 +25,13 @@ import {
  * This endpoint only ever reads showcase rows and only writes `SHOWCASE-` rows.
  *
  * Security:
- *  - Every method requires a customer session with Showcase access (see auth-lib.js).
- *  - Orders belong to the customer who placed them (orders.customer_id): the list and the
+ *  - Every method requires a live company membership with capability order.place (client-auth.js):
+ *    viewers and designers get 403 NO_CAPABILITY, accounts without a membership 403 NO_MEMBERSHIP.
+ *  - Orders belong to the customer who placed them (orders.customer_id) inside the member's client
+ *    (orders.client_id, taken from the membership row, never from the request): the list and the
  *    by-number lookup only ever return the caller's own orders; anyone else's -> 404.
+ *  - Products must belong to the member's client and sit in its showcase pool; amounts are left out of the
+ *    response for a role without price.view.
  *  - Prices are never taken from the client: unit price, line totals and the order total
  *    are computed here from showcase_products.pricing_json.
  *  - Same-origin only (no CORS headers); POST must be application/json.
@@ -101,11 +107,12 @@ function orderCurrency(items) {
   return set.size === 1 ? [...set][0] : null;
 }
 
-function rowToOrder(row) {
+function rowToOrder(row, caps) {
   const parsed = parse(row.items_json, []);
-  const items = Array.isArray(parsed) ? parsed.map(customerItem) : parsed;
+  let items = Array.isArray(parsed) ? parsed.map(customerItem) : parsed;
+  if (!hasPrice(caps) && Array.isArray(items)) items = items.map(withoutLinePrices);
   const { placedBy, notes } = splitNotes(row.notes);
-  return {
+  const order = {
     orderNo: row.order_no,
     status: row.status,
     createdAt: row.created_at,
@@ -121,20 +128,23 @@ function rowToOrder(row) {
     items: Array.isArray(items) ? items : [],
     lineCount: Array.isArray(items) ? items.length : 0,
     itemCount: row.item_count,
-    total: row.total,
-    currency: Array.isArray(items) ? orderCurrency(items) : null,
   };
+  if (hasPrice(caps)) {
+    order.total = row.total;
+    order.currency = Array.isArray(items) ? orderCurrency(items) : null;
+  }
+  return order;
 }
 
 // One of the caller's showcase orders (with shipments), or null when it is not theirs / not found.
-async function loadOwnOrder(db, orderNo, customerId) {
+async function loadOwnOrder(db, orderNo, ctx) {
   const row = await db.prepare(
     `SELECT order_no, customer_name, customer_email, customer_phone, company, notes,
             items_json, item_count, total, status, created_at, status_updated_at
-     FROM orders WHERE order_no = ?1 AND ${SHOWCASE_ORDERS_WHERE} AND customer_id = ?2`
-  ).bind(orderNo, customerId).first();
+     FROM orders WHERE order_no = ?1 AND ${SHOWCASE_ORDERS_WHERE} AND customer_id = ?2 AND client_id = ?3`
+  ).bind(orderNo, ctx.customer.id, ctx.clientId).first();
   if (!row) return null;
-  return { ...rowToOrder(row), shipments: await shpLoadForOrderSafe(db, row.order_no) };
+  return { ...rowToOrder(row, ctx.caps), shipments: await shpLoadForOrderSafe(db, row.order_no) };
 }
 
 const SHIPPED_MESSAGE = 'This order has already shipped and can no longer be cancelled.';
@@ -148,29 +158,30 @@ function cancelRefusal(order) {
 }
 
 // POST {op:'cancel', orderNo} — the caller cancels one of their own orders before dispatch.
-async function cancelOwnOrder(env, customer, rawOrderNo) {
+async function cancelOwnOrder(env, ctx, rawOrderNo) {
+  const { customer } = ctx;
   const orderNo = typeof rawOrderNo === 'string' ? rawOrderNo.trim() : '';
   // Same rule as the GET: anything that is not a showcase order number is simply "not found".
   if (!SHOWCASE_ORDER_NO_RE.test(orderNo)) return reply({ error: 'Order not found' }, 404);
   try {
-    const current = await loadOwnOrder(env.DB, orderNo, customer.id);
+    const current = await loadOwnOrder(env.DB, orderNo, ctx);
     if (!current) return reply({ error: 'Order not found' }, 404);
     const from = String(current.status || '');
     if (!CUSTOMER_CANCELLABLE_STATUSES.includes(from)) return cancelRefusal(current);
 
     const now = new Date().toISOString();
-    const placeholders = CUSTOMER_CANCELLABLE_STATUSES.map((_, i) => `?${i + 4}`).join(', ');
+    const placeholders = CUSTOMER_CANCELLABLE_STATUSES.map((_, i) => `?${i + 5}`).join(', ');
     const update = env.DB.prepare(
       `UPDATE orders SET status = 'cancelled', status_updated_at = ?3
-       WHERE order_no = ?1 AND customer_id = ?2 AND ${SHOWCASE_ORDERS_WHERE} AND status IN (${placeholders})`
-    ).bind(orderNo, customer.id, now, ...CUSTOMER_CANCELLABLE_STATUSES);
+       WHERE order_no = ?1 AND customer_id = ?2 AND client_id = ?4 AND ${SHOWCASE_ORDERS_WHERE} AND status IN (${placeholders})`
+    ).bind(orderNo, customer.id, now, ctx.clientId, ...CUSTOMER_CANCELLABLE_STATUSES);
 
     // Release reserved stock in the same batch; every statement checks the pre-change status,
     // and the order UPDATE stays last so its meta.changes is the optimistic lock as before.
-    const statusPh = CUSTOMER_CANCELLABLE_STATUSES.map((_, i) => `?${i + 5}`).join(', ');
+    const statusPh = CUSTOMER_CANCELLABLE_STATUSES.map((_, i) => `?${i + 6}`).join(', ');
     // SHOWCASE_ORDERS_WHERE is unqualified; safe here because `orders o` is the only table in this subquery.
-    const guardSql = `EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?1 AND o.customer_id = ?4 AND ${SHOWCASE_ORDERS_WHERE} AND o.status IN (${statusPh}))`;
-    const guardBinds = [customer.id, ...CUSTOMER_CANCELLABLE_STATUSES];
+    const guardSql = `EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?1 AND o.customer_id = ?4 AND o.client_id = ?5 AND ${SHOWCASE_ORDERS_WHERE} AND o.status IN (${statusPh}))`;
+    const guardBinds = [customer.id, ctx.clientId, ...CUSTOMER_CANCELLABLE_STATUSES];
     let res;
     try {
       const results = await env.DB.batch([
@@ -190,7 +201,7 @@ async function cancelOwnOrder(env, customer, rawOrderNo) {
       }
     }
 
-    const updated = await loadOwnOrder(env.DB, orderNo, customer.id);
+    const updated = await loadOwnOrder(env.DB, orderNo, ctx);
     if (!updated) return reply({ error: 'Order not found' }, 404);
     if (!res?.meta?.changes) {
       // Status changed between the read and the update (e.g. staff dispatched it).
@@ -226,17 +237,19 @@ async function readJsonBody(request) {
 // POST /api/showcase/orders — place an order.
 // Body: { contact:{name,email,phone?,company?,notes?}, items:[{productId, colorIndex?, size?, quantity}] }
 export async function onRequestPost({ request, env }) {
-  if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
-  const gate = await requireShowcaseCustomer(request, env);
-  if (gate.response) return gate.response;
-  const { customer } = gate;
-
+  let ctx;
+  try {
+    ctx = await requireClientCapability(request, env, 'order.place');
+  } catch (e) {
+    return authErrorResponse(e, PRIVATE);
+  }
+  const { customer } = ctx;
   const parsed = await readJsonBody(request);
   if (parsed.error) return reply({ error: parsed.error }, parsed.status);
   const { body } = parsed;
 
   if (body.op !== undefined) {
-    if (body.op === 'cancel') return cancelOwnOrder(env, customer, body.orderNo);
+    if (body.op === 'cancel') return cancelOwnOrder(env, ctx, body.orderNo);
     return reply({ error: 'Unknown operation' }, 400);
   }
 
@@ -282,23 +295,25 @@ export async function onRequestPost({ request, env }) {
 
   // ---- Load products (only those in an existing category, i.e. visible on /api/showcase) ----
   await ensureSchema(env);
+  await ensureTenancyColumns(env.DB);
   const ids = [...new Set(lines.map((l) => l.productId))];
-  const placeholders = ids.map((_, i) => `?${i + 1}`).join(', ');
-  let rows;
+  const products = {};
   try {
-    rows = await env.DB.prepare(
-      `SELECT p.id, p.sku, p.name, p.image, p.gallery_json, p.colors_json, p.sizes_json,
-              p.pricing_json, p.currency, p.moq, p.lead_time
-       FROM showcase_products p
-       JOIN showcase_categories c ON c.id = p.category_id
-       WHERE p.id IN (${placeholders})`
-    ).bind(...ids).all();
+    // Only products of the member's own client; another client's product id is simply "not found".
+    const found = await loadClientProductsById(env.DB, ctx.clientId, ids,
+      `id, category_id, sku, name, image, gallery_json, colors_json, sizes_json, pricing_json, currency, moq, lead_time`);
+    const cats = await env.DB.prepare('SELECT id FROM showcase_categories WHERE client_id = ?1').bind(ctx.clientId).all();
+    const catIds = new Set((cats.results || []).map((c) => String(c.id)));
+    // ...that are in an existing category of that client and inside its showcase pool (null = not curated).
+    const pool = await getClientPool(env.DB, ctx.clientId, customer.id);
+    const poolSet = pool ? new Set(pool) : null;
+    for (const [id, r] of found) {
+      if (catIds.has(String(r.category_id)) && (!poolSet || poolSet.has(id))) products[id] = r;
+    }
   } catch (e) {
     console.error('showcase orders: product lookup', e?.message);
     return reply({ error: 'Could not place order' }, 500);
   }
-  const products = {};
-  for (const r of rows.results || []) products[r.id] = r;
 
   // ---- Build the snapshot with server-side pricing ----
   const snapshot = [];
@@ -383,6 +398,7 @@ export async function onRequestPost({ request, env }) {
     itemCount,
     total,
     customerId: customer.id,
+    clientId: ctx.clientId,
   };
 
   let orderNo;
@@ -455,25 +471,27 @@ export async function onRequestPost({ request, env }) {
     items_json: JSON.stringify(snapshot),
     item_count: itemCount,
     total,
-  });
+  }, ctx.caps);
   return reply({ ok: true, orderNo, order }, 200);
 }
 
 // GET /api/showcase/orders?orderNo=SHOWCASE-... (or legacy SC-...)  -> one of the caller's orders
 // GET /api/showcase/orders  -> the caller's 50 most recent showcase orders (summary)
 export async function onRequestGet({ request, env }) {
-  if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
-  const gate = await requireShowcaseCustomer(request, env);
-  if (gate.response) return gate.response;
-  const { customer } = gate;
-
+  let ctx;
+  try {
+    ctx = await requireClientCapability(request, env, 'order.place');
+  } catch (e) {
+    return authErrorResponse(e, PRIVATE);
+  }
+  const { customer } = ctx;
   const orderNo = new URL(request.url).searchParams.get('orderNo')?.trim();
 
   try {
     if (orderNo) {
       // Never serve shop (SW-) or any other non-showcase order here.
       if (!SHOWCASE_ORDER_NO_RE.test(orderNo)) return reply({ error: 'Order not found' }, 404);
-      const order = await loadOwnOrder(env.DB, orderNo, customer.id);
+      const order = await loadOwnOrder(env.DB, orderNo, ctx);
       if (!order) return reply({ error: 'Order not found' }, 404);
       return reply({ order });
     }
@@ -481,9 +499,9 @@ export async function onRequestGet({ request, env }) {
     // Summary list: no email/phone/notes, just what the "Previous orders" list needs.
     const res = await env.DB.prepare(
       `SELECT order_no, company, items_json, item_count, total, status, created_at, status_updated_at
-       FROM orders WHERE ${SHOWCASE_ORDERS_WHERE} AND customer_id = ?1
+       FROM orders WHERE ${SHOWCASE_ORDERS_WHERE} AND customer_id = ?1 AND client_id = ?2
        ORDER BY created_at DESC LIMIT 50`
-    ).bind(customer.id).all();
+    ).bind(customer.id, ctx.clientId).all();
     const orders = (res.results || []).map((r) => {
       const items = parse(r.items_json, []);
       const list = Array.isArray(items) ? items : [];
@@ -495,8 +513,7 @@ export async function onRequestGet({ request, env }) {
         company: r.company,
         lineCount: list.length,
         itemCount: r.item_count,
-        total: r.total,
-        currency: orderCurrency(list),
+        ...(hasPrice(ctx.caps) ? { total: r.total, currency: orderCurrency(list) } : {}),
       };
     });
     return reply({ orders });

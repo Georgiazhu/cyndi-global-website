@@ -1,4 +1,5 @@
 import { corsHeaders, json } from '../_lib/auth.js';
+import { AUTH_LIMITS, authThrottle, throttleResponse } from '../_lib/auth-throttle.js';
 import {
   EMAIL_RE,
   NOT_CONFIGURED_ERROR,
@@ -8,12 +9,14 @@ import {
   sessionCookie,
 } from '../_lib/customer-auth.js';
 
-// POST /api/register —— 商城自助注册。新账号没有 Showcase 权限（showcase_access = 0）、不属于任何客户公司。
+// POST /api/register —— 商城自助注册。新账号不属于任何客户公司，也没有公司成员记录：公开注册永远不授予任何客户层能力
+// （它只是商城账号；Portal / Showcase 的数据接口对它一律 403 NO_MEMBERSHIP）。按地址限流。
 export async function onRequestPost({ request, env }) {
   const cors = corsHeaders(request);
   if (!env.DB) return json({ error: 'Database binding is not configured' }, 503, cors);
   if (!customerSessionsConfigured(env)) return json({ error: NOT_CONFIGURED_ERROR }, 503, cors);
-
+  const verdict = await authThrottle(env, request, 'signup', [['ip', AUTH_LIMITS.signupIp]]);
+  if (verdict) return throttleResponse(json, verdict, cors);
   let body;
   try { body = await request.json(); } catch { return json({ error: 'Invalid JSON body' }, 400, cors); }
   if (!body || typeof body !== 'object') return json({ error: 'Invalid JSON body' }, 400, cors);

@@ -1,4 +1,7 @@
 import { corsHeaders, json } from '../_lib/auth.js';
+import { clientContextOrNull } from '../_lib/client-auth.js';
+import { hasPrice, withoutLinePrices } from '../_lib/client-scope.js';
+import { ensureTenancyColumns } from '../_lib/tenancy-schema.js';
 import { NOT_CONFIGURED_ERROR, hasCustomerCookie, readCustomerSession } from '../_lib/customer-auth.js';
 import { customerItem, genOrderNo, insertOrder, isShowcaseOrderNo, normaliseShopItems } from '../_lib/orders.js';
 import { shpLoadForOrderSafe } from '../_lib/shipments.js';
@@ -64,7 +67,8 @@ export async function onRequestPost({ request, env }) {
 
 // GET /api/orders?orderNo=... —— 按订单号查询
 //  - SW-（商城单）：公开跟踪，知道单号即可查（行为不变）
-//  - SHOWCASE- / 旧 SC-（Showcase 单）：只有下单本人（customer_session 的 id == orders.customer_id）能查，其他人一律 404
+//  - SHOWCASE- / 旧 SC-（Showcase 单）：需要有效的公司成员身份。有 order.place：只能查自己下的单（customer_id 且 client_id 相同）；
+//    有 order.view（client_admin）：可查本客户（orders.client_id）的全部 Showcase 单。其他人一律 404。无 price.view 时不返回金额键。
 export async function onRequestGet({ request, env }) {
   const cors = { ...corsHeaders(request), 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
   const orderNo = new URL(request.url).searchParams.get('orderNo')?.trim();
@@ -76,18 +80,24 @@ export async function onRequestGet({ request, env }) {
   const notFound = () => json({ error: 'Order not found' }, 404, cors);
   const type = orderNo.startsWith('SW-') ? 'SW' : isShowcaseOrderNo(orderNo) ? 'SC' : null;
   if (!type) return notFound();
-
+  await ensureTenancyColumns(env.DB);
   const row = await env.DB.prepare(
     `SELECT order_no, customer_name, customer_email, customer_phone, company, notes,
-            items_json, item_count, total, status, created_at, status_updated_at, customer_id
+            items_json, item_count, total, status, created_at, status_updated_at, customer_id, client_id
      FROM orders WHERE order_no = ?1`
   ).bind(orderNo).first();
   if (!row) return notFound();
 
   let notes = row.notes;
+  let caps = null;
   if (type === 'SC') {
-    const session = await readCustomerSession(request, env);
-    if (!session.customer || row.customer_id == null || Number(row.customer_id) !== Number(session.customer.id)) return notFound();
+    // Company members only (a public sign-up has no membership and sees a plain 404); the client comes from
+    // the membership row. A row without a client_id (not backfilled yet) is visible to nobody here.
+    const ctx = await clientContextOrNull(request, env);
+    if (!ctx || row.client_id == null || Number(row.client_id) !== Number(ctx.clientId)) return notFound();
+    const own = ctx.caps.has('order.place') && row.customer_id != null && Number(row.customer_id) === Number(ctx.customer.id);
+    if (!own && !ctx.caps.has('order.view')) return notFound();
+    caps = ctx.caps;
     // 去掉内部的 [showcase:<账号>] 标签
     notes = (notes || '').replace(/^\[showcase:[^\]]*\]\s?/, '') || null;
   }
@@ -96,6 +106,8 @@ export async function onRequestGet({ request, env }) {
   try { items = JSON.parse(row.items_json); } catch {}
   // Internal fields (the inventory stockSku of Showcase lines) are never shown to customers.
   if (Array.isArray(items)) items = items.map(customerItem);
+  const showPrice = caps === null || hasPrice(caps); // the public shop order keeps its amounts
+  if (!showPrice && Array.isArray(items)) items = items.map(withoutLinePrices);
 
   // 物流信息：只在上面的归属校验通过后才加载（失败时降级为 []）
   const shipments = await shpLoadForOrderSafe(env.DB, row.order_no);
@@ -107,7 +119,7 @@ export async function onRequestGet({ request, env }) {
     notes,
     items,
     itemCount: row.item_count,
-    total: row.total,
+    ...(showPrice ? { total: row.total } : {}),
     status: row.status,
     createdAt: row.created_at,
     statusUpdatedAt: row.status_updated_at,

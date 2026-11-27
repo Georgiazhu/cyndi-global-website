@@ -1,25 +1,23 @@
-// GET /api/portal/download?productId=...&type=spec|info — Senior 专属：产品资料下载。
-// 服务端强制校验角色（viewer 返回 403），前端隐藏按钮不是唯一防线。
+// GET /api/portal/download?productId=...&type=spec|info — 产品资料下载。
+// P2：需要能力 catalog.download（client_admin、client_designer），且商品必须属于调用者自己的客户（client_id，
+// 别家的商品 404）。服务端强制校验，前端隐藏按钮不是唯一防线。旧的 senior / portal_role 不再参与判断。
 // 生成 UTF-8 文本资料（含 BOM，Excel 可直接打开），无需额外依赖或二进制打包。
-import { corsHeaders, json } from '../../_lib/auth.js';
-import { NOT_CONFIGURED_ERROR, customerSessionsConfigured, readCustomerSession } from '../../_lib/customer-auth.js';
-import { isSenior } from '../../_lib/portal.js';
-
+import { json } from '../../_lib/auth.js';
+import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 export async function onRequestGet({ request, env }) {
-  const cors = { ...corsHeaders(request), Vary: 'Cookie' };
-  if (!env.DB) return json({ error: 'Database binding is not configured' }, 503, cors);
-  if (!customerSessionsConfigured(env)) return json({ error: NOT_CONFIGURED_ERROR }, 503, cors);
-  const session = await readCustomerSession(request, env);
-  if (!session.configured) return json({ error: NOT_CONFIGURED_ERROR }, 503, cors);
-  if (!session.customer) return json({ error: 'Not signed in' }, 401, cors);
-  if (!isSenior(session.customer)) return json({ error: 'This download requires Senior access' }, 403, cors);
-
+  let ctx;
+  try {
+    ctx = await requireClientCapability(request, env, 'catalog.download');
+  } catch (e) {
+    return authErrorResponse(e, CLIENT_NO_STORE);
+  }
+  const cors = CLIENT_NO_STORE;
   const params = new URL(request.url).searchParams;
   const productId = (params.get('productId') || '').trim();
   if (!productId || productId.length > 200) return json({ error: 'Invalid productId' }, 400, cors);
 
   try {
-    const p = await env.DB.prepare('SELECT * FROM showcase_products WHERE id = ?1').bind(productId).first();
+    const p = await env.DB.prepare('SELECT * FROM showcase_products WHERE id = ?1 AND client_id = ?2').bind(productId, ctx.clientId).first();
     if (!p) return json({ error: 'Product not found' }, 404, cors);
     const lines = [];
     lines.push('CYNDI GLOBAL — PRODUCT SPECIFICATION');

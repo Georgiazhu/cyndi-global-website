@@ -1,5 +1,7 @@
 import { getAdminSecret, isAuthenticated, json } from '../../_lib/auth.js';
 import { repricePendingShowcaseOrders } from '../../_lib/showcase-order-pricing.js';
+import { catalogClientId, tagClient } from '../../_lib/client-scope.js';
+import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
 import {
   invAssignColourIds, invClassifyError, invRowLabel, invRowsUnlinkedBy, invUnlinkVerdict,
 } from '../../_lib/inventory.js';
@@ -131,7 +133,11 @@ export async function onRequestGet({ request, env }) {
   const prods = await env.DB.prepare(
     `SELECT * FROM showcase_products ORDER BY sort ASC, name ASC`
   ).all();
-  const metaRow = await env.DB.prepare('SELECT data_json FROM showcase_meta WHERE id = 1').first();
+  // Page settings are per client (showcase_meta_client): the requested client (?clientId=) or the only one there is.
+  await ensureTenancyColumns(env.DB);
+  const metaClient = await catalogClientId(env.DB, new URL(request.url).searchParams.get('clientId'));
+  const metaRow = metaClient == null ? null
+    : await env.DB.prepare('SELECT data_json FROM showcase_meta_client WHERE client_id = ?1').bind(metaClient).first();
   // Tracked-variant counts, so the editor can say a product's stock is tracked.
   const tracked = new Map();
   try {
@@ -191,10 +197,15 @@ export async function onRequestPost({ request, env }) {
 
   try {
     if (op === 'saveMeta') {
+      // Per client, like products: the requested client, or the only active one. Several clients and no clientId
+      // is refused instead of writing one client's page into another's.
+      await ensureTenancyColumns(env.DB);
+      const metaClient = await catalogClientId(env.DB, body.clientId);
+      if (metaClient == null) return reply({ error: 'clientId is required (an active client)' }, 400);
       await env.DB.prepare(
-        `INSERT INTO showcase_meta (id, data_json, updated_at) VALUES (1, ?1, ?2)
-         ON CONFLICT(id) DO UPDATE SET data_json = ?1, updated_at = ?2`
-      ).bind(JSON.stringify(body.meta || {}), ts).run();
+        `INSERT INTO showcase_meta_client (client_id, data_json, updated_at) VALUES (?1, ?2, ?3)
+         ON CONFLICT(client_id) DO UPDATE SET data_json = ?2, updated_at = ?3`
+      ).bind(metaClient, JSON.stringify(body.meta || {}), ts).run();
       return reply({ ok: true });
     }
 
@@ -208,6 +219,8 @@ export async function onRequestPost({ request, env }) {
       await env.DB.prepare(
         'INSERT INTO showcase_categories (id, name, sort, updated_at) VALUES (?1, ?2, ?3, ?4)'
       ).bind(id, name, (maxSort?.m || 0) + 10, ts).run();
+      // The client tier only sees rows that carry its client_id: the requested client, or the only one there is.
+      await tagClient(env.DB, 'showcase_categories', id, await catalogClientId(env.DB, body.clientId));
       return reply({ ok: true, id });
     }
 
@@ -331,6 +344,7 @@ export async function onRequestPost({ request, env }) {
         sort, ts, ...lockBinds
       ).run();
       if (existing && !saved?.meta?.changes) return reply({ error: CHANGED_WHILE_SAVING }, 409);
+      await tagClient(env.DB, 'showcase_products', id, await catalogClientId(env.DB, body.clientId ?? p.clientId));
 
       // A price edit must also update PENDING showcase orders that contain
       // this product. Never let bookkeeping failure roll back a saved product.

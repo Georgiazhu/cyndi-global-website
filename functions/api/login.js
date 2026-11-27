@@ -1,4 +1,6 @@
 import { corsHeaders, json } from '../_lib/auth.js';
+import { AUTH_LIMITS, authThrottle, throttleResponse } from '../_lib/auth-throttle.js';
+import { noteSharedLogin } from '../_lib/client-users.js';
 import {
   NOT_CONFIGURED_ERROR,
   authenticateCustomer,
@@ -22,12 +24,15 @@ export async function onRequestPost({ request, env }) {
   const identifier = String(body.identifier || body.email || body.username || '').trim();
   const password = typeof body.password === 'string' ? body.password : '';
   if (!identifier || !password) return json({ error: 'Email or username and password are required' }, 400, cors);
-
+  // Every attempt counts, right or wrong: per address and per account being tried (429 / 503 fail closed).
+  const verdict = await authThrottle(env, request, 'login', [['ip', AUTH_LIMITS.loginIp], ['id', AUTH_LIMITS.loginId, identifier]]);
+  if (verdict) return throttleResponse(json, verdict, cors);
   const result = await authenticateCustomer(env, identifier, password);
   // 统一错误信息，避免泄露账号是否存在
   if (result.status === 'invalid') return json({ error: 'Invalid email/username or password' }, 401, cors);
   if (result.status === 'disabled') return json({ error: 'Account is disabled' }, 403, cors);
 
+  await noteSharedLogin(env, request, result.customer.id); // shared.login audit row for the transitional shared account
   const token = await createCustomerSession(env, result.customer.id);
   return json(
     { user: publicUser(result.customer) },

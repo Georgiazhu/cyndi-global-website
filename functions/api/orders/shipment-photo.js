@@ -1,5 +1,6 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
-import { readCustomerSession } from '../../_lib/customer-auth.js';
+import { clientContextOrNull } from '../../_lib/client-auth.js';
+import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
 import { isShowcaseOrderNo } from '../../_lib/orders.js';
 import { SHP_IMAGE_TYPES, shpId } from '../../_lib/shipments.js';
 
@@ -7,7 +8,8 @@ import { SHP_IMAGE_TYPES, shpId } from '../../_lib/shipments.js';
 // Same ownership rule as GET /api/orders:
 //  - admin session -> allowed
 //  - SW- -> public to whoever knows the order number
-//  - SHOWCASE- / legacy SC- -> only the owning customer (customer_session id == orders.customer_id)
+//  - SHOWCASE- / legacy SC- -> only a live company member of the order's client (orders.client_id): the member
+//    who placed it (order.place) or a role with order.view (the client's whole list); nobody else
 // Every denial is a 404 indistinguishable from "not found". Requiring orderNo stops id enumeration.
 export async function onRequestGet({ request, env }) {
   const noStore = { 'Cache-Control': 'private, no-store', Vary: 'Cookie' };
@@ -24,8 +26,9 @@ export async function onRequestGet({ request, env }) {
 
   let row;
   try {
+    await ensureTenancyColumns(env.DB);
     row = await env.DB.prepare(
-      `SELECT p.r2_key, p.content_type, o.order_no, o.customer_id
+      `SELECT p.r2_key, p.content_type, o.order_no, o.customer_id, o.client_id
        FROM shipment_photos p
        JOIN shipments s ON s.id = p.shipment_id
        JOIN orders o ON o.order_no = s.order_no
@@ -39,8 +42,10 @@ export async function onRequestGet({ request, env }) {
 
   const admin = await readSession(request, await getAdminSecret(env));
   if (!admin && type === 'SC') {
-    const session = await readCustomerSession(request, env);
-    if (!session.customer || row.customer_id == null || Number(row.customer_id) !== Number(session.customer.id)) return notFound();
+    const ctx = await clientContextOrNull(request, env);
+    if (!ctx || row.client_id == null || Number(row.client_id) !== Number(ctx.clientId)) return notFound();
+    const own = ctx.caps.has('order.place') && row.customer_id != null && Number(row.customer_id) === Number(ctx.customer.id);
+    if (!own && !ctx.caps.has('order.view')) return notFound();
   }
 
   if (!Object.hasOwn(SHP_IMAGE_TYPES, row.content_type)) return notFound();

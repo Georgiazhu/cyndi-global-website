@@ -4,6 +4,7 @@
 // is emailed to that address.
 
 import { corsHeaders, json } from '../../_lib/auth.js';
+import { AUTH_LIMITS, authThrottle, throttleResponse } from '../../_lib/auth-throttle.js';
 import { sendPasswordResetEmail } from '../../_lib/mailer.js';
 import { createResetRecord, findCustomerByEmail, randomCode } from '../../_lib/password-reset.js';
 
@@ -31,6 +32,9 @@ export async function onRequestPost({ request, env }) {
   const email = String(body.email || '').trim().toLowerCase();
   // Generic success for every syntactically plausible address, known or not.
   if (email && email.length <= 254 && /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
+    // The limit counts the submitted address whether or not an account exists, so it tells nothing about accounts.
+    const verdict = await authThrottle(env, request, 'resetcode', [['ip', AUTH_LIMITS.codeIp], ['id', AUTH_LIMITS.codeId, email]]);
+    if (verdict) return throttleResponse(json, verdict, headers);
     try {
       const customer = await findCustomerByEmail(env.DB, email);
       if (customer && customer.status === 'active') {

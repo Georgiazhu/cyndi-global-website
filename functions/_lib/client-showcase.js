@@ -54,6 +54,12 @@ export async function setCustomerPool(db, customerId, productIds) {
     VALUES (?1, ?2, ?3)
     ON CONFLICT(customer_id) DO UPDATE SET product_ids_json = excluded.product_ids_json, updated_at = excluded.updated_at`)
     .bind(id, JSON.stringify(unique), now()).run();
+  // P2: the pool row also records the company of the account (membership row), so every named member of that
+  // company inherits it. Best effort: before migration 0020 B the column is not there and nothing changes.
+  try {
+    await db.prepare(`UPDATE client_showcase_pools SET client_id = (SELECT client_id FROM client_users WHERE customer_id = CAST(?1 AS INTEGER))
+      WHERE customer_id = ?1 AND EXISTS (SELECT 1 FROM client_users WHERE customer_id = CAST(?1 AS INTEGER))`).bind(id).run();
+  } catch { /* no client_users / client_id yet */ }
   return { ok: true, customerId: id, count: unique.length };
 }
 

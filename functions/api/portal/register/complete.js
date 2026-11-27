@@ -1,7 +1,8 @@
 // POST /api/portal/register/complete { token, password, displayName? }
 // Creates a viewer-level customer account for a verified email and signs them in.
 
-import { corsHeaders } from '../../../_lib/auth.js';
+import { corsHeaders, json } from '../../../_lib/auth.js';
+import { AUTH_LIMITS, authThrottle, throttleResponse } from '../../../_lib/auth-throttle.js';
 import {
   EMAIL_RE,
   createCustomerSession,
@@ -46,9 +47,10 @@ export async function onRequestPost({ request, env }) {
     return jsonWithCookies({ error: 'Customer sessions are not configured' }, 503, headers);
   }
 
+  const verdict = await authThrottle(env, request, 'signup', [['ip', AUTH_LIMITS.signupIp]]);
+  if (verdict) return throttleResponse(json, verdict, headers);
   const body = await readBody(request);
   if (!body) return jsonWithCookies({ error: 'Invalid JSON body' }, 400, headers);
-
   const claims = await readRegistrationToken(env, body.token);
   if (!claims) {
     return jsonWithCookies({ error: 'This verification link is invalid or has expired. Please request a new code.' }, 400, headers);

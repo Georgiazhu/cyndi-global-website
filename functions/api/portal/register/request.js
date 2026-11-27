@@ -3,6 +3,7 @@
 // No account lookup, domain allowlist or approval gate.
 
 import { corsHeaders, json } from '../../../_lib/auth.js';
+import { AUTH_LIMITS, authThrottle, throttleResponse } from '../../../_lib/auth-throttle.js';
 import { sendPortalCodeEmail } from '../../../_lib/mailer.js';
 import { createRegistrationCode } from '../../../_lib/portal-registration.js';
 import { randomCode } from '../../../_lib/password-reset.js';
@@ -24,14 +25,15 @@ export async function onRequestPost({ request, env }) {
   const cors = corsHeaders(request);
   const headers = { ...NO_STORE, ...cors };
   if (!env.DB) return json({ error: 'Database binding is not configured' }, 503, headers);
-
   const body = await readBody(request);
   if (!body) return json({ error: 'Invalid JSON body' }, 400, headers);
-
   const email = String(body.email || '').trim().toLowerCase();
   if (!email || email.length > 254 || !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) {
     return json({ error: 'Enter a valid email address' }, 400, headers);
   }
+  // Each code is a mail: limit per address and per mailbox (no mail bombing through this endpoint).
+  const verdict = await authThrottle(env, request, 'regcode', [['ip', AUTH_LIMITS.codeIp], ['id', AUTH_LIMITS.codeId, email]]);
+  if (verdict) return throttleResponse(json, verdict, headers);
 
   try {
     const code = randomCode();

@@ -2,6 +2,7 @@
 // Verifies the emailed registration code and returns a short-lived token.
 
 import { corsHeaders, json } from '../../../_lib/auth.js';
+import { AUTH_LIMITS, authThrottle, throttleResponse } from '../../../_lib/auth-throttle.js';
 import { consumeRegistrationCode, createRegistrationToken } from '../../../_lib/portal-registration.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Origin' };
@@ -22,7 +23,8 @@ export async function onRequestPost({ request, env }) {
   const headers = { ...NO_STORE, ...cors };
   if (!env.DB) return json({ error: 'Database binding is not configured' }, 503, headers);
   if (!env.CUSTOMER_SESSION_SECRET) return json({ error: 'Customer sessions are not configured' }, 503, headers);
-
+  const verdict = await authThrottle(env, request, 'regverify', [['ip', AUTH_LIMITS.codeIp]]);
+  if (verdict) return throttleResponse(json, verdict, headers);
   const body = await readBody(request);
   if (!body) return json({ error: 'Invalid JSON body' }, 400, headers);
 
