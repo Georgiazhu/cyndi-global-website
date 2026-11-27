@@ -4,12 +4,14 @@
 //   - 签名密钥只取 env.CUSTOMER_SESSION_SECRET；没配置就 fail closed（调用方返回 503）。
 //   - 校验时要求 aud === 'customer'，所以管理员 token（aud:'admin'）或旧 token 一律无效。
 //   - 每次读会话都回查 customers.status，禁用账号的已签发会话立即失效。
+//   - token 带 iat（毫秒）；customers.sessions_valid_after 有值且 iat 更早（旧 token 没有 iat 按 0）就当没登录。
+//     接受邀请、重置访问、停用、改密码时把它设成现在，30 天的旧 cookie 立刻失效（user-permission-design.md §4.2）。
 //
 // 密码：新哈希一律 PBKDF2-SHA256，格式 `pbkdf2$<iterations>$<saltHex>$<hashHex>`（存在 password_hash；
 //   password_salt 同步存 saltHex，仅为满足 NOT NULL）。兼容旧格式 SHA-256(password + salt) hex，
 //   旧格式登录成功后自动升级。password_hash = '!' 表示"没有可用密码"（只能由管理员重置）。
-import { SHOWCASE_ORDERS_WHERE } from './orders.js';
 import { ensurePortalSchema } from './portal.js';
+import { ensureTenancySchema } from './tenancy-schema.js';
 
 const encoder = new TextEncoder();
 
@@ -144,41 +146,36 @@ export const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 export const USERNAME_RE = /^[A-Za-z0-9._-]{2,40}$/;
 
 const CUSTOMER_COLUMNS = `c.id, c.email, c.username, c.display_name, c.status, c.client_id, c.showcase_access,
-  c.portal_role, c.must_change_password,
+  c.portal_role, c.must_change_password, c.sessions_valid_after,
   c.password_hash, c.password_salt, cl.code AS client_code, cl.name AS client_name, cl.status AS client_status`;
 const CUSTOMER_FROM = 'FROM customers c LEFT JOIN clients cl ON cl.id = c.client_id';
 
 export async function loadCustomerById(db, id) {
   await ensurePortalSchema(db); // 保证 portal_role / must_change_password 列存在
+  await ensureTenancySchema(db); // 保证 sessions_valid_after 列存在
   return db.prepare(`SELECT ${CUSTOMER_COLUMNS} ${CUSTOMER_FROM} WHERE c.id = ?1`).bind(id).first();
 }
 
 async function loadCustomerByIdentifier(db, identifier) {
   await ensurePortalSchema(db);
+  await ensureTenancySchema(db);
   // 邮箱大小写不敏感（库里统一存小写），用户名精确匹配
   return db.prepare(`SELECT ${CUSTOMER_COLUMNS} ${CUSTOMER_FROM} WHERE lower(c.email) = ?1 OR c.username = ?2 LIMIT 1`)
     .bind(identifier.toLowerCase(), identifier).first();
 }
 
 // 公开给前端的用户信息（永不含密码字段）
+// 角色和能力不在这里：见 GET /api/client/me（P2 起不再把旧的 senior/viewer 当作角色返回）。
 export function publicUser(row) {
-  const role = row.portal_role === 'senior' || Number(row.showcase_access) === 1 ? 'senior' : 'viewer';
   return {
     email: row.email,
     username: row.username || null,
     displayName: row.display_name || row.username || String(row.email || '').split('@')[0],
     clientName: row.client_name || null,
-    role,
     mustChangePassword: Number(row.must_change_password) === 1 || passwordFormat(row.password_hash) === 'none',
   };
 }
 
-// 该客户当前是否可以访问 Showcase
-export function hasShowcaseAccess(row) {
-  if (!row || row.status !== 'active' || Number(row.showcase_access) !== 1) return false;
-  if (row.client_id != null && row.client_status !== 'active') return false;
-  return true;
-}
 
 async function upgradeHash(env, row, password) {
   try {
@@ -188,61 +185,6 @@ async function upgradeHash(env, row, password) {
   } catch (e) {
     console.error('customer auth: hash upgrade failed', e?.message);
   }
-}
-
-// 懒迁移：旧 showcase_users 账号第一次登录时转成客户账户，之后该行标记为 migrated，不再使用。
-async function migrateShowcaseUser(env, identifier, password, existing) {
-  if (!USERNAME_RE.test(identifier)) return null;
-  let su;
-  try {
-    su = await env.DB.prepare(
-      'SELECT username, password_hash, password_salt, display_name, status FROM showcase_users WHERE username = ?1'
-    ).bind(identifier).first();
-  } catch {
-    return null; // 表不存在
-  }
-  if (!su || su.status !== 'active') return null;
-  const check = await verifyPassword(password, su.password_hash, su.password_salt);
-  if (!check.ok) return null;
-
-  const rec = await hashPassword(password, env);
-  const now = new Date().toISOString();
-  let customerId;
-  if (existing) {
-    // 已有同用户名的客户但没有可用密码：补上密码并开通 Showcase
-    await env.DB.prepare('UPDATE customers SET password_hash = ?2, password_salt = ?3, showcase_access = 1 WHERE id = ?1')
-      .bind(existing.id, rec.hash, rec.salt).run();
-    customerId = existing.id;
-  } else {
-    let clientId = null;
-    if (su.username === 'HRT') {
-      const cl = await env.DB.prepare("SELECT id FROM clients WHERE code = 'HRT'").first();
-      clientId = cl?.id ?? null;
-    }
-    const email = su.username === 'HRT'
-      ? 'hrt@clients.cyndiglobal.invalid'
-      : `${su.username.toLowerCase()}@showcase.cyndiglobal.invalid`;
-    const taken = await env.DB.prepare('SELECT id FROM customers WHERE lower(email) = ?1').bind(email).first();
-    if (taken) {
-      console.error(`customer auth: cannot migrate showcase user ${su.username}: placeholder email in use`);
-      return null;
-    }
-    const res = await env.DB.prepare(
-      `INSERT INTO customers (email, password_hash, password_salt, display_name, status, created_at, client_id, showcase_access, username)
-       VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, 1, ?7)`
-    ).bind(email, rec.hash, rec.salt, su.display_name || su.username, now, clientId, su.username).run();
-    customerId = res.meta?.last_row_id;
-  }
-  // 历史 Showcase 订单（SHOWCASE-/旧 SC-，notes 以 [showcase:<username>] 开头、尚未关联客户）归到这个账户
-  const tag = `[showcase:${su.username}]`;
-  await env.DB.prepare(
-    `UPDATE orders SET customer_id = ?1
-     WHERE ${SHOWCASE_ORDERS_WHERE} AND customer_id IS NULL AND substr(notes, 1, length(?2)) = ?2`
-  ).bind(customerId, tag).run();
-  await env.DB.prepare("UPDATE showcase_users SET status = 'migrated', updated_at = ?2 WHERE username = ?1")
-    .bind(su.username, now).run();
-  console.log(`customer auth: migrated showcase user ${su.username} -> customer ${customerId}`);
-  return loadCustomerById(env.DB, customerId);
 }
 
 /**
@@ -265,13 +207,9 @@ export async function authenticateCustomer(env, rawIdentifier, password) {
     return { status: 'ok', customer: row };
   }
 
-  // 没有可用的客户密码：试一次旧 showcase_users（仅按用户名）
-  const migrated = await migrateShowcaseUser(env, identifier, password, row && row.username === identifier ? row : null);
-  if (migrated) {
-    if (migrated.status !== 'active') return { status: 'disabled' };
-    return { status: 'ok', customer: migrated };
-  }
-  if (!row) await burnPasswordCheck(password, env);
+  // 没有可用的客户密码（或账号不存在）：一律 invalid。旧 showcase_users 的懒迁移路径已删除（P3）：
+  // 否则旧密码还能凭空造出一个带 HRT client_id 的账号（user-permission-design.md §4.1）。
+  await burnPasswordCheck(password, env); // same cost as a real check: no timing difference between "no account" and "no password"
   return { status: 'invalid' };
 }
 
@@ -280,7 +218,8 @@ export async function authenticateCustomer(env, rawIdentifier, password) {
 export async function createCustomerSession(env, customerId) {
   const secret = sessionSecret(env);
   if (!secret) throw new Error(NOT_CONFIGURED_ERROR);
-  const payload = JSON.stringify({ aud: 'customer', cid: customerId, exp: Date.now() + SESSION_TTL_MS });
+  const issuedAt = Date.now();
+  const payload = JSON.stringify({ aud: 'customer', cid: customerId, iat: issuedAt, exp: issuedAt + SESSION_TTL_MS });
   const encoded = toBase64Url(encoder.encode(payload));
   return `${encoded}.${await hmac(encoded, secret)}`;
 }
@@ -290,8 +229,8 @@ export function hasCustomerCookie(request) {
   return new RegExp(`(?:^|;\\s*)${COOKIE_NAME}=[^;]+`).test(cookie);
 }
 
-// 只校验签名/aud/过期，返回 customerId 或 null（不查库；需要状态请用 readCustomerSession）
-export async function getCustomerId(request, env) {
+// 校验签名/aud/过期，返回 { cid, iat } 或 null（不查库）。旧 token 没有 iat，按 0。
+async function readCustomerToken(request, env) {
   const secret = sessionSecret(env);
   if (!secret) return null;
   const cookie = request.headers.get('Cookie') || '';
@@ -304,25 +243,39 @@ export async function getCustomerId(request, env) {
     if (!safeEqual(expected, sig)) return null;
     const payload = JSON.parse(new TextDecoder().decode(fromBase64Url(encoded)));
     if (!payload || payload.aud !== 'customer' || !payload.cid || !(Number(payload.exp) >= Date.now())) return null;
-    return payload.cid;
+    const iat = Number(payload.iat);
+    return { cid: payload.cid, iat: Number.isFinite(iat) && iat > 0 ? iat : 0 };
   } catch {
     return null;
   }
 }
-
+// 只校验签名/aud/过期，返回 customerId 或 null（不查库；需要状态请用 readCustomerSession）
+export async function getCustomerId(request, env) {
+  const token = await readCustomerToken(request, env);
+  return token ? token.cid : null;
+}
 /**
- * 读当前客户会话，并确认账户仍是 active。
+ * 读当前客户会话，并确认账户仍是 active，且 token 不早于 sessions_valid_after。
  * 返回 { configured: false } | { configured: true, customer: row|null }。
  */
 export async function readCustomerSession(request, env) {
   if (!sessionSecret(env)) return { configured: false, customer: null };
-  const cid = await getCustomerId(request, env);
-  if (!cid) return { configured: true, customer: null };
-  const row = await loadCustomerById(env.DB, cid);
+  const token = await readCustomerToken(request, env);
+  if (!token) return { configured: true, customer: null };
+  const row = await loadCustomerById(env.DB, token.cid);
   if (!row || row.status !== 'active') return { configured: true, customer: null };
+  const validAfter = Number(row.sessions_valid_after);
+  if (Number.isFinite(validAfter) && validAfter > 0 && token.iat < validAfter) return { configured: true, customer: null };
   return { configured: true, customer: row };
 }
-
+/**
+ * Statement for a db.batch(): every session of this customer issued before `atMs` stops working.
+ * Used when an invitation is accepted, access is reset, an account is disabled or a password changes.
+ * A session created right after (iat >= atMs) stays valid.
+ */
+export function revokeSessionsStatement(db, customerId, atMs = Date.now()) {
+  return db.prepare('UPDATE customers SET sessions_valid_after = ?2 WHERE id = ?1').bind(Number(customerId), Number(atMs));
+}
 const isHttps = (request) => new URL(request.url).protocol === 'https:';
 
 // Set-Cookie 头（https 下加 Secure）
