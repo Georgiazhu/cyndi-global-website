@@ -60,12 +60,18 @@ button{cursor:pointer}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
+.testbar{background:#FFF4D6;border-bottom:1px solid #E8C96B;color:#7A5B00;text-align:center;padding:9px 16px;font-weight:700;font-size:13px;letter-spacing:.4px}
+#captchaBox{margin-top:16px;display:flex;justify-content:flex-end}
+.track{display:inline-block;background:var(--accent-soft);color:var(--accent-d);border-radius:999px;padding:5px 14px;font-weight:600;font-size:13px}
+.ship{font-size:13px;color:var(--ink2);margin-top:8px}
+.done a{color:var(--accent-d)}
 </style>
 </head>
 <body>
+<div id="testBar" class="testbar hidden">TEST &mdash; this is a practice run. Nothing you submit here will be shipped.</div>
 <div class="top"><img src="/cyndi-logo-full-v5.png" alt="Cyndi Global" /></div>
 <div class="wrap">
-  <div id="error" class="err hidden"></div>
+  <div id="error" class="err hidden" role="alert"></div>
 
   <div id="loading" class="done"><p>Loading your gift page…</p></div>
 
@@ -85,26 +91,27 @@ button{cursor:pointer}
         <h2>2. Delivery details</h2>
         <div class="body">
           <div class="grid3">
-            <div class="field"><label>Full name *</label><input id="fName" required /></div>
-            <div class="field"><label>Email *</label><input id="fEmail" type="email" required /></div>
-            <div class="field"><label>Phone (with country code) *</label><input id="fPhone" placeholder="+1 212 555 0100" required /></div>
+            <div class="field"><label for="fName">Full name *</label><input id="fName" required maxlength="120" /></div>
+            <div class="field"><label for="fEmail">Email *</label><input id="fEmail" type="email" required maxlength="254" /></div>
+            <div class="field"><label for="fPhone">Phone (with country code) *</label><input id="fPhone" placeholder="+1 212 555 0100" required maxlength="40" /></div>
           </div>
           <div class="grid2" style="margin-top:16px">
-            <div class="field"><label>Country / region *</label><select id="fCountry" required></select></div>
-            <div class="field"><label>State / province (optional)</label><input id="fState" /></div>
+            <div class="field"><label for="fCountry">Country / region *</label><select id="fCountry" required></select></div>
+            <div class="field"><label for="fState">State / province (optional)</label><input id="fState" maxlength="80" /></div>
           </div>
           <div class="grid2" style="margin-top:16px">
-            <div class="field"><label>Street address *</label><input id="fAddress1" required /></div>
-            <div class="field"><label>Address line 2 (optional)</label><input id="fAddress2" /></div>
+            <div class="field"><label for="fAddress1">Street address *</label><input id="fAddress1" required maxlength="200" /></div>
+            <div class="field"><label for="fAddress2">Address line 2 (optional)</label><input id="fAddress2" maxlength="200" /></div>
           </div>
           <div class="grid2" style="margin-top:16px">
-            <div class="field"><label>City *</label><input id="fCity" required /></div>
-            <div class="field"><label>Postal code (optional)</label><input id="fPostal" /></div>
+            <div class="field"><label for="fCity">City *</label><input id="fCity" required maxlength="120" /></div>
+            <div class="field"><label for="fPostal">Postal code (optional)</label><input id="fPostal" maxlength="40" /></div>
           </div>
         </div>
       </div>
 
-      <div class="summary"><span id="summaryText">Select items to continue</span><b id="summaryTotal">$0.00</b></div>
+      <div class="summary"><span id="summaryText">Select items to continue</span></div>
+      <div id="captchaBox" class="hidden"><div id="captcha"></div></div>
       <div style="margin-top:18px;text-align:right"><button type="submit" class="btn" id="submitBtn">Submit my order</button></div>
     </form>
   </div>
@@ -115,13 +122,24 @@ button{cursor:pointer}
     <p id="receiptText"></p>
     <div class="orderno" id="receiptOrder"></div>
     <div class="note" id="receiptNote"></div>
+    <p style="margin-top:14px"><a id="receiptTrack" href="#" class="hidden">Check the status of your order</a></p>
   </div>
 
   <div id="redeemed" class="done hidden">
     <div class="icon">✓</div>
     <h1>This link has already been used</h1>
-    <p id="redeemedText">Your order was already submitted. A confirmation was sent to your email.</p>
+    <p id="redeemedText">Your order was already submitted.</p>
     <div class="orderno" id="redeemedOrder"></div>
+    <div><span class="track" id="redeemedState"></span></div>
+    <div class="ship" id="redeemedShip"></div>
+  </div>
+
+  <div id="tracking" class="done hidden">
+    <div class="icon">✓</div>
+    <h1>Order status</h1>
+    <div class="orderno" id="trackOrder"></div>
+    <div><span class="track" id="trackState"></span></div>
+    <div class="ship" id="trackShip"></div>
   </div>
 </div>
 <div class="toast" id="toast"></div>
@@ -129,16 +147,55 @@ button{cursor:pointer}
 <script>
 const $=id=>document.getElementById(id);
 const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-const money=n=>'$'+Number(n||0).toFixed(2);
 const qs=new URLSearchParams(location.search);
-const token=qs.get('token')||'',slug=qs.get('slug')||'';
-const param=token?{token}:slug?{slug}:null;
-let state=null,tt;
+const token=qs.get('token')||'',open_=qs.get('open')||'',track=qs.get('track')||'';
+const param=token?{token}:open_?{open:open_}:null;
+let state=null,tt,captchaToken='',captchaWidget=null;
 
-function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2800);}
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),3200);}
 function fail(msg){$('loading').classList.add('hidden');$('error').textContent=msg;$('error').classList.remove('hidden');}
+function safeHttp(u){return /^https?:\/\//i.test(String(u||''))?String(u):'';}
+
+// One random request key per link, kept for the tab session so a double click or a lost response replays
+// the same order on the server instead of creating a second one. Cleared once the server has answered.
+function idemKey(){
+  const k='rdm-idem:'+(token||open_);
+  let v=sessionStorage.getItem(k);
+  if(!v){
+    const b=crypto.getRandomValues(new Uint8Array(16));
+    v=btoa(String.fromCharCode(...b)).replace(/\+/g,'-').replace(/\//g,'_').replace(/=+$/,'');
+    sessionStorage.setItem(k,v);
+  }
+  return v;
+}
+function clearIdemKey(){sessionStorage.removeItem('rdm-idem:'+(token||open_));}
+
+function showTrack(view,stateEl,shipEl){
+  stateEl.textContent=view&&view.label?view.label:'';
+  shipEl.textContent='';
+  (view&&view.shipments||[]).forEach(s=>{
+    const line=document.createElement('div');
+    line.textContent=[s.carrier,s.trackingNo,s.eta?('ETA '+s.eta):''].filter(Boolean).join(' · ');
+    const url=safeHttp(s.trackingUrl);
+    if(url){const a=document.createElement('a');a.href=url;a.rel='noopener noreferrer';a.target='_blank';a.textContent=' Track parcel';line.appendChild(a);}
+    shipEl.appendChild(line);
+  });
+}
 
 async function init(){
+  if(track){
+    try{
+      const r=await fetch('/api/public/redeem?'+new URLSearchParams({track}),{cache:'no-store'});
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+      $('loading').classList.add('hidden');
+      $('trackOrder').textContent=d.orderNo||'';
+      showTrack(d,$('trackState'),$('trackShip'));
+      if(d.isTest)$('testBar').classList.remove('hidden');
+      $('tracking').classList.remove('hidden');
+    }catch(e){fail(e.message||'This tracking link is not valid.');}
+    return;
+  }
   if(!param){fail('This page needs a valid gift link. Please open the link you received.');return;}
   try{
     const r=await fetch('/api/public/redeem?'+new URLSearchParams(param),{cache:'no-store'});
@@ -146,44 +203,67 @@ async function init(){
     if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
     state=d;
     $('loading').classList.add('hidden');
+    if(d.portal&&d.portal.test)$('testBar').classList.remove('hidden');
     if(d.redeemed){
       $('redeemedOrder').textContent=d.orderId||'';
-      $('redeemedText').textContent='This personal link has already been redeemed'+(d.recipientName?(' by '+d.recipientName):'')+'. Your order is being prepared.';
+      $('redeemedText').textContent='This personal link has already been redeemed'+(d.recipientName?(' by '+d.recipientName):'')+'.';
+      showTrack(d.track,$('redeemedState'),$('redeemedShip'));
       $('redeemed').classList.remove('hidden');
       return;
     }
     $('heroTitle').textContent=d.portal.title||'Your gift portal';
     $('heroDesc').textContent=d.portal.description||'Choose the items you would like, then enter your delivery address.';
     if(d.recipient){$('fName').value=d.recipient.name||'';$('fEmail').value=d.recipient.email||'';}
-    $('fCountry').innerHTML='<option value="">Select a country…</option>'+(d.countries||[]).map(c=>'<option value="'+c.code+'">'+esc(c.name)+'</option>').join('');
+    $('fCountry').innerHTML='<option value="">Select a country…</option>'+(d.countries||[]).map(c=>'<option value="'+esc(c.code)+'">'+esc(c.name)+'</option>').join('');
     renderProducts();
+    setupCaptcha(d.captcha);
     $('content').classList.remove('hidden');
   }catch(e){fail(e.message||'This portal is not available.');}
 }
+
+// The Turnstile script is only loaded when the server says this link needs it.
+function setupCaptcha(c){
+  if(!c||!c.siteKey)return;
+  $('captchaBox').classList.remove('hidden');
+  window.__onTurnstileLoad=()=>{
+    captchaWidget=window.turnstile.render('#captcha',{sitekey:c.siteKey,callback:t=>{captchaToken=t;},'expired-callback':()=>{captchaToken='';},'error-callback':()=>{captchaToken='';}});
+  };
+  const s=document.createElement('script');
+  s.src='https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit&onload=__onTurnstileLoad';
+  s.async=true;s.defer=true;
+  document.head.appendChild(s);
+}
+function resetCaptcha(){captchaToken='';try{if(window.turnstile&&captchaWidget!==null)window.turnstile.reset(captchaWidget);}catch(_){}}
 
 function renderProducts(){
   const products=state.products||[];
   if(!products.length){$('productList').innerHTML='<div class="note">No products are available in this portal yet.</div>';return;}
   $('productList').innerHTML=products.map((p,pi)=>{
-    const colors=(p.colors||[]).map(c=>({id:String(c?.id||''),name:c?.name||''}));
+    const colors=(p.colors||[]).map(c=>({id:String(c&&c.id||''),name:c&&c.name||''}));
     const hasColors=colors.length>0;
     const sizes=(p.sizes||[]).length?p.sizes:['OS'];
-    const variants=(p.variants||[]);
-    const limit=p.maxQty==null?'Unlimited':('Max '+p.maxQty+' per person');
-    const colorOpts=hasColors?colors.map((c,i)=>'<option value="'+esc(c.id)+'">'+esc(c.name||'Standard')+'</option>').join(''):'';
+    const limit=p.maxQty==null?'Choose what you need':('Max '+Number(p.maxQty)+' per person');
+    const colorOpts=hasColors?colors.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name||'Standard')+'</option>').join(''):'';
     const sizeOpts=sizes.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('');
-    return '<div class="product">'+(p.image?'<img src="'+esc(p.image)+'" alt="" />':'')
+    return '<div class="product" data-pi="'+pi+'">'+(p.image?'<img src="'+esc(p.image)+'" alt="" />':'')
       +'<div class="info"><h3>'+esc(p.name)+'</h3><div class="sku">SKU '+esc(p.sku)+'</div>'
       +'<span class="limit">'+esc(limit)+'</span>'
       +'<div class="opts">'
-      +(hasColors?'<div class="field"><label>Colour</label><select data-color="'+pi+'" onchange="updateStock('+pi+')">'+colorOpts+'</select></div>':'')
-      +'<div class="field"><label>Size</label><select data-size="'+pi+'" onchange="updateStock('+pi+')">'+sizeOpts+'</select></div>'
-      +'<div class="field"><label>Quantity</label><input type="number" data-qty="'+pi+'" min="1" value="1" onchange="recalc()" /></div>'
+      +(hasColors?'<div class="field"><label>Colour</label><select data-color="'+pi+'">'+colorOpts+'</select></div>':'')
+      +'<div class="field"><label>Size</label><select data-size="'+pi+'">'+sizeOpts+'</select></div>'
+      +'<div class="field"><label>Quantity</label><input type="number" data-qty="'+pi+'" min="0" max="100" value="0" /></div>'
       +'</div><div class="stock" id="stock-'+pi+'"></div></div></div>';
   }).join('');
   products.forEach((_,i)=>updateStock(i));
   recalc();
 }
+// One delegated listener instead of inline handlers (no server value ever ends up in a JS string).
+$('productList').addEventListener('change',e=>{
+  const t=e.target;
+  const pi=t.dataset.color??t.dataset.size??t.dataset.qty;
+  if(pi===undefined)return;
+  updateStock(Number(pi));
+});
 function variantFor(pi){
   const p=state.products[pi];
   const colorEl=document.querySelector('[data-color="'+pi+'"]');
@@ -194,11 +274,11 @@ function variantFor(pi){
   return {colorId,size,v};
 }
 function updateStock(pi){
-  const p=state.products[pi],{v}=variantFor(pi);
+  const {v}=variantFor(pi);
   const el=$('stock-'+pi);if(!el)return;
-  if(!v||v.available===null){el.textContent='Available';el.className='stock';return;}
-  if(v.available<=0){el.textContent='Out of stock';el.className='stock out';}
-  else{el.textContent=v.available+' in stock';el.className='stock';}
+  const qtyEl=document.querySelector('[data-qty="'+pi+'"]');
+  if(!v||!v.inStock){el.textContent='Out of stock';el.className='stock out';if(qtyEl){qtyEl.value=0;qtyEl.max=0;}}
+  else{el.textContent='In stock';el.className='stock';if(qtyEl){qtyEl.max=v.orderableMax;if(Number(qtyEl.value)>v.orderableMax)qtyEl.value=v.orderableMax;}}
   recalc();
 }
 function selectedItems(){
@@ -206,36 +286,32 @@ function selectedItems(){
     const qty=Number(document.querySelector('[data-qty="'+pi+'"]')?.value)||0;
     if(qty<1)return null;
     const {colorId,size,v}=variantFor(pi);
-    if(v&&v.available!==null&&qty>v.available)return {error:p.name+' — only '+v.available+' left'};
-    if(p.maxQty!=null&&qty>p.maxQty)return {error:p.name+' — limit is '+p.maxQty};
+    if(!v||!v.inStock)return {error:p.name+' is out of stock'};
+    if(qty>v.orderableMax)return {error:p.name+' - you can order up to '+v.orderableMax};
     return {productId:p.id,colorId,size,qty};
   }).filter(Boolean);
 }
 function recalc(){
   const items=selectedItems();
-  let total=0;
-  items.forEach(it=>{
-    if(it.error)return;
-    const p=state.products.find(x=>x.id===it.productId);
-    const tiers=(p?.tiers||[]).slice().sort((a,b)=>Number(a.quantity)-Number(b.quantity));
-    let unit=tiers.length?Number(tiers[0].price)||0:0;
-    for(const t of tiers)if(it.qty>=Number(t.quantity))unit=Number(t.price)||0;
-    total+=unit*it.qty;
-  });
   $('summaryText').textContent=items.length?(items.length+' item'+(items.length===1?'':'s')+' selected'):'Select items to continue';
-  $('summaryTotal').textContent=money(total);
 }
 
+let submitting=false;
 $('redeemForm').addEventListener('submit',async e=>{
   e.preventDefault();
+  if(submitting)return;              // a double click cannot start a second request
   const items=selectedItems();
   const bad=items.find(i=>i.error);
   if(bad){toast(bad.error);return;}
   if(!items.length){toast('Choose at least one item');return;}
+  if(!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast('Please complete the verification');return;}
+  submitting=true;
   const btn=$('submitBtn');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Submitting…';
   try{
     const r=await fetch('/api/public/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       ...param,
+      idemKey:idemKey(),
+      captchaToken:captchaToken||undefined,
       contact:{name:$('fName').value.trim(),email:$('fEmail').value.trim()},
       shipping:{name:$('fName').value.trim(),email:$('fEmail').value.trim(),phone:$('fPhone').value.trim(),
         countryCode:$('fCountry').value,state:$('fState').value.trim(),address1:$('fAddress1').value.trim(),
@@ -243,16 +319,19 @@ $('redeemForm').addEventListener('submit',async e=>{
       items,
     })});
     const d=await r.json().catch(()=>({}));
+    // 2xx and 409 are final answers: the key is spent. Network errors, 429 and 5xx keep it, so a retry replays.
+    if(r.ok||r.status===409)clearIdemKey();
     if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
     $('content').classList.add('hidden');
     $('receiptTitle').textContent=d.approvalStatus==='PENDING'?'Request submitted for approval':'Order submitted';
     $('receiptText').textContent=d.message||'Thank you. Your order has been received.';
     $('receiptOrder').textContent=d.orderNo||'';
     $('receiptNote').textContent='Keep this order number for your records.';
+    if(d.trackToken){const a=$('receiptTrack');a.href='/redeem/?track='+encodeURIComponent(d.trackToken);a.classList.remove('hidden');}
     $('receipt').classList.remove('hidden');
     window.scrollTo({top:0,behavior:'smooth'});
-  }catch(err){toast(err.message||'Could not submit your order');}
-  finally{btn.disabled=false;btn.textContent='Submit my order';}
+  }catch(err){toast(err.message||'Could not submit your order');resetCaptcha();}
+  finally{submitting=false;btn.disabled=false;btn.textContent='Submit my order';}
 });
 init();
 </script>

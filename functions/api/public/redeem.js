@@ -1,66 +1,132 @@
-// /api/public/redeem — no-login redemption endpoints for M3 Personal links and
-// M4 Open portal (HRT spec §5.2). Anonymous by design; fails closed on errors.
-//  GET  ?token=<invite token> | ?slug=<portal slug>
-//  POST { token?, slug?, contact:{name,email}, shipping:{...}, items:[{productId,colorId,size,qty}] }
+// /api/public/redeem — no-login redemption endpoints for M3 Personal links and M4 Open portal
+// (HRT spec §5.2). Anonymous by design (do NOT add login); hardened instead:
+//   same-origin POST only, JSON only, 16 KB cap, D1 throttles (per IP burst + hour, failed lookups,
+//   page loads, per portal), Turnstile for open portals, idempotency key, no prices, no stock numbers.
+//  GET  ?token=<64 hex> | ?open=<48 hex> | ?track=<32 hex>
+//  POST { token | open, contact:{name,email}, shipping:{...}, items:[{productId,colorId,size,qty}],
+//         idemKey, captchaToken }
 import { json } from '../../_lib/auth.js';
 import {
-  ensureRedemptionSchema, getPublicRedemption, submitRedemption,
-  shippingCountries,
+  ensureRedemptionSchema, getPublicRedemption, submitRedemption, trackRedemption,
 } from '../../_lib/redemption.js';
+import {
+  INVITE_TOKEN_RE, OPEN_TOKEN_RE, TRACK_TOKEN_RE, THROTTLE_LIMITS,
+  clientIp, ipAuditHash, ipKey, readCappedJson, sameOriginOk, throttleHit, throttlePeek,
+} from '../../_lib/public-guard.js';
+import { mailBaseUrl } from '../../_lib/redemption-mail.js';
 
 const HEADERS = {
   'Cache-Control': 'no-store',
   'X-Content-Type-Options': 'nosniff',
-  ReferrerPolicy: 'no-referrer',
+  'Referrer-Policy': 'no-referrer',
 };
-const reply = (data, status = 200) => json(data, status, HEADERS);
+const reply = (data, status = 200, extra = {}) => json(data, status, { ...HEADERS, ...extra });
+const tooMany = (retryAfter = 60) => reply({ error: 'Too many requests. Please try again later.', code: 'RATE_LIMITED' }, 429,
+  { 'Retry-After': String(Math.max(1, Number(retryAfter) || 60)) });
 
-function clientIp(request) {
-  return request.headers.get('CF-Connecting-IP')
-    || request.headers.get('x-forwarded-for')?.split(',')[0]?.trim()
-    || '';
+// Only errors raised by the app itself (they carry .status) show their message and code; anything else
+// (a database or runtime error) is reported as a generic failure so SQL text never reaches the public.
+function errorReply(e, label) {
+  const status = Number(e?.status) || 500;
+  const app = Number.isFinite(Number(e?.status)) && !!e?.status;
+  if (status >= 500) console.error(label, String(e?.message || e).slice(0, 160));
+  const expose = app && (status < 500 || !!e.code);
+  const extra = app && e?.retryAfter ? { 'Retry-After': String(e.retryAfter) } : {};
+  return reply({
+    error: expose ? (e.message || 'Request failed') : 'Could not complete the request',
+    code: app ? (e.code || undefined) : undefined,
+    shortages: app ? (e.shortages || undefined) : undefined,
+  }, status, extra);
 }
 
 export async function onRequestGet({ request, env }) {
   if (!env.DB) return reply({ error: 'Service unavailable' }, 503);
+  const ip = clientIp(request);
+  if (!ip) return reply({ error: 'Service unavailable' }, 503);
   const url = new URL(request.url);
-  const token = url.searchParams.get('token') || '';
-  const slug = url.searchParams.get('slug') || '';
-  if (!token && !slug) return reply({ error: 'A link token or portal slug is required' }, 400);
+  const token = String(url.searchParams.get('token') || '');
+  const open = String(url.searchParams.get('open') || '');
+  const track = String(url.searchParams.get('track') || '');
+  if (!token && !open && !track) return reply({ error: 'A link is required' }, 400);
   try {
     await ensureRedemptionSchema(env.DB);
-    const data = await getPublicRedemption(env.DB, { token, slug });
-    return reply({ ...data, countries: shippingCountries() });
+    const key = await ipKey(env, ip);
+    // Too many unknown links from one address: stop guessing (checked before any lookup).
+    try {
+      if (await throttlePeek(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup.windowSec) >= THROTTLE_LIMITS.failedLookup.limit) {
+        return tooMany(THROTTLE_LIMITS.failedLookup.windowSec);
+      }
+      const cfg = track ? THROTTLE_LIMITS.track : THROTTLE_LIMITS.get;
+      const hit = await throttleHit(env.DB, `${track ? 'track' : 'get'}:${key}`, cfg);
+      if (hit.limited) return tooMany(hit.retryAfter);
+    } catch { /* page loads fail open: the link itself is the secret */ }
+    try {
+      if (track) {
+        if (!TRACK_TOKEN_RE.test(track)) throw Object.assign(new Error('This tracking link is invalid'), { status: 404, lookupFailed: true });
+        return reply(await trackRedemption(env.DB, track));
+      }
+      if (token && !INVITE_TOKEN_RE.test(token)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
+      if (!token && !OPEN_TOKEN_RE.test(open)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
+      return reply(await getPublicRedemption(env.DB, { token, open }, env));
+    } catch (e) {
+      if (e?.lookupFailed) await throttleHit(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup).catch(() => {});
+      throw e;
+    }
   } catch (e) {
-    const status = Number(e?.status) || 500;
-    if (status >= 500) console.error('public redeem GET:', e?.message);
-    return reply({ error: e?.message || 'This portal is not available' }, status);
+    return errorReply(e, 'public redeem GET:');
   }
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost({ request, env, waitUntil }) {
   if (!env.DB) return reply({ error: 'Service unavailable' }, 503);
-  let body;
-  try { body = await request.json(); } catch { return reply({ error: 'Invalid JSON body' }, 400); }
-  const token = String(body?.token || '').slice(0, 128);
-  const slug = String(body?.slug || '').slice(0, 128);
-  if (!token && !slug) return reply({ error: 'A link token or portal slug is required' }, 400);
+  if (!sameOriginOk(request)) return reply({ error: 'Cross-origin requests are not allowed' }, 403);
+  const ip = clientIp(request);
+  if (!ip) return reply({ error: 'Service unavailable' }, 503);
   try {
-    const result = await submitRedemption(env.DB, env, {
-      token, slug,
-      contact: body?.contact,
-      shipping: body?.shipping,
-      items: body?.items,
-      ip: clientIp(request),
-    });
-    return reply(result, 201);
+    await ensureRedemptionSchema(env.DB);
+    const key = await ipKey(env, ip);
+    // Throttle first (every POST counts, valid or not), then parse. A broken throttle table fails closed.
+    try {
+      const burst = await throttleHit(env.DB, `post-burst:${key}`, THROTTLE_LIMITS.burst);
+      if (burst.limited) return tooMany(burst.retryAfter);
+      const hour = await throttleHit(env.DB, `post-hour:${key}`, THROTTLE_LIMITS.hour);
+      if (hour.limited) return tooMany(hour.retryAfter);
+      if (await throttlePeek(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup.windowSec) >= THROTTLE_LIMITS.failedLookup.limit) {
+        return tooMany(THROTTLE_LIMITS.failedLookup.windowSec);
+      }
+    } catch {
+      return reply({ error: 'Service temporarily unavailable' }, 503);
+    }
+    const parsed = await readCappedJson(request);
+    if (parsed.error) return reply({ error: parsed.error }, parsed.status);
+    const body = parsed.body;
+    const token = typeof body.token === 'string' ? body.token : '';
+    const open = typeof body.open === 'string' ? body.open : '';
+    if (!token && !open) return reply({ error: 'A link is required' }, 400);
+    const notObject = (v) => v != null && (typeof v !== 'object' || Array.isArray(v));
+    if (notObject(body.contact) || notObject(body.shipping)) return reply({ error: 'Invalid request' }, 400);
+    if (body.items != null && !Array.isArray(body.items)) return reply({ error: 'Invalid request' }, 400);
+    if (body.idemKey != null && typeof body.idemKey !== 'string') return reply({ error: 'Invalid request' }, 400);
+    if (body.captchaToken != null && typeof body.captchaToken !== 'string') return reply({ error: 'Invalid request' }, 400);
+    try {
+      const result = await submitRedemption(env.DB, env, {
+        token, open,
+        contact: body.contact,
+        shipping: body.shipping,
+        items: body.items,
+        idemKey: body.idemKey,
+        captchaToken: body.captchaToken,
+        ip,
+        ipHash: await ipAuditHash(env, ip),
+        waitUntil,
+        baseUrl: mailBaseUrl(env, request.url),
+      });
+      return reply(result, result.replayed ? 200 : 201);
+    } catch (e) {
+      if (e?.lookupFailed) await throttleHit(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup).catch(() => {});
+      throw e;
+    }
   } catch (e) {
-    const status = Number(e?.status) || 500;
-    if (status >= 500) console.error('public redeem POST:', e?.message);
-    return reply({
-      error: e?.message || 'Could not submit your order',
-      code: e?.code || undefined,
-      shortages: e?.shortages || undefined,
-    }, status);
+    return errorReply(e, 'public redeem POST:');
   }
 }
