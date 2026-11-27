@@ -1,4 +1,7 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
+import { auditStatement, auditWrite } from '../../_lib/audit.js';
+import { requestIpHash, snapshotOf, userAuditStatement } from '../../_lib/client-audit.js';
+import { ensureUserSupport } from '../../_lib/client-users.js';
 import { EMAIL_RE, USERNAME_RE, hashPassword, passwordFormat } from '../../_lib/customer-auth.js';
 import { ensurePortalSchema } from '../../_lib/portal.js';
 
@@ -11,11 +14,15 @@ import { ensurePortalSchema } from '../../_lib/portal.js';
  *  POST /api/admin/customers {action, ...}
  *       createClient   {code, name}
  *       updateClient   {id, name?, status?}
- *       createCustomer {email, username?, displayName?, clientId?, showcaseAccess?, password?}
- *       updateCustomer {id, email?, username?, displayName?, clientId?, showcaseAccess?, status?}
- *       resetPassword  {id, password?}
- *  createCustomer / resetPassword: when no password is given the server generates a temporary
- *  one and returns it once as `temporaryPassword` (it is never stored or shown again).
+ *       createCustomer {email, username?, displayName?, password, requirePasswordSetup?}
+ *       updateCustomer {id, email?, username?, displayName?, status?}
+ *       resetPassword  {id, password, requirePasswordSetup?}
+ *  Company access (client, role, Showcase access) is NOT managed here any more: clientId, showcaseAccess and portalRole
+ *  are refused with 400 USE_CLIENT_USERS (user-permission-design.md §5.4); use /admin/client-users.html. The list shows
+ *  the member role read-only. The server never generates or returns a password: createCustomer and resetPassword need
+ *  the password the admin typed, and a company member (except the transitional shared account) gets a reset link from
+ *  Client users instead (409 USE_CLIENT_USERS). resetPassword and disabling an account revoke the account's sessions.
+ *  Every write adds an audit_log row.
  *
  * Security: admin session (aud:'admin') on every method; same-origin only (no CORS);
  * no-store; parameterized SQL only; JSON body capped; password hashes are never returned.
@@ -44,18 +51,12 @@ function escapeLike(s) {
   return s.replace(/[\\%_]/g, (c) => `\\${c}`);
 }
 
-// 16 chars from an unambiguous alphabet (~92 bits)
-function temporaryPassword() {
-  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789';
-  const bytes = crypto.getRandomValues(new Uint8Array(16));
-  return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join('');
-}
-
 const CUSTOMER_SELECT = `SELECT c.id, c.email, c.username, c.display_name, c.status, c.client_id, c.showcase_access,
          c.portal_role, c.must_change_password,
          c.created_at, c.password_hash, cl.code AS client_code, cl.name AS client_name, cl.status AS client_status,
+         mu.role AS member_role, mu.status AS member_status, mu.client_id AS member_client_id,
          (SELECT COUNT(*) FROM orders o WHERE o.customer_id = c.id) AS order_count
-  FROM customers c LEFT JOIN clients cl ON cl.id = c.client_id`;
+  FROM customers c LEFT JOIN clients cl ON cl.id = c.client_id LEFT JOIN client_users mu ON mu.customer_id = c.id`;
 
 function rowToCustomer(r) {
   return {
@@ -71,6 +72,10 @@ function rowToCustomer(r) {
     showcaseAccess: Number(r.showcase_access) === 1,
     portalRole: r.portal_role === 'senior' ? 'senior' : 'viewer',
     mustChangePassword: Number(r.must_change_password) === 1,
+    // Read-only: the company role comes from client_users (managed in Client users), not from the old columns above.
+    memberRole: r.member_role || null,
+    memberStatus: r.member_status || null,
+    memberClientId: r.member_client_id ?? null,
     createdAt: r.created_at,
     orderCount: Number(r.order_count || 0),
     // Only the format, never the hash: 'pbkdf2' | 'legacy' | 'none'
@@ -106,6 +111,7 @@ export async function onRequestGet({ request, env }) {
   if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
   if (!await requireAdmin(request, env)) return reply({ error: 'Unauthorized' }, 401);
   await ensurePortalSchema(env.DB);
+  await ensureUserSupport(env.DB); // client_users (read-only member role in the list), audit_log
 
   const params = new URL(request.url).searchParams;
   try {
@@ -176,7 +182,26 @@ async function readJsonBody(request) {
 }
 
 class InputError extends Error {
-  constructor(message, status = 400) { super(message); this.status = status; }
+  constructor(message, status = 400, code = undefined) { super(message); this.status = status; this.code = code; }
+}
+
+// Company access fields that moved to client_users (spec §5.4, T18): any mention is refused, whatever the value.
+const COMPANY_ACCESS_FIELDS = ['clientId', 'showcaseAccess', 'portalRole'];
+function refuseCompanyAccessFields(body) {
+  for (const key of COMPANY_ACCESS_FIELDS) {
+    if (Object.hasOwn(body, key)) throw new InputError('Company access is managed under Client users (/admin/client-users.html), not here', 400, 'USE_CLIENT_USERS');
+  }
+}
+async function memberOf(db, id) {
+  return db.prepare('SELECT customer_id, client_id, role, status FROM client_users WHERE customer_id = ?1').bind(id).first();
+}
+// Audit row for an admin write (best effort unless it is part of a batch). Ids, states and field NAMES only; no address, no name.
+const ACCOUNT_AUDIT = { actorKind: 'cyndi_admin', entity: 'customer' };
+async function accountAudit(env, request, admin, p) {
+  return {
+    ...ACCOUNT_AUDIT, actorId: String(admin.username), clientId: p.clientId ?? null, entity: p.entity || 'customer', entityId: String(p.entityId),
+    action: p.action, before: snapshotOf(p.before), after: snapshotOf(p.after), ipHash: await requestIpHash(env, request), note: p.note || null,
+  };
 }
 
 function textField(raw, label, max) {
@@ -238,12 +263,13 @@ function normPortalRole(raw) {
   return raw;
 }
 
+// The admin types the password. The server never invents one and never sends one back.
 function normPassword(raw) {
-  if (raw === undefined || raw === null || raw === '') return { password: temporaryPassword(), generated: true };
+  if (raw === undefined || raw === null || raw === '') throw new InputError('A password is required (the server no longer generates temporary passwords)');
   if (typeof raw !== 'string') throw new InputError('Password must be text');
   if (raw.length < 8) throw new InputError('Password must be at least 8 characters');
   if (raw.length > 128) throw new InputError('Password is too long (max 128 characters)');
-  return { password: raw, generated: false };
+  return { password: raw };
 }
 
 function requireId(raw) {
@@ -255,7 +281,7 @@ function requireId(raw) {
 const now = () => new Date().toISOString();
 
 const actions = {
-  async createClient(env, body) {
+  async createClient(env, body, admin, request) {
     const code = typeof body.code === 'string' ? body.code.trim().toUpperCase() : '';
     if (!CLIENT_CODE_RE.test(code)) throw new InputError('Client code must be 2–20 letters, digits, dash or underscore');
     const name = textField(body.name, 'Name', 120);
@@ -266,12 +292,15 @@ const actions = {
     const res = await env.DB.prepare(
       "INSERT INTO clients (code, name, status, created_at, updated_at) VALUES (?1, ?2, 'active', ?3, ?3)"
     ).bind(code, name, ts).run();
-    return { client: await loadClient(env.DB, res.meta?.last_row_id) };
+    const id = res.meta?.last_row_id;
+    await auditWrite(env.DB, await accountAudit(env, request, admin, { entity: 'client', entityId: id, clientId: id, action: 'client.create', after: { status: 'active' } }));
+    return { client: await loadClient(env.DB, id) };
   },
 
-  async updateClient(env, body) {
+  async updateClient(env, body, admin, request) {
     const id = requireId(body.id);
-    if (!await loadClient(env.DB, id)) throw new InputError('Client not found', 404);
+    const before = await loadClient(env.DB, id);
+    if (!before) throw new InputError('Client not found', 404);
     const sets = [];
     const binds = [id];
     const set = (col, v) => { binds.push(v); sets.push(`${col} = ?${binds.length}`); };
@@ -284,33 +313,37 @@ const actions = {
     if (status !== undefined) set('status', status);
     if (!sets.length) throw new InputError('Nothing to update');
     set('updated_at', now());
-    await env.DB.prepare(`UPDATE clients SET ${sets.join(', ')} WHERE id = ?1`).bind(...binds).run();
+    const entry = await accountAudit(env, request, admin, {
+      entity: 'client', entityId: id, clientId: id, action: 'client.update', before: { status: before.status }, after: { status: status ?? before.status },
+      note: `fields: ${[body.name !== undefined ? 'name' : null, status !== undefined ? 'status' : null].filter(Boolean).join(',')}`,
+    });
+    await env.DB.batch([env.DB.prepare(`UPDATE clients SET ${sets.join(', ')} WHERE id = ?1`).bind(...binds), auditStatement(env.DB, entry, 'changes() > 0')]);
     return { client: await loadClient(env.DB, id) };
   },
 
-  async createCustomer(env, body) {
+  async createCustomer(env, body, admin, request) {
+    refuseCompanyAccessFields(body);
     const email = await normEmail(env.DB, body.email);
     const username = (await normUsername(env.DB, body.username)) ?? null;
     const displayName = textField(body.displayName, 'Display name', 60) ?? null;
-    const clientId = (await normClientId(env.DB, body.clientId)) ?? null;
-    const showcaseAccess = normBool(body.showcaseAccess, 'showcaseAccess') ?? 0;
-    const portalRole = normPortalRole(body.portalRole) ?? (showcaseAccess ? 'senior' : 'viewer');
     const requireSetup = body.requirePasswordSetup === true;
-    const { password, generated } = normPassword(body.password);
+    const { password } = normPassword(body.password);
     const rec = await hashPassword(password, env);
+    // A new account here is a plain shop account: no company, no Showcase access. Company access comes from an invitation.
     const res = await env.DB.prepare(
       `INSERT INTO customers (email, password_hash, password_salt, display_name, status, created_at, client_id, showcase_access, username, portal_role, must_change_password)
-       VALUES (?1, ?2, ?3, ?4, 'active', ?5, ?6, ?7, ?8, ?9, ?10)`
-    ).bind(email, rec.hash, rec.salt, displayName, now(), clientId, showcaseAccess, username, portalRole, requireSetup ? 1 : 0).run();
-    const out = { customer: await loadCustomer(env.DB, res.meta?.last_row_id) };
-    // 需求：管理员可留空密码 → 生成临时密码并强制客户首次自设。临时密码只返回这一次。
-    if (generated || requireSetup) out.temporaryPassword = password;
-    return out;
+       VALUES (?1, ?2, ?3, ?4, 'active', ?5, NULL, 0, ?6, 'viewer', ?7)`
+    ).bind(email, rec.hash, rec.salt, displayName, now(), username, requireSetup ? 1 : 0).run();
+    const id = res.meta?.last_row_id;
+    await auditWrite(env.DB, await accountAudit(env, request, admin, { entityId: id, action: 'account.create', after: { status: 'active' }, note: 'shop account, no company' }));
+    return { customer: await loadCustomer(env.DB, id) };
   },
 
-  async updateCustomer(env, body) {
+  async updateCustomer(env, body, admin, request) {
+    refuseCompanyAccessFields(body);
     const id = requireId(body.id);
-    if (!await loadCustomer(env.DB, id)) throw new InputError('Customer not found', 404);
+    const current = await loadCustomer(env.DB, id);
+    if (!current) throw new InputError('Customer not found', 404);
     const sets = [];
     const binds = [id];
     const set = (col, v) => { binds.push(v); sets.push(`${col} = ?${binds.length}`); };
@@ -319,30 +352,60 @@ const actions = {
     if (username !== undefined) set('username', username);
     const displayName = textField(body.displayName, 'Display name', 60);
     if (displayName !== undefined) set('display_name', displayName);
-    const clientId = await normClientId(env.DB, body.clientId);
-    if (clientId !== undefined) set('client_id', clientId);
-    const showcaseAccess = normBool(body.showcaseAccess, 'showcaseAccess');
-    if (showcaseAccess !== undefined) set('showcase_access', showcaseAccess);
-    const portalRole = normPortalRole(body.portalRole);
-    if (portalRole !== undefined) set('portal_role', portalRole);
     const status = normStatus(body.status);
+    const disabling = status === 'disabled' && current.status !== 'disabled';
     if (status !== undefined) set('status', status);
+    if (disabling) set('sessions_valid_after', Date.now()); // the account is signed out everywhere, also after a later re-enable
     if (!sets.length) throw new InputError('Nothing to update');
-    await env.DB.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?1`).bind(...binds).run();
+    // The last active client_admin of a company keeps their account (code check; trigger 0020b is the back-stop).
+    const guard = disabling
+      ? ` AND (NOT EXISTS (SELECT 1 FROM client_users m WHERE m.customer_id = customers.id AND m.role = 'client_admin' AND m.status = 'active')
+          OR EXISTS (SELECT 1 FROM client_users m JOIN client_users o ON o.client_id = m.client_id AND o.customer_id <> m.customer_id
+            JOIN customers oc ON oc.id = o.customer_id
+            WHERE m.customer_id = customers.id AND o.role = 'client_admin' AND o.status = 'active' AND oc.status = 'active'))`
+      : '';
+    const fields = [body.email !== undefined ? 'email' : null, username !== undefined ? 'username' : null,
+      displayName !== undefined ? 'displayName' : null, status !== undefined ? 'status' : null].filter(Boolean).join(',');
+    const entry = await accountAudit(env, request, admin, {
+      entityId: id, clientId: current.memberClientId, action: 'account.update',
+      before: { status: current.status }, after: { status: status ?? current.status, sessionsRevoked: disabling || undefined }, note: `fields: ${fields}`,
+    });
+    let res;
+    try {
+      res = await env.DB.batch([
+        env.DB.prepare(`UPDATE customers SET ${sets.join(', ')} WHERE id = ?1${guard}`).bind(...binds),
+        auditStatement(env.DB, entry, 'changes() > 0'),
+      ]);
+    } catch (e) {
+      if (/LAST_CLIENT_ADMIN/.test(`${e?.message} ${e?.cause?.message || ''}`)) throw new InputError('A company must keep at least one active administrator', 409, 'LAST_ADMIN');
+      throw e;
+    }
+    if (!Number(res?.[0]?.meta?.changes)) throw new InputError('A company must keep at least one active administrator', 409, 'LAST_ADMIN');
     return { customer: await loadCustomer(env.DB, id) };
   },
 
-  async resetPassword(env, body) {
+  async resetPassword(env, body, admin, request) {
     const id = requireId(body.id);
-    if (!await loadCustomer(env.DB, id)) throw new InputError('Customer not found', 404);
+    const current = await loadCustomer(env.DB, id);
+    if (!current) throw new InputError('Customer not found', 404);
+    // Company members get a reset LINK sent to their own address (Client users). The only exception is the transitional
+    // shared storefront account, which has no real mailbox: Cyndi sets its password by hand (and tells HRT by phone).
+    const member = await memberOf(env.DB, id);
+    if (member && member.role !== 'client_shared') throw new InputError('Use "Reset access" in Client users: it sends a reset link to the user\'s own address', 409, 'USE_CLIENT_USERS');
     const requireSetup = body.requirePasswordSetup === true;
-    const { password, generated } = normPassword(body.password);
+    const { password } = normPassword(body.password);
     const rec = await hashPassword(password, env);
-    await env.DB.prepare('UPDATE customers SET password_hash = ?2, password_salt = ?3, must_change_password = ?4 WHERE id = ?1')
-      .bind(id, rec.hash, rec.salt, requireSetup ? 1 : 0).run();
-    const out = { customer: await loadCustomer(env.DB, id) };
-    if (generated || requireSetup) out.temporaryPassword = password;
-    return out;
+    const ipHash = await requestIpHash(env, request);
+    const audit = member
+      ? userAuditStatement(env.DB, { actor: { actorKind: 'cyndi_admin', actorId: String(admin.username) }, clientId: member.client_id, customerId: id, action: 'access.reset',
+        before: { role: member.role, status: member.status }, after: { role: member.role, status: member.status, sessionsRevoked: true }, ipHash, note: 'password set by Cyndi admin' }, 'changes() > 0')
+      : auditStatement(env.DB, await accountAudit(env, request, admin, { entityId: id, action: 'account.password', after: { sessionsRevoked: true } }), 'changes() > 0');
+    await env.DB.batch([
+      env.DB.prepare('UPDATE customers SET password_hash = ?2, password_salt = ?3, must_change_password = ?4, sessions_valid_after = ?5 WHERE id = ?1')
+        .bind(id, rec.hash, rec.salt, requireSetup ? 1 : 0, Date.now()),
+      audit,
+    ]);
+    return { customer: await loadCustomer(env.DB, id) };
   },
 };
 
@@ -358,11 +421,12 @@ export async function onRequestPost({ request, env }) {
   if (!handler) return reply({ error: 'Unknown action' }, 400);
 
   try {
-    const out = await handler(env, body);
+    await ensureUserSupport(env.DB); // client_users (member check), audit_log
+    const out = await handler(env, body, admin, request);
     console.log(`admin customers: ${admin.username} ${body.action} ${body.id ?? ''}`.trim());
     return reply({ ok: true, ...out });
   } catch (e) {
-    if (e instanceof InputError) return reply({ error: e.message }, e.status);
+    if (e instanceof InputError) return reply({ error: e.message, ...(e.code ? { code: e.code } : {}) }, e.status);
     // UNIQUE constraint races (email / username / client code)
     if (/UNIQUE/i.test(e?.message || '')) return reply({ error: 'That value is already in use' }, 409);
     console.error('admin customers: write', e?.message);

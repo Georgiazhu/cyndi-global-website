@@ -111,3 +111,16 @@ POST /api/admin/upload
 
 迁移 0019（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**），顺序和说明写在各文件头：
 `0019_redemption_hardening.sql`（A，整文件）→ `0019_redemption_hardening_columns.sql`（B，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0019_redemption_hardening_finish.sql`（C，整文件）→ 部署新代码并验证 → `0019b_redemption_hardening_after_deploy.sql`（D 触发器，整文件，文件末尾有回滚段）。每个文件末尾都有一条只读检查，`found` 必须等于 `expected`。
+
+## 客户用户邀请（P3：`/api/client/users`、`/api/admin/client-users`、`/api/public/invite`）
+
+邀请和重置访问的链接由服务器发邮件，令牌只存哈希，页面和接口都不会显示链接。上线前在 Cloudflare Pages 的环境变量里确认：
+
+| 变量 | 必需 | 作用 |
+|---|---|---|
+| `REDEEM_PUBLIC_BASE_URL` | **必需**（生产） | 邀请链接的站点地址（`https://…`）。没配置时，非本机请求创建邀请会得到 503 `NOT_CONFIGURED`：服务器不会用请求头里的 Host 拼链接。 |
+| `RESEND_API_KEY` + `EMAIL_FROM` | 必需 | 发邀请邮件。没配置时邀请照样创建，响应里 `mailSent:false`，配置好后用"重发"。 |
+| `AUDIT_IP_SECRET` | 建议 | 审计行和限流键里的 IP 哈希密钥；不设则审计 `ip_hash` 为空。 |
+| `REDEEM_MAIL_MODE=log` | **只用于本地** | 不发邮件，只在控制台打印邮件类型、收件人域名，以及一行 `invite[log] … link=…`（本地调试用的一次性链接）。生产环境必须不设。 |
+
+顺序：粘贴 0020 A、B、C → 部署代码并检查 `GET /api/client/me` → 粘贴 `0020b_tenancy_after_deploy.sql`（最后一位 `client_admin` 的后备触发器）。

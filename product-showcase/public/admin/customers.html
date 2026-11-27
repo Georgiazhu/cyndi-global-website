@@ -54,6 +54,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <a href="/admin/products.html">Products</a>
     <a href="/admin/orders.html">Orders</a>
     <a href="/admin/customers.html" class="on" aria-current="page">Customers</a>
+    <a href="/admin/client-users.html">Client users</a>
     <a href="/admin/projects.html">Projects</a>
     <a href="/admin/showcase.html">Showcase</a>
     <a href="/admin/inventory.html">Inventory</a>
@@ -65,7 +66,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <!-- Clients -->
     <div class="card">
       <h2>Clients</h2>
-      <p class="sub" style="margin:-6px 0 12px">A client groups customer accounts (e.g. HRT). Disabling a client blocks Showcase access for all its customers.</p>
+      <p class="sub" style="margin:-6px 0 12px">A client groups customer accounts (e.g. HRT). Disabling a client blocks portal and Showcase access for all its users. People and roles are managed under <a href="/admin/client-users.html">Client users</a>.</p>
       <form id="clientForm" class="row" style="margin-bottom:12px">
         <label for="cCode" class="hidden">Client code</label>
         <input id="cCode" type="text" placeholder="Code (e.g. HRT)" maxlength="20" required style="width:160px">
@@ -94,7 +95,7 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       <table>
         <thead><tr>
           <th scope="col">Email</th><th scope="col">Username</th><th scope="col" class="hide-sm">Name</th>
-          <th scope="col">Client</th><th scope="col">Showcase</th><th scope="col">Access level</th><th scope="col">Status</th><th scope="col" class="num hide-sm">Orders</th>
+          <th scope="col">Company</th><th scope="col">Company role</th><th scope="col">Status</th><th scope="col" class="num hide-sm">Orders</th>
         </tr></thead>
         <tbody id="rows"></tbody>
       </table>
@@ -113,11 +114,6 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
     <button type="button" class="secondary small" id="dClose">Close</button>
   </div>
   <div id="dMsg" class="msg hidden" role="status"></div>
-  <div id="dSecret" class="hidden" role="alert">
-    <h3>Temporary password</h3>
-    <p class="sub" style="margin:0 0 6px">Shown only once. Copy it now and send it to the customer through a private channel.</p>
-    <div id="dSecretValue" class="secret"></div>
-  </div>
   <form id="custForm" style="margin-top:14px">
     <div class="field"><label for="fEmail">Email (login)</label><input id="fEmail" type="email" maxlength="254" required autocomplete="off"></div>
     <div class="grid2">
@@ -125,19 +121,18 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
       <div class="field"><label for="fDisplay">Display name</label><input id="fDisplay" type="text" maxlength="60" autocomplete="off"></div>
     </div>
     <div class="grid2">
-      <div class="field"><label for="fClient">Client</label><select id="fClient"></select></div>
       <div class="field" id="fStatusWrap"><label for="fStatus">Status</label>
         <select id="fStatus"><option value="active">Active</option><option value="disabled">Disabled</option></select></div>
-    </div>
-    <div class="field"><label class="inline"><input id="fShowcase" type="checkbox"> Showcase access</label></div>
-    <div class="grid2">
-      <div class="field"><label for="fRole">Access level</label>
-        <select id="fRole"><option value="viewer">Viewer — browse only</option><option value="senior">Senior — query + download</option></select></div>
       <div class="field" style="display:flex;align-items:flex-end;padding-bottom:4px">
         <label class="inline"><input id="fRequireSetup" type="checkbox"> Require customer to set password on first sign-in</label></div>
     </div>
+    <div class="field" id="dCompany">
+      <label>Company access (read only)</label>
+      <div class="sub" id="dCompanyText"></div>
+      <a href="/admin/client-users.html" class="sub">Manage under Client users</a>
+    </div>
     <div class="field" id="fPasswordWrap">
-      <label for="fPassword">Initial password (leave empty to generate a temporary one)</label>
+      <label for="fPassword">Initial password (you type it; the server never generates or shows one)</label>
       <input id="fPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password">
     </div>
     <button type="submit" id="fSave">Save</button>
@@ -145,9 +140,10 @@ td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
   <div id="resetBox" class="hidden">
     <h3>Password</h3>
     <p class="sub" id="pwState" style="margin:0 0 8px"></p>
+    <p class="sub" id="pwMemberNote" style="margin:0 0 8px"></p>
     <div class="row">
       <label for="rPassword" class="hidden">New password</label>
-      <input id="rPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="New password (empty = generate)" style="flex:1;width:auto;min-width:200px">
+      <input id="rPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="New password (required)" style="flex:1;width:auto;min-width:200px">
       <button type="button" class="secondary" id="rBtn">Reset password</button>
     </div>
   </div>
@@ -191,6 +187,8 @@ function post(body){return api(API,{method:'POST',headers:{'Content-Type':'appli
 function showLogin(){closeDrawer();AdminAuth.requireLogin()}
 function showEditor(){$('editorView').classList.remove('hidden')}
 function statusPill(s){return h('span',{class:'pill '+(s==='active'?'on':'off'),text:s==='active'?'Active':'Disabled'})}
+function roleLabel(r){return {client_admin:'Admin',client_buyer:'Buyer',client_designer:'Designer',client_viewer:'Viewer',client_shared:'Shared login'}[r]||String(r||'')}
+function companyOf(c){const id=c.memberClientId;if(id==null)return '—';const cl=state.clients.find(x=>x.id===id);return cl?cl.code:'#'+id}
 function fmtDate(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}
 
 // ---------- Clients ----------
@@ -257,15 +255,14 @@ async function load(){
 }
 function renderRows(){
   const tb=$('rows');clear(tb);
-  if(!state.customers.length){tb.appendChild(h('tr',null,h('td',{colspan:'8',class:'empty',text:'No customers match.'})));return;}
+  if(!state.customers.length){tb.appendChild(h('tr',null,h('td',{colspan:'7',class:'empty',text:'No customers match.'})));return;}
   for(const c of state.customers){
     const tr=h('tr',{tabindex:'0',class:state.open&&state.open.id===c.id?'sel':null,'aria-label':'Edit customer '+c.email},
       h('td',{text:c.email}),
       h('td',{text:c.username||'—'}),
       h('td',{class:'hide-sm',text:c.displayName||'—'}),
-      h('td',{text:c.clientCode||'—'}),
-      h('td',null,c.showcaseAccess?h('span',{class:'pill sc',text:'Yes'}):h('span',{class:'sub',text:'No'})),
-      h('td',null,h('span',{class:'pill '+(c.portalRole==='senior'?'sc':''),text:c.portalRole==='senior'?'Senior':'Viewer'})),
+      h('td',{text:companyOf(c)}),
+      h('td',null,c.memberRole?h('span',{class:'pill sc',text:roleLabel(c.memberRole)}):h('span',{class:'sub',text:'No access'})),
       h('td',null,statusPill(c.status)),
       h('td',{class:'num hide-sm',text:String(c.orderCount)}));
     tr.addEventListener('click',()=>openCustomer(c,tr));
@@ -282,12 +279,6 @@ function renderPager(pages){
 }
 
 // ---------- Drawer (create / edit) ----------
-function fillClientSelect(selected){
-  const sel=$('fClient');clear(sel);
-  sel.appendChild(h('option',{value:'',text:'No client'}));
-  for(const c of state.clients)sel.appendChild(h('option',{value:String(c.id),text:c.code+' — '+c.name+(c.status==='active'?'':' (disabled)')}));
-  sel.value=selected==null?'':String(selected);
-}
 function openDrawer(fromEl){
   if($('drawer').classList.contains('hidden'))state.lastFocus=fromEl||document.activeElement;
   $('overlay').classList.remove('hidden');$('drawer').classList.remove('hidden');$('drawer').focus();
@@ -296,7 +287,7 @@ function pwText(c){
   const f=c.passwordFormat;
   return f==='pbkdf2'?'Password is set (PBKDF2).':f==='legacy'?'Password is set (legacy hash; upgraded automatically at next sign-in).':'No usable password — reset it to let this customer sign in.';
 }
-function resetDrawerMsgs(){hide($('dMsg'));hide($('dSecret'));$('dSecretValue').textContent=''}
+function resetDrawerMsgs(){hide($('dMsg'))}
 function openCustomer(c,fromEl){
   resetDrawerMsgs();
   state.open=c;
@@ -305,10 +296,14 @@ function openCustomer(c,fromEl){
   $('dTitle').textContent=c.email;
   $('dSub').textContent='Customer #'+c.id+' · created '+fmtDate(c.createdAt)+' · '+c.orderCount+' order'+(c.orderCount===1?'':'s');
   $('fEmail').value=c.email;$('fUsername').value=c.username||'';$('fDisplay').value=c.displayName||'';
-  fillClientSelect(c.clientId);$('fStatus').value=c.status;$('fShowcase').checked=!!c.showcaseAccess;
-  $('fRole').value=c.portalRole==='senior'?'senior':'viewer';$('fRequireSetup').checked=false;
+  $('fStatus').value=c.status;$('fRequireSetup').checked=false;
+  $('dCompanyText').textContent=c.memberRole?companyOf(c)+' · '+roleLabel(c.memberRole)+(c.memberStatus==='disabled'?' (disabled)':''):'No company access (shop account only)';
+  $('dCompany').classList.remove('hidden');
   $('fStatusWrap').classList.remove('hidden');$('fPasswordWrap').classList.add('hidden');$('fPassword').value='';
   $('resetBox').classList.remove('hidden');$('rPassword').value='';$('pwState').textContent=pwText(c);
+  const member=c.memberRole&&c.memberRole!=='client_shared';
+  $('pwMemberNote').textContent=member?'This user belongs to a company: send a reset link from Client users instead (the password is never set by hand).':'';
+  $('rPassword').disabled=!!member;$('rBtn').disabled=!!member;
   $('fSave').textContent='Save changes';
   openDrawer(fromEl);
 }
@@ -316,9 +311,9 @@ function openNew(){
   resetDrawerMsgs();
   state.open=null;
   $('dTitle').textContent='New customer';
-  $('dSub').textContent='Creates a sign-in account for the shop and (optionally) the Showcase.';
-  $('fEmail').value='';$('fUsername').value='';$('fDisplay').value='';fillClientSelect(null);
-  $('fShowcase').checked=false;$('fRole').value='viewer';$('fRequireSetup').checked=true;
+  $('dSub').textContent='Creates a shop sign-in account. Company access (portal, Showcase) comes from an invitation under Client users.';
+  $('fEmail').value='';$('fUsername').value='';$('fDisplay').value='';
+  $('fRequireSetup').checked=true;$('dCompany').classList.add('hidden');
   $('fStatusWrap').classList.add('hidden');
   $('fPasswordWrap').classList.remove('hidden');$('fPassword').value='';
   $('resetBox').classList.add('hidden');$('fSave').textContent='Create customer';
@@ -327,18 +322,15 @@ function openNew(){
 function closeDrawer(){
   if($('drawer').classList.contains('hidden'))return;
   $('overlay').classList.add('hidden');$('drawer').classList.add('hidden');
-  $('dSecretValue').textContent='';state.open=null;
+  state.open=null;
   document.querySelectorAll('#rows tr.sel').forEach(r=>r.classList.remove('sel'));
   if(state.lastFocus&&document.contains(state.lastFocus))state.lastFocus.focus();
 }
-function showSecret(pw){if(!pw)return;$('dSecretValue').textContent=pw;$('dSecret').classList.remove('hidden')}
 
 $('custForm').addEventListener('submit',async e=>{
   e.preventDefault();hide($('dMsg'));
-  const clientVal=$('fClient').value;
   const common={email:$('fEmail').value.trim(),username:$('fUsername').value.trim()||null,
-    displayName:$('fDisplay').value.trim()||null,clientId:clientVal?Number(clientVal):null,
-    showcaseAccess:$('fShowcase').checked,portalRole:$('fRole').value};
+    displayName:$('fDisplay').value.trim()||null};
   const btn=$('fSave');btn.disabled=true;
   try{
     if(state.open){
@@ -349,10 +341,11 @@ $('custForm').addEventListener('submit',async e=>{
       openCustomer(b.customer,null);show($('dMsg'),'Saved');
     }else{
       const pw=$('fPassword').value;
-      const b=await post(Object.assign({action:'createCustomer',requirePasswordSetup:$('fRequireSetup').checked},common,pw?{password:pw}:{}));
+      if(pw.length<8){show($('dMsg'),'Enter an initial password (at least 8 characters)',true);btn.disabled=false;return;}
+      const b=await post(Object.assign({action:'createCustomer',requirePasswordSetup:$('fRequireSetup').checked,password:pw},common));
       $('fPassword').value='';
       openCustomer(b.customer,null);
-      show($('dMsg'),'Customer created');showSecret(b.temporaryPassword);
+      show($('dMsg'),'Customer created');
     }
     await loadClients();load();
   }catch(err){if(!(err instanceof AuthError))show($('dMsg'),err.message,true)}
@@ -361,13 +354,14 @@ $('custForm').addEventListener('submit',async e=>{
 $('rBtn').addEventListener('click',async()=>{
   const c=state.open;if(!c)return;
   const pw=$('rPassword').value;
-  if(!confirm('Reset the password for '+c.email+'?'))return;
+  if(pw.length<8){show($('dMsg'),'Enter the new password (at least 8 characters)',true);return;}
+  if(!confirm('Reset the password for '+c.email+'? They are signed out everywhere.'))return;
   resetDrawerMsgs();$('rBtn').disabled=true;
   try{
-    const b=await post(Object.assign({action:'resetPassword',id:c.id,requirePasswordSetup:true},pw?{password:pw}:{}));
+    const b=await post({action:'resetPassword',id:c.id,requirePasswordSetup:true,password:pw});
     $('rPassword').value='';
     openCustomer(b.customer,null);
-    show($('dMsg'),'Password reset');showSecret(b.temporaryPassword);
+    show($('dMsg'),'Password reset');
   }catch(err){if(!(err instanceof AuthError))show($('dMsg'),err.message,true)}
   finally{$('rBtn').disabled=false}
 });

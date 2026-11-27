@@ -202,6 +202,7 @@ tr:last-child td{border-bottom:0}
     <button data-view="purchase-orders">Purchase Orders</button>
     <button data-view="requisitions">Requisitions</button>
     <button data-view="inventory">Inventory</button>
+    <button data-view="team" id="navTabTeam" class="hidden">Team</button>
   </nav>
   <div class="right"><span class="avatar">AL</span><span class="user-meta">Alex Lin<small>alex.lin@cyndiglobal.com</small><a href="#" onclick="portalExit(event)">Logout</a></span></div>
 </div>
@@ -275,6 +276,8 @@ tr:last-child td{border-bottom:0}
   <div class="footbar"><button class="btn" onclick="confirmOrder()">Confirm Purchase Order</button><span class="note" id="ofNote"></span><span class="note" id="ofTotal" style="font-weight:700;color:var(--ink)"></span></div>
 </section>
 
+<!-- TEAM TAB (users.manage; filled by team-tab.js) -->
+<section class="view" id="view-team" aria-label="Team"></section>
 
 <!-- PURCHASE ORDERS -->
 <section class="view" id="view-orders">
@@ -1052,5 +1055,6 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 })();
 </script>
 <script src="/portal/dashboard/access.js"></script>
+<script src="/portal/dashboard/team-tab.js"></script>
 </body>
 </html>
