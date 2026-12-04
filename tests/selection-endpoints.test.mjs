@@ -561,7 +561,10 @@ test('list filters: projectNo and status are validated (400), a status filter na
   assert.equal((await list(w, 'admin', '?projectNo=PRJ-26')).status, 400);
   assert.equal((await list(w, 'admin', '?projectNo=PRJ-26-999')).status, 404);
   const all = await jsonOf(await list(w, 'admin'));
-  assert.deepEqual(all.projects.map((p) => p.projectNo), [w.projectNo], 'only projects that have a sheet show up without a project filter');
+  assert.deepEqual(all.projects.map((p) => p.projectNo).sort(), [w.projectNo, second.projectNo].sort(), 'projects with a sheet show up, and so does one waiting for the Showcase list');
+  assert.equal(all.projects.find((p) => p.projectNo === second.projectNo).awaitingShowcase, true);
+  assert.equal(all.projects.find((p) => p.projectNo === w.projectNo).awaitingShowcase, false);
+  assert.deepEqual((await jsonOf(await list(w, 'admin', '?status=draft'))).projects.map((p) => p.projectNo), [w.projectNo], 'a status filter never lists a waiting project');
   assert.equal((await jsonOf(await list(w, 'admin', '?status=draft'))).projects.length, 1);
   assert.equal((await jsonOf(await list(w, 'admin', '?status=confirmed'))).projects.length, 0);
   const one = await jsonOf(await list(w, 'admin', `?projectNo=${second.projectNo}`));

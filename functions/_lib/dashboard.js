@@ -306,6 +306,31 @@ async function shortlistsFromSheets(db, projectNos) {
   return out;
 }
 
+/**
+ * What the Projects tab needs to say whose turn it is, per project: sheet status and line count, whether Cyndi published the project
+ * Showcase list, and the mockup counts by status. Never throws (a database without those tables simply has no facts).
+ */
+async function turnFacts(db, projectNos, canMockups) {
+  const out = new Map(projectNos.map((no) => [no, { sheetStatus: null, sheetLines: 0, showcasePublished: false, mockupCounts: {} }]));
+  const marks = (part) => part.map((_, k) => `?${k + 1}`).join(', ');
+  const read = async (sql, each) => {
+    for (let i = 0; i < projectNos.length; i += 90) {
+      const part = projectNos.slice(i, i + 90);
+      try { for (const r of (await db.prepare(sql.replace('%IN%', marks(part))).bind(...part).all()).results || []) each(r); } catch (e) {
+        console.error('dashboard turn facts:', String(e?.message || e).slice(0, 120));
+      }
+    }
+  };
+  await read('SELECT s.project_no, s.status, (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS n FROM selection_sheets s WHERE s.project_no IN (%IN%)',
+    (r) => { const f = out.get(r.project_no); if (f) { f.sheetStatus = r.status; f.sheetLines = Number(r.n) || 0; } });
+  await read("SELECT project_no FROM project_showcases WHERE status = 'published' AND project_no IN (%IN%)",
+    (r) => { const f = out.get(r.project_no); if (f) f.showcasePublished = true; });
+  if (canMockups) {
+    await read("SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE status <> 'void' AND project_no IN (%IN%) GROUP BY project_no, status",
+      (r) => { const f = out.get(r.project_no); if (f) f.mockupCounts[r.status] = Number(r.n) || 0; });
+  }
+  return out;
+}
 // One read assembles every dashboard section from real D1 rows.
 // `scope` = { clientId, caps } from requireClientCapability (the client tier, P2): projects and orders are
 // read by client_id (every member of the company sees the same projects), and the sections a role may not see
@@ -384,6 +409,7 @@ export async function loadDashboard(db, user, scope = null) {
   };
   const shapeActivity = (list) => (!scope || (hasPrice(caps) && caps.has('order.view'))
     ? list : list.filter((a) => !PRICED_ACTIVITY.has(a.action)));
+  const facts = withProjects ? await turnFacts(db, projectRows.map((r) => r.project_no), !scope || caps.has('mockup.view')) : new Map();
   const projects = projectRows.map((r) => {
     const activity = shapeActivity(byProject.get(r.project_no) || []);
     return {
@@ -398,6 +424,8 @@ export async function loadDashboard(db, user, scope = null) {
       done: projectIsClosed(r),
       closed: projectIsClosed(r) && r.status !== 'completed',
       status: r.status || 'active',
+      phase: r.phase || '',
+      ...(facts.get(r.project_no) || {}),
       // S3a: the old keys shortlist / stage / done stay (the Showcase app reads them). The shortlist is derived from the project's selection
       // sheet (one entry per product); only a project that has no sheet at all still shows its old shortlist_json (read-only history).
       // Only with shortlist.view (portal-access rule).

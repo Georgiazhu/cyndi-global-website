@@ -212,7 +212,7 @@ test('comment images: 4 images, wrong type, wrong magic bytes, too big and "one 
   await rejects(addComment(w.db, { ...asAdminA(), mockupId: m, body: 'x', images: [png(1)] }), 'STORAGE_UNAVAILABLE');
   assert.equal(count(w.sqlite, 'mockup_comments'), 1);
 });
-test('comment images follow the comment rules: viewer and buyer are NO_CAPABILITY, a todo mockup is NOT_FOUND for a client, another company gets NOT_FOUND', async () => {
+test('comment images follow the comment rules: viewer and buyer are NO_CAPABILITY, a todo mockup is WRONG_STATUS for a client, another company gets NOT_FOUND', async () => {
   const w = await mockupWorld({ world: { E: true } });
   const ids = mockupIds(w);
   await up(w, ids.p1, png(1)); await submitMockup(w.db, { ...asCyndi(), mockupId: ids.p1 });
@@ -220,7 +220,7 @@ test('comment images follow the comment rules: viewer and buyer are NO_CAPABILIT
   await rejects(post(asViewerA(), ids.p1), 'NO_CAPABILITY');
   await rejects(post(asBuyerA(), ids.p1), 'NO_CAPABILITY');
   await rejects(post(asAdminB(), ids.p1), 'NOT_FOUND');
-  await rejects(post(asAdminA(), ids.p3), 'NOT_FOUND');
+  await rejects(post(asAdminA(), ids.p3), 'WRONG_STATUS');
   assert.equal((await post(asCyndi(), ids.p3)).comment.images.length, 1, 'Cyndi may comment on a todo mockup');
   assert.equal(count(w.sqlite, 'mockup_comment_images'), 1);
   assert.equal(w.bucket.keys().length, 2, 'the design image and the one comment image');

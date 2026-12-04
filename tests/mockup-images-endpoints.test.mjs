@@ -156,7 +156,7 @@ test('comment image limits over HTTP: 4 images, wrong type, wrong magic bytes, o
   // a multipart body without a text is refused by the domain like a JSON one
   assert.equal((await w.comment(id, 'designer', {}, [png(1)])).status, 400);
 });
-test('comment endpoints: viewer and buyer are 403, another company is 404, a todo mockup is 404 for a client, no session is 401; Cyndi cannot use the client route', async () => {
+test('comment endpoints: viewer and buyer are 403, another company is 404, a todo mockup is refused (409) for a client, no session is 401; Cyndi cannot use the client route', async () => {
   const w = await world();
   const ids = mockupIds(w);
   await w.design(ids.p1);
@@ -169,7 +169,7 @@ test('comment endpoints: viewer and buyer are 403, another company is 404, a tod
   assert.equal((await w.sendBack(ids.p1, 'designer', { round: 1, reason: 'x' }, [png(1)])).status, 403, 'a designer comments but does not return');
   assert.equal((await w.comment(ids.p1, 'adminB', { body: 'x' }, [png(1)])).status, 404);
   assert.equal((await w.sendBack(ids.p1, 'adminB', { round: 1, reason: 'x' }, [png(1)])).status, 404);
-  assert.equal((await w.comment(ids.p3, 'admin', { body: 'x' }, [png(1)])).status, 404, 'todo');
+  assert.equal((await w.comment(ids.p3, 'admin', { body: 'x' }, [png(1)])).status, 409, 'todo: waiting for Cyndi');
   const anon = await w.call(cComments.onRequestPost, `/api/client/mockups/${ids.p1}/comments`, { method: 'POST', params: { id: String(ids.p1) }, form: w.imageForm({ body: 'x' }, [png(1)]) });
   assert.equal(anon.status, 401);
   assert.equal((await w.call(cComments.onRequestPost, `/api/client/mockups/${ids.p1}/comments`, { cookie: w.cookies.cyndi, method: 'POST', params: { id: String(ids.p1) }, form: w.imageForm({ body: 'x' }, [png(1)]) })).status, 401);

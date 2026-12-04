@@ -941,11 +941,12 @@ test('the whole flow gives the same results without any trigger installed (the S
 test('client list: no todo, no file of a round in preparation, progress {ready,total}, review count only for a role that can approve; status=todo is refused', async () => {
   const w = await mockupWorld();
   const ids = mockupIds(w);
-  // nothing submitted yet: three todos exist but the client sees no card, only the progress
+  // nothing submitted yet: three todos exist; the client sees them as bare cards (status todo, no files / comments / hash) plus the progress
   let list = await listMockups(w.db, asAdminA());
   assert.equal(list.groups.length, 1);
   let g = list.groups[0];
-  assert.deepEqual(g.mockups, []); assert.deepEqual(g.removed, []);
+  assert.deepEqual(g.mockups.map((m) => m.status), ['todo', 'todo', 'todo']); assert.deepEqual(g.removed, []);
+  assert.ok(g.mockups.every((m) => m.files.length === 0 && m.comments.length === 0 && m.contentHash === null && m.latestFile == null));
   assert.deepEqual(g.progress, { ready: 0, total: 3 });
   assert.equal(g.selectionConfirmed, true); assert.equal(g.selectionOpen, false); assert.equal(g.selectionStatus, 'confirmed');
   assert.deepEqual(g.project, { projectNo: w.projectNo, name: 'Autumn kit', phase: 'SELECTION_CONFIRMED' });
@@ -955,22 +956,23 @@ test('client list: no todo, no file of a round in preparation, progress {ready,t
   const s3 = await submitDesign(w, ids.p3, { n: 3, files: 2 });
   list = await listMockups(w.db, asAdminA());
   g = list.groups[0];
-  assert.deepEqual(g.mockups.map((m) => m.productId), ['p3'], 'only the submitted mockup is a card');
+  assert.deepEqual(g.mockups.filter((m) => m.status !== 'todo').map((m) => m.productId), ['p3'], 'one submitted card; the others are bare todo cards');
+  assert.deepEqual(g.mockups.find((m) => m.productId === 'p1').files, [], 'the file in preparation stays hidden');
   assert.deepEqual(g.progress, { ready: 1, total: 3 });
   assert.deepEqual(list.counts, { toReview: 1 });
-  const card = g.mockups[0];
+  const card = g.mockups.find((m) => m.productId === 'p3');
   assert.equal(card.status, 'submitted'); assert.equal(card.round, 1); assert.equal(card.contentHash, s3.contentHash);
   assert.deepEqual(card.files.map((f) => [f.round, f.label]), [[1, 'view 1'], [1, 'view 2']]);
   assert.equal(card.productName, 'Tote'); assert.equal(card.sku, 'TB-03');
   assert.deepEqual(card.lines, [{ colorId: '', colorName: '', size: '', qty: 5, note: '' }]);
   // a designer sees the card but has no review count and no content hash of an approved one
   const d = await listMockups(w.db, asDesignerA());
-  assert.equal(d.groups[0].mockups.length, 1); assert.equal(d.counts, undefined);
+  assert.equal(d.groups[0].mockups.length, 3); assert.equal(d.counts, undefined);
   // a todo mockup and a file in preparation are invisible to the client by id as well
   await rejects(getMockup(w.db, { ...asAdminA(), mockupId: ids.p1 }), 'NOT_FOUND');
   const prepFile = rows(w.sqlite, 'SELECT id FROM mockup_files WHERE mockup_id = ?', ids.p1)[0].id;
   await rejects(getFileForRead(w.db, { ...asAdminA(), kind: 'mockup', fileId: prepFile }), 'NOT_FOUND');
-  await rejects(addComment(w.db, { ...asAdminA(), mockupId: ids.p1, body: 'can you see me?' }), 'NOT_FOUND');
+  await rejects(addComment(w.db, { ...asAdminA(), mockupId: ids.p1, body: 'can you see me?' }), 'WRONG_STATUS');
   // but Cyndi sees everything: the todo, the file in preparation and its uploader
   const cyndi = await listMockups(w.db, asCyndi());
   assert.deepEqual(cyndi.groups[0].mockups.map((m) => m.status).sort(), ['submitted', 'todo', 'todo']);

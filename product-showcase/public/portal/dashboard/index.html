@@ -191,7 +191,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261204a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261205a" />
 </head>
 <body>
 
@@ -607,7 +607,10 @@ function projectCard(p){
     latest='<div class="latest"><span class="newdot"></span><b>Latest action</b> · '+esc(who)+' — '+detail+' <span class="when">'+esc((p.latest.at||'').slice(0,16).replace('T',' '))+'</span></div>';
   }
   const city=p.deliveryCity?' · Delivery City: <b>'+esc(p.deliveryCity)+'</b>':'';
-  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+esc(p.name)+'</h3><span class="pid">'+esc(p.id)+'</span>'+(p.closed?'<span class="pid">Closed</span>':'')+'</div><div class="pmeta">Created by <b>'+esc(p.creator)+'</b> · '+esc(p.created)+city+'</div>'+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
+  // "Your turn: ..." / "Waiting for Cyndi: ..." (wording and the shared greyed class live in tabs-common.js)
+  const turn=window.CyndiTabs&&window.CyndiTabs.projectTurn?window.CyndiTabs.projectTurn(p):null;
+  const turnHtml=turn?'<div class="pturn"><span class="'+(turn.kind==='wait'?'tb-waiting':'tb-yourturn')+'">'+esc(turn.text)+'</span></div>':'';
+  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+esc(p.name)+'</h3><span class="pid">'+esc(p.id)+'</span>'+(p.closed?'<span class="pid">Closed</span>':'')+'</div><div class="pmeta">Created by <b>'+esc(p.creator)+'</b> · '+esc(p.created)+city+'</div>'+turnHtml+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
 }
 function renderProjects(){
   $('activeProjects').innerHTML=projects.filter(p=>!p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No current projects.</div></div>';
@@ -1125,11 +1128,11 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261204a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261204a"></script>
-<script src="/portal/dashboard/item-views.js?v=20261204a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261204a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261204a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261204a"></script>
+<script src="/portal/dashboard/access.js?v=20261205a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261205a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261205a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261205a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261205a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261205a"></script>
 </body>
 </html>

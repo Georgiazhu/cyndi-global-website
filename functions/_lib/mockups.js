@@ -385,7 +385,7 @@ async function buildViews(db, rows, { admin }) {
     const view = {
       id: Number(r.id), projectNo: r.project_no, productId: r.product_id,
       productName: product ? product.name : null, sku: product ? product.sku : null, image: product ? product.image : null,
-      status: r.status, round: Number(r.round), submittedAt: r.submitted_at || null, note: r.note,
+      status: r.status, round: Number(r.round), submittedAt: r.submitted_at || null, note: !admin && r.status === 'todo' ? null : r.note,
       // the approve request carries it together with `round`; only a submitted mockup can be approved
       contentHash: admin || r.status === 'submitted' ? r.content_hash || null : null,
       // computed, not stored: the product's lines changed after the mockup was submitted (D35)
@@ -395,7 +395,7 @@ async function buildViews(db, rows, { admin }) {
       // the LATEST design both sides preview: the first file of the highest SUBMITTED round (never a file still in preparation).
       // Only ids and metadata; the bytes are read through the access-checked file routes, never from a public URL.
       latestFile: latestOf(byFile.get(Number(r.id)) || []),
-      comments: (byComment.get(Number(r.id)) || []).map((c) => ({
+      comments: (!admin && r.status === 'todo' ? [] : byComment.get(Number(r.id)) || []).map((c) => ({
         id: Number(c.id), side: c.author_kind === 'cyndi_admin' ? 'cyndi' : 'client',
         author: c.author_kind === 'cyndi_admin' ? 'Cyndi' : (c.display_name || 'Client user'), at: c.created_at, body: c.body,
         kind: c.kind === 'return' ? 'return' : 'comment', images: imagesOf.get(Number(c.id)) || [],
@@ -435,7 +435,7 @@ function statusFilter(v, admin) {
  * Mockups grouped by project. Client: every project of the client (newest first, at most 100 groups) with its live mockups,
  * `removed` (void mockups that were submitted once, read-only), `progress` {ready, total} (the todo ones only count in `total`),
  * the selection state, and the brand assets of the project; counts.toReview (submitted ones) only for a role with mockup.approve.
- * A todo mockup and a file of a round in preparation are never returned to a client. Cyndi sees everything.
+ * A client gets a todo mockup as a bare card (product, lines, status; no comments, note or files); a file of a round in preparation is never returned. Cyndi sees everything.
  * A client gets no group for a project without a non-void mockup (never confirmed Shortlist); Cyndi still gets every project.
  */
 export async function listMockups(db, args) {
@@ -459,7 +459,8 @@ export async function listMockups(db, args) {
     WHERE m.project_no IN (${marks(part.length)}) ORDER BY m.project_no, m.id`).bind(...part).all()).results || []) : [];
   const sheets = new Map();
   for (const r of await inChunks(nos, async (part) => (await db.prepare(`SELECT project_no, status, revision FROM selection_sheets WHERE project_no IN (${marks(part.length)})`).bind(...part).all()).results || [])) sheets.set(r.project_no, r);
-  const visible = who.admin ? rows : rows.filter((r) => r.status !== 'todo' && (r.status !== 'void' || Number(r.round) >= 1));
+  // a client also gets the todo mockups (greyed "waiting for Cyndi" cards); buildViews strips everything but product, lines and status
+  const visible = who.admin ? rows : rows.filter((r) => r.status !== 'void' || Number(r.round) >= 1);
   const views = new Map((await buildViews(db, visible, { admin: who.admin })).map((v) => [v.id, v]));
   const assets = await assetsByProject(db, nos);
   const groups = shown.map((p) => {
@@ -467,7 +468,7 @@ export async function listMockups(db, args) {
     const live = mine.filter((r) => r.status !== 'void');
     const sheet = sheets.get(p.project_no) || null;
     const pick = (r) => views.get(Number(r.id));
-    let main = mine.filter((r) => r.status !== 'void' && (who.admin || r.status !== 'todo')).map(pick);
+    let main = mine.filter((r) => r.status !== 'void').map(pick);
     let removed = mine.filter((r) => r.status === 'void' && views.has(Number(r.id))).map(pick);
     if (filter) {
       main = main.filter((v) => v.status === filter);
@@ -875,7 +876,8 @@ export async function addComment(db, args) {
   const body = text(args?.body, 'body', MOCKUP_LIMITS.COMMENT, { newline: true, required: true });
   const now = args?.now || nowIso();
   const m = await loadMockup(db, mockupId, clientId);
-  if (!admin && m.status === 'todo') throw notFound('Mockup not found'); // the client cannot see a todo
+  // Waiting for Cyndi (todo: first design in progress; returned: revising): the client's thread is read-only until she submits
+  if (!admin && (m.status === 'todo' || m.status === 'returned')) throw fail('WRONG_STATUS', 'Cyndi is working on this design. You can comment again when she submits it.', { status: m.status });
   if (m.status === 'void') throw fail('MOCKUP_VOID', 'This product is no longer in the selection');
   assertBound(m, await sheetOf(db, m.project_no));
   const kind = admin ? 'cyndi_admin' : 'client_user';
@@ -883,7 +885,7 @@ export async function addComment(db, args) {
   if (uploads.length) requireBucket(args?.bucket);
   const keys = await storeImages(args?.bucket, `mockups/${m.client_id}/${m.project_no}/${m.id}/c`, uploads);
   const statements = [
-    guardStmt(db, `${BOUND_SQL} AND m.client_id = ?2 AND m.status <> 'void'${admin ? '' : " AND m.status <> 'todo'"})
+    guardStmt(db, `${BOUND_SQL} AND m.client_id = ?2 AND m.status <> 'void'${admin ? '' : " AND m.status NOT IN ('todo', 'returned')"})
       AND (SELECT COUNT(*) FROM mockup_comments WHERE mockup_id = ?1 AND kind = 'comment') < ?3`, [mockupId, Number(m.client_id), MOCKUP_LIMITS.COMMENTS_PER_MOCKUP]),
     rdxBind(db, `INSERT INTO mockup_comments (mockup_id, client_id, author_kind, author_id, body, created_at, kind) VALUES (?1, ?2, ?3, ?4, ?5, ?6, 'comment')`,
       [mockupId, Number(m.client_id), kind, actor.actorId, body, now]),

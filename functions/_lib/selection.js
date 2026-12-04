@@ -388,6 +388,14 @@ export async function createProject(db, args) {
 }
 
 // ---- project loading -----------------------------------------------------------------------------------
+/**
+ * THE rule for "this project cannot be picked yet because Cyndi has not published its Showcase list": no published list on a project
+ * that is still open. Open decision (owner): projects without a curated list may later fall back to the full Showcase; switching that on
+ * means changing this one function (the portal reads the `awaitingShowcase` flag the Shortlist list carries, never the rule itself).
+ */
+export function awaitsShowcaseList(project, publishedNos) {
+  return !publishedNos.has(project.project_no) && !CLOSED_PHASES.includes(project.phase);
+}
 const PROJECT_COLS = 'project_no, client_id, title, phase, status, created_by, created_at, updated_at, shortlist_json';
 async function loadProject(db, projectNo, clientId) {
   const row = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE project_no = ?1 AND client_id = ?2`)
@@ -1357,9 +1365,11 @@ export async function listShortlist(db, args) {
   // Which projects appear: all that have a matching sheet; a project asked for by number always; a project that
   // only has the old shortlist_json (no sheet at all) when no status filter is set.
   const anySheet = new Set((await db.prepare('SELECT DISTINCT project_no FROM selection_sheets WHERE client_id = ?1').bind(clientId).all()).results.map((r) => r.project_no));
+  // A project with no sheet that still waits for Cyndi's Showcase list is listed too (a greyed "waiting" card), see awaitsShowcaseList.
+  const publishedNos = new Set((await db.prepare("SELECT project_no FROM project_showcases WHERE client_id = ?1 AND status = 'published'").bind(clientId).all()).results.map((r) => r.project_no));
   const shown = projectRows.filter((p) => projectNo
     || sheetByProject.has(p.project_no)
-    || (!status && !anySheet.has(p.project_no) && legacyList(p.shortlist_json).length > 0));
+    || (!status && !anySheet.has(p.project_no) && (legacyList(p.shortlist_json).length > 0 || awaitsShowcaseList(p, publishedNos))));
   shown.sort((a, b) => {
     const da = sheetByProject.get(a.project_no)?.status === 'draft' ? 0 : 1;
     const db2 = sheetByProject.get(b.project_no)?.status === 'draft' ? 0 : 1;
@@ -1449,6 +1459,7 @@ export async function listShortlist(db, args) {
       },
       showcase: sc ? { status: 'published', publishedAt: sc.published_at, updatedAt: sc.updated_at } : null,
       sheet,
+      awaitingShowcase: !s && awaitsShowcaseList(p, publishedNos),
     };
     if (!anySheet.has(p.project_no)) {
       const legacy = legacyList(p.shortlist_json);

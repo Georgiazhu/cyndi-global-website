@@ -184,14 +184,17 @@
 
   // ---------- one card per product ----------
   function renderCard(g, v, readOnly) {
-    var canAct = g.selectionConfirmed === true && !readOnly;
-    var card = h('div', { class: 'tb-vcard tb-product' + (v.status === 'submitted' ? ' tb-latest' : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
+    var canAct = g.selectionConfirmed === true && !readOnly && v.status !== 'todo' && v.status !== 'returned';
+    // todo / returned: the client has done their part and waits for Cyndi (greyed, read-only; one shared class)
+    var waitText = readOnly ? '' : T.mockupWaitingText(v.status);
+    var card = h('div', { class: 'tb-vcard tb-product' + (v.status === 'submitted' ? ' tb-latest' : '') + (waitText ? ' ' + T.WAITING_CLASS : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
     card.appendChild(I.cardHead(v, { selection: linesText(v.lines), roundText: num(v.round) > 0 ? 'Round ' + num(v.round) : '', when: v.updatedAt || v.submittedAt }));
     var right = h('div', { class: 'tb-vstack' });
     var left = I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } });
     if (v.linesChanged && !readOnly) right.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
     if (readOnly) right.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
 
+    if (waitText) right.appendChild(h('p', { class: 'tb-waiting-label', role: 'status', text: waitText }));
     var dec = I.decision(v, { commentUrl: commentUrl });
     if (dec) right.appendChild(dec);
 
@@ -220,6 +223,7 @@
     } else if (v.status === 'returned' && !readOnly) {
       right.appendChild(h('p', { class: 'tb-hint', text: 'Returned to Cyndi. A new round will appear here when Cyndi submits it.' }));
     }
+    if (waitText) right.appendChild(h('p', { class: 'tb-hint tb-waiting-note', text: 'Comments are paused while Cyndi works on this design. Earlier comments stay below.' }));
     card.appendChild(I.cardBody(left, right));
     // only the latest set is shown (the gallery above): one mockup per product, no history of older rounds (D32)
     card.appendChild(renderThread(v, showMsg, canAct));

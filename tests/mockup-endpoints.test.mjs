@@ -200,15 +200,16 @@ test('GET /api/client/mockups: no todo, no file of a round in preparation, progr
   assert.equal(first.status, 200);
   const g0 = (await jsonOf(first)).groups[0];
   assert.deepEqual(g0.progress, { ready: 0, total: 3 });
-  assert.deepEqual(g0.mockups, [], 'a client never sees a todo');
+  assert.deepEqual(g0.mockups.map((m) => m.status), ['todo', 'todo', 'todo'], 'a client sees a todo as a bare "waiting for Cyndi" card');
+  assert.ok(g0.mockups.every((m) => m.files.length === 0 && m.comments.length === 0 && m.contentHash === null && m.latestFile == null), 'no files, comments or hash on a todo');
   await w.adminUpload(ids.p1, png(1));                       // a file in preparation
-  assert.deepEqual((await jsonOf(await w.list('admin'))).groups[0].mockups, []);
+  assert.deepEqual((await jsonOf(await w.list('admin'))).groups[0].mockups.find((m) => m.productId === 'p1').files, [], 'a file in preparation stays hidden');
   await w.design(ids.p3, 2);
   const body = await jsonOf(await w.list('admin'));
   const g = body.groups[0];
   assert.deepEqual(g.progress, { ready: 1, total: 3 });
-  assert.equal(g.mockups.length, 1);
-  const m = g.mockups[0];
+  assert.equal(g.mockups.length, 3);
+  const m = g.mockups.find((x) => x.status === 'submitted');
   assert.equal(m.productId, 'p3'); assert.equal(m.status, 'submitted'); assert.equal(m.round, 1);
   assert.match(m.contentHash, /^[a-f0-9]{64}$/);
   assert.equal(m.files.length, 1); assert.equal(m.files[0].round, 1); assert.equal(m.files[0].contentType, 'image/png');
@@ -216,23 +217,27 @@ test('GET /api/client/mockups: no todo, no file of a round in preparation, progr
   // keys: the only key that looks like a price is progress.total (a count of designs)
   const bad = [...keysOf(body)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k) || /key|r2|sha|bucket|path|url/i.test(k));
   assert.deepEqual(bad, ['total']);
-  assert.doesNotMatch(JSON.stringify(body), /mockups\/7\/|assets\/7\/|\.png"|cyndi-test|ops-a/);
+  assert.doesNotMatch(JSON.stringify(body).replace(/"image":"[^"]*"/g, ''), /mockups\/7\/|assets\/7\/|\.png"|cyndi-test|ops-a/); // the product's own image is catalogue data
   // a designer sees the same mockups but not the review counter; the other client sees nothing of it
   const designer = await jsonOf(await w.list('designer'));
-  assert.equal(designer.groups[0].mockups.length, 1); assert.equal(designer.counts, undefined);
+  assert.equal(designer.groups[0].mockups.length, 3); assert.equal(designer.counts, undefined);
   const other = await jsonOf(await w.list('adminB'));
   assert.deepEqual(other.groups, []);
   // filters
   assert.equal((await jsonOf(await w.list('admin', '?status=approved'))).groups[0].mockups.length, 0);
+  assert.equal((await jsonOf(await w.list('admin', '?status=submitted'))).groups[0].mockups.length, 1);
   assert.equal((await w.list('admin', '?status=todo')).status, 400);
   assert.equal((await w.list('admin', '?projectNo=nonsense')).status, 400);
   assert.equal((await w.list('admin', '?projectNo=PRJ-99-999')).status, 404);
   assert.equal((await w.list('adminB', `?projectNo=${w.projectNo}`)).status, 404, 'the other company cannot even ask for it');
 });
-test('POST comments: the designer may comment (mockup.comment), the text is stored once, never in audit; a todo mockup is 404 for a client', async () => {
+test('POST comments: the designer may comment (mockup.comment), the text is stored once, never in audit; a todo mockup is refused (409) for a client', async () => {
   const w = await world();
   const ids = mockupIds(w);
-  assert.equal((await w.comment(ids.p1, 'hello')).status, 404, 'todo is invisible to the client');
+  const waiting = await w.comment(ids.p1, 'hello');
+  assert.equal(waiting.status, 409, 'todo: waiting for Cyndi, the server refuses the comment');
+  assert.equal((await jsonOf(waiting)).code, 'WRONG_STATUS');
+  assert.equal(count(w.sqlite, 'mockup_comments'), 0);
   await w.design(ids.p1);
   const ok = await w.comment(ids.p1, 'Please make the logo bigger\nthanks');
   assert.equal(ok.status, 200);
@@ -826,4 +831,41 @@ test('mockup pages: the latest design URL is built only from the access-checked 
   assert.match(read('portal/dashboard/mockups-tab.js'), /FILE_ROUTE = '\/api\/client\/mockup-files\/'/);
   assert.match(read('admin/project-tabs.js'), /I\.latestDesign\(m, \{ fileUrl: function \(id\) \{ return adminFileUrl\(id\); \} \}\)/);
   assert.match(read('admin/project-tabs.js'), /ADMIN_FILE = '\/api\/admin\/mockup-files\/'/);
+});
+// =====================================================================================================
+// "Waiting for Cyndi": todo and returned mockups are shown to the client but the server refuses every client write on them
+// =====================================================================================================
+test('waiting for Cyndi: a todo mockup is listed as a bare card, and comment, approve and return are refused by the server', async () => {
+  const w = await world();
+  const ids = mockupIds(w);
+  const card = (await jsonOf(await w.list('admin'))).groups[0].mockups.find((m) => m.productId === 'p1');
+  assert.equal(card.status, 'todo'); assert.deepEqual(card.files, []); assert.equal(card.contentHash, null);
+  const commentsBefore = count(w.sqlite, 'mockup_comments');
+  const c = await w.comment(ids.p1, 'hurry up', 'admin');
+  assert.equal(c.status, 409); assert.equal((await jsonOf(c)).code, 'WRONG_STATUS');
+  assert.equal((await w.approve(ids.p1, 1, 'a'.repeat(64))).status, 409, 'approve refused on a todo');
+  assert.equal((await w.sendBack(ids.p1, 1, 'nope')).status, 409, 'return refused on a todo');
+  assert.equal(count(w.sqlite, 'mockup_comments'), commentsBefore, 'nothing was stored');
+  assert.equal(rows(w.sqlite, 'SELECT status FROM mockups WHERE id = ?', ids.p1)[0].status, 'todo');
+});
+test('waiting for Cyndi: a returned mockup keeps its reason and images for the client, but comment, approve and return are refused until Cyndi submits again', async () => {
+  const w = await world();
+  const ids = mockupIds(w);
+  const d = await w.design(ids.p1, 2);
+  assert.equal((await w.comment(ids.p1, 'before the decision', 'admin')).status, 200, 'a submitted mockup still takes comments');
+  assert.equal((await w.sendBack(ids.p1, d.round, 'Logo too small')).status, 200);
+  const view = (await jsonOf(await w.list('admin'))).groups[0].mockups.find((m) => m.productId === 'p1');
+  assert.equal(view.status, 'returned'); assert.equal(view.decision.reason, 'Logo too small');
+  assert.ok(view.comments.some((x) => x.kind === 'return'), 'the return reason stays readable');
+  const n = count(w.sqlite, 'mockup_comments');
+  for (const who of ['admin', 'designer']) {
+    const r = await w.comment(ids.p1, 'one more thing', who);
+    assert.equal(r.status, 409, who); assert.equal((await jsonOf(r)).code, 'WRONG_STATUS');
+  }
+  assert.equal((await w.approve(ids.p1, d.round, d.contentHash)).status, 409);
+  assert.equal((await w.sendBack(ids.p1, d.round, 'again')).status, 409);
+  assert.equal(count(w.sqlite, 'mockup_comments'), n, 'nothing was stored');
+  const d2 = await w.design(ids.p1, 5); // Cyndi submits round 2: the card is live again
+  assert.equal((await w.comment(ids.p1, 'looks better', 'admin')).status, 200);
+  assert.equal((await w.approve(ids.p1, d2.round, d2.contentHash)).status, 200);
 });

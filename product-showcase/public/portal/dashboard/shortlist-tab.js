@@ -184,6 +184,10 @@
       p.phase ? h('span', { class: 'tb-chip tb-chip-muted', text: phaseLabel(p.phase) }) : null,
       p.createdBy ? h('span', { class: 'tb-sub', text: 'Created by ' + p.createdBy }) : null
     ]);
+    if (!latest && !legacy.length && T.awaitingShowcase(p)) {
+      // greyed, no actions: Cyndi has not published the project Showcase list yet
+      return h('details', { class: 'tb-group ' + T.WAITING_CLASS, open: true }, [summary, h('div', { class: 'tb-group-body' }, h('p', { class: 'tb-waiting-label', role: 'status', text: T.SHOWCASE_WAIT_TEXT }))]);
+    }
     var body = h('div', { class: 'tb-group-body' });
     if (latest) {
       var needOptions = latest.status === 'draft' && can('selection.edit') && objs(latest.lines).length > 0;
