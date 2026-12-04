@@ -1,0 +1,315 @@
+/*
+ * SAMPLE DATA for ?preview=1 only. Loaded on demand by tabs-common.js / admin/project-tabs.js; nothing in the
+ * normal pages loads this file. No network call is made; changes live in memory and vanish on reload.
+ *
+ *   ?preview=1&role=admin|designer|viewer   Portal role (client_admin / client_designer / client_viewer)
+ *   ?preview=1&state=empty|slow|403|404|501|error   force a screen state for the list calls
+ * The admin page (/admin/projects.html?preview=1) uses the Cyndi samples at the bottom.
+ * Like the real server, price keys are removed from responses when the role has no price.view.
+ * The Shortlist tab has no product picker (D41): "Add products" opens the Showcase page, which the preview never does.
+ * The sample shapes are the real S3a endpoints' (functions/api/client/shortlist.js, selection.js, projects/:no/showcase.js; admin .../showcase, .../selection).
+ */
+(function (global) {
+  'use strict';
+  var qs = new URLSearchParams((global.location && global.location.search) || '');
+  var role = (qs.get('role') || 'admin').toLowerCase();
+  var forced = qs.get('state') || '';
+  var CAPS = {
+    admin: ['catalog.view', 'catalog.download', 'price.view', 'inventory.view', 'shortlist.view', 'project.create', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve', 'order.view', 'users.manage'],
+    designer: ['catalog.view', 'catalog.download', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
+    viewer: ['catalog.view', 'shortlist.view']
+  };
+  var caps = CAPS[role] || CAPS.admin;
+  var has = function (c) { return caps.indexOf(c) >= 0; };
+  var clone = function (x) { return JSON.parse(JSON.stringify(x)); };
+  var NOW = function () { return new Date().toISOString().slice(0, 16); };
+  var hashSeq = 0;
+  var newHash = function () { hashSeq++; return ('0000000' + (0x1badc0de + hashSeq * 7919).toString(16)).slice(-8) + 'cafe'; };
+
+  var COLORS = [{ id: 'black', name: 'Black', hex: '#111111' }, { id: 'navy', name: 'Navy', hex: '#1f2a44' }, { id: 'grey', name: 'Heather Grey', hex: '#9a9a9a' }], SIZES = ['S', 'M', 'L', 'XL'];
+  function colorName(id) { for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === id) return COLORS[i].name; return id; }
+  function line(no, sku, name, colorId, size, qty, note, price, notOffered) {
+    var l = { lineNo: no, productId: 'p-' + sku, sku: sku, name: name, image: '', colorId: colorId, colorName: colorName(colorId), size: size, qty: qty, note: note, unitPrice: price, lineTotal: Math.round(price * qty * 100) / 100 };
+    if (notOffered !== undefined) l.notOffered = notOffered;
+    return l;
+  }
+  function sheetOf(revision, status, lines, extra) {
+    var s = { revision: revision, status: status, contentHash: status === 'draft' ? newHash() : '5be0c7a1cafed00d' + '0000000000000000000000000000000000000000000000', confirmedAt: null, confirmedByName: null, lines: lines };
+    return Object.assign(s, extra || {});
+  }
+  // ---------- client side sample ----------
+  var DB = {
+    shortlist: [
+      { projectNo: 'PRJ-26-001', title: 'Q4 Onboarding Kit', phase: 'SHOWCASE', createdBy: 'Mia Chen', showcase: { status: 'published' }, sheet: sheetOf(1, 'draft', [
+          line(1, 'CW-HOOD-01', 'Heavyweight Hoodie', 'black', 'M', 60, 'Left chest logo', 38, false),
+          line(2, 'KP-CAP-02', 'Embroidered Cap', 'navy', 'S', 120, '', 14, false)]) },
+      { projectNo: 'PRJ-26-002', title: 'Global Sales Summit 2027', phase: 'SELECTION_CONFIRMED', createdBy: 'Daniel Wu', showcase: { status: 'published' }, sheet: sheetOf(2, 'confirmed', [
+          line(1, 'BG-TP-12', 'Recycled Tote Bag', 'black', 'S', 150, 'Pack flat', 18),
+          line(2, 'BT-BTL-08', 'Insulated Bottle', 'black', 'S', 36, 'Laser engraving', 22)], { confirmedAt: '2026-11-18T14:30', confirmedByName: 'Fei Zhang', canReopen: true }) },
+      { projectNo: 'PRJ-26-006', title: 'Spring Volunteer Day', phase: 'SHOWCASE', createdBy: 'Fei Zhang', showcase: { status: 'published' }, sheet: sheetOf(1, 'draft', [
+          line(1, 'CW-HOOD-01', 'Heavyweight Hoodie', 'grey', 'L', 40, 'Back print', 38, false),
+          line(2, 'MG-ST-03', 'Steel Mug', 'black', 'S', 40, '', 12, true)]) },
+      { projectNo: 'PRJ-26-007', title: 'Welcome Kit Refresh', phase: 'SHOWCASE', createdBy: 'Mia Chen', showcase: { status: 'published' }, sheet: sheetOf(1, 'draft', []) },
+      { projectNo: 'PRJ-26-003', title: 'APAC Employee Care Package', phase: 'BRIEF', createdBy: 'Sofia Tan', showcase: null, sheet: null },
+      { projectNo: 'PRJ-26-004', title: 'Brand Refresh Merch Drop', phase: 'BRIEF', createdBy: 'Mia Chen', showcase: null, sheet: null,
+        legacyShortlist: [{ name: 'Organic Cotton Tee', sku: 'CW-TEE-04', image: '' }, { name: 'Recycled Tote Bag', sku: 'BG-TP-12', image: '' }] }
+    ],
+    // Mockups (one per product, D32). This is the SERVER view: todo items and files of a round in preparation (round null) exist here and are
+    // removed by clientGroup() exactly like the real endpoint does. Rounds: a returned mockup keeps its files; a resubmit starts round + 1.
+    mockups: [
+      { projectNo: 'PRJ-26-002', name: 'Global Sales Summit 2027', phase: 'SELECTION_CONFIRMED', clientId: 1, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
+        items: [
+          { id: 3001, productId: 'p1', productName: 'Recycled Tote Bag', sku: 'BG-TP-12', status: 'submitted', round: 2, submittedAt: '2026-11-24T10:05', note: '', contentHash: 'd00dfeed1234abcd', linesChanged: false,
+            lines: [{ colorName: 'Natural', size: 'OS', qty: 150, note: 'Pack flat' }], decision: null,
+            files: [{ id: 30011, label: 'Tote front logo', contentType: 'image/png', size: 183400, round: 1, createdAt: '2026-11-20T08:00' }, { id: 30012, label: 'Tote front logo, bigger', contentType: 'image/png', size: 201000, round: 2, createdAt: '2026-11-24T10:00' }, { id: 30013, label: 'Tote back', contentType: 'image/webp', size: 98000, round: 2, createdAt: '2026-11-24T10:01' }],
+            comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Logo enlarged by 15% as requested.' }, { id: 2, author: 'Fei Zhang', side: 'client', at: '2026-11-24T16:40', body: 'Looks good. Can we see the back in matte black?' }] },
+          { id: 3002, productId: 'p2', productName: 'Insulated Bottle', sku: 'BT-BTL-08', status: 'returned', round: 1, submittedAt: '2026-11-20T08:00', note: '', contentHash: null, linesChanged: false,
+            lines: [{ colorName: 'Black', size: 'OS', qty: 36, note: 'Laser engraving' }], decision: { by: 'Fei Zhang', at: '2026-11-21T09:00', reason: 'The engraving is too small. Please enlarge it.' },
+            files: [{ id: 30021, label: 'Bottle engraving', contentType: 'image/png', size: 150000, round: 1, createdAt: '2026-11-20T07:50' }], comments: [] },
+          { id: 3003, productId: 'p3', productName: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', status: 'approved', round: 1, submittedAt: '2026-11-19T09:00', note: '', contentHash: null, linesChanged: false,
+            lines: [{ colorName: 'Black', size: 'M', qty: 60, note: 'Left chest logo' }], decision: { by: 'Fei Zhang', at: '2026-11-19T15:10', reason: null },
+            files: [{ id: 30031, label: 'Hoodie chest logo', contentType: 'image/jpeg', size: 240000, round: 1, createdAt: '2026-11-19T08:50' }], comments: [] },
+          { id: 3004, productId: 'p4', productName: 'Embroidered Cap', sku: 'KP-CAP-02', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false,
+            lines: [{ colorName: 'Navy', size: 'OS', qty: 120, note: '' }], decision: null, files: [{ id: 30041, label: 'Cap front (draft)', contentType: 'image/png', size: 90000, round: null, createdAt: '2026-11-25T09:00' }], comments: [] },
+          { id: 3005, productId: 'p5', productName: 'Steel Mug', sku: 'MG-ST-03', status: 'void', round: 1, submittedAt: '2026-11-18T09:00', note: '', contentHash: null, linesChanged: false,
+            lines: [], decision: null, files: [{ id: 30051, label: 'Mug wrap', contentType: 'image/png', size: 120000, round: 1, createdAt: '2026-11-18T08:50' }], comments: [] }],
+        assets: [{ id: 901, name: 'hrt-logo-primary.png', contentType: 'image/png', by: 'Megan Fox', at: '2026-11-19T11:00', size: 183400 }, { id: 902, name: 'brand-guidelines.webp', contentType: 'image/webp', by: 'Mia Chen', at: '2026-11-19T11:05', size: 2410000 }] },
+      { projectNo: 'PRJ-26-001', name: 'Q4 Onboarding Kit', phase: 'SELECTION_DRAFT', clientId: 1, selectionStatus: 'draft', selectionConfirmed: false, selectionOpen: false, items: [], assets: [] },
+      { projectNo: 'PRJ-26-005', name: 'EMEA Client Gifts', phase: 'SELECTION_CONFIRMED', clientId: 1, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
+        items: [
+          { id: 3101, productId: 'p6', productName: 'Insulated Bottle', sku: 'BT-BTL-08', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false, lines: [{ colorName: 'Black', size: 'OS', qty: 40, note: '' }], decision: null, files: [], comments: [] },
+          { id: 3102, productId: 'p7', productName: 'Organic Cotton Tee', sku: 'CW-TEE-04', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false, lines: [{ colorName: 'White', size: 'L', qty: 80, note: '' }], decision: null, files: [], comments: [] }],
+        assets: [] }
+    ],
+    // products of the sample Showcase (client colour / size options and the admin catalogue)
+    showcase: [
+      { sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', colors: COLORS, sizes: SIZES }, { sku: 'KP-CAP-02', name: 'Embroidered Cap', colors: COLORS.slice(0, 2), sizes: ['S', 'M'] },
+      { sku: 'BT-BTL-08', name: 'Insulated Bottle', colors: COLORS.slice(0, 1), sizes: ['S'] }, { sku: 'BG-TP-12', name: 'Recycled Tote Bag', colors: COLORS.slice(0, 2), sizes: ['S'] }
+    ]
+  };
+
+  // ---------- Cyndi (admin page) sample ----------
+  var ADMIN = {
+    // One Showcase list per project, no versions (D26): status draft | published.
+    showcase: { status: 'published', publishedAt: '2026-11-08T12:00', items: [{ sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', note: 'Hero item' }, { sku: 'KP-CAP-02', name: 'Embroidered Cap', note: '' }, { sku: 'BT-BTL-08', name: 'Insulated Bottle', note: '' }] }
+  };
+
+  function strip(x) {
+    if (has('price.view')) return x;
+    if (Array.isArray(x)) return x.map(strip);
+    if (x && typeof x === 'object') { var o = {}; Object.keys(x).forEach(function (k) { if (k !== 'unitPrice' && k !== 'lineTotal' && k !== 'total' && k !== 'priceSubtotal') o[k] = strip(x[k]); }); return o; }
+    return x;
+  }
+  var forbid = function () { return { status: 403, data: { error: 'You do not have permission to do this', code: 'NO_CAPABILITY' } }; };
+  var ok = function (d) { return { status: 200, data: d || { ok: true, preview: true } }; };
+  function forcedList() {
+    if (forced === 'empty') return { status: 200, data: { projects: [] } };
+    if (forced === '403') return forbid();
+    if (forced === '404') return { status: 404, data: {} };
+    if (forced === '501') return { status: 501, data: {} };
+    if (forced === 'error') return { status: 500, data: { error: 'Service error', code: 'SERVER_ERROR' } };
+    return null;
+  }
+  function filterProjects(list, q) {
+    var no = q.get('projectNo'), st = q.get('status');
+    var out = clone(list).filter(function (p) { return !no || p.projectNo === no; });
+    if (st) out.forEach(function (p) { if (p.sheet && p.sheet.status !== st) p.sheet = null; if (p.versions) p.versions = p.versions.filter(function (v) { return v.status === st; }); });
+    if (st) out = out.filter(function (p) { return p.versions ? p.versions.length : !!p.sheet; });
+    return out;
+  }
+  function findSheet(no) { var p = DB.shortlist.filter(function (x) { return x.projectNo === no; })[0]; return p; }
+  // ---------- mockup store views: the same rules as functions/_lib/mockups.js (client never sees a todo or a file in preparation) ----------
+  function findMockup(id) {
+    for (var i = 0; i < DB.mockups.length; i++) for (var j = 0; j < DB.mockups[i].items.length; j++) if (String(DB.mockups[i].items[j].id) === String(id)) return [DB.mockups[i], DB.mockups[i].items[j]];
+    return null;
+  }
+  function groupOf(g, admin, status) {
+    var live = g.items.filter(function (m) { return m.status !== 'void'; });
+    var view = function (m) {
+      var v = clone(m);
+      if (!admin) { v.files = v.files.filter(function (f) { return f.round != null; }); if (v.status !== 'submitted') v.contentHash = null; }
+      return v;
+    };
+    var main = g.items.filter(function (m) { return m.status !== 'void' && (admin || m.status !== 'todo'); }).map(view);
+    var removed = g.items.filter(function (m) { return m.status === 'void' && (admin || m.round >= 1); }).map(view);
+    if (status) { main = main.filter(function (v) { return v.status === status; }); if (status !== 'void') removed = []; }
+    var out = {
+      project: { projectNo: g.projectNo, name: g.name, phase: g.phase }, selectionStatus: g.selectionStatus, selectionConfirmed: g.selectionConfirmed, selectionOpen: g.selectionOpen,
+      progress: { ready: live.filter(function (m) { return m.status === 'submitted' || m.status === 'approved' || m.status === 'returned'; }).length, total: live.length },
+      mockups: main, removed: removed, assets: clone(g.assets)
+    };
+    if (admin) out.project.clientId = g.clientId;
+    return out;
+  }
+  function todoItems() {
+    var out = [];
+    DB.mockups.forEach(function (g) { g.items.forEach(function (m) { if (m.status === 'todo' || m.status === 'returned') out.push({ mockupId: m.id, projectNo: g.projectNo, projectName: g.name, clientId: g.clientId, clientName: 'HRT (sample)', productId: m.productId, productName: m.productName, sku: m.sku, status: m.status, round: m.round, waitingSince: m.status === 'returned' && m.decision ? m.decision.at : '2026-11-25T09:00', returnReason: m.status === 'returned' && m.decision ? m.decision.reason : null, selectionOpen: !g.selectionConfirmed }); }); });
+    return out;
+  }
+
+  function route(method, url, body) {
+    var u = new URL(url, 'http://preview.local'), path = u.pathname, q = u.searchParams, m;
+    // --- portal reads ---
+    if (path === '/api/client/me' && method === 'GET') {
+      if (forced === '404' || forced === '501') return { status: forced === '404' ? 404 : 501, data: {} };
+      return ok({ user: { displayName: 'Preview user', email: 'preview@example.test' }, role: 'client_' + role, roleLabel: 'Preview ' + role, capabilities: caps.slice().sort(), client: { code: 'HRT', name: 'HRT (sample)' }, shared: false, mustChangePassword: false });
+    }
+    if (path === '/api/client/shortlist' && method === 'GET') { if (!has('shortlist.view')) return forbid(); return forcedList() || ok(strip({ projects: filterProjects(DB.shortlist, q) })); }
+    if (path === '/api/client/mockups' && method === 'GET') {
+      if (!has('mockup.view')) return forbid();
+      var f = forcedList(); if (f) return f.status === 200 ? ok({ groups: [], truncated: false }) : f;
+      var noQ = q.get('projectNo'), stQ = q.get('status');
+      var groups = DB.mockups.filter(function (g) { return !noQ || g.projectNo === noQ; }).map(function (g) { return groupOf(g, false, stQ); });
+      if (noQ && !groups.length) return { status: 404, data: { error: 'Project not found', code: 'NOT_FOUND' } };
+      var data = { groups: groups, truncated: false };
+      if (has('mockup.approve')) { var pend = 0; DB.mockups.forEach(function (g) { g.items.forEach(function (m) { if (m.status === 'submitted') pend++; }); }); data.counts = { toReview: pend }; }
+      return ok(data);
+    }
+    // --- portal writes (in memory) ---
+    if ((m = path.match(/^\/api\/client\/projects\/([^/]+)\/showcase$/)) && method === 'GET') {
+      // options for the colour / size selects (real answer: items of the published Showcase list)
+      if (!has('shortlist.view') || !has('catalog.view')) return forbid();
+      var sp0 = findSheet(decodeURIComponent(m[1]));
+      if (!sp0) return { status: 404, data: { error: 'Not found', code: 'NOT_FOUND' } };
+      if (!sp0.showcase) return { status: 404, data: { error: 'Cyndi has not published a Showcase for this project yet', code: 'NO_PUBLISHED_SHOWCASE' } };
+      return ok({ project: { projectNo: sp0.projectNo, title: sp0.title, phase: sp0.phase }, showcase: { status: 'published' }, sheet: sp0.sheet ? { status: sp0.sheet.status, revision: sp0.sheet.revision } : null,
+        items: DB.showcase.map(function (x, i) { return { productId: 'p-' + x.sku, sku: x.sku, name: x.name, image: '', note: '', sort: i, colors: clone(x.colors), sizes: x.sizes.slice() }; }) });
+    }
+    if ((m = path.match(/^\/api\/client\/projects\/([^/]+)\/selection(\/confirm|\/reopen)?$/))) {
+      var p = findSheet(decodeURIComponent(m[1]));
+      if (!p) return { status: 404, data: { error: 'Not found', code: 'NOT_FOUND' } };
+      var cur = p.sheet; // ONE sheet per project (D27)
+      var stale = function () { return { status: 409, data: { error: 'The selection sheet changed, please reload', code: 'STALE_VERSION', currentRevision: cur ? cur.revision : 1 } }; };
+      if (m[2] === '/confirm') {
+        if (!has('selection.confirm')) return forbid();
+        if (!cur || cur.status !== 'draft') return { status: 409, data: { error: 'The selection is not a draft', code: 'NOT_DRAFT' } };
+        if (body.revision !== cur.revision || body.contentHash !== cur.contentHash) return stale();
+        if (!cur.lines.length) return { status: 409, data: { error: 'The selection is empty', code: 'EMPTY_SHEET' } };
+        var off = cur.lines.filter(function (l) { return l.notOffered; });
+        if (off.length) return { status: 409, data: { error: 'Some products are no longer in the Showcase', code: 'LINE_NOT_OFFERED', lineNos: off.map(function (l) { return l.lineNo; }) } };
+        cur.status = 'confirmed'; cur.revision += 1; cur.confirmedAt = NOW(); cur.confirmedByName = 'You (preview)'; cur.canReopen = true;
+        cur.lines.forEach(function (l) { delete l.notOffered; }); p.phase = 'SELECTION_CONFIRMED'; return ok();
+      }
+      if (m[2] === '/reopen') {
+        if (!has('selection.edit')) return forbid();
+        if (!cur || cur.status !== 'confirmed') return { status: 409, data: { error: 'The selection is already a draft', code: 'DRAFT_EXISTS' } };
+        if (body.revision !== cur.revision) return stale();
+        cur.status = 'draft'; cur.revision += 1; cur.confirmedAt = null; cur.confirmedByName = null; cur.contentHash = newHash();
+        cur.lines.forEach(function (l) { l.notOffered = false; }); p.phase = 'SHOWCASE'; return ok();
+      }
+      if (method === 'PUT') {
+        if (!has('selection.edit')) return forbid();
+        if (!cur || cur.status !== 'draft') return { status: 409, data: { error: 'The selection is confirmed; reopen it to change it', code: 'NOT_DRAFT' } };
+        if (body.revision !== cur.revision) return stale();
+        var applied = 0;
+        for (var k = 0; k < (body.lines || []).length; k++) {
+          var op = body.lines[k], at = -1;
+          for (var q = 0; q < cur.lines.length; q++) if (cur.lines[q].lineNo === op.lineNo) at = q;
+          if (at < 0) return { status: 404, data: { error: 'Line not found', code: 'NOT_FOUND', applied: applied, failedIndex: k } };
+          if (op.op === 'remove') cur.lines.splice(at, 1);
+          else {
+            var ln = cur.lines[at];
+            if (op.qty !== undefined) ln.qty = op.qty;
+            if (op.note !== undefined) ln.note = op.note;
+            if (op.colorId !== undefined) { ln.colorId = op.colorId; ln.colorName = colorName(op.colorId); }
+            if (op.size !== undefined) ln.size = op.size;
+            ln.lineTotal = Math.round((ln.unitPrice || 0) * ln.qty * 100) / 100;
+          }
+          applied++;
+        }
+        cur.contentHash = newHash(); return ok({ ok: true, applied: applied, sheet: clone(cur) });
+      }
+    }
+    if ((m = path.match(/^\/api\/client\/mockups\/([^/]+)\/(approve|return|comments)$/)) && method === 'POST') {
+      var hit = findMockup(decodeURIComponent(m[1]));
+      if (!hit || hit[1].status === 'todo') return { status: 404, data: { error: 'Not found', code: 'NOT_FOUND' } };
+      var g = hit[0], v = hit[1];
+      if (m[2] === 'comments') {
+        if (!has('mockup.comment')) return forbid();
+        if (!String(body.body || '').trim()) return { status: 400, data: { error: 'Comment is empty', code: 'INVALID_INPUT', field: 'body' } };
+        v.comments.push({ id: Date.now(), author: 'You (preview)', side: 'client', at: NOW(), body: body.body }); return ok();
+      }
+      if (!has('mockup.approve')) return forbid();
+      if (!g.selectionConfirmed) return { status: 409, data: { error: 'The selection is not confirmed', code: 'GATE1_NOT_CONFIRMED' } };
+      if (v.status !== 'submitted') return { status: 409, data: { error: 'Only a submitted design can be decided', code: 'WRONG_STATUS' } };
+      if (body.round !== v.round || (m[2] === 'approve' && body.contentHash !== v.contentHash)) return { status: 409, data: { error: 'Content changed', code: 'STALE_VERSION', currentRound: v.round } };
+      if (m[2] === 'return' && !String(body.reason || '').trim()) return { status: 400, data: { error: 'A reason is required', code: 'INVALID_INPUT', field: 'reason' } };
+      v.status = m[2] === 'approve' ? 'approved' : 'returned';
+      v.decision = { by: 'You (preview)', at: NOW(), reason: m[2] === 'return' ? String(body.reason).trim() : null }; v.contentHash = null;
+      var allDone = g.items.filter(function (x) { return x.status !== 'void'; }).every(function (x) { return x.status === 'approved'; });
+      if (allDone) g.phase = 'MOCKUP_APPROVED';
+      return ok({ ok: true, gate2: { ok: allDone }, project: { phase: g.phase } });
+    }
+    if ((m = path.match(/^\/api\/client\/projects\/([^/]+)\/assets$/)) && method === 'POST') {
+      if (!has('asset.upload')) return forbid();
+      var pr = DB.mockups.filter(function (x) { return x.projectNo === decodeURIComponent(m[1]); })[0];
+      if (!pr) return { status: 404, data: { error: 'Not found', code: 'NOT_FOUND' } };
+      var file = body && body.get ? body.get('file') : null;
+      pr.assets.push({ id: Date.now(), name: (file && file.name) || 'upload.png', contentType: (file && file.type) || 'image/png', by: 'You (preview)', at: NOW(), size: (file && file.size) || 0 }); return ok();
+    }
+    // --- Cyndi (admin page) ---
+    if ((m = path.match(/^\/api\/admin\/projects\/([^/]+)\/(showcase|selection|mockups)$/)) && method === 'GET') {
+      var no = decodeURIComponent(m[1]);
+      var fl = forcedList(); if (fl) return fl;
+      if (m[2] === 'showcase') return ok({ project: { projectNo: no, title: 'Sample project', phase: 'SHOWCASE' }, hasLegacyShortlist: true, sheet: null, showcase: { status: ADMIN.showcase.status, publishedAt: ADMIN.showcase.publishedAt, updatedAt: ADMIN.showcase.publishedAt }, items: clone(ADMIN.showcase.items).map(function (x, i) { x.productId = 'p-' + x.sku; x.sort = i; return x; }) });
+      if (m[2] === 'selection') { var sp = findSheet(no) || findSheet('PRJ-26-002'); return ok({ project: { projectNo: no, title: sp.title, phase: sp.phase }, showcase: sp.showcase, sheet: clone(sp.sheet) }); }
+      return { status: 404, data: {} }; // mockups: see GET /api/admin/mockups?projectNo=
+    }
+    if (path === '/api/admin/shortlists' && method === 'GET') { return forcedList() || ok({ projects: clone(DB.shortlist) }); }
+    // Cyndi side of the mockup step (real paths): list of one project, to do list, ensure, upload, remove, submit. There is no approve or return.
+    if (path === '/api/admin/mockups' && method === 'GET') {
+      var fa = forcedList(); if (fa) return fa.status === 200 ? ok({ groups: [], truncated: false }) : fa;
+      var ag = DB.mockups.filter(function (x) { return x.projectNo === q.get('projectNo'); })[0];
+      if (!ag) return { status: 404, data: { error: 'Project not found', code: 'NOT_FOUND' } };
+      return ok({ groups: [groupOf(ag, true, q.get('status'))], truncated: false, counts: { toReview: ag.items.filter(function (x) { return x.status === 'submitted'; }).length } });
+    }
+    if (path === '/api/admin/mockup-todos' && method === 'GET') {
+      var ft = forcedList(); if (ft) return ft.status === 200 ? ok({ items: [], counts: { mockups: 0, projects: 0 } }) : ft;
+      var items = todoItems();
+      var counts = { mockups: items.length, projects: items.reduce(function (a, x) { return a.indexOf(x.projectNo) < 0 ? a.concat(x.projectNo) : a; }, []).length };
+      return ok(q.get('countOnly') === '1' ? { counts: counts } : { items: items, counts: counts });
+    }
+    if (path === '/api/admin/mockups/ensure' && method === 'POST') {
+      var eg = DB.mockups.filter(function (x) { return x.projectNo === (body && body.projectNo); })[0];
+      if (!eg) return { status: 404, data: { error: 'Project not found', code: 'NOT_FOUND' } };
+      if (!eg.selectionConfirmed) return { status: 409, data: { error: 'The selection is not confirmed', code: 'GATE1_NOT_CONFIRMED' } };
+      return ok({ ok: true, created: 0, revived: 0, voided: 0, kept: eg.items.length, phase: eg.phase });
+    }
+    if ((m = path.match(/^\/api\/admin\/mockups\/(\d+)\/(files|submit)$/))) {
+      var ah = findMockup(m[1]);
+      if (!ah) return { status: 404, data: { error: 'Not found', code: 'NOT_FOUND' } };
+      var ag2 = ah[0], am = ah[1];
+      if (!ag2.selectionConfirmed) return { status: 409, data: { error: 'The selection is not confirmed', code: 'GATE1_NOT_CONFIRMED' } };
+      if (am.status === 'void') return { status: 409, data: { error: 'This product is no longer in the selection', code: 'MOCKUP_VOID' } };
+      if (am.status !== 'todo' && am.status !== 'returned') return { status: 409, data: { error: 'Only a new or returned mockup can change', code: 'WRONG_STATUS' } };
+      if (m[2] === 'files' && method === 'POST') {
+        var fo = body && body.get ? body.get('file') : null;
+        am.files.push({ id: Date.now(), label: (body && body.get && body.get('label')) || (fo && fo.name) || 'file', contentType: (fo && fo.type) || 'image/png', size: (fo && fo.size) || 0, round: null, createdAt: NOW() }); return ok();
+      }
+      if (m[2] === 'files' && method === 'DELETE') { var fid = q.get('fileId'); am.files = am.files.filter(function (x) { return String(x.id) !== String(fid) || x.round != null; }); return ok({ ok: true, deleted: true }); }
+      if (m[2] === 'submit' && method === 'POST') {
+        if (!am.files.some(function (x) { return x.round == null; })) return { status: 409, data: { error: 'Upload at least one file first', code: 'NO_FILES' } };
+        am.round += 1; am.files.forEach(function (x) { if (x.round == null) x.round = am.round; });
+        am.status = 'submitted'; am.submittedAt = NOW(); am.decision = null; am.contentHash = newHash(); return ok();
+      }
+    }
+    if ((m = path.match(/^\/api\/admin\/projects\/([^/]+)\/showcase\/(publish|unpublish|items|from-legacy)(?:\/([^/]+))?$/)) && method !== 'GET') {
+      var sc = ADMIN.showcase;
+      if (m[2] === 'publish') { if (!sc.items.length) return { status: 409, data: { error: 'Add at least one product before publishing', code: 'EMPTY_SHOWCASE' } }; sc.status = 'published'; sc.publishedAt = NOW(); return ok(); }
+      if (m[2] === 'unpublish') { sc.status = 'draft'; return ok(); }
+      if (m[2] === 'from-legacy') { return ok(); }
+      if (method === 'DELETE') { var gone = decodeURIComponent(m[3] || ''); sc.items = sc.items.filter(function (x) { return x.sku !== gone; }); return ok(); }
+      sc.items = (body && body.items || []).map(function (x) { var known = DB.showcase.filter(function (p) { return p.sku === x.sku; })[0]; return { sku: x.sku, name: known ? known.name : x.sku, note: x.note || '' }; }); return ok();
+    }
+    return { status: 404, data: {} };
+  }
+
+  global.CyndiPreview = {
+    role: role,
+    handle: function (method, url, body) {
+      var r = route(method, url, body);
+      if (forced !== 'slow') return r;
+      return new Promise(function (resolve) { setTimeout(function () { resolve(r); }, 1500); });
+    }
+  };
+})(window);

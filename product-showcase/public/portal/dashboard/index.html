@@ -191,6 +191,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
+<link rel="stylesheet" href="/portal/dashboard/tabs.css" />
 </head>
 <body>
 
@@ -199,6 +200,8 @@ tr:last-child td{border-bottom:0}
   <nav>
     <a href="/showcase/">Showcase</a>
     <button data-view="projects" class="active">Projects</button>
+    <button data-view="tab-shortlist" id="navTabShortlist" class="hidden">Shortlist</button>
+    <button data-view="tab-mockups" id="navTabMockups" class="hidden">Mockups</button>
     <button data-view="purchase-orders">Purchase Orders</button>
     <button data-view="requisitions">Requisitions</button>
     <button data-view="inventory">Inventory</button>
@@ -220,9 +223,13 @@ tr:last-child td{border-bottom:0}
       <div class="body" id="newProjectBody" hidden>
         <div class="field"><label>Project name</label><input id="npTitle" placeholder="e.g. Q1 Onboarding Kit" /></div>
         <div class="field" style="margin-top:8px"><label>Brief (optional)</label><textarea id="npBrief" placeholder="Categories, quantities, event date…"></textarea></div>
+        <div class="field" style="margin-top:8px" id="npCatsField"><label>Categories (optional)</label><div id="npCategories" role="group" aria-label="Categories"></div></div>
+        <div class="field" style="margin-top:8px"><label for="npQty">Expected quantity (optional)</label><input id="npQty" type="number" min="1" max="1000000" step="1" placeholder="e.g. 500" /></div>
+        <div class="field" style="margin-top:8px"><label for="npNeededBy">Needed by (optional)</label><input id="npNeededBy" type="date" /></div>
+        <div class="field" style="margin-top:8px"><label for="npBudget">Budget note (optional)</label><input id="npBudget" maxlength="200" placeholder="e.g. around $5k, flexible" /></div>
         <div class="field" style="margin-top:8px"><label>Delivery City</label><input id="npCity" placeholder="e.g. Singapore" /></div>
         <button class="btn small" id="npCreateBtn" style="margin-top:10px" onclick="createProject()">Create project</button>
-        <span class="note" style="margin-left:10px">A new project starts empty — pick its shortlist from your Showcase.</span>
+        <span class="note" style="margin-left:10px">Cyndi prepares a Showcase for your project. You then pick products from it in the Shortlist tab.</span>
         <div class="np-error hidden" id="npError"></div>
       </div>
     </div>
@@ -237,16 +244,6 @@ tr:last-child td{border-bottom:0}
     <h2 class="section-title">Past Projects</h2>
     <div id="pastProjects"></div>
   </div>
-</section>
-
-<!-- SHORTLIST -->
-<section class="view" id="view-shortlist">
-  <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
-  <div class="band"><h1>Shortlist</h1><div class="meta" id="slMeta"></div></div>
-  <div class="info">Your Shortlist is selected from <b>your Showcase</b> — the product pool Cyndi has curated for your company. Add products below, remove the ones you don't want, then confirm.</div>
-  <div class="section"><h2>Selected products</h2><div class="body tight"><table><thead><tr><th></th><th>Product</th><th>SKU</th><th></th></tr></thead><tbody id="slRows"></tbody></table></div></div>
-  <div class="section"><h2>Add from your Showcase</h2><div class="body"><div id="slPicker"></div><button class="btn line small" style="margin-top:10px" onclick="addPickedShortlist()">Add selected products</button></div></div>
-  <div class="footbar"><button class="btn" onclick="confirmShortlist()">Confirm Shortlist</button><span class="note">Confirm to move the project to the Mockup stage.</span></div>
 </section>
 
 <!-- MOCKUP -->
@@ -276,6 +273,9 @@ tr:last-child td{border-bottom:0}
   <div class="footbar"><button class="btn" onclick="confirmOrder()">Confirm Purchase Order</button><span class="note" id="ofNote"></span><span class="note" id="ofTotal" style="font-weight:700;color:var(--ink)"></span></div>
 </section>
 
+<!-- SHORTLIST TAB / MOCKUPS TAB (filled by shortlist-tab.js / mockups-tab.js) -->
+<section class="view" id="view-tab-shortlist" aria-label="Shortlist"></section>
+<section class="view" id="view-tab-mockups" aria-label="Mockups"></section>
 <!-- TEAM TAB (users.manage; filled by team-tab.js) -->
 <section class="view" id="view-team" aria-label="Team"></section>
 
@@ -496,6 +496,14 @@ async function post(body){
   if(!r.ok||d.error)throw new Error(d.error||('HTTP '+r.status));
   return d;
 }
+// POST /api/client/projects (capability project.create): step 1 of the workflow. The company comes from the session.
+async function postProject(body){
+  const r=await fetch('/api/client/projects',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401){location.replace('/portal/login/?next=/portal/dashboard/');throw new Error('Please sign in again');}
+  if(!r.ok||d.error)throw new Error(d.error||('HTTP '+r.status));
+  return d;
+}
 async function act(body,after){
   try{
     const res=await post(body);
@@ -527,7 +535,30 @@ function toggleNewProject(force){
   body.hidden=!open;
   btn.setAttribute('aria-expanded',open?'true':'false');
   icon.textContent=open?'−':'+';
-  if(open)setTimeout(()=>$('npTitle')?.focus(),0);
+  if(open){loadNewProjectCategories();setTimeout(()=>$('npTitle')?.focus(),0);}
+}
+// Category choices of the new-project form: the categories of the company's catalogue (GET /api/showcase), built as DOM text.
+let npCatsState='';
+async function loadNewProjectCategories(){
+  if(npCatsState)return;
+  npCatsState='loading';
+  const box=$('npCategories');
+  try{
+    const r=await fetch('/api/showcase',{cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
+    const d=await r.json().catch(()=>null);
+    const cats=r.ok&&d&&Array.isArray(d.categories)?d.categories:[];
+    cats.forEach(c=>{
+      const id=String(c&&c.id||'');
+      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id))return;
+      const label=document.createElement('label');
+      label.style.cssText='display:inline-flex;gap:5px;align-items:center;margin:0 14px 6px 0;font-size:12px;font-weight:500';
+      const cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.style.width='auto';
+      label.appendChild(cb);label.appendChild(document.createTextNode(String(c.name||id)));
+      box.appendChild(label);
+    });
+    if(!box.firstChild)$('npCatsField').hidden=true;
+    npCatsState='done';
+  }catch(e){npCatsState='';}
 }
 
 function projectCard(p){
@@ -572,6 +603,8 @@ function highlightProject(id){
 }
 async function createProject(){
   const title=($('npTitle').value||'').trim(),brief=($('npBrief').value||'').trim(),deliveryCity=($('npCity').value||'').trim();
+  const qtyRaw=($('npQty').value||'').trim(),neededBy=($('npNeededBy').value||'').trim(),budgetNote=($('npBudget').value||'').trim();
+  const categories=[...document.querySelectorAll('#npCategories input')].filter(cb=>cb.checked).map(cb=>cb.value);
   const err=$('npError'),btn=$('npCreateBtn');
   if(err){err.textContent='';err.classList.add('hidden');}
   if(!title){
@@ -579,11 +612,23 @@ async function createProject(){
     else toast('Enter a project name');
     return;
   }
+  const body={title};
+  if(brief)body.brief=brief;
+  if(deliveryCity)body.deliveryCity=deliveryCity;
+  if(categories.length)body.categories=categories;
+  if(budgetNote)body.budgetNote=budgetNote;
+  if(neededBy)body.neededBy=neededBy;
+  if(qtyRaw){
+    const n=Number(qtyRaw);
+    if(!Number.isInteger(n)||n<1){err.textContent='Expected quantity must be a whole number of 1 or more.';err.classList.remove('hidden');return;}
+    body.qtyEstimate=n;
+  }
   const label=btn?btn.textContent:'';
   if(btn){btn.disabled=true;btn.textContent='Creating…';}
   try{
-    const r=await post({action:'createProject',title,brief,deliveryCity});
-    $('npTitle').value='';$('npBrief').value='';$('npCity').value='';
+    const r=await postProject(body);
+    $('npTitle').value='';$('npBrief').value='';$('npCity').value='';$('npQty').value='';$('npNeededBy').value='';$('npBudget').value='';
+    document.querySelectorAll('#npCategories input').forEach(cb=>{cb.checked=false;});
     await load();
     toggleNewProject(false);
     setView('projects');
@@ -597,27 +642,14 @@ async function createProject(){
     if(btn){btn.disabled=false;btn.textContent=label;}
   }
 }
-function renderShortlistPicker(p){
-  const existing=new Set(p.shortlist.map(s=>String(s[1])));
-  const items=showcase.filter(x=>!existing.has(String(x.sku)));
-  $('slPicker').innerHTML=items.length
-    ?'<div class="hint" style="margin-bottom:8px">Available in your company\'s Showcase ('+items.length+'):</div><div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px">'+items.map(x=>'<label style="display:flex;gap:8px;align-items:center;border:1px solid var(--line);border-radius:8px;padding:7px 9px;cursor:pointer"><input type="checkbox" data-sl-pid="'+esc(x.id)+'" style="width:auto">'+(x.image?'<img class="thumb" src="'+esc(safeUrl(x.image))+'" alt="">':'<span class="thumb">'+esc(String(x.sku).slice(0,2))+'</span>')+'<span><b>'+esc(x.name)+'</b><br><span style="color:var(--muted);font-size:10.5px">'+esc(x.sku)+'</span></span></label>').join('')+'</div>'
-    :'<div style="color:var(--muted)">'+(showcase.length?'All your showcase products are already in this shortlist.':'Your showcase is empty — ask Cyndi to add products for your company.')+'</div>';
-}
-function addPickedShortlist(){
-  const ids=[...document.querySelectorAll('[data-sl-pid]:checked')].map(cb=>cb.dataset.slPid);
-  if(!ids.length){toast('Choose at least one product');return;}
-  act({action:'addShortlist',projectNo:currentProject,productIds:ids},()=>openShortlist(currentProject));
-}
+// The old per-project Shortlist page and its product picker are retired (S3a). The Shortlist tab shows the project's selection sheet
+// and products are added on the Showcase page (D41); the project card's Shortlist button opens that tab with the project selected.
 function openShortlist(id){
-  currentProject=id;const p=projects.find(x=>x.id===id);if(!p)return;
-  $('slMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · '+esc(p.shortlist.length)+' products';
-  $('slRows').innerHTML=p.shortlist.map((s,i)=>'<tr><td>'+(s[3]?'<img class="thumb" src="'+esc(safeUrl(s[3]))+'" alt="">':'<span class="thumb">'+esc(String(s[1]).slice(0,2))+'</span>')+'</td><td><b>'+esc(s[0])+'</b></td><td>'+esc(s[1])+'</td><td><button class="link-btn" onclick="removeShortlist('+i+')">Remove</button></td></tr>').join('')||'<tr><td colspan="4" style="color:var(--muted)">No products in shortlist yet — add some from your Showcase below.</td></tr>';
-  renderShortlistPicker(p);
-  setView('shortlist');
+  currentProject=id;
+  const target='#shortlist?project='+encodeURIComponent(id);
+  if(location.hash===target)window.dispatchEvent(new Event('hashchange'));
+  else location.hash=target;
 }
-function removeShortlist(i){act({action:'removeShortlist',projectNo:currentProject,index:i},()=>openShortlist(currentProject));}
-function confirmShortlist(){act({action:'confirmShortlist',projectNo:currentProject},()=>setView('projects'));}
 function openMockup(id){
   currentProject=id;const p=projects.find(x=>x.id===id);if(!p)return;
   $('mkMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · '+esc(p.mockups.length)+' design(s)';
@@ -1055,6 +1087,10 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 })();
 </script>
 <script src="/portal/dashboard/access.js"></script>
+<script src="/portal/dashboard/tabs-common.js"></script>
+<script src="/portal/dashboard/item-views.js"></script>
+<script src="/portal/dashboard/shortlist-tab.js"></script>
+<script src="/portal/dashboard/mockups-tab.js"></script>
 <script src="/portal/dashboard/team-tab.js"></script>
 </body>
 </html>

@@ -1,0 +1,523 @@
+/*
+ * Cyndi admin project page: Showcase / Shortlist / Mockups tabs (S3a/S3b front-end shell, 14.3.3).
+ * Loaded by /admin/projects.html after the page script. It adds three tabs next to the existing ones by
+ * watching #detail (the page rebuilds it on every refresh) and does not touch the page's own functions.
+ * Needs /portal/dashboard/tabs-common.js (helpers) and tabs.css.
+ *
+ * Reads:   GET /api/admin/projects/:no/showcase | /selection
+ *          GET /api/admin/shortlists?clientId=   ("All projects of this client")
+ * Writes (S3a wiring: the Showcase and Shortlist tabs use the real endpoints; every failure is shown, nothing is faked):
+ *   Showcase: ONE list per project, no versions (D26): status draft | published. GET .../showcase -> { showcase:{status,publishedAt}, items:[{sku,name,note}], hasLegacyShortlist? },
+ *             PUT .../showcase/items {items:[{sku,note}]} (replace the list), DELETE .../showcase/items/:sku, POST .../showcase/publish,
+ *             POST .../showcase/unpublish, POST .../showcase/from-legacy
+ *   Mockups : WIRED (phase P3) to the real endpoints: GET /api/admin/mockups?projectNo=, POST /api/admin/mockups/ensure, POST|DELETE /api/admin/mockups/:id/files,
+ *             POST /api/admin/mockups/:id/submit, GET /api/admin/mockup-files/:id[?kind=asset], and the to do list GET /api/admin/mockup-todos (card above the project list).
+ *             One card per product; no approve, return or reply on the Cyndi side; no e-mail (D31).
+ * Shortlist is read-only on purpose: Cyndi cannot confirm or edit for the client. Mockups has no approve or return.
+ * Shortlist: ONE selection sheet per project, no version history (D27): GET .../selection -> { sheet:{revision,status,contentHash,confirmedAt,confirmedBy,lines}|null },
+ *             GET /api/admin/shortlists -> { projects:[{projectNo,name,sheet|null}] }.
+ */
+(function (global) {
+  'use strict';
+  var T = global.CyndiTabs;
+  if (!T || !T.items) return;
+  var doc = global.document;
+  var h = T.h;
+  var I = T.items; // item views shared with the pages' existing rows (portal/dashboard/item-views.js)
+  var TABS = [['showcase', 'Showcase'], ['shortlist', 'Shortlist'], ['mockups', 'Mockups']];
+  var FILE_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+  var MAX_FILE = 10 * 1024 * 1024;
+  var X = { tab: null, projectNo: '', pending: null, all: { shortlist: false, mockups: false } };
+
+  doc.body.classList.add('tb-admin-page');
+  T.setAuthHandler(function () { if (global.AdminAuth && global.AdminAuth.requireLogin) global.AdminAuth.requireLogin(); });
+
+  // The page keeps `state` as a top-level let; read it defensively.
+  function pageState() { try { return typeof state !== 'undefined' ? state : null; } catch { return null; } }
+  function currentProject() {
+    var st = pageState();
+    if (!st || !st.current) return null;
+    var p = (st.projects || []).filter(function (x) { return x.id === st.current; })[0];
+    if (!p) return null;
+    // The company of the project's customer (GET /api/admin/projects lists customers with their clientId); needed for "All projects of this client".
+    var cust = (st.customers || []).filter(function (c) { return String(c.id) === String(p.customerId); })[0];
+    return { no: String(p.id), name: String(p.title || p.id), clientId: cust && cust.clientId != null ? cust.clientId : null, shortlist: p.shortlist };
+  }
+  var enc = encodeURIComponent;
+  function aurl(proj, tail) { return '/api/admin/projects/' + enc(proj.no) + tail; }
+  function amsg(r, what) {
+    if (r.code === 'GATE1_NOT_CONFIRMED') return 'Shortlist is not confirmed yet (Gate 1). The client must confirm it first.';
+    if (r.code === 'LOCKED' || r.code === 'ALREADY_SUBMITTED') return r.message || 'This version is already submitted and locked.';
+    if (r.code === 'NO_FILES') return 'Upload at least one file first.';
+    if (r.code === 'MOCKUP_VOID') return 'This product is no longer in the selection.';
+    if (r.code === 'STALE_VERSION') return 'Content changed, refresh.';
+    if (r.code === 'EMPTY_SHOWCASE') return 'Add at least one product before publishing.';
+    if (r.code === 'UNKNOWN_PRODUCT') return 'One of the products is not in this company\'s catalogue.';
+    if (r.code === 'PROJECT_CLOSED') return 'This project is closed, so its Showcase cannot change.';
+    if (r.code === 'PROJECT_NO_CLIENT') return 'This project has no client yet. Assign a client first.';
+    // upload problems (type, size, storage, rate limit) already carry a plain sentence from the server
+    if (r.message && (r.status === 413 || r.status === 415 || r.status === 429 || r.status === 503 || r.code === 'UNSUPPORTED_FILE_TYPE' || r.code === 'FILE_LIMIT' || r.code === 'WRONG_STATUS')) return r.message;
+    return T.actionMessage(r, what);
+  }
+  var btn = function (label, cls, fn) { return h('button', { type: 'button', class: cls || 'line sm', text: label, onclick: fn }); };
+
+  // ---------- inject the tab buttons and the panel ----------
+  var detail = doc.getElementById('detail');
+  var queued = false;
+  function sync() {
+    queued = false;
+    var tabs = detail && detail.querySelector('.tabs');
+    var body = doc.getElementById('tabBody');
+    var proj = currentProject();
+    if (!tabs || !body || !proj) return;
+    if (X.projectNo !== proj.no) { X.projectNo = proj.no; X.tab = null; if (X.pending && X.pending.no === proj.no) { X.tab = X.pending.tab; X.pending = null; } }
+    if (tabs.querySelector('[data-ptab]')) return;
+    TABS.forEach(function (t) {
+      var b = h('button', { type: 'button', 'data-ptab': t[0], role: 'tab', 'aria-selected': 'false' }, [t[1], h('span', { class: 'tb-newtag', text: 'NEW' })]);
+      b.addEventListener('click', function () { X.tab = t[0]; activate(); });
+      tabs.appendChild(b);
+    });
+    tabs.setAttribute('role', 'tablist');
+    // Clicking one of the page's own tabs makes the page rebuild #detail; forget our tab first.
+    tabs.addEventListener('click', function (e) {
+      var b = e.target && e.target.closest ? e.target.closest('button') : null;
+      if (b && !b.hasAttribute('data-ptab')) X.tab = null;
+    }, true);
+    if (X.tab) activate();
+  }
+  function schedule() { if (!queued) { queued = true; Promise.resolve().then(sync); } }
+
+  function activate() {
+    var tabs = detail.querySelector('.tabs'), body = doc.getElementById('tabBody'), proj = currentProject();
+    if (!tabs || !body || !proj) return;
+    var all = tabs.querySelectorAll('button');
+    for (var i = 0; i < all.length; i++) {
+      var mine = all[i].getAttribute('data-ptab');
+      if (mine) { all[i].className = mine === X.tab ? 'on' : ''; all[i].setAttribute('aria-selected', mine === X.tab ? 'true' : 'false'); }
+      else all[i].className = '';
+    }
+    var holder = h('div', { class: 'tb-adm', role: 'tabpanel' });
+    T.clear(body); body.appendChild(holder);
+    var render = { showcase: showcasePanel, shortlist: shortlistPanel, mockups: mockupsPanel }[X.tab];
+    if (render) render(holder, proj);
+  }
+
+  // ---------- shared panel scaffolding ----------
+  function frame(holder, title, intro, withAll, key, reload) {
+    var live = T.liveRegion();
+    var content = h('div', { 'aria-busy': 'false' });
+    var kids = [h('h3', { text: title }), h('p', { class: 'hint', text: intro })];
+    if (withAll) {
+      var cb = h('input', { type: 'checkbox', id: 'tbAll' + key, checked: X.all[key] });
+      cb.addEventListener('change', function () { X.all[key] = cb.checked; reload(); });
+      kids.push(h('div', { class: 'row' }, [cb, h('label', { for: 'tbAll' + key, style: 'margin:0', text: 'All projects of this client' })]));
+    }
+    T.add(holder, [kids, live.el, content]);
+    return { live: live, content: content };
+  }
+  function fetchInto(f, url, onOk, retry) {
+    var my = f.seq = (f.seq || 0) + 1;
+    T.clear(f.content); f.content.appendChild(T.skeleton(2)); f.content.setAttribute('aria-busy', 'true'); f.live.say('');
+    return T.request('GET', url).then(function (r) {
+      if (my !== f.seq) return;
+      f.content.setAttribute('aria-busy', 'false'); T.clear(f.content);
+      if (r.kind === 'auth') { T.goLogin(); return; }
+      if (r.kind === 'ok') { onOk(r.data); return; }
+      f.content.appendChild(T.stateBox(r.kind === 'notfound' ? 'unavailable' : r.kind, { onRetry: retry }));
+      f.live.say(r.kind === 'unavailable' ? 'Not available yet.' : 'Could not load this tab.', 'err');
+    });
+  }
+  function act(f, buttons, call, okText, reload, what, onFail) {
+    return T.runAction(buttons, call).then(function (r) {
+      if (r.kind === 'ok') {
+        f.live.say(okText, 'ok');
+        var again = reload ? reload() : null;
+        // the reload clears the status line; say the result again once the list is back
+        if (again && typeof again.then === 'function') again.then(function () { f.live.say(okText, 'ok'); });
+        return r;
+      }
+      var m = amsg(r, what);
+      f.live.say(m, 'err');
+      if (onFail) onFail(m, r);
+      return r;
+    });
+  }
+  // ---------- Showcase ----------
+  // One list per project (D26): Draft = hidden from the client, Published = visible. Edits are live at once, also while published.
+  function showcasePanel(holder, proj) {
+    var f = frame(holder, 'Showcase', 'Your recommended list for this project. Draft: the client cannot see it. Published: the client can pick from it. Changes to a published list are live at once.', false, 'showcase', load);
+    function load() { fetchInto(f, aurl(proj, '/showcase'), render, load); }
+    function render(d) {
+      var sc = d && d.showcase && typeof d.showcase === 'object' ? d.showcase : { status: 'draft' };
+      var published = sc.status === 'published';
+      var items = Array.isArray(d && d.items) ? d.items.filter(function (x) { return x && typeof x === 'object'; }) : [];
+      var edit = btn(items.length ? 'Add or change products' : 'Add products', 'line sm', function () { editItems(f, proj, items, load); });
+      var legacyBtn = btn('Generate list from the old shortlist', 'line sm', function () { act(f, [edit, legacyBtn, toggle], function () { return T.request('POST', aurl(proj, '/showcase/from-legacy'), {}); }, 'List created from the old shortlist.', load, 'create the list'); });
+      var toggle = published
+        ? btn('Unpublish', 'line sm', function () {
+          T.openModal({ title: 'Unpublish the Showcase', confirmLabel: 'Unpublish', body: h('p', { text: 'The client will no longer see this list and cannot add new products to a selection sheet. Selection sheets the client already started are not changed.' }),
+            onConfirm: function () { return T.runAction([toggle, edit], function () { return T.request('POST', aurl(proj, '/showcase/unpublish'), {}); }).then(function (r) { if (r.kind === 'ok') { f.live.say('Unpublished.', 'ok'); load(); return { ok: true }; } return { ok: false, message: amsg(r, 'unpublish') }; }); } });
+        })
+        : btn('Publish', 'primary sm', function () {
+          T.openModal({ title: 'Publish the Showcase', confirmLabel: 'Publish', body: h('p', { text: 'The client can pick products from this list straight away (no e-mail is sent). You can still add or remove products afterwards; changes are live at once.' }),
+            onConfirm: function () { return T.runAction([toggle, edit], function () { return T.request('POST', aurl(proj, '/showcase/publish'), {}); }).then(function (r) { if (r.kind === 'ok') { f.live.say('Published.', 'ok'); load(); return { ok: true }; } return { ok: false, message: amsg(r, 'publish') }; }); } });
+        });
+      if (!published && !items.length) { toggle.disabled = true; toggle.title = 'Add at least one product first.'; }
+      if (d && d.hasLegacyShortlist === false) legacyBtn.disabled = true;
+      var head = [T.chip(sc.status), published && sc.publishedAt ? h('span', { class: 'tb-sub', text: 'Published ' + T.when(sc.publishedAt) }) : null,
+        h('span', { class: 'tb-sub', text: items.length + (items.length === 1 ? ' product' : ' products') })];
+      f.content.appendChild(h('div', { class: 'row', style: 'margin:8px 0' }, head.concat([edit, toggle, legacyBtn])));
+      if (published) f.content.appendChild(h('p', { class: 'hint', text: 'Removing a product here does not delete it from a draft selection sheet the client has started. The client sees it marked "No longer offered" and must remove it before confirming.' }));
+      if (!items.length) { f.content.appendChild(T.emptyBox('No products yet', 'Add products from this client\'s catalogue, then publish the list so the client can build a selection sheet.')); return; }
+      var tbody = h('tbody');
+      items.forEach(function (it) {
+        var rm = btn('Remove', 'line sm', function () {
+          act(f, [rm, edit, toggle], function () { return T.request('DELETE', aurl(proj, '/showcase/items/' + enc(it.sku || it.productId)), undefined); }, 'Product removed.', load, 'remove the product');
+        });
+        rm.setAttribute('aria-label', 'Remove ' + (it.name || it.sku));
+        tbody.appendChild(h('tr', null, [
+          h('td', { 'data-label': 'Product' }, h('b', { text: it.name || it.sku })),
+          h('td', { 'data-label': 'SKU' }, h('span', { class: 'hint', text: it.sku || '' })),
+          h('td', { 'data-label': 'Note' }, it.note || ''),
+          h('td', { 'data-label': '' }, rm)
+        ]));
+      });
+      f.content.appendChild(h('div', { class: 'tb-tablewrap' }, h('table', { class: 'tb-table' }, [h('thead', null, h('tr', null, ['Product', 'SKU', 'Note', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), tbody])));
+    }
+    load();
+  }
+  // Draft item picker. Uses the products the page already loaded for this customer (state.showcase.products).
+  function editItems(f, proj, current, reload) {
+    var st = pageState();
+    var products = st && st.showcase && Array.isArray(st.showcase.products) ? st.showcase.products : [];
+    var chosen = {}; current.forEach(function (it) { chosen[String(it.sku || it.productId)] = it.note || ''; });
+    var rows = h('div', { class: 'tb-picker' });
+    var boxes = [];
+    products.forEach(function (p, i) {
+      var cb = h('input', { type: 'checkbox', id: 'tbShow' + i, checked: Object.prototype.hasOwnProperty.call(chosen, String(p.sku)) });
+      var note = h('input', { type: 'text', maxlength: 200, placeholder: 'Note (optional)', 'aria-label': 'Note for ' + (p.name || p.sku), value: chosen[String(p.sku)] || '' });
+      boxes.push([cb, note, p]);
+      rows.appendChild(h('div', null, [h('label', { for: 'tbShow' + i }, [cb, h('span', null, [h('b', { text: p.name || p.sku }), h('br'), h('span', { class: 'hint', text: p.sku })])]), note]));
+    });
+    var save = btn('Save products', 'primary sm', function () {
+      var items = boxes.filter(function (b) { return b[0].checked; }).map(function (b) { return { sku: b[2].sku, note: b[1].value.trim() }; });
+      act(f, [save], function () { return T.request('PUT', aurl(proj, '/showcase/items'), { items: items }); }, 'Products saved.', reload, 'save the products');
+    });
+    var host = h('div', { class: 'tb-sheet' }, [h('h3', { text: 'Products in the Showcase' }), products.length ? rows : T.emptyBox('No catalogue products loaded', 'The page has no catalogue products for this customer\'s company yet. Add them in Showcase (catalogue) first.'), products.length ? h('div', { class: 'row', style: 'margin-top:8px' }, save) : null]);
+    f.content.appendChild(host);
+    if (host.scrollIntoView) host.scrollIntoView({ block: 'nearest' });
+  }
+
+  // ---------- Shortlist (read-only) ----------
+  function sheetBlock(sheet, titleSuffix) {
+    var box = h('div', { class: 'tb-sheet' });
+    var lines = Array.isArray(sheet.lines) ? sheet.lines : [];
+    var qty = lines.reduce(function (a, l) { return a + (Number.isFinite(Number(l.qty)) ? Number(l.qty) : 0); }, 0);
+    box.appendChild(h('div', { class: 'tb-sheet-head' }, [
+      h('b', { class: 'tb-ver', title: sheet.contentHash ? 'Fingerprint ' + String(sheet.contentHash).slice(0, 8) : null, text: 'revision ' + sheet.revision }), T.chip(sheet.status),
+      h('span', { class: 'tb-sub', text: lines.length + (lines.length === 1 ? ' line · ' : ' lines · ') + qty + ' pcs' }), titleSuffix || null
+    ]));
+    if (sheet.status === 'draft') box.appendChild(h('div', { class: 'tb-banner tb-banner-wait', text: 'Waiting for client to confirm.' }));
+    if (sheet.status === 'draft' && Number(sheet.notOfferedCount) > 0) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: sheet.notOfferedCount + (Number(sheet.notOfferedCount) === 1 ? ' line is' : ' lines are') + ' no longer in the Showcase. The client has to remove ' + (Number(sheet.notOfferedCount) === 1 ? 'it' : 'them') + ' before confirming.' }));
+    if (sheet.status === 'confirmed') {
+      box.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Confirmed (revision ' + sheet.revision + '). Mockups can start.' + (sheet.confirmedByName ? ' Confirmed by ' + sheet.confirmedByName : '') + (sheet.confirmedAt ? ' on ' + T.when(sheet.confirmedAt) : '') + (sheet.contentHash ? '. Fingerprint ' + String(sheet.contentHash).slice(0, 8) : '') + '.' }));
+    }
+    if (!lines.length) { box.appendChild(h('p', { class: 'hint', text: 'No lines on this sheet.' })); return box; }
+    // One product = the admin page's existing shortlist row (projects.html renderTab: thumb | name | sku | price | action), read-only here.
+    var showPrice = lines.some(function (l) { return T.money(l.unitPrice) !== null; });
+    var rows = lines.map(function (l) {
+      // the shared row reads the colour name as `color`; a draft line whose product left the Showcase carries the mark
+      var tr = I.shortlistRow(Object.assign({}, l, { color: l.colorName == null ? '' : l.colorName }), { showPrice: showPrice });
+      if (l.notOffered === true && tr.children[1]) { tr.setAttribute('data-not-offered', 'true'); tr.children[1].appendChild(h('div', { class: 'hint tb-notoffered', text: 'No longer in the Showcase' })); }
+      return tr;
+    });
+    box.appendChild(I.table({ head: I.shortlistHead(showPrice, false), rows: rows, caption: 'Selection sheet, revision ' + sheet.revision }));
+    return box;
+  }
+  function shortlistPanel(holder, proj) {
+    var f = frame(holder, 'Shortlist (read-only)', 'The client edits and confirms their selection sheet in the portal. Cyndi cannot confirm, edit or reopen it.', true, 'shortlist', load);
+    function load() {
+      var url = X.all.shortlist ? '/api/admin/shortlists?' + (proj.clientId == null ? 'projectNo=' + enc(proj.no) : 'clientId=' + enc(proj.clientId)) : aurl(proj, '/selection');
+      fetchInto(f, url, X.all.shortlist ? renderAll : renderOne, load);
+    }
+    function renderOne(d) {
+      var sheet = d.sheet && typeof d.sheet === 'object' ? d.sheet : null; // ONE sheet per project, no version history (D27)
+      if (!sheet) { f.content.appendChild(T.emptyBox('No selection sheet yet', 'No selection sheet yet. Publish a Showcase for this project first; the client then builds the sheet.')); return; }
+      f.content.appendChild(sheetBlock(sheet));
+    }
+    function renderAll(d) {
+      var projects = Array.isArray(d.projects) ? d.projects : [];
+      if (!projects.length) { f.content.appendChild(T.emptyBox('No selection sheets', 'This client has no selection sheets yet.')); return; }
+      projects.forEach(function (p) {
+        var sheet = p.sheet && typeof p.sheet === 'object' ? p.sheet : null;
+        var g = h('details', { class: 'tb-group', open: true }, [h('summary', null, [h('h3', { text: p.title || p.name || p.projectNo }), h('span', { class: 'tb-sub', text: p.projectNo || '' })]), h('div', { class: 'tb-group-body' })]);
+        if (sheet) g.lastChild.appendChild(sheetBlock(sheet)); else g.lastChild.appendChild(h('p', { class: 'hint', text: 'No selection sheet yet.' }));
+        f.content.appendChild(g);
+      });
+    }
+    load();
+  }
+
+  // ---------- Mockups ----------
+  // Real endpoints: GET /api/admin/mockups?projectNo= (one group; every status incl. todo and the files of the round in preparation),
+  // POST /api/admin/mockups/ensure {projectNo}, POST|DELETE /api/admin/mockups/:id/files (multipart file,label), POST /api/admin/mockups/:id/submit,
+  // GET /api/admin/mockup-files/:id[?kind=asset] (images). ONE card per product (D32). There is no approve, return or reply on this side.
+  var ADMIN_FILE = '/api/admin/mockup-files/';
+  function adminFileUrl(id, kind) { return id == null || id === '' ? '' : ADMIN_FILE + enc(String(id)) + (kind === 'asset' ? '?kind=asset' : ''); }
+  function objs(a) { return (Array.isArray(a) ? a : []).filter(function (x) { return x && typeof x === 'object'; }); }
+  function num(n) { n = Number(n); return Number.isFinite(n) ? n : 0; }
+  function linesText(lines) {
+    return objs(lines).map(function (l) { return [l.colorName, l.size].filter(Boolean).join(' ') + (l.qty != null ? ' × ' + l.qty : ''); }).filter(function (t) { return t.trim(); }).join('; ');
+  }
+  function badgeRefresh() { try { if (global.CyndiMockupBadge && global.CyndiMockupBadge.refresh) global.CyndiMockupBadge.refresh(); } catch { /* the badge is optional */ } }
+
+  function mockupsPanel(holder, proj) {
+    var f = frame(holder, 'Mockups', 'One design per product. Upload the files, then submit the round to the client. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
+    function load(flash) {
+      return fetchInto(f, '/api/admin/mockups?projectNo=' + enc(proj.no), render, function () { load(); }).then(function () { if (typeof flash === 'string' && flash) f.live.say(flash, 'ok'); badgeRefresh(); });
+    }
+    function render(d) {
+      var g = objs(d && d.groups)[0];
+      if (!g) { f.content.appendChild(T.emptyBox('No mockups', 'This project has no mockups yet.')); return; }
+      var confirmed = g.selectionConfirmed === true;
+      var prog = g.progress || {};
+      var ensureBtn = btn('Check for new products', 'line sm', function () { act(f, [ensureBtn], function () { return T.request('POST', '/api/admin/mockups/ensure', { projectNo: proj.no }); }, 'To-dos are up to date.', load, 'check the to-dos'); });
+      f.content.appendChild(h('div', { class: 'row', style: 'margin:8px 0' }, [
+        h('span', { class: 'tb-sub tb-progress', text: num(prog.ready) + ' of ' + num(prog.total) + ' submitted to the client' }), ensureBtn]));
+      if (g.selectionOpen) f.content.appendChild(h('div', { class: 'tb-banner tb-banner-wait', text: 'The client reopened the selection. Uploads and submits are paused until it is confirmed again (Gate 1).' }));
+      else if (!confirmed) f.content.appendChild(h('div', { class: 'tb-banner tb-banner-wait', text: 'Shortlist is not confirmed yet (Gate 1). The client must confirm it first.' }));
+      else if (g.project && g.project.phase === 'MOCKUP_APPROVED') f.content.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Every design is approved by the client (Gate 2).' }));
+      var cards = objs(g.mockups).sort(function (a, b) { return num(a.id) - num(b.id); });
+      if (!cards.length) f.content.appendChild(h('p', { class: 'hint', text: confirmed ? 'No products yet. Use "Check for new products" if the selection was confirmed before this list existed.' : 'No mockups yet.' }));
+      var wrap = h('div', { class: 'tb-vers' });
+      cards.forEach(function (m) { wrap.appendChild(productCard(m, confirmed)); });
+      if (wrap.firstChild) f.content.appendChild(wrap);
+      var removed = objs(g.removed);
+      if (removed.length) {
+        var det = h('details', { class: 'tb-history' }, h('summary', { text: 'No longer in the selection (' + removed.length + ')' }));
+        var rl = h('div', { class: 'tb-vers' });
+        removed.forEach(function (m) { rl.appendChild(productCard(m, false)); });
+        det.appendChild(rl); f.content.appendChild(det);
+      }
+      assetsInto(f.content, g.assets);
+    }
+    function fileRows(list, removable, fail) {
+      return list.map(function (x) {
+        var tr = I.mockupRow({ label: x.label || 'Design', contentType: x.contentType }, { url: adminFileUrl(x.id), sub: [[x.uploadedBy ? 'by ' + x.uploadedBy : '', T.when(x.createdAt), T.bytes(x.size)].filter(Boolean).join(' · ')] });
+        if (removable) {
+          var rm = btn('Remove', 'line sm', function () {
+            act(f, [rm], function () { return T.request('DELETE', '/api/admin/mockups/' + enc(removable) + '/files?fileId=' + enc(x.id), undefined); }, 'File removed.', load, 'remove the file', fail);
+          });
+          rm.setAttribute('aria-label', 'Remove ' + (x.label || 'file'));
+          tr.appendChild(h('td', { 'data-label': '' }, rm));
+        }
+        return tr;
+      });
+    }
+    function productCard(m, confirmed) {
+      var open = m.status === 'todo' || m.status === 'returned';
+      var card = h('div', { class: 'tb-vcard tb-product', 'data-mockup': String(m.id == null ? '' : m.id) });
+      card.appendChild(h('div', { class: 'tb-vhead' }, [
+        h('b', { class: 'tb-ver', text: m.productName || m.sku || 'Product' }), m.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + m.sku }) : null, T.chip(m.status),
+        h('span', { class: 'tb-sub tb-round', text: open ? 'Next: round ' + (num(m.round) + 1) : 'Round ' + num(m.round) }),
+        m.submittedAt ? h('span', { class: 'tb-sub', text: 'Submitted ' + T.when(m.submittedAt) }) : null
+      ]));
+      var lt = linesText(m.lines);
+      if (lt) card.appendChild(h('p', { class: 'hint', text: 'Selection: ' + lt }));
+      if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) card.appendChild(h('p', { class: 'hint', text: 'The client changed the colours, sizes or quantities after this round was submitted.' }));
+      var dec = I.decision(m);
+      if (dec) card.appendChild(dec);
+      var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
+      function fail(t) { err.textContent = t; T.show(err, !!t); }
+      var files = objs(m.files);
+      var prep = files.filter(function (x) { return x.round == null; });
+      var sent = files.filter(function (x) { return x.round != null; });
+      var rounds = {};
+      sent.forEach(function (x) { (rounds[num(x.round)] = rounds[num(x.round)] || []).push(x); });
+      var keys = Object.keys(rounds).map(Number).sort(function (a, b) { return b - a; });
+      if (prep.length) card.appendChild(I.table({ title: 'Round ' + (num(m.round) + 1) + ' in preparation (the client cannot see these yet)', head: I.MOCKUP_HEAD.concat(['']), caption: 'Files in preparation', rows: fileRows(prep, m.id, fail) }));
+      if (keys.length) {
+        card.appendChild(I.table({ title: 'Round ' + keys[0] + (open ? ' (locked)' : ''), head: I.MOCKUP_HEAD, caption: 'Files of round ' + keys[0], rows: fileRows(rounds[keys[0]], null, fail) }));
+        if (keys.length > 1) {
+          var older = h('details', { class: 'tb-history' }, h('summary', { text: 'Earlier rounds (' + (keys.length - 1) + ')' }));
+          keys.slice(1).forEach(function (k) { older.appendChild(I.table({ title: 'Round ' + k, head: I.MOCKUP_HEAD, caption: 'Files of round ' + k, rows: fileRows(rounds[k], null, fail) })); });
+          card.appendChild(older);
+        }
+      }
+      if (!files.length) card.appendChild(h('p', { class: 'hint', text: 'No files yet.' }));
+      card.appendChild(err);
+      if (open && confirmed) card.appendChild(uploadRow(m, prep.length, fail));
+      else if (open) card.appendChild(h('p', { class: 'hint', text: 'Upload and submit are paused until the client confirms the selection.' }));
+      var comments = objs(m.comments);
+      if (comments.length) {
+        var ul = h('ul', { class: 'tb-thread' });
+        comments.forEach(function (c) {
+          var cy = String(c.side || '').toLowerCase() === 'cyndi';
+          ul.appendChild(h('li', null, [h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cy ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cy ? 'tb-side-cyndi' : 'tb-side-client'), text: cy ? 'Cyndi' : 'Client' }), c.at ? h('span', { text: T.when(c.at) }) : null]), h('div', { class: 'tb-body', text: c.body || '' })]));
+        });
+        card.appendChild(ul);
+      }
+      return card;
+    }
+    function uploadRow(m, prepCount, fail) {
+      var id = 'tbUp' + String(m.id).replace(/[^A-Za-z0-9]/g, '');
+      var file = h('input', { type: 'file', id: id, accept: 'image/png,image/jpeg,image/webp' });
+      var label = h('input', { type: 'text', id: id + 'l', maxlength: 80 });
+      var up = h('button', { type: 'button', class: 'line sm', text: 'Upload file', disabled: true });
+      var submit = h('button', { type: 'button', class: 'primary sm', text: 'Submit round ' + (num(m.round) + 1) + ' to client' });
+      if (!prepCount) { submit.disabled = true; submit.title = 'Upload at least one file first.'; }
+      file.addEventListener('change', function () {
+        fail(''); up.disabled = true;
+        var x = file.files && file.files[0];
+        if (!x) return;
+        if (FILE_TYPES.indexOf(x.type) < 0) { fail('Only PNG, JPEG or WebP images can be uploaded.'); return; }
+        if (x.size > MAX_FILE) { fail('This file is larger than 10 MB.'); return; }
+        up.disabled = false;
+      });
+      up.addEventListener('click', function () {
+        var x = file.files && file.files[0];
+        if (!x) return;
+        var fd = new FormData(); fd.append('file', x); fd.append('label', label.value.trim());
+        act(f, [up, submit], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/files', fd); }, 'File uploaded.', load, 'upload the file', fail);
+      });
+      submit.addEventListener('click', function () {
+        T.openModal({ title: 'Submit round ' + (num(m.round) + 1) + ' to the client', confirmLabel: 'Submit', body: h('p', { text: 'Submit these files for ' + (m.productName || 'this product') + '? The client sees them straight away, no e-mail is sent, and the files are locked. To change them later you need a new round.' }),
+          onConfirm: function () { return T.runAction([up, submit], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/submit', {}); }).then(function (r) { if (r.kind === 'ok') { load('Submitted to the client.'); return { ok: true }; } return { ok: false, message: amsg(r, 'submit this round') }; }); } });
+      });
+      return h('div', { class: 'tb-adm-upload' }, [
+        h('div', { class: 'tb-bar' }, [T.field(id, 'Design file (PNG, JPEG or WebP, up to 10 MB)', file), T.field(id + 'l', 'Label (optional)', label)]),
+        h('div', { class: 'row' }, [up, submit])
+      ]);
+    }
+    function assetsInto(box, assets) {
+      var list = objs(assets);
+      var sec = h('div', { class: 'tb-assets' }, h('h4', { text: 'Client brand assets (read-only)' }));
+      if (!list.length) sec.appendChild(h('p', { class: 'hint', text: 'The client has not uploaded brand assets yet.' }));
+      else sec.appendChild(I.table({ head: I.MOCKUP_HEAD, caption: 'Client brand assets', rows: list.map(function (a) { return I.mockupRow({ label: a.name || 'Asset', contentType: a.contentType }, { url: adminFileUrl(a.id, 'asset'), sub: [[a.by ? 'by ' + a.by : '', T.when(a.at), T.bytes(a.size)].filter(Boolean).join(' · ')] }); }) }));
+      box.appendChild(sec);
+    }
+    load();
+  }
+
+  // ---------- Mockup to do list (all projects, all clients) ----------
+  // GET /api/admin/mockup-todos: `todo` (new) and `returned` (rework) mockups, oldest first. The nav badge (mockup-badge.js) shows counts.mockups.
+  // The card sits above the project list on /admin/projects.html; "Open" selects the project and its Mockups tab.
+  var TODO_FILTERS = [['', 'All'], ['todo', 'New'], ['returned', 'Returned']];
+  function whenSignedIn(fn) {
+    var tries = 0;
+    (function poll() {
+      var A = global.AdminAuth;
+      if (!A || typeof A.user !== 'function' || A.user() || ++tries > 80) { fn(); return; }
+      setTimeout(poll, 400);
+    })();
+  }
+  function todoCard(onOpen) {
+    var T_ = { items: [], loaded: false, status: '', text: '' };
+    var live = T.liveRegion();
+    var listBox = h('div', { 'aria-busy': 'false' });
+    var title = h('span', { text: 'Mockup to do' });
+    var statusSel = T.selectEl('tbTodoStatus', TODO_FILTERS, '', function (v) { T_.status = v; draw(); });
+    var search = h('input', { type: 'text', id: 'tbTodoSearch', maxlength: 60, placeholder: 'Client, project or product' });
+    search.addEventListener('input', function () { T_.text = search.value.trim().toLowerCase(); draw(); });
+    var refresh = btn('Refresh', 'line sm', function () { load(); });
+    var bar = h('div', { class: 'tb-bar' }, [T.field('tbTodoStatus', 'Show', statusSel), T.field('tbTodoSearch', 'Search', search), h('div', { class: 'tb-field' }, refresh)]);
+    var body = h('div', null, [h('p', { class: 'hint', text: 'Designs waiting for Cyndi: new products after the client confirmed a selection, and designs the client returned. Oldest first.' }), bar, live.el, listBox]);
+    var card = h('details', { class: 'card tb-todo', id: 'tbTodo' }, [h('summary', null, h('h2', { style: 'display:inline;margin:0' }, title)), body]);
+    function setCount(n) { title.textContent = 'Mockup to do' + (n != null ? ' (' + n + ')' : ''); }
+    function draw() {
+      T.clear(listBox);
+      var rows = T_.items.filter(function (x) {
+        if (T_.status && x.status !== T_.status) return false;
+        if (!T_.text) return true;
+        return [x.clientName, x.projectName, x.projectNo, x.productName, x.sku].join(' ').toLowerCase().indexOf(T_.text) >= 0;
+      });
+      if (!rows.length) { listBox.appendChild(T.emptyBox(T_.items.length ? 'Nothing matches' : 'Nothing to do', T_.items.length ? 'No item matches this filter.' : 'No design is waiting for Cyndi right now.')); return; }
+      var tr = rows.map(function (x) {
+        var openBtn = btn('Open', 'line sm', function () { onOpen(x, live); });
+        openBtn.setAttribute('aria-label', 'Open ' + (x.projectNo || '') + ' ' + (x.productName || ''));
+        return h('tr', { 'data-mockup': String(x.mockupId == null ? '' : x.mockupId) }, [
+          h('td', { 'data-label': 'Client' }, x.clientName || ''),
+          h('td', { 'data-label': 'Project' }, [h('b', { text: x.projectName || x.projectNo || '' }), h('div', { class: 'hint', text: x.projectNo || '' })]),
+          h('td', { 'data-label': 'Product' }, [h('b', { text: x.productName || x.sku || '' }), x.sku ? h('div', { class: 'hint', text: x.sku }) : null]),
+          h('td', { 'data-label': 'Status' }, [T.chip(x.status), x.selectionOpen ? h('div', { class: 'hint', text: 'Selection reopened' }) : null]),
+          h('td', { 'data-label': 'Round' }, 'Next: ' + (num(x.round) + 1)),
+          h('td', { 'data-label': 'Waiting since' }, T.when(x.waitingSince)),
+          h('td', { 'data-label': 'Client note' }, x.returnReason || ''),
+          h('td', { 'data-label': '' }, openBtn)
+        ]);
+      });
+      listBox.appendChild(I.table({ head: ['Client', 'Project', 'Product', 'Status', 'Round', 'Waiting since', 'Client note', ''], caption: 'Mockup to do', rows: tr }));
+    }
+    function load() {
+      var my = T_.seq = (T_.seq || 0) + 1;
+      T.clear(listBox); listBox.appendChild(T.skeleton(2)); listBox.setAttribute('aria-busy', 'true'); live.say('');
+      return T.request('GET', '/api/admin/mockup-todos').then(function (r) {
+        if (my !== T_.seq) return;
+        listBox.setAttribute('aria-busy', 'false'); T.clear(listBox);
+        if (r.kind === 'auth') { T.goLogin(); listBox.appendChild(T.emptyBox('Sign in to see the list', 'Your admin session ended. Sign in, then press Refresh.')); return; }
+        if (r.kind !== 'ok') { listBox.appendChild(T.stateBox(r.kind === 'notfound' ? 'unavailable' : r.kind, { onRetry: load })); live.say(r.kind === 'unavailable' ? 'Not available yet.' : 'Could not load the to do list.', 'err'); return; }
+        T_.items = objs(r.data.items); T_.loaded = true;
+        setCount(r.data.counts && Number.isFinite(Number(r.data.counts.mockups)) ? Number(r.data.counts.mockups) : T_.items.length);
+        draw();
+      });
+    }
+    card.addEventListener('toggle', function () { if (card.open && !T_.loaded) load(); });
+    return { el: card, load: load, openAndLoad: function () { card.open = true; card.setAttribute('open', ''); if (!T_.loaded) whenSignedIn(load); }, state: T_ };
+  }
+  // Jump from a to do row to the project's Mockups tab. The page's own project list decides what exists; nothing is fetched here.
+  function openProject(item, live) {
+    var no = String(item.projectNo || '');
+    if (!/^PRJ-\d{2}-\d{3,}$/.test(no)) return;
+    X.pending = { no: no, tab: 'mockups' };
+    if (X.projectNo === no && detail && detail.querySelector('.tabs')) { X.tab = 'mockups'; X.pending = null; activate(); return; }
+    var row = doc.querySelector('.proj[data-id="' + no + '"]');
+    if (!row || typeof row.click !== 'function') { X.pending = null; if (live) live.say('This project is not in the project list on this page.', 'err'); return; }
+    row.click();
+  }
+
+  // ---------- wire up ----------
+  // Preview: a stand-alone card with the three tabs on a sample project, so the screens can be reviewed
+  // without an admin session or any project in the database. Nothing here touches the page's own state.
+  function previewCard() {
+    var main = doc.querySelector('main');
+    if (!main) return;
+    var proj = { no: 'PRJ-26-002', name: 'Global Sales Summit 2027 (sample)', clientId: 1 };
+    var holder = h('div');
+    var tabsEl = h('div', { class: 'tabs', role: 'tablist' });
+    var renders = { showcase: showcasePanel, shortlist: shortlistPanel, mockups: mockupsPanel };
+    function open(name) {
+      var bs = tabsEl.querySelectorAll('button');
+      for (var i = 0; i < bs.length; i++) { var on = bs[i].getAttribute('data-ptab') === name; bs[i].className = on ? 'on' : ''; bs[i].setAttribute('aria-selected', on ? 'true' : 'false'); }
+      T.clear(holder); var box = h('div', { class: 'tb-adm', role: 'tabpanel' }); holder.appendChild(box); renders[name](box, proj);
+    }
+    TABS.forEach(function (t) { tabsEl.appendChild(h('button', { type: 'button', role: 'tab', 'data-ptab': t[0], 'aria-selected': 'false', onclick: function () { open(t[0]); } }, t[1])); });
+    var card = h('div', { class: 'card', id: 'tbPreviewCard' }, [h('h2', { text: 'Sample project: ' + proj.name }), h('p', { class: 'hint', text: proj.no + ' · these are the new tabs as they will appear inside a project.' }), tabsEl, holder]);
+    main.insertBefore(card, main.firstChild.nextSibling);
+    main.insertBefore(T.previewBanner({ noRoles: true }), main.firstChild);
+    // the to do list works in preview too; "Open" only switches tabs because the sample has one project
+    var todo = todoCard(function (item, live) {
+      if (item.projectNo === proj.no) { open('mockups'); return; }
+      if (live) live.say('Preview: this opens project ' + item.projectNo + ' on its Mockups tab.', 'ok');
+    });
+    main.insertBefore(todo.el, card);
+    open('shortlist');
+  }
+  if (T.preview) previewCard();
+  else {
+    var mainEl = doc.querySelector('main');
+    if (mainEl) {
+      var todoReal = todoCard(openProject);
+      mainEl.insertBefore(todoReal.el, doc.querySelector('.grid'));
+      // the nav badge links to #mockup-todo; open the list for that link and for later hash changes
+      var checkHash = function () { if (String((global.location && global.location.hash) || '') === '#mockup-todo') todoReal.openAndLoad(); };
+      checkHash();
+      if (typeof global.addEventListener === 'function') global.addEventListener('hashchange', checkHash);
+      T._adminTodo = todoReal;
+    }
+  }
+  if (detail && typeof global.MutationObserver === 'function') {
+    new global.MutationObserver(schedule).observe(detail, { childList: true });
+    schedule();
+  }
+  T._adminTabs = { sync: sync, state: X };
+})(typeof window !== 'undefined' ? window : globalThis);

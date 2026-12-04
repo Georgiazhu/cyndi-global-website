@@ -44,6 +44,8 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
 .empty{padding:22px;text-align:center;color:var(--muted)}.hidden{display:none!important}
 .tabs{display:flex;gap:6px;margin-bottom:14px}.tabs button{background:#eef1f4;color:#45566a}.tabs button.on{background:var(--navy);color:#fff}
 </style>
+<link rel="stylesheet" href="/portal/dashboard/tabs.css">
+
 </head>
 <body>
 <header>
@@ -62,7 +64,7 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
 </header>
 <main>
   <h1>Projects</h1>
-  <p class="sub" style="margin-bottom:18px">Each customer has a <b>Showcase</b> — the selection pool of products Cyndi has curated for that company. A project's <b>Shortlist</b> is picked from that pool (by Cyndi or by the client), then moves through <b>Shortlist → Mockup → Order</b>. Confirm a stage to push it to the client's dashboard.</p>
+  <p class="sub" style="margin-bottom:18px">Every project has its own <b>Showcase</b> list: the products Cyndi recommends from the company's catalogue (tab <b>Showcase</b>, publish it for the client). The client picks products from that list into the project's <b>Shortlist</b> and confirms it (tab <b>Shortlist</b>, read-only for Cyndi). Then <b>Mockup → Order</b>.</p>
   <div id="msg" class="msg" role="status"></div>
   <div class="grid">
     <!-- LEFT: customer + project list -->
@@ -77,9 +79,18 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
         <input id="newCity" placeholder="e.g. Singapore">
         <label>Brief (optional)</label>
         <textarea id="newBrief" placeholder="Categories, quantities, event date…"></textarea>
+        <div id="newCatsField"><label>Categories (optional, this customer's catalogue)</label>
+        <div id="newCats" class="row" role="group" aria-label="Categories" style="flex-wrap:wrap;gap:6px 14px"></div></div>
+        <label for="newQty">Expected quantity (optional)</label>
+        <input id="newQty" type="number" min="1" max="1000000" step="1" placeholder="e.g. 500">
+        <label for="newNeededBy">Needed by (optional)</label>
+        <input id="newNeededBy" type="date">
+        <label for="newBudget">Budget note (optional)</label>
+        <input id="newBudget" maxlength="200" placeholder="e.g. around $5k, flexible">
         <div style="margin-top:12px"><button id="createBtn">Create project</button></div>
       </div>
-      <div class="card">
+      <!-- Retired (D30): the per-account pool editor. The project's Showcase list (tab Showcase) replaces it; the server refuses saveCustomerShowcase / resetCustomerShowcase. Kept hidden because the page script still reads these controls. -->
+      <div class="card" id="poolCard" hidden aria-hidden="true">
         <h2>Customer showcase <span class="hint">— their selection pool</span></h2>
         <div class="hint" style="margin-bottom:8px">Add new products or remove ones that don't fit this client's taste. Shortlists can only be picked from this pool.</div>
         <label>Customer</label>
@@ -98,6 +109,7 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
   </div>
 </main>
 <script src="/admin/admin-auth.js"></script>
+<script src="/admin/mockup-badge.js"></script>
 <script>
 const API='/api/admin/projects';
 let state={projects:[],customers:[],showcase:{categories:[],products:[]},catalog:{categories:[],products:[]},pool:null,poolCustomerId:'',poolCust:'',poolDraft:null,current:null,tab:1};
@@ -233,7 +245,7 @@ function renderDetail(){
      '<div class="row"><button class="line sm" data-act="rename">Rename</button><button class="danger sm" data-act="delete">Delete</button></div></div>'+
      (p.brief?'<p class="hint" style="margin-top:10px">'+esc(p.brief)+'</p>':'')+
    '</div>'+
-   '<div class="card"><div class="tabs"><button data-tab="1" class="'+(state.tab===1?'on':'')+'">01 Shortlist</button><button data-tab="2" class="'+(state.tab===2?'on':'')+'">02 Mockup</button><button data-tab="3" class="'+(state.tab===3?'on':'')+'">03 Order & Activity</button></div><div id="tabBody"></div></div>';
+   '<div class="card"><div class="tabs"><button data-tab="2" class="'+(state.tab===2?'on':'')+'">02 Mockup</button><button data-tab="3" class="'+(state.tab===3?'on':'')+'">03 Order & Activity</button></div><div id="tabBody"></div></div>';
   document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',()=>{state.tab=Number(b.dataset.tab);renderDetail()}));
   document.querySelector('[data-act="rename"]').addEventListener('click',()=>rename(p));
   document.querySelector('[data-act="delete"]').addEventListener('click',()=>del(p));
@@ -242,30 +254,9 @@ function renderDetail(){
 function renderTab(p){
   const box=$('tabBody');
   if(state.tab===1){
-    const picked=new Set(p.shortlist.map(s=>String(s[1])));
-    const cats=state.showcase.categories.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name)+'</option>').join('');
-    const rows=p.shortlist.map((s,i)=>'<tr><td>'+(s[3]?'<img class="thumb" src="'+esc(s[3])+'">':'')+'</td><td><b>'+esc(s[0])+'</b></td><td>'+esc(s[1])+'</td><td>$'+esc(s[2])+'</td><td><button class="line sm" data-rm="'+i+'">Remove</button></td></tr>').join('')||'<tr><td colspan="5" class="empty">Shortlist is empty. Pick curated showcase products below.</td></tr>';
-    const cust=state.customers.find(c=>String(c.id)===String(p.customerId));
-    box.innerHTML='<h3>Curated shortlist (a project-specific selection from this customer\'s showcase)</h3><table><thead><tr><th></th><th>Product</th><th>SKU</th><th>Price</th><th></th></tr></thead><tbody>'+rows+'</tbody></table>'+
-      '<div class="row" style="margin-top:10px"><button id="saveSL" class="line">Save to project</button><button id="pushSL" class="primary">Confirm & push to client</button><span class="hint">Saving updates the client project; pushing sets the stage to Mockup.</span></div>'+
-      '<h3>Pick from '+(cust?esc(cust.name):'customer')+'\'s showcase</h3><div class="hint">Only products in this customer\'s curated pool are listed here. Adjust the pool on the left to add or remove options.</div><div class="row"><select id="catFilter" style="max-width:220px"><option value="">All categories</option>'+cats+'</select><input id="prodSearch" placeholder="Search name or SKU" style="max-width:260px"></div>'+
-      '<div class="picker" id="picker" style="margin-top:8px"></div>';
-    const drawPicker=()=>{
-      const q=($('prodSearch').value||'').toLowerCase(),cat=$('catFilter').value;
-      const list=state.showcase.products.filter(x=>(!cat||x.categoryId===cat)&&(!q||(x.name+' '+x.sku).toLowerCase().includes(q)));
-      $('picker').innerHTML=list.length?list.map(x=>'<label class="it"><input type="checkbox" data-pid="'+esc(x.id)+'" '+(picked.has(String(x.sku))?'checked':'')+'><img src="'+esc(x.image)+'" alt=""><span class="nm"><b>'+esc(x.name)+'</b><br><span class="hint">'+esc(x.sku)+'</span></span><span class="pr">$'+esc(x.price)+'</span></label>').join(''):'<div class="empty">No showcase products found.</div>';
-      document.querySelectorAll('[data-pid]').forEach(cb=>cb.addEventListener('change',()=>{
-        const x=state.showcase.products.find(y=>y.id===cb.dataset.pid);if(!x)return;
-        if(cb.checked)p.shortlist.push([x.name,x.sku,x.price,x.image]);
-        else{const i=p.shortlist.findIndex(s=>String(s[1])===String(x.sku));if(i>=0)p.shortlist.splice(i,1)}
-        picked.delete(String(x.sku));if(!cb.checked)picked.delete(String(x.sku));
-        renderDetail();
-      }));
-    };
-    $('catFilter').addEventListener('change',drawPicker);$('prodSearch').addEventListener('input',drawPicker);drawPicker();
-    document.querySelectorAll('[data-rm]').forEach(b=>b.addEventListener('click',()=>{p.shortlist.splice(Number(b.dataset.rm),1);saveShortlist(p,false)}));
-    $('saveSL').addEventListener('click',()=>saveShortlist(p,false));
-    $('pushSL').addEventListener('click',()=>saveShortlist(p,true));
+    // The old "01 Shortlist" pane (pick from the customer pool, push the shortlist to the client) is retired (S3a): the Showcase tab holds
+    // this project's recommended list and the Shortlist tab shows the client's selection sheet, read-only.
+    box.innerHTML='<div class="hint">Open the <b>Showcase</b> tab to manage this project\'s product list, or the <b>Shortlist</b> tab to see what the client selected.</div>';
   }else if(state.tab===2){
     const rows=p.mockups.map((m,i)=>{const o=typeof m==='string'?{label:m,image:''}:m;const preview=o.kind==='pdf'?(o.pdfUrl?'<a href="'+esc(o.pdfUrl)+'" target="_blank" rel="noopener">PDF</a>':''):(o.image?'<img class="thumb" src="'+esc(o.image)+'">':'');return '<tr><td>'+preview+'</td><td><b>'+esc(o.label)+'</b>'+(o.sku?'<div class="hint">SKU '+esc(o.sku)+'</div>':'')+'</td><td><button class="line sm" data-rm="'+i+'">Remove</button></td></tr>'}).join('')||'<tr><td colspan="3" class="empty">No mockups uploaded yet.</td></tr>';
     const products=p.shortlist.map(s=>'<option value="'+esc(s[1])+'">'+esc(s[0])+' · '+esc(s[1])+'</option>').join('');
@@ -313,10 +304,6 @@ async function refresh(custId){
   state.poolDraft=null;
   renderCustomers();renderPool();renderList();renderDetail();
 }
-async function saveShortlist(p,confirm){
-  try{const r=await post({action:'publishShortlist',projectNo:p.id,products:p.shortlist.map(s=>({name:s[0],sku:s[1],price:s[2],image:s[3]||''})),confirm});await refresh();msg(confirm?'Shortlist pushed to client':'Shortlist saved to project',true)}
-  catch(e){msg(e.message,false)}
-}
 async function addMockup(p,confirm){
   const label=($('mkLabel').value||'').trim();const file=$('mkFile').files[0];const sku=$('mkSku')?.value||'';
   if(!label&&!file){msg('Enter a design description or choose an image',false);return}
@@ -355,10 +342,51 @@ async function saveOrderPricing(p,orderNo){
 }
 async function rename(p){const name=window.prompt('Project title',p.title);if(!name||name===p.title)return;try{await post({action:'updateProject',projectNo:p.id,title:name});await refresh();msg('Renamed',true)}catch(e){msg(e.message,false)}}
 async function del(p){if(!window.confirm('Delete '+p.id+'? This cannot be undone.'))return;try{await post({action:'deleteProject',projectNo:p.id});state.current=null;await refresh();msg('Project deleted',true)}catch(e){msg(e.message,false)}}
+// Category choices of the create form: the categories of the selected customer's company catalogue (GET list with customerId).
+let newCatsFor='';
+async function loadNewCats(){
+  const customerId=String(Number($('newCust').value)||'');
+  if(newCatsFor===customerId)return;
+  newCatsFor=customerId;
+  const box=$('newCats');box.textContent='';
+  if(!customerId)return;
+  try{
+    const d=await api(API+'?customerId='+encodeURIComponent(customerId));
+    if(newCatsFor!==customerId)return;
+    (d.showcase&&Array.isArray(d.showcase.categories)?d.showcase.categories:[]).forEach(c=>{
+      const id=String(c&&c.id||'');
+      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id))return;
+      const label=document.createElement('label');label.style.cssText='display:inline-flex;gap:5px;align-items:center;margin:0;width:auto';
+      const cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.style.width='auto';
+      label.appendChild(cb);label.appendChild(document.createTextNode(String(c.name||id)));box.appendChild(label);
+    });
+    $('newCatsField').hidden=!box.firstChild;
+  }catch(e){newCatsFor='';}
+}
+$('newCust').addEventListener('change',loadNewCats);
 $('createBtn').addEventListener('click',async()=>{
   const customerId=Number($('newCust').value)||0,title=($('newTitle').value||'').trim(),brief=($('newBrief').value||'').trim(),deliveryCity=($('newCity').value||'').trim();
+  const qtyRaw=($('newQty').value||'').trim(),neededBy=($('newNeededBy').value||'').trim(),budgetNote=($('newBudget').value||'').trim();
+  const categories=[...document.querySelectorAll('#newCats input')].filter(cb=>cb.checked).map(cb=>cb.value);
   if(!customerId){msg('Choose a customer',false);return}
-  try{const r=await post({action:'createProject',customerId,title,brief,deliveryCity});$('newTitle').value='';$('newBrief').value='';$('newCity').value='';state.current=r.projectNo;state.tab=1;state.poolCust=String(customerId);await refresh(state.poolCust);msg('Project '+r.projectNo+' created · pick its shortlist from this customer\'s showcase',true)}catch(e){msg(e.message,false)}
+  const extra={};
+  if(categories.length)extra.categories=categories;
+  if(budgetNote)extra.budgetNote=budgetNote;
+  if(neededBy)extra.neededBy=neededBy;
+  if(qtyRaw){const n=Number(qtyRaw);if(!Number.isInteger(n)||n<1){msg('Expected quantity must be a whole number of 1 or more',false);return}extra.qtyEstimate=n}
+  try{
+    const r=await post({action:'createProject',customerId,title,brief,deliveryCity});
+    let note='';
+    // The new step 1 fields go in with the project edit route (validated like the client form; Cyndi's edit is audited).
+    if(Object.keys(extra).length){
+      try{await api('/api/admin/projects/'+encodeURIComponent(r.projectNo),{method:'PATCH',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(extra)})}
+      catch(e2){note=' (extra details were not saved: '+e2.message+')'}
+    }
+    ['newTitle','newBrief','newCity','newQty','newNeededBy','newBudget'].forEach(id=>{$(id).value=''});
+    document.querySelectorAll('#newCats input').forEach(cb=>{cb.checked=false});
+    state.current=r.projectNo;state.tab=1;state.poolCust=String(customerId);await refresh(state.poolCust);
+    msg('Project '+r.projectNo+' created'+note+' · open the Showcase tab to build its product list',!note);
+  }catch(e){msg(e.message,false)}
 });
 $('poolCust').addEventListener('change',()=>{
   if(state.poolDraft?.dirty&&!window.confirm('Discard unsaved showcase changes for this customer?')){$('poolCust').value=state.poolCust;return}
@@ -368,7 +396,10 @@ $('poolAll').addEventListener('click',()=>{state.poolDraft.ids=new Set(state.cat
 $('poolNone').addEventListener('click',()=>{state.poolDraft.ids=new Set();state.poolDraft.dirty=true;setPoolState();document.querySelectorAll('[data-pool-pid]').forEach(cb=>cb.checked=false)});
 $('poolSave').addEventListener('click',savePool);
 $('poolReset').addEventListener('click',resetPool);
-AdminAuth.require({onReady:()=>refresh()});
+AdminAuth.require({onReady:()=>refresh().then(loadNewCats)});
 </script>
+<script src="/portal/dashboard/tabs-common.js"></script>
+<script src="/portal/dashboard/item-views.js"></script>
+<script src="/admin/project-tabs.js"></script>
 </body>
 </html>

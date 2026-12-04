@@ -1,0 +1,170 @@
+/* Shortlist / Mockups tabs (portal) and the matching admin tabs. Uses the dashboard's colour variables;
+   the admin page defines its own fallbacks below. Every class starts with .tb- so nothing existing changes. */
+.tb-preview{background:#EEF5FF;border-bottom:2px solid #1D4F9A;color:#17325c;padding:8px 24px;font-size:11.6px;line-height:1.8}
+.tb-preview b{letter-spacing:.2px;margin-right:4px}
+.tb-preview a{color:#1D4F9A;text-decoration:underline;margin:0 4px}
+.tb-preview a.on{font-weight:700;text-decoration:none;background:#fff;border:1px solid #B9D0EF;border-radius:999px;padding:1px 8px}
+
+.tb-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:flex-end;margin:0 0 16px}
+.tb-bar .tb-field{min-width:170px;flex:0 1 220px}
+.tb-bar .tb-grow{flex:1 1 auto}
+.tb-field label{display:block;font-size:10.5px;color:var(--muted,#8C7B66);margin-bottom:4px}
+.tb-field select,.tb-field input,.tb-field textarea{width:100%;padding:7px 9px;border:1px solid var(--line,#E7E3DC);border-radius:6px;background:#fff;font:inherit}
+.tb-field textarea{min-height:70px;resize:vertical}
+.tb-hint{font-size:10.5px;color:var(--muted,#8C7B66);margin-top:3px}
+.tb-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.tb-field select:focus-visible,.tb-field input:focus-visible,.tb-field textarea:focus-visible,.tb-tabs button:focus-visible,.tb-btnrow button:focus-visible,.tb-link:focus-visible,.tb-group>summary:focus-visible,.tb-thumb-btn:focus-visible,.tb-dialog button:focus-visible{outline:2px solid var(--accent,#C4763B);outline-offset:2px}
+
+.tb-live{min-height:20px;font-size:11.6px;margin:0 0 10px}
+.tb-live-ok{color:var(--green,#1E7040)}
+.tb-live-err{color:#B42318}
+.tb-msg{padding:8px 11px;border-radius:8px;font-size:11.6px;margin:8px 0}
+.tb-msg-err{border:1px solid #F3C6BE;background:#FFF4F1;color:#B42318}
+.tb-msg-warn{border:1px solid #E8C96B;background:#FFF4D6;color:#7A5B00}
+.tb-msg-ok{border:1px solid #BFDCC9;background:var(--green-soft,#EAF6EE);color:var(--green,#1E7040)}
+.tb-msg-info{border:1px solid #B9D0EF;background:#EEF5FF;color:#17325c}
+.tb-msg .btn{margin-left:8px}
+
+/* states */
+.tb-state{border:1px dashed var(--line,#E7E3DC);border-radius:12px;background:#fff;padding:26px 18px;text-align:center;margin-bottom:14px}
+.tb-state-title{display:block;font-size:13.7px;margin-bottom:4px}
+.tb-state-text{margin:0 auto 10px;max-width:520px;color:var(--muted,#8C7B66);font-size:11.6px}
+.tb-state-unavailable,.tb-state-network,.tb-state-error,.tb-state-invalid{border-color:#E8C9AC;background:#FFFAF5}
+.tb-state-forbidden{border-color:#E3BCBC;background:#FBEEEE}
+.tb-skel-wrap{display:grid;gap:10px}
+.tb-skel{height:64px;border-radius:12px;background:linear-gradient(90deg,#F1EEE9 25%,#F8F6F2 37%,#F1EEE9 63%);background-size:400% 100%;animation:tb-shimmer 1.3s ease infinite}
+@keyframes tb-shimmer{0%{background-position:100% 50%}100%{background-position:0 50%}}
+@media(prefers-reduced-motion:reduce){.tb-skel{animation:none}}
+
+/* chips */
+.tb-chip{display:inline-block;font-size:9.5px;font-weight:700;padding:2px 9px;border:1px solid;border-radius:999px;white-space:nowrap}
+.tb-chip-muted{color:var(--muted,#8C7B66);border-color:var(--line,#E7E3DC);background:var(--band,#F5F1EA)}
+
+/* project group */
+.tb-group{border:1px solid var(--line,#E7E3DC);border-top:4px solid var(--accent,#C4763B);border-radius:14px;background:#fff;margin-bottom:16px;overflow:hidden}
+.tb-group>summary{list-style:none;cursor:pointer;display:flex;flex-wrap:wrap;gap:6px 12px;align-items:baseline;padding:13px 16px}
+.tb-group>summary::-webkit-details-marker{display:none}
+.tb-group>summary:before{content:"▸";color:var(--accent,#C4763B);transition:transform .15s}
+.tb-group[open]>summary:before{transform:rotate(90deg)}
+.tb-group h3{font-size:13.7px;font-weight:600;margin:0}
+.tb-group .tb-sub{font-size:10.5px;color:var(--muted,#8C7B66)}
+.tb-group-body{padding:0 16px 14px;border-top:1px solid var(--line,#E7E3DC)}
+.tb-sheet{margin-top:14px}
+.tb-sheet-head{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:8px}
+.tb-sheet-head b{font-size:12.6px}
+.tb-sheet-head .tb-sub{font-size:10.5px;color:var(--muted,#8C7B66)}
+.tb-ver{font-weight:700;border-bottom:1px dotted var(--muted,#8C7B66);cursor:help}
+.tb-history{margin-top:12px;border-top:1px dashed var(--line,#E7E3DC);padding-top:8px}
+.tb-history>summary{cursor:pointer;font-size:11.6px;color:var(--ink2,#4A443E)}
+.tb-link{border:0;background:none;color:var(--accent,#C4763B);text-decoration:underline;padding:0;font-size:11.6px;cursor:pointer}
+
+/* banners: draft vs confirmed */
+.tb-banner{padding:9px 12px;border-radius:9px;font-size:11.6px;margin:6px 0 10px;border:1px solid}
+.tb-banner-draft{background:#EEF5FF;border-color:#B9D0EF;color:#17325c}
+.tb-banner-confirmed{background:var(--green-soft,#EAF6EE);border-color:#BFDCC9;color:var(--green,#1E7040)}
+.tb-banner-muted{background:var(--band,#F5F1EA);border-color:var(--line,#E7E3DC);color:var(--ink2,#4A443E)}
+.tb-banner-wait{background:#FFF7F0;border-color:#F3DFCF;color:#8A5A32}
+
+/* Item views reuse the page's own classes (see item-views.js): .thumb .pill .btn .link-btn .section .info .field .upload .footbar and the page's table CSS.
+   Only the few rules below are additions. They are copies of inline styles the old views carry, or small variants. */
+.tb-table{min-width:640px}
+.tb-scroll{overflow-x:auto}
+.tb-tablewrap{overflow-x:auto;border:1px solid var(--line,#E7E3DC);border-radius:10px;margin:8px 0}
+.tb-table input[type=number]{width:84px}
+.tb-table input.tb-note{min-width:150px}
+.tb-table input[aria-invalid=true]{border-color:#B42318;background:#FFF4F1}
+.tb-table td .field{min-width:70px}
+.tb-subline{font-size:10.5px;color:var(--muted,#8C7B66)}
+.tb-thumb-btn{display:inline-block;padding:0;border:0;background:none;cursor:zoom-in;border-radius:8px}
+.pill.tb-muted{color:var(--muted,#8C7B66);border-color:var(--line,#E7E3DC);background:var(--band,#F5F1EA)}
+.pill.tb-warn{color:#9a3d22;border-color:#E7BDB0;background:#FFF1EB}
+.info.tb-returned{background:#FFF1EB;color:#7a2c14}
+.tb-uploadname{margin-top:6px;color:var(--ink,#1c1917)}
+.tb-uploadrow .btn{margin-top:10px}
+.tb-vcard .section,.tb-group .section{margin:10px 0 12px}
+/* product picker label: verbatim copy of the inline style on the label in index.html renderShortlistPicker */
+.tb-pick{display:flex;gap:8px;align-items:center;border:1px solid var(--line,#E7E3DC);border-radius:8px;padding:7px 9px;cursor:pointer}
+.tb-pick input{width:auto}
+.tb-rowerr{color:#B42318;font-size:10.5px;margin-top:3px}
+.tb-btnrow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-top:10px}
+.tb-btnrow .tb-note-text{font-size:11px;color:var(--muted,#8C7B66)}
+.tb-picker{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:8px;margin-top:8px}
+
+/* mockups */
+.tb-pending{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin:0 0 14px;padding:9px 12px;border:1px solid #F3DFCF;border-radius:10px;background:#FFF7F0;font-size:11.6px;color:#8A5A32}
+.tb-vers{display:grid;gap:12px;margin-top:12px}
+.tb-vcard{border:1px solid var(--line,#E7E3DC);border-radius:12px;padding:12px 14px;background:#fff}
+.tb-vcard.tb-latest{border-color:var(--accent,#C4763B)}
+.tb-vhead{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-bottom:8px}
+.tb-vhead b{font-size:13px}
+.tb-vhead .tb-sub{font-size:10.5px;color:var(--muted,#8C7B66)}
+.tb-thread{margin:10px 0 0;padding:0;list-style:none;display:grid;gap:8px}
+.tb-thread li{border:1px solid var(--line,#E7E3DC);border-radius:9px;padding:7px 10px;font-size:11.6px;background:#fff}
+.tb-thread .tb-who{display:flex;gap:8px;align-items:center;font-size:10.5px;color:var(--muted,#8C7B66);margin-bottom:2px}
+.tb-thread .tb-body{white-space:pre-wrap;word-break:break-word}
+.tb-side{font-size:9.5px;font-weight:700;padding:1px 7px;border-radius:999px;border:1px solid var(--line,#E7E3DC)}
+.tb-side-cyndi{color:#1D4F9A;border-color:#B9D0EF;background:#EEF5FF}
+.tb-side-client{color:#5B3AA6;border-color:#D8C9F5;background:#F4EFFF}
+.tb-commentbox{margin-top:10px}
+.tb-assets{margin-top:16px;border-top:1px dashed var(--line,#E7E3DC);padding-top:10px}
+.tb-legacy{margin-top:12px;font-size:11.6px}
+.tb-legacy summary{cursor:pointer;color:var(--ink2,#4A443E)}
+
+/* dialog */
+.tb-overlay{position:fixed;inset:0;background:rgba(28,25,23,.45);display:grid;place-items:center;padding:16px;z-index:200}
+.tb-dialog{background:#fff;border-radius:14px;max-width:460px;width:100%;padding:18px 20px;box-shadow:0 12px 40px rgba(0,0,0,.25);max-height:90vh;overflow:auto}
+.tb-dialog h3{font-size:15px;margin:0 0 10px}
+.tb-dialog p{margin:0 0 10px;font-size:12px;color:var(--ink2,#4A443E)}
+.tb-dialog-actions{display:flex;justify-content:flex-end;gap:8px;margin-top:12px}
+.tb-lightbox img{max-width:100%;max-height:70vh;display:block;margin:0 auto}
+
+/* admin page tabs (inside /admin/projects.html: no .btn there, uses its own button styles) */
+.tb-tabs-extra{display:contents}
+.tb-newtag{font-size:9px;font-weight:700;background:#fff3e8;color:#9a5a1f;border-radius:8px;padding:1px 5px;margin-left:5px}
+.tabs button.on .tb-newtag{background:#fff;color:#0f1f3a}
+.tb-adm h3{margin:14px 0 8px;font-size:13px}
+.tb-adm .tb-table td,.tb-adm .tb-table th{font-size:12px}
+
+/* narrow screens: tables turn into stacked cards, filters stack */
+@media(max-width:640px){
+  .tb-preview{padding:8px 12px}
+  .tb-bar .tb-field{flex:1 1 100%}
+  .tb-table{min-width:0}
+  .tb-table thead{position:absolute;left:-9999px}
+  .tb-table,.tb-table tbody,.tb-table tr,.tb-table td{display:block;width:100%}
+  .tb-table tr{border-bottom:1px solid var(--line,#E7E3DC);padding:6px 0}
+  .tb-table td{border:0;padding:4px 10px;display:flex;gap:10px;justify-content:space-between;align-items:center}
+  .tb-table td:before{content:attr(data-label);font-size:10px;color:var(--muted,#8C7B66);flex:0 0 78px}
+  .tb-table td[data-label=""]:before{display:none}
+  .tb-table input.tb-note{min-width:0;width:100%}
+  .tb-files{grid-template-columns:repeat(2,1fr)}
+  .tb-group>summary,.tb-group-body{padding-left:12px;padding-right:12px}
+  .tb-dialog{padding:14px}
+}
+
+/* shared buttons on the admin page, which has no .btn class of its own */
+.tb-admin-page .btn{border:1px solid var(--navy,#0f1f3a);background:var(--navy,#0f1f3a);color:#fff;border-radius:8px;padding:6px 12px;font-weight:700;font-size:11.5px}
+.tb-admin-page .btn.gray,.tb-admin-page .btn.line{background:#fff;color:var(--navy,#0f1f3a);border-color:var(--line,#dce8f0)}
+.tb-admin-page .tb-dialog,.tb-admin-page .tb-state{font-family:Arial,sans-serif}
+.tb-adm .tb-picker>div label{display:flex;gap:8px;align-items:center;font-weight:400;margin:0 0 4px}
+.tb-adm .tb-picker input[type=checkbox]{width:auto}
+.tb-adm-upload{border-top:1px dashed var(--line,#dce8f0);margin-top:8px;padding-top:8px}
+
+.tb-admin-page .tabs{flex-wrap:wrap}
+/* top navigation has 7 entries now: let it wrap on narrow screens instead of overflowing */
+@media(max-width:760px){
+  .mainnav{height:auto;flex-wrap:wrap;padding:8px 12px;gap:6px 14px}
+  .mainnav nav{flex-wrap:wrap;height:auto;gap:2px 14px;order:3;width:100%}
+  .mainnav nav button,.mainnav nav a{height:34px}
+  .wrap{padding-left:12px;padding-right:12px}
+}
+/* mockups (one card per product), progress line and the Cyndi to do card */
+.tb-product .tb-round{font-weight:700}
+.tb-progress{font-weight:700}
+.tb-todo{margin-bottom:14px}
+.tb-todo>summary{cursor:pointer;list-style:none}
+.tb-todo>summary::-webkit-details-marker{display:none}
+.tb-todo .tb-bar{margin:8px 0}
+/* S3a wiring: a draft line whose product left the Showcase (the client removes it before confirming) */
+.tb-notoffered{color:#B7410E;font-weight:700}
+tr[data-not-offered="true"]{background:#FDF3EA}

@@ -1,0 +1,534 @@
+// Phase P3 of the Mockup step: the Portal Mockups tab and the Cyndi admin Mockups tab, to do list and nav badge, wired to the real
+// endpoints (tests/mockup-endpoints.test.mjs covers the server). There is no browser here: the real scripts run in node:vm against the tiny DOM
+// of tests/helpers/tabs-dom-stub.mjs with a scripted fetch..
+// Run: node --test tests/mockups-ui.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync, readdirSync } from 'node:fs';
+import path from 'node:path';
+import { boot, click, fire, flush, html, allNodes, buttonsWithText, src } from './helpers/tabs-dom-stub.mjs';
+
+const stripComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1');
+const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
+const CAPS = {
+  admin: ['catalog.view', 'price.view', 'shortlist.view', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve'],
+  designer: ['catalog.view', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
+};
+const J = (json, status = 200) => ({ status, json });
+const ME = (caps) => J({ capabilities: caps, role: 'x', user: {}, client: {} });
+const HASH = 'a'.repeat(64);
+const EVIL = '<img src=x onerror=alert(1)>';
+
+// ---------------------------------------------------------------- Portal: Mockups tab
+const card = (extra = {}) => ({
+  id: 11, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'submitted', round: 1, submittedAt: '2026-11-24T10:05', contentHash: HASH, linesChanged: false,
+  lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [{ id: 101, label: 'Chest logo', contentType: 'image/png', size: 2048, round: 1 }], comments: [], decision: null, ...extra,
+});
+const group = (mockups, extra = {}) => ({
+  project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', ...(extra.project || {}) }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
+  progress: { ready: mockups.length, total: mockups.length }, mockups, removed: [], assets: [], ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'project')),
+});
+async function portal({ caps = CAPS.admin, groups, body, search = '', extra } = {}) {
+  const routes = (url, method, b) => {
+    const p = url.split('?')[0];
+    if (p === '/api/client/me') return ME(caps);
+    if (extra) { const r = extra(url, method, b); if (r) return r; }
+    if (p === '/api/client/mockups') return body || J({ groups: typeof groups === 'function' ? groups(url) : groups });
+    return undefined;
+  };
+  const ctx = boot({ search, routes });
+  ctx.T.bootstrap();
+  await flush();
+  ctx.T.modules.mockups.show();
+  await flush();
+  ctx.section = ctx.nodes.secMock;
+  ctx.text = () => ctx.section.textContent;
+  ctx.btn = (re, root = ctx.section) => buttonsWithText(root, re)[0];
+  ctx.posts = () => ctx.calls.filter((c) => c.method !== 'GET');
+  ctx.gets = () => ctx.calls.filter((c) => c.method === 'GET' && c.url.startsWith('/api/client/mockups'));
+  ctx.live = () => ctx.section.querySelector('.tb-live').textContent;
+  return ctx;
+}
+const overlay = (ctx) => ctx.doc.body.querySelector('.tb-overlay');
+
+test('Mockups tab: progress line says how many designs are ready, no e-mail promise anywhere', async () => {
+  let c = await portal({ groups: [group([card(), card({ id: 12, status: 'approved' })], { progress: { ready: 3, total: 4 } })] });
+  assert.match(c.text(), /Cyndi is preparing your designs \(3 of 4 ready\)/);
+  c = await portal({ groups: [group([card(), card({ id: 12 })], { progress: { ready: 2, total: 2 } })] });
+  assert.match(c.text(), /All 2 designs are ready for your review\./);
+  assert.ok(!/preparing your designs/.test(c.text()));
+  c = await portal({ groups: [group([card({ status: 'approved' })], { project: { phase: 'MOCKUP_APPROVED' } })] });
+  assert.match(c.text(), /All designs of this project are approved\./);
+  c = await portal({ groups: [group([], { progress: { ready: 0, total: 2 } })] });
+  assert.match(c.text(), /Cyndi is preparing your designs \(0 of 2 ready\)/);
+  assert.match(c.text(), /No design submitted yet/);
+  c = await portal({ groups: [group([], { selectionConfirmed: false, selectionStatus: 'draft', progress: { ready: 0, total: 0 } })] });
+  assert.match(c.text(), /Confirm the Shortlist first/);
+  assert.ok(!/preparing your designs/.test(c.text()));
+  for (const x of [await portal({ groups: [] }), await portal({ groups: [group([card()])] })]) assert.ok(!/e-?mail/i.test(x.text()), 'D31: the page never promises an e-mail');
+});
+
+test('Mockups tab: one card per product with status chip, round and thumbnails through the signed-in route; earlier rounds are folded', async () => {
+  const c = await portal({ groups: [group([
+    card({ id: 11, round: 2, files: [{ id: 101, label: 'Round one', contentType: 'image/png', size: 10, round: 1 }, { id: 102, label: 'Round two', contentType: 'image/png', size: 10, round: 2 }, { id: 103, label: 'Back', contentType: 'image/webp', size: 10, round: 2 }] }),
+    card({ id: 12, productId: 'p2', productName: 'Cap', sku: 'KP-CAP-02', status: 'approved', round: 1, files: [{ id: 104, label: 'Front', contentType: 'image/jpeg', size: 10, round: 1 }], decision: { by: 'Fei', at: '2026-11-25T09:00', reason: null } }),
+  ])] });
+  const cards = c.section.querySelectorAll('.tb-product');
+  assert.equal(cards.length, 2, 'one card per product');
+  assert.match(cards[0].textContent, /Hoodie/); assert.match(cards[0].textContent, /SKU CW-HOOD-01/); assert.match(cards[0].textContent, /Round 2/); assert.ok(cards[0].querySelector('.pill.wait'));
+  assert.match(cards[1].textContent, /Cap/); assert.ok(cards[1].querySelector('.pill.ok'));
+  assert.match(cards[0].textContent, /In your selection: Black M × 60/);
+  const earlier = cards[0].querySelector('details.tb-history');
+  assert.match(earlier.querySelector('summary').textContent, /Earlier rounds \(1\)/);
+  assert.deepEqual(earlier.querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/101']);
+  const current = cards[0].querySelectorAll('.section').find((s) => s.querySelector('h2').textContent === 'Designs for review');
+  assert.deepEqual(current.querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/102', '/api/client/mockup-files/103']);
+  assert.ok(!c.section.querySelector('details.tb-history ~ x'), 'sanity');
+  assert.ok(!html(c.section).includes('/api/media'));
+  assert.match(cards[1].textContent, /Approved by Fei/);
+});
+
+test('Mockups tab: approve and return send round, hash and reason; the reason is required; the list reloads and says what happened', async () => {
+  const c = await portal({ groups: [group([card({ round: 3 })])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: false } }) : undefined) });
+  click(c.btn(/^Return with reason$/));
+  const dlg = overlay(c);
+  const ta = dlg.querySelector('textarea');
+  click(c.btn(/^Return to Cyndi$/, dlg)); await flush();
+  assert.match(dlg.textContent, /Enter a reason for returning this mockup\./);
+  ta.value = '   '; fire(ta, 'input');
+  click(c.btn(/^Return to Cyndi$/, dlg)); await flush();
+  assert.equal(c.posts().length, 0, 'nothing is sent without a reason');
+  ta.value = 'Logo is too small'; fire(ta, 'input');
+  click(c.btn(/^Return to Cyndi$/, dlg)); await flush();
+  assert.deepEqual(c.posts(), [{ url: '/api/client/mockups/11/return', method: 'POST', body: { round: 3, reason: 'Logo is too small', contentHash: HASH } }]);
+  assert.equal(c.gets().length, 2, 'the list is loaded again');
+  assert.equal(c.live(), 'Mockup returned to Cyndi.');
+  assert.equal(overlay(c), null);
+  // approve; the last approval says so
+  const d = await portal({ groups: [group([card({ round: 3 })])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: true }, project: { phase: 'MOCKUP_APPROVED' } }) : undefined) });
+  click(d.btn(/^Approve$/)); click(d.btn(/^Approve$/, overlay(d))); await flush();
+  assert.deepEqual(d.posts(), [{ url: '/api/client/mockups/11/approve', method: 'POST', body: { round: 3, contentHash: HASH } }]);
+  assert.match(d.live(), /Mockup approved\. Every design of this project is now approved\./);
+});
+
+test('Mockups tab: STALE_VERSION offers a refresh that loads again; other failures stay readable in the dialog', async () => {
+  const stale = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ error: 'x', code: 'STALE_VERSION', currentRound: 2 }, 409) : undefined) });
+  click(stale.btn(/^Approve$/)); click(stale.btn(/^Approve$/, overlay(stale))); await flush();
+  assert.match(stale.text(), /Content changed, refresh\./);
+  click(stale.btn(/^Refresh$/, stale.section.querySelector('.tb-product .tb-msg'))); await flush();
+  assert.equal(stale.gets().length, 2);
+  const perm = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ error: 'no', code: 'NO_CAPABILITY' }, 403) : undefined) });
+  click(perm.btn(/^Approve$/)); click(perm.btn(/^Approve$/, overlay(perm))); await flush();
+  assert.match(overlay(perm).textContent, /You do not have permission to approve this mockup\./);
+  const gate = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ error: 'The selection sheet is being changed (Gate 1)', code: 'GATE1_NOT_CONFIRMED' }, 409) : undefined) });
+  click(gate.btn(/^Approve$/)); click(gate.btn(/^Approve$/, overlay(gate))); await flush();
+  assert.match(overlay(gate).textContent, /Gate 1/);
+});
+
+test('Mockups tab: a reopened selection pauses approve, return and comments; a removed product is read-only', async () => {
+  const open = await portal({ groups: [group([card()], { selectionConfirmed: false, selectionOpen: true, selectionStatus: 'draft' })] });
+  assert.match(open.text(), /You reopened the selection\. Designs are paused until you confirm it again\./);
+  assert.match(open.text(), /Approving is paused/);
+  assert.ok(!open.btn(/^Approve$|^Return with reason$|^Post comment$/));
+  assert.ok(!allNodes(open.section).some((n) => n.tag === 'textarea'), 'no comment box while Gate 1 is closed');
+  const gone = await portal({ groups: [group([], { removed: [card({ id: 15, status: 'approved', productName: 'Old mug', decision: { by: 'Fei', at: '2026-11-20T09:00', reason: null } })], progress: { ready: 0, total: 0 } })] });
+  assert.match(gone.text(), /No longer in your selection \(1\)/);
+  assert.match(gone.text(), /Old mug/); assert.match(gone.text(), /no longer in your selection/);
+  const inside = gone.section.querySelector('details.tb-history');
+  assert.ok(!buttonsWithText(inside, /./).length && !allNodes(inside).some((n) => n.tag === 'textarea'), 'removed cards have no buttons and no comment box');
+});
+
+test('Mockups tab: comments post text; thread of Cyndi and client; viewers never see a box', async () => {
+  const c = await portal({ groups: [group([card({ comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Bigger logo' }, { id: 2, author: 'Fei', side: 'client', at: '2026-11-24T11:00', body: 'Thanks' }] })])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
+  assert.match(c.text(), /Comments \(2\)/); assert.match(c.text(), /Bigger logo/);
+  const ta = allNodes(c.section).find((n) => n.tag === 'textarea');
+  ta.value = ' Looks good '; fire(ta, 'input');
+  click(c.btn(/^Post comment$/)); await flush();
+  assert.deepEqual(c.posts(), [{ url: '/api/client/mockups/11/comments', method: 'POST', body: { body: 'Looks good' } }]);
+  assert.equal(c.live(), 'Comment posted.');
+  const denied = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ error: 'no', code: 'NO_CAPABILITY' }, 403) : undefined) });
+  const t2 = allNodes(denied.section).find((n) => n.tag === 'textarea');
+  t2.value = 'x'; fire(t2, 'input'); click(denied.btn(/^Post comment$/)); await flush();
+  assert.match(denied.text(), /You do not have permission to comment\./);
+  const roView = await portal({ caps: ['shortlist.view', 'mockup.view'], groups: [group([card()])] });
+  assert.ok(!allNodes(roView.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')));
+});
+
+test('Mockups tab: designer assets come from the asset route; upload is checked here and posted as multipart; failures are readable', async () => {
+  const data = [group([card()], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })];
+  const c = await portal({ groups: data, extra: (u, m) => (m === 'POST' ? J({ error: 'Only PNG, JPEG or WebP images are allowed', code: 'UNSUPPORTED_FILE_TYPE' }, 400) : undefined) });
+  assert.deepEqual(c.section.querySelector('.tb-assets').querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/901?kind=asset']);
+  const file = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  const up = c.btn(/^Upload$/);
+  file.files = [{ name: 'a.pdf', type: 'application/pdf', size: 5 }]; fire(file, 'change');
+  assert.match(c.text(), /Only PNG, JPEG or WebP/); assert.equal(up.disabled, true);
+  file.files = [{ name: 'a.png', type: 'image/png', size: 11 * 1024 * 1024 }]; fire(file, 'change');
+  assert.match(c.text(), /larger than 10 MB/); assert.equal(up.disabled, true);
+  file.files = [{ name: 'a.png', type: 'image/png', size: 100 }]; fire(file, 'change');
+  click(up); await flush();
+  assert.equal(c.posts()[0].url, '/api/client/projects/PRJ-26-002/assets');
+  assert.match(c.text(), /Only PNG, JPEG or WebP images are allowed|request was not accepted/);
+  const ok = await portal({ groups: data, extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
+  const f2 = allNodes(ok.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  f2.files = [{ name: 'b.png', type: 'image/png', size: 100 }]; fire(f2, 'change'); click(ok.btn(/^Upload$/)); await flush();
+  assert.equal(ok.live(), 'Brand asset uploaded.'); assert.equal(ok.gets().length, 2);
+});
+
+test('Mockups tab: filters use the server statuses; list states for 403, 404, 5xx and an empty company', async () => {
+  const c = await portal({ groups: [group([card()])] });
+  const status = c.section.querySelector('#tbMkStatus');
+  assert.deepEqual(status.querySelectorAll('option').map((o) => o.value), ['', 'submitted', 'approved', 'returned', 'void']);
+  status.value = 'void'; fire(status, 'change'); await flush();
+  assert.equal(c.gets().pop().url, '/api/client/mockups?status=void');
+  assert.match((await portal({ groups: [] })).text(), /There are no mockups yet\./);
+  assert.match((await portal({ body: J({ error: 'x', code: 'NO_CAPABILITY' }, 403) })).text(), /You do not have access to this section/);
+  assert.match((await portal({ body: J({}, 404) })).text(), /Not available yet/);
+  assert.match((await portal({ body: J({ error: 'x' }, 500) })).text(), /Could not load/);
+  // with a status filter a project without a matching card is not listed
+  const f = await portal({ groups: (u) => (u.includes('status=') ? [group([], { progress: { ready: 0, total: 0 } })] : [group([card()])]) });
+  const s2 = f.section.querySelector('#tbMkStatus'); s2.value = 'approved'; fire(s2, 'change'); await flush();
+  assert.match(f.text(), /No mockups match these filters\./);
+});
+
+test('Mockups tab: hostile and extra server values stay text; price, stock and storage keys are never printed', async () => {
+  const c = await portal({ groups: [group([card({
+    productName: EVIL, sku: EVIL, unitPrice: 12.5, price: 99, stock: 7, r2Key: 'mockups/1/PRJ/1/secret.png', selectionHash: 'deadbeef', clientId: 1,
+    lines: [{ colorName: EVIL, size: EVIL, qty: 1, unitPrice: 5 }], files: [{ id: '1"><script>', label: EVIL, contentType: 'image/png', round: 1, r2_key: 'mockups/x' }],
+    comments: [{ author: EVIL, side: 'client', at: EVIL, body: EVIL }], decision: { by: EVIL, at: EVIL, reason: EVIL },
+  })], { project: { name: EVIL, projectNo: 'PRJ-26-002' }, assets: [{ id: 'x', name: EVIL, by: EVIL }] })] });
+  const markup = html(c.section);
+  assert.ok(!markup.includes('<img src=x') && !markup.includes('<script'));
+  assert.ok(markup.includes('&lt;img src=x onerror=alert(1)&gt;'));
+  assert.ok(!/\$|12\.5|99|secret\.png|deadbeef|mockups\/x/.test(c.text()), c.text());
+  allNodes(c.section).forEach((n) => Object.entries(n.attrs).forEach(([k, v]) => { assert.ok(!/^on/i.test(k)); if (k === 'src' || k === 'href') assert.ok(!/^\s*javascript:/i.test(v)); }));
+});
+
+test('Mockups tab, preview mode: no request, no todo and no file in preparation, in-memory approve', async () => {
+  const run = async (query) => {
+    const ctx = boot({ search: query, routes: () => { throw new Error('network used in preview'); } });
+    ctx.T.bootstrap(); await flush(); ctx.T.modules.mockups.show(); await flush(); await flush();
+    return ctx;
+  };
+  const c = await run('?preview=1&role=admin');
+  const text = c.nodes.secMock.textContent;
+  assert.equal(c.calls.length, 0);
+  assert.match(text, /Cyndi is preparing your designs \(3 of 4 ready\)/);
+  assert.match(text, /No longer in your selection \(1\)/);
+  assert.ok(!/Embroidered Cap|Cap front \(draft\)/.test(text), 'a todo mockup and a file in preparation never reach the client');
+  assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
+  click(buttonsWithText(c.nodes.secMock, /^Approve$/)[0]); click(buttonsWithText(c.doc.body.querySelector('.tb-overlay'), /^Approve$/)[0]); await flush(); await flush();
+  assert.equal(c.calls.length, 0);
+  assert.match(c.nodes.secMock.textContent, /Mockup approved\./);
+  const fresh = await run('?preview=1&role=admin');
+  assert.ok(buttonsWithText(fresh.nodes.secMock, /^Approve$/).length, 'a fresh load starts from the sample again');
+  const d = await run('?preview=1&role=designer');
+  assert.ok(!buttonsWithText(d.nodes.secMock, /^Approve$|^Return/).length); assert.match(d.nodes.secMock.textContent, /Waiting for approval/);
+  for (const [state, re] of [['empty', /There are no mockups yet/], ['403', /do not have access/], ['404', /Not available yet/], ['501', /Not available yet/], ['error', /Could not load/]]) {
+    const s = await run('?preview=1&role=admin&state=' + state);
+    assert.match(s.nodes.secMock.textContent, re, state); assert.equal(s.calls.length, 0);
+  }
+  const off = boot({ search: '', routes: (u) => (u === '/api/client/me' ? ME(CAPS.admin) : J({ groups: [] })) });
+  assert.equal(off.T.preview, false, 'preview is off by default');
+});
+
+// ---------------------------------------------------------------- Cyndi admin: Mockups tab and to do list
+const FILES = ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'];
+const adminMock = (extra = {}) => ({
+  id: 303, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'todo', round: 0, submittedAt: null, contentHash: null, linesChanged: false,
+  lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [], comments: [], decision: null, ...extra,
+});
+const adminGroup = (mockups, extra = {}) => ({
+  project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', clientId: 1 }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
+  progress: { ready: 0, total: mockups.length }, mockups, removed: [], assets: [], ...extra,
+});
+const TODOS = {
+  items: [
+    { mockupId: 303, projectNo: 'PRJ-26-002', projectName: 'Summit', clientId: 1, clientName: 'HRT', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'todo', round: 0, waitingSince: '2026-11-25T09:00', returnReason: null, selectionOpen: false },
+    { mockupId: 304, projectNo: 'PRJ-26-005', projectName: 'EMEA gifts', clientId: 1, clientName: 'HRT', productName: 'Bottle', sku: 'BT-BTL-08', status: 'returned', round: 1, waitingSince: '2026-11-26T09:00', returnReason: 'Logo too small', selectionOpen: false },
+    { mockupId: 305, projectNo: 'PRJ-26-005', projectName: 'EMEA gifts', clientId: 1, clientName: 'HRT', productName: 'Cap', sku: 'KP-CAP-02', status: 'todo', round: 0, waitingSince: '2026-11-26T10:00', returnReason: null, selectionOpen: true },
+  ],
+  counts: { mockups: 3, projects: 2 },
+};
+async function admin({ routes, search = '', hash = '', current = 'PRJ-26-002', files = FILES, open = null } = {}) {
+  const state = { current, projects: [{ id: 'PRJ-26-002', title: 'Summit', customerId: 7, shortlist: [] }, { id: 'PRJ-26-005', title: 'EMEA gifts', customerId: 7, shortlist: [] }], showcase: { products: [] } };
+  const authCalls = [];
+  const ctx = boot({ page: 'admin', search, hash, files, state, routes, globals: { AdminAuth: { requireLogin: () => authCalls.push('login'), user: () => ({ username: 'ops' }) } } });
+  ctx.T._adminTabs.sync();
+  ctx.authCalls = authCalls;
+  ctx.state = ctx.sandbox.state;
+  ctx.open = async (name) => { click(ctx.nodes.tabs.children.find((b) => b.attrs['data-ptab'] === name)); await flush(); };
+  ctx.body = () => ctx.nodes.tabBody;
+  ctx.todo = () => ctx.doc.body.querySelector('#tbTodo');
+  ctx.openTodo = async () => { const t = ctx.todo(); t.open = true; fire(t, 'toggle'); await flush(); };
+  ctx.writes = () => ctx.calls.filter((x) => x.method !== 'GET');
+  ctx.live = (root = ctx.body()) => root.querySelector('.tb-live').textContent;
+  if (open) await ctx.open(open);
+  return ctx;
+}
+
+test('admin to do list: a card above the project list, loaded when opened; filter by status and text; counts in the title', async () => {
+  const c = await admin({ routes: (u) => (u.startsWith('/api/admin/mockup-todos') ? J(TODOS) : J({ groups: [] })) });
+  assert.ok(c.todo(), 'to do card exists');
+  assert.equal(c.calls.length, 0, 'nothing is requested before the card is opened');
+  await c.openTodo();
+  assert.deepEqual(c.calls.map((x) => x.url), ['/api/admin/mockup-todos']);
+  assert.match(c.todo().querySelector('summary').textContent, /Mockup to do \(3\)/);
+  const rows = () => c.todo().querySelectorAll('tbody tr');
+  assert.equal(rows().length, 3);
+  assert.match(rows()[0].textContent, /HRT/); assert.match(rows()[0].textContent, /Summit/); assert.match(rows()[0].textContent, /PRJ-26-002/); assert.match(rows()[0].textContent, /Hoodie/);
+  assert.match(rows()[1].textContent, /Returned/); assert.match(rows()[1].textContent, /Logo too small/); assert.match(rows()[1].textContent, /Next: 2/);
+  assert.match(rows()[2].textContent, /Selection reopened/);
+  const sel = c.todo().querySelector('#tbTodoStatus');
+  sel.value = 'returned'; fire(sel, 'change');
+  assert.equal(rows().length, 1); assert.match(rows()[0].textContent, /Bottle/);
+  sel.value = ''; fire(sel, 'change');
+  const search = c.todo().querySelector('#tbTodoSearch');
+  search.value = ' CAP '; fire(search, 'input');
+  assert.equal(rows().length, 1); assert.match(rows()[0].textContent, /Cap/);
+  search.value = 'zzz'; fire(search, 'input');
+  assert.match(c.todo().textContent, /Nothing matches/);
+  assert.equal(c.calls.length, 1, 'filtering is local');
+  click(buttonsWithText(c.todo(), /^Refresh$/)[0]); await flush();
+  assert.equal(c.calls.length, 2);
+});
+
+test('admin to do list: #mockup-todo opens it; empty, 401, 404 and 500 each end in a visible state; values stay text', async () => {
+  const h = await admin({ hash: '#mockup-todo', routes: () => J(TODOS) });
+  await flush();
+  assert.ok(h.todo().open, 'opened by the nav badge link'); assert.equal(h.calls.length, 1);
+  const none = await admin({ routes: () => J({ items: [], counts: { mockups: 0, projects: 0 } }) });
+  await none.openTodo();
+  assert.match(none.todo().textContent, /Nothing to do/);
+  const auth = await admin({ routes: () => J({ error: 'x', code: 'UNAUTHENTICATED' }, 401) });
+  await auth.openTodo();
+  assert.deepEqual(auth.authCalls, ['login']); assert.match(auth.todo().textContent, /Sign in to see the list/);
+  const missing = await admin({ routes: () => J({}, 404) });
+  await missing.openTodo();
+  assert.match(missing.todo().textContent, /Not available yet/); assert.ok(buttonsWithText(missing.todo(), /^Retry$/).length);
+  const broken = await admin({ routes: () => J({ error: 'boom' }, 500) });
+  await broken.openTodo();
+  assert.match(broken.todo().textContent, /Could not load/);
+  const evil = await admin({ routes: () => J({ items: [{ ...TODOS.items[1], clientName: EVIL, projectName: EVIL, productName: EVIL, sku: EVIL, returnReason: EVIL }], counts: { mockups: 1, projects: 1 } }) });
+  await evil.openTodo();
+  const markup = html(evil.todo());
+  assert.ok(!markup.includes('<img src=x') && markup.includes('&lt;img src=x onerror=alert(1)&gt;'));
+});
+
+test('admin to do list: Open selects the project and its Mockups tab; a project that is not in the list says so', async () => {
+  const c = await admin({ routes: (u) => (u.startsWith('/api/admin/mockup-todos') ? J(TODOS) : J({ groups: [adminGroup([adminMock()], { project: { projectNo: 'PRJ-26-005', name: 'EMEA gifts', clientId: 1 } })] })) });
+  await c.openTodo();
+  // the page's own project row: clicking it makes the page select the project and rebuild #detail
+  const row = c.doc.createElement('div'); row.className = 'proj'; row.setAttribute('data-id', 'PRJ-26-005');
+  row.click = () => {
+    c.state.current = 'PRJ-26-005';
+    c.nodes.detail.removeChild(c.nodes.tabs);
+    const tabs = c.doc.createElement('div'); tabs.className = 'tabs';
+    ['1', '2', '3'].forEach((n) => { const b = c.doc.createElement('button'); b.setAttribute('data-tab', n); tabs.appendChild(b); });
+    c.nodes.tabs = tabs; c.nodes.detail.insertBefore(tabs, c.nodes.tabBody);
+    c.T._adminTabs.sync();
+  };
+  c.doc.body.appendChild(row);
+  const open = buttonsWithText(c.todo(), /^Open$/);
+  click(open[1]); await flush();
+  assert.equal(c.T._adminTabs.state.tab, 'mockups');
+  assert.ok(c.calls.some((x) => x.url === '/api/admin/mockups?projectNo=PRJ-26-005'));
+  assert.equal(c.nodes.tabs.children.filter((b) => b.attrs['data-ptab']).length, 3);
+  // not in the page's list
+  const d = await admin({ routes: () => J(TODOS) });
+  await d.openTodo();
+  click(buttonsWithText(d.todo(), /^Open$/)[1]); await flush();
+  assert.match(d.live(d.todo()), /This project is not in the project list on this page\./);
+  // the project that is already open: just switch the tab
+  const e = await admin({ routes: (u) => (u.startsWith('/api/admin/mockup-todos') ? J(TODOS) : J({ groups: [adminGroup([adminMock()])] })) });
+  await e.openTodo();
+  click(buttonsWithText(e.todo(), /^Open$/)[0]); await flush();
+  assert.equal(e.T._adminTabs.state.tab, 'mockups'); assert.ok(e.calls.some((x) => x.url === '/api/admin/mockups?projectNo=PRJ-26-002'));
+});
+
+test('admin Mockups tab: one card per product; images from the admin file route; no approve, return or reply; progress and gate banners', async () => {
+  const c = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([
+    adminMock({ files: [{ id: 7, label: 'Draft front', contentType: 'image/png', size: 2048, round: null, uploadedBy: 'ops' }] }),
+    adminMock({ id: 304, productName: 'Bottle', sku: 'BT-BTL-08', status: 'returned', round: 1, decision: { by: 'Fei', at: '2026-11-21T09:00', reason: 'Too small' }, files: [{ id: 8, label: 'Round one', contentType: 'image/png', size: 10, round: 1 }] }),
+    adminMock({ id: 305, productName: 'Cap', status: 'submitted', round: 1, contentHash: HASH, files: [{ id: 9, label: 'Cap front', contentType: 'image/jpeg', size: 10, round: 1 }], comments: [{ id: 1, author: 'Fei', side: 'client', at: '2026-11-22T09:00', body: 'Nice' }] }),
+    adminMock({ id: 306, productName: 'Mug', status: 'approved', round: 1, files: [{ id: 10, label: 'Mug', contentType: 'image/png', size: 10, round: 1 }] }),
+  ], { progress: { ready: 3, total: 4 }, assets: [{ id: 5, name: 'logo.png', by: 'Megan', contentType: 'image/png', at: '2026-11-19T11:00', size: 100 }], removed: [adminMock({ id: 307, productName: 'Old', status: 'void', round: 1 })] })] }) });
+  const body = c.body();
+  assert.equal(body.querySelectorAll('.tb-product').length, 5);
+  assert.match(body.textContent, /3 of 4 submitted to the client/);
+  const srcs = allNodes(body).filter((n) => n.tag === 'img').map((n) => n.attrs.src).sort();
+  assert.deepEqual(srcs, ['/api/admin/mockup-files/10', '/api/admin/mockup-files/5?kind=asset', '/api/admin/mockup-files/7', '/api/admin/mockup-files/8', '/api/admin/mockup-files/9']);
+  assert.ok(!html(body).includes('/api/client/') && !html(body).includes('/api/media'));
+  assert.match(body.textContent, /Round 1 in preparation \(the client cannot see these yet\)/);
+  assert.match(body.textContent, /Next: round 2/); assert.match(body.textContent, /Reason: Too small/);
+  assert.match(body.textContent, /Nice/);
+  assert.ok(!buttonsWithText(body, /Approve|Return|Reply|Push/i).length && !allNodes(body).some((n) => n.tag === 'textarea'), 'Cyndi cannot approve, return or reply');
+  assert.equal(buttonsWithText(body, /^Upload file$/).length, 2, 'only todo and returned mockups take files');
+  assert.equal(buttonsWithText(body, /^Remove$/).length, 1, 'only the file in preparation can be removed');
+  assert.match(body.textContent, /No longer in the selection \(1\)/);
+  const closed = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([adminMock()], { selectionConfirmed: false, selectionStatus: 'draft' })] }) });
+  assert.match(closed.body().textContent, /Shortlist is not confirmed yet \(Gate 1\)/); assert.ok(!buttonsWithText(closed.body(), /^Upload file$/).length);
+  const reopened = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([adminMock()], { selectionConfirmed: false, selectionOpen: true, selectionStatus: 'draft' })] }) });
+  assert.match(reopened.body().textContent, /The client reopened the selection/); assert.match(reopened.body().textContent, /Upload and submit are paused/);
+  const done = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([adminMock({ status: 'approved', round: 1 })], { project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'MOCKUP_APPROVED', clientId: 1 } })] }) });
+  assert.match(done.body().textContent, /Every design is approved by the client \(Gate 2\)/);
+});
+
+test('admin Mockups tab: upload (png/jpeg/webp, 10 MB), remove, submit with confirmation and ensure send the right requests', async () => {
+  let prep = false;
+  const routes = (u, m) => {
+    if (m === 'GET') return J({ groups: [adminGroup([adminMock({ files: prep ? [{ id: 7, label: 'Front', contentType: 'image/png', size: 100, round: null, uploadedBy: 'ops' }] : [] })])] });
+    if (u.endsWith('/files') && m === 'POST') { prep = true; return J({ ok: true }, 201); }
+    return J({ ok: true });
+  };
+  const c = await admin({ open: 'mockups', routes });
+  const file = allNodes(c.body()).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
+  const submit = () => buttonsWithText(c.body(), /^Submit round 1 to client$/)[0];
+  assert.equal(submit().disabled, true, 'submit needs a file first');
+  const up = buttonsWithText(c.body(), /^Upload file$/)[0];
+  file.files = [{ name: 'a.svg', type: 'image/svg+xml', size: 10 }]; fire(file, 'change');
+  assert.match(c.body().textContent, /Only PNG, JPEG or WebP images can be uploaded\./); assert.equal(up.disabled, true);
+  file.files = [{ name: 'a.png', type: 'image/png', size: 11 * 1024 * 1024 }]; fire(file, 'change');
+  assert.match(c.body().textContent, /larger than 10 MB/);
+  const good = { name: 'front.png', type: 'image/png', size: 100 };
+  file.files = [good]; fire(file, 'change');
+  const label = allNodes(c.body()).find((n) => n.tag === 'input' && n.attrs.maxlength === '80');
+  label.value = ' Front view '; fire(label, 'input');
+  click(buttonsWithText(c.body(), /^Upload file$/)[0]); await flush();
+  const post = c.writes()[0];
+  assert.equal(post.url, '/api/admin/mockups/303/files'); assert.equal(post.body.get('file'), good); assert.equal(post.body.get('label'), 'Front view');
+  assert.equal(c.live(), 'File uploaded.');
+  assert.equal(submit().disabled, false, 'a file in preparation enables submit');
+  // remove the file in preparation
+  click(buttonsWithText(c.body(), /^Remove$/)[0]); await flush();
+  assert.deepEqual(c.writes()[1], { url: '/api/admin/mockups/303/files?fileId=7', method: 'DELETE', body: undefined });
+  // submit asks first and says that no e-mail is sent
+  click(submit());
+  const dlg = c.doc.body.querySelector('.tb-overlay');
+  assert.match(dlg.textContent, /no e-mail is sent/); assert.equal(c.writes().length, 2, 'nothing is sent before the confirmation');
+  click(buttonsWithText(dlg, /^Submit$/)[0]); await flush();
+  assert.deepEqual(c.writes()[2], { url: '/api/admin/mockups/303/submit', method: 'POST', body: {} });
+  assert.equal(c.live(), 'Submitted to the client.');
+  // ensure
+  click(buttonsWithText(c.body(), /^Check for new products$/)[0]); await flush();
+  assert.deepEqual(c.writes()[3], { url: '/api/admin/mockups/ensure', method: 'POST', body: { projectNo: 'PRJ-26-002' } });
+});
+
+test('admin Mockups tab: server refusals are shown as plain sentences', async () => {
+  const cases = [
+    [409, { error: 'x', code: 'NO_FILES' }, /Upload at least one file first\./],
+    [409, { error: 'The selection sheet is being changed (Gate 1)', code: 'GATE1_NOT_CONFIRMED' }, /Shortlist is not confirmed yet \(Gate 1\)/],
+    [409, { error: 'x', code: 'MOCKUP_VOID' }, /no longer in the selection/],
+    [413, { error: 'The file must be smaller than 10 MB', code: 'FILE_TOO_LARGE' }, /smaller than 10 MB/],
+    [503, { error: 'Image storage is not available', code: 'STORAGE_UNAVAILABLE' }, /Image storage is not available/],
+    [429, { error: 'Too many requests', code: 'RATE_LIMITED' }, /Too many requests/],
+  ];
+  for (const [status, body, re] of cases) {
+    const c = await admin({ open: 'mockups', routes: (u, m) => (m === 'GET' ? J({ groups: [adminGroup([adminMock({ files: [{ id: 7, label: 'Front', contentType: 'image/png', size: 1, round: null }] })])] }) : J(body, status)) });
+    click(buttonsWithText(c.body(), /^Submit round 1 to client$/)[0]);
+    click(buttonsWithText(c.doc.body.querySelector('.tb-overlay'), /^Submit$/)[0]); await flush();
+    assert.match(c.doc.body.querySelector('.tb-overlay').textContent, re, `${status} ${body.code}`);
+  }
+  const missing = await admin({ open: 'mockups', routes: () => J({}, 404) });
+  assert.match(missing.body().textContent, /Not available yet/); assert.ok(buttonsWithText(missing.body(), /^Retry$/).length);
+  const forbidden = await admin({ open: 'mockups', routes: () => J({ error: 'x', code: 'UNAUTHENTICATED' }, 401) });
+  assert.deepEqual(forbidden.authCalls, ['login']);
+});
+
+test('admin, preview mode: sample project, to do list and Mockups tab work without a request', async () => {
+  const p = await admin({ current: '', search: '?preview=1', files: ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'], routes: () => { throw new Error('network used in preview'); } });
+  await flush();
+  const todo = p.todo();
+  assert.ok(todo && p.doc.body.querySelector('#tbPreviewCard'));
+  todo.open = true; fire(todo, 'toggle'); await flush(); await flush();
+  assert.match(todo.querySelector('summary').textContent, /Mockup to do \(4\)/);
+  assert.match(todo.textContent, /Embroidered Cap/); assert.match(todo.textContent, /The engraving is too small/);
+  const card = p.doc.body.querySelector('#tbPreviewCard');
+  click(card.querySelectorAll('button').find((b) => b.attrs['data-ptab'] === 'mockups')); await flush(); await flush();
+  const text = card.textContent;
+  assert.match(text, /Cap front \(draft\)/); assert.match(text, /3 of 4 submitted to the client/);
+  assert.ok(!buttonsWithText(card, /Approve|Return/i).length);
+  const submit = buttonsWithText(card, /^Submit round 1 to client$/)[0];
+  click(submit); click(buttonsWithText(p.doc.body.querySelector('.tb-overlay'), /^Submit$/)[0]); await flush(); await flush();
+  assert.match(card.textContent, /4 of 4 submitted to the client/);
+  assert.equal(p.calls.length, 0, 'no network call at all');
+  // the Open button of a row of another project only explains itself in preview
+  click(buttonsWithText(todo, /^Open$/).find((b) => /PRJ-26-005/.test(b.attrs['aria-label'] || ''))); await flush();
+  assert.match(todo.textContent, /Preview: this opens project PRJ-26-005/);
+});
+
+// ---------------------------------------------------------------- nav badge
+function badgePage({ routes, search = '', signedIn = true, link = true }) {
+  const b = boot({ page: 'admin', search, files: [], routes, globals: { setTimeout: () => 0, AdminAuth: { user: () => (signedIn ? { username: 'ops' } : null) } } });
+  const nav = b.doc.createElement('nav'); nav.className = 'nav';
+  const a = b.doc.createElement('a'); a.setAttribute('href', '/admin/projects.html'); a.textContent = 'Projects';
+  if (link) nav.appendChild(a);
+  b.doc.body.appendChild(nav);
+  b.link = a;
+  return b;
+}
+async function runBadge(b) {
+  const vm = await import('node:vm');
+  vm.runInContext(src('admin/mockup-badge.js'), b.sandbox, { filename: 'mockup-badge.js' });
+  b.doc.listeners.filter((l) => l.type === 'DOMContentLoaded').forEach((l) => l.fn());
+  await flush();
+  return b;
+}
+test('nav badge: shows the number of waiting mockups, links to the to do list, hides on 0, on errors and when signed out', async () => {
+  let b = await runBadge(badgePage({ routes: () => J({ counts: { mockups: 3, projects: 2 } }) }));
+  assert.deepEqual(b.calls.map((c) => c.url), ['/api/admin/mockup-todos?countOnly=1']);
+  const badge = b.link.querySelector('.mk-badge');
+  assert.equal(badge.textContent, '3'); assert.ok(!badge.hasAttribute('hidden') && badge.hidden === false);
+  assert.equal(b.link.attrs.href, '/admin/projects.html#mockup-todo');
+  assert.equal(b.link.attrs['aria-label'], 'Projects, 3 mockups waiting for Cyndi');
+  assert.equal(badge.attrs['aria-hidden'], 'true');
+  assert.equal((await runBadge(badgePage({ routes: () => J({ counts: { mockups: 1 } }) }))).link.attrs['aria-label'], 'Projects, 1 mockup waiting for Cyndi');
+  b = await runBadge(badgePage({ routes: () => J({ counts: { mockups: 250 } }) }));
+  assert.equal(b.link.querySelector('.mk-badge').textContent, '99+');
+  for (const r of [() => J({ counts: { mockups: 0 } }), () => J({ error: 'x' }, 401), () => J({ error: 'x' }, 500), () => J({}), () => J({ counts: { mockups: 'many' } }), () => ({ network: true })]) {
+    const x = await runBadge(badgePage({ routes: r }));
+    const bd = x.link.querySelector('.mk-badge');
+    assert.ok(!bd || bd.hidden === true, 'hidden');
+    assert.equal(x.link.attrs.href, '/admin/projects.html');
+  }
+  const out = await runBadge(badgePage({ routes: () => J({ counts: { mockups: 2 } }), signedIn: false }));
+  assert.equal(out.calls.length, 0, 'no request while signed out');
+  const prev = await runBadge(badgePage({ routes: () => J({ counts: { mockups: 2 } }), search: '?preview=1' }));
+  assert.equal(prev.calls.length, 0, 'no request in preview');
+  const none = await runBadge(badgePage({ routes: () => J({ counts: { mockups: 2 } }), link: false }));
+  assert.equal(none.calls.length, 0, 'a page without the Projects link is left alone');
+  // other scripts can refresh the number
+  let n = 3;
+  const live = await runBadge(badgePage({ routes: () => J({ counts: { mockups: n } }) }));
+  n = 1; await live.sandbox.CyndiMockupBadge.refresh(); await flush();
+  assert.equal(live.link.querySelector('.mk-badge').textContent, '1');
+});
+
+test('nav badge: every admin page with the Projects link loads the script right after admin-auth.js; the script writes only text', () => {
+  const dir = new URL('admin/', PUBLIC).pathname;
+  const pages = readdirSync(dir).filter((f) => f.endsWith('.html'));
+  const withNav = pages.filter((f) => readFileSync(path.join(dir, f), 'utf8').includes('href="/admin/projects.html"'));
+  assert.ok(withNav.length >= 10, `expected the admin pages, got ${withNav}`);
+  for (const f of withNav) {
+    const page = readFileSync(path.join(dir, f), 'utf8');
+    assert.match(page, /<script src="\/admin\/admin-auth\.js"><\/script>\s*<script src="\/admin\/mockup-badge\.js"><\/script>/, f);
+  }
+  const code = stripComments(src('admin/mockup-badge.js'));
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(code));
+  assert.ok(!/on(click|error|load)\s*=/.test(code));
+});
+
+test('P3 files: no innerHTML sink with data, no /api/media, nothing for e-mail, Cyndi side has no approve route', () => {
+  for (const f of ['portal/dashboard/mockups-tab.js', 'admin/project-tabs.js', 'admin/mockup-badge.js']) {
+    const code = stripComments(src(f));
+    assert.ok(!/\.innerHTML\s*=\s*[^'"]/.test(code) && !/insertAdjacentHTML|outerHTML/.test(code), f);
+    assert.ok(!code.includes('/api/media'), f);
+    assert.ok(!/mailto:|sendMail|\/api\/[a-z/-]*(email|mail)/i.test(code), f);
+  }
+  const adminCode = stripComments(src('admin/project-tabs.js'));
+  assert.ok(!/\/approve|\/return['"`]/.test(adminCode), 'no approve or return call on the Cyndi side');
+  assert.ok(!/projects\/' \+ enc\(proj\.no\) \+ '\/mockups|\/api\/admin\/projects\/.*\/mockups/.test(adminCode), 'the old project-scoped mockup paths are gone');
+  // the client tab calls only the real client paths
+  const clientCode = src('portal/dashboard/mockups-tab.js');
+  for (const p of ['/api/client/mockups', '/api/client/mockup-files/', '/approve', '/return', '/comments', '/assets']) assert.ok(clientCode.includes(p), p);
+});
