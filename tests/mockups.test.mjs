@@ -1015,7 +1015,12 @@ test('a project with no selection and a project whose selection is open show the
   w.sqlite.prepare("UPDATE client_projects SET phase = 'CANCELLED' WHERE project_no = ?").run(cancelled.projectNo);
   await submitDesign(w, ids.p1);
   await reopenSheet(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A });
-  const list = await listMockups(w.db, asAdminA());
+  const clientList = await listMockups(w.db, asAdminA());
+  const clientNos = clientList.groups.map((g) => g.project.projectNo);
+  assert.ok(!clientNos.includes(empty.projectNo), 'a client does not get a project that has no non-void mockup');
+  assert.ok(clientNos.includes(w.projectNo), 'a reopened project keeps its mockups');
+  await rejects(listMockups(w.db, { ...asAdminA(), projectNo: empty.projectNo }), 'NOT_FOUND');
+  const list = await listMockups(w.db, { actor: { kind: 'cyndi_admin', id: 'admin' } });
   const byNo = Object.fromEntries(list.groups.map((g) => [g.project.projectNo, g]));
   assert.equal(byNo[cancelled.projectNo], undefined);
   assert.deepEqual({ s: byNo[empty.projectNo].selectionStatus, c: byNo[empty.projectNo].selectionConfirmed, o: byNo[empty.projectNo].selectionOpen, p: byNo[empty.projectNo].progress },

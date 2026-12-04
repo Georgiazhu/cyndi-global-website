@@ -97,6 +97,9 @@
   function renderList(data) {
     var c = S.ui.content;
     var groups = objs(data.groups);
+    // a project without any mockup and without a confirmed (or reopened) Shortlist is not listed here
+    groups = groups.filter(function (g) { return g.selectionConfirmed === true || g.selectionOpen === true || objs(g.mockups).length > 0 || objs(g.removed).length > 0; });
+    if (!S.project) S.known = {};
     groups.forEach(function (g) { var p = g.project || {}; if (p.projectNo) S.known[String(p.projectNo)] = String(p.name || p.projectNo); });
     syncOptions();
     var counted = groups.reduce(function (a, g) { return a + objs(g.mockups).filter(function (v) { return v.status === 'submitted'; }).length; }, 0);
@@ -105,7 +108,7 @@
     var shown = S.status ? groups.filter(function (g) { return objs(g.mockups).length || objs(g.removed).length; }) : groups;
     if (!shown.length) {
       if (S.project || S.status) c.appendChild(T.emptyBox('No matching mockups', 'No mockups match these filters.'));
-      else c.appendChild(T.emptyBox('No mockups yet', 'There are no mockups yet. Once your selection is confirmed, Cyndi will start designing.'));
+      else c.appendChild(T.emptyBox('No mockups yet. Mockups start after you confirm a Shortlist.', '', can('shortlist.view') ? h('a', { class: 'tb-link', href: '#shortlist', text: 'Go to Shortlist' }) : null));
       return;
     }
     shown.forEach(function (g) { c.appendChild(renderProject(g)); });
@@ -142,9 +145,7 @@
     var body = h('div', { class: 'tb-group-body' });
     var link = function (text) { return can('shortlist.view') && PROJECT_NO.test(String(p.projectNo || '')) ? h('a', { class: 'tb-link', href: '#shortlist?project=' + encodeURIComponent(p.projectNo), text: text }) : null; };
     if (g.selectionOpen) {
-      body.appendChild(h('div', { class: 'tb-banner tb-banner-wait' }, [h('span', { text: 'You reopened the selection. Designs are paused until you confirm it again. ' }), link('Go to Shortlist')]));
-    } else if (!confirmed) {
-      body.appendChild(h('div', { class: 'tb-banner tb-banner-wait' }, [h('span', { text: 'Confirm the Shortlist first. Cyndi can only start the mockups after that. ' }), link('Go to Shortlist')]));
+      body.appendChild(h('div', { class: 'tb-banner tb-banner-wait' }, [h('span', { text: 'Shortlist reopened. Changes apply when it is confirmed again. ' }), link('Go to Shortlist')]));
     }
     if (confirmed || g.selectionOpen) {
       if (p.phase === 'MOCKUP_APPROVED') body.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', role: 'status', text: 'All designs of this project are approved.' }));

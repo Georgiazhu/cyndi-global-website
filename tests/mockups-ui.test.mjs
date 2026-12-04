@@ -66,8 +66,13 @@ test('Mockups tab: progress line says how many designs are ready, no e-mail prom
   assert.match(c.text(), /Cyndi is preparing your designs \(0 of 2 ready\)/);
   assert.match(c.text(), /No design submitted yet/);
   c = await portal({ groups: [group([], { selectionConfirmed: false, selectionStatus: 'draft', progress: { ready: 0, total: 0 } })] });
-  assert.match(c.text(), /Confirm the Shortlist first/);
-  assert.ok(!/preparing your designs/.test(c.text()));
+  assert.ok(!/Confirm the Shortlist first/.test(c.text()), 'a never-confirmed project is not listed');
+  assert.match(c.text(), /No mockups yet\. Mockups start after you confirm a Shortlist\./);
+  assert.ok(!/preparing your designs/.test(c.text()) && !/Brand assets|brand assets/.test(c.text()), 'no banner and no brand-asset box for it');
+  const mixed = await portal({ groups: [group([], { selectionConfirmed: false, selectionStatus: 'draft', progress: { ready: 0, total: 0 }, project: { projectNo: 'PRJ-26-004', name: 'Hidden' } }), group([card()], { project: { projectNo: 'PRJ-26-005', name: 'Shown' } })] });
+  assert.ok(!/PRJ-26-004/.test(mixed.text()) && /PRJ-26-005/.test(mixed.text()));
+  const opts = [...mixed.section.querySelectorAll('select#tbMkProject option')].map((o) => o.value);
+  assert.deepEqual(opts, ['', 'PRJ-26-005'], 'the Project dropdown lists only shown projects');
   for (const x of [await portal({ groups: [] }), await portal({ groups: [group([card()])] })]) assert.ok(!/e-?mail/i.test(x.text()), 'D31: the page never promises an e-mail');
 });
 
@@ -129,7 +134,7 @@ test('Mockups tab: STALE_VERSION offers a refresh that loads again; other failur
 
 test('Mockups tab: a reopened selection pauses approve, return and comments; a removed product is read-only', async () => {
   const open = await portal({ groups: [group([card()], { selectionConfirmed: false, selectionOpen: true, selectionStatus: 'draft' })] });
-  assert.match(open.text(), /You reopened the selection\. Designs are paused until you confirm it again\./);
+  assert.match(open.text(), /Shortlist reopened\. Changes apply when it is confirmed again\./);
   assert.match(open.text(), /Approving is paused/);
   assert.ok(!open.btn(/^Approve$|^Return with reason$|^Post comment$/));
   assert.ok(!allNodes(open.section).some((n) => n.tag === 'textarea'), 'no comment box while Gate 1 is closed');
@@ -182,7 +187,7 @@ test('Mockups tab: filters use the server statuses; list states for 403, 404, 5x
   assert.deepEqual(status.querySelectorAll('option').map((o) => o.value), ['', 'submitted', 'approved', 'returned', 'void']);
   status.value = 'void'; fire(status, 'change'); await flush();
   assert.equal(c.gets().pop().url, '/api/client/mockups?status=void');
-  assert.match((await portal({ groups: [] })).text(), /There are no mockups yet\./);
+  assert.match((await portal({ groups: [] })).text(), /No mockups yet\. Mockups start/);
   assert.match((await portal({ body: J({ error: 'x', code: 'NO_CAPABILITY' }, 403) })).text(), /You do not have access to this section/);
   assert.match((await portal({ body: J({}, 404) })).text(), /Not available yet/);
   assert.match((await portal({ body: J({ error: 'x' }, 500) })).text(), /Could not load/);
@@ -225,7 +230,7 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
   assert.ok(buttonsWithText(fresh.nodes.secMock, /^Approve$/).length, 'a fresh load starts from the sample again');
   const d = await run('?preview=1&role=designer');
   assert.ok(!buttonsWithText(d.nodes.secMock, /^Approve$|^Return/).length); assert.match(d.nodes.secMock.textContent, /Waiting for approval/);
-  for (const [state, re] of [['empty', /There are no mockups yet/], ['403', /do not have access/], ['404', /Not available yet/], ['501', /Not available yet/], ['error', /Could not load/]]) {
+  for (const [state, re] of [['empty', /No mockups yet\. Mockups start/], ['403', /do not have access/], ['404', /Not available yet/], ['501', /Not available yet/], ['error', /Could not load/]]) {
     const s = await run('?preview=1&role=admin&state=' + state);
     assert.match(s.nodes.secMock.textContent, re, state); assert.equal(s.calls.length, 0);
   }
