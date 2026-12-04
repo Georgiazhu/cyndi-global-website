@@ -10,6 +10,7 @@
 // No existing row is modified unless the customer explicitly confirms a shortlist/mockup/order.
 
 import { logActivity, listActivity } from './project-activity.js';
+import { schemaPresent } from './schema-probe.js';
 import { getCustomerPool, filterByPool } from './client-showcase.js';
 import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly, tagClient } from './client-scope.js';
 import {
@@ -23,6 +24,11 @@ export async function ensureDashboardSchema(db) {
   let schemaPromise = schemaByDb.get(db);
   if (!schemaPromise) {
     schemaPromise = (async () => {
+      // Fast path: the project table, its index and the late columns already exist; only the channel check remains.
+      if (await schemaPresent(db, {
+        objects: ['client_projects', 'idx_client_projects_user'],
+        columns: ['client_projects.brief', 'client_projects.delivery_city', 'orders.project_no'],
+      })) { await ensureOrderChannelSchema(db); return; }
       await db.prepare(`CREATE TABLE IF NOT EXISTS client_projects (
         project_no      TEXT PRIMARY KEY,
         user_id         TEXT NOT NULL,
@@ -277,15 +283,25 @@ export async function loadDashboard(db, user, scope = null) {
   // because "Projects" must be the real starting point for every client event.
   const id = uid(user);
   const caps = scope?.caps || null;
-  const pRes = scope
-    ? await db.prepare('SELECT * FROM client_projects WHERE client_id = ?1 ORDER BY created_at DESC').bind(Number(scope.clientId)).all()
-    : await db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
+  // Client tier: each section is built only when its own capability is present (a role without shortlist.view
+  // or mockup.view gets an empty project list, not an error).
+  const withProjects = !scope || caps.has('shortlist.view') || caps.has('mockup.view');
+  // The three independent reads (projects, orders, catalogue) run together: fewer sequential D1 round trips.
+  const withCatalogue = !scope || caps.has('catalog.view');
+  const cataloguePromise = withCatalogue ? showcaseForDashboard(db, id, scope) : Promise.resolve([]);
+  const pPromise = !withProjects ? { results: [] } : scope
+    ? db.prepare('SELECT * FROM client_projects WHERE client_id = ?1 ORDER BY created_at DESC').bind(Number(scope.clientId)).all()
+    : db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
   // Orders carry amounts: the section needs order.view AND price.view (no role has the first without the second).
   const withOrders = !scope || (caps.has('order.view') && hasPrice(caps));
-  const oRes = !withOrders ? { results: [] }
+  // The stock view is netted from the order rows, so they are read for inventory.view too; they are only
+  // returned (with amounts) when withOrders is true.
+  const withInventory = !scope || hasStock(caps);
+  const oPromise = !(withOrders || withInventory) ? { results: [] }
     : scope
-      ? await db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
-      : await db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
+      ? db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
+      : db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
+  const [pRes, oRes] = await Promise.all([pPromise, oPromise]);
   const orders = (oRes.results || []).map((r) => {
     const channel = normalizeChannel(r.order_channel, r.source_type === 'REWARDS_STORE' ? 'M2'
       : r.source_type === 'PERSONAL_LINK' ? 'M3' : r.source_type === 'OPEN_PORTAL' ? 'M4' : 'M1');
@@ -346,7 +362,7 @@ export async function loadDashboard(db, user, scope = null) {
       stage: int(r.stage, 1),
       done: r.status === 'completed',
       status: r.status || 'active',
-      shortlist: shapeShortlist(r.shortlist_json),
+      shortlist: !scope || caps.has('shortlist.view') ? shapeShortlist(r.shortlist_json) : [],
       mockups: !scope || caps.has('mockup.view') ? arrayOf(parseJson(r.mockups_json, [])) : [],
       ...(withOrders ? { orderCount: orders.filter((o) => o.project === r.project_no).length } : {}),
       activity,
@@ -358,8 +374,6 @@ export async function loadDashboard(db, user, scope = null) {
   // The warehouse table is the source of truth for admin; this is the client-facing view.
   // Never let a stock-shaping edge case take down the whole Projects page.
   let inventory = [];
-  // Client tier: the stock view is built from orders, so it needs inventory.view on top of the orders section.
-  const withInventory = !scope || (hasStock(caps) && withOrders);
   if (withInventory) try {
     const stock = new Map();
     for (const o of orders) {
@@ -409,7 +423,7 @@ export async function loadDashboard(db, user, scope = null) {
   }
 
   // Product picker: id, sku, name, image, category, colours, sizes always; price and tiers only with price.view.
-  const catalogue = await showcaseForDashboard(db, id, scope);
+  const catalogue = await cataloguePromise;
   const pickable = scope ? catalogue.map((p) => ({
     id: p.id, sku: p.sku, name: p.name, image: p.image, category: p.category, colors: p.colors, sizes: p.sizes,
     ...priceOnly(caps, { price: p.price, pricing: p.pricing }),
@@ -417,6 +431,7 @@ export async function loadDashboard(db, user, scope = null) {
   return {
     user: { id: user.id, email: user.email, displayName: user.displayName || user.display_name },
     projects,
+    ...(scope ? { capabilities: [...caps].sort() } : {}),
     showcase: pickable,
     ...(withOrders ? { orders } : {}),
     ...(withInventory ? { inventory } : {}),

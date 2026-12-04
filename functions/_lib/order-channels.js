@@ -10,6 +10,7 @@
 // other D1 libs) so existing installs migrate on first request.
 
 import { rdxAddMissingColumns } from './redemption-schema.js';
+import { schemaPresent } from './schema-probe.js';
 
 export const CHANNELS = {
   M1: {
@@ -100,6 +101,11 @@ export async function ensureOrderChannelSchema(db) {
   let promise = schemaByDb.get(db);
   if (!promise) {
     promise = (async () => {
+      // Fast path: columns and index exist, so the legacy backfill below already ran on an earlier start.
+      if (await schemaPresent(db, {
+        objects: ['idx_orders_channel'],
+        columns: ['source_type', 'order_channel', 'origin_type', 'approval_status', 'fulfilment_status', 'is_test', 'pending_expires_at'].map((c) => `orders.${c}`),
+      })) return;
       const columns = [
         "ALTER TABLE orders ADD COLUMN source_type TEXT NOT NULL DEFAULT 'INTERNAL_TEAM'",
         "ALTER TABLE orders ADD COLUMN order_channel TEXT NOT NULL DEFAULT 'M1'",

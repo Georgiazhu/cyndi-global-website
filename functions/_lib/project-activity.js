@@ -4,11 +4,13 @@
 // customer portal — appends one row here. The customer dashboard reads the feed
 // so the "latest action" pushed by Cyndi is always visible on each project.
 
+import { schemaPresent } from './schema-probe.js';
 let readyPromise = null;
 
 export async function ensureActivitySchema(db) {
   if (!readyPromise) {
     readyPromise = (async () => {
+      if (await schemaPresent(db, { objects: ['client_project_activity', 'idx_cpa_project'] })) return;
       await db.prepare(`CREATE TABLE IF NOT EXISTS client_project_activity (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
         project_no    TEXT NOT NULL,
@@ -59,11 +61,16 @@ export async function listActivity(db, projectNos, limitPerProject = 8) {
   if (!db || !nos.length) return [];
   await ensureActivitySchema(db);
   const out = [];
-  for (const no of nos) {
+  const perProject = Math.max(1, Math.min(50, limitPerProject));
+  // One query per chunk of projects (newest rows per project via a window), not one per project.
+  for (let i = 0; i < nos.length; i += 50) {
+    const chunk = nos.slice(i, i + 50);
     try {
       const res = await db.prepare(
-        'SELECT * FROM client_project_activity WHERE project_no = ?1 ORDER BY id DESC LIMIT ?2'
-      ).bind(no, Math.max(1, Math.min(50, limitPerProject))).all();
+        `SELECT * FROM (SELECT a.*, ROW_NUMBER() OVER (PARTITION BY project_no ORDER BY id DESC) AS rn
+           FROM client_project_activity a WHERE project_no IN (${chunk.map((_, k) => `?${k + 2}`).join(',')}))
+         WHERE rn <= ?1 ORDER BY project_no, id DESC`
+      ).bind(perProject, ...chunk).all();
       for (const r of res.results || []) {
         out.push({
           id: r.id,

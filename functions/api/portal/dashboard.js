@@ -2,7 +2,7 @@
 // POST /api/portal/dashboard/  — shortlist / mockup / order actions, written back to D1.
 // Uses the same customer session as /api/me and /api/login (cookie: customer_session).
 //
-// P2: a live company membership is required. GET needs shortlist.view; every POST action needs its own
+// P2: a live company membership is required. GET needs an active membership only (each section is built from the member's own capabilities); every POST action needs its own
 // capability (DASHBOARD_ACTION_CAPS in _lib/dashboard.js, enforced there too). Projects and orders are read by
 // the member's client_id; another company's project number is a 404. Without the matching capability the
 // price, order and stock sections are not generated.
@@ -15,7 +15,7 @@ const MAX_BODY_BYTES = 128 * 1024;
 export async function onRequestGet({ request, env }) {
   let ctx;
   try {
-    ctx = await requireClientCapability(request, env, 'shortlist.view');
+    ctx = await requireClientCapability(request, env, ANY_MEMBER);
   } catch (e) {
     return authErrorResponse(e, CLIENT_NO_STORE);
   }
