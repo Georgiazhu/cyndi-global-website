@@ -37,6 +37,7 @@ const SCHEMA = [
      features_json TEXT, materials TEXT, image TEXT, gallery_json TEXT, colors_json TEXT, sizes_json TEXT,
      pricing_json TEXT, price_includes TEXT, price_notes_json TEXT, charges_json TEXT,
      currency TEXT NOT NULL DEFAULT '$', spec TEXT, moq INTEGER, lead_time INTEGER, size_chart TEXT,
+     hidden INTEGER NOT NULL DEFAULT 0,
      sort INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS showcase_meta (
      id INTEGER PRIMARY KEY CHECK (id = 1), data_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -54,6 +55,7 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN moq INTEGER`,
   `ALTER TABLE showcase_products ADD COLUMN lead_time INTEGER`,
   `ALTER TABLE showcase_products ADD COLUMN size_chart TEXT`,
+  `ALTER TABLE showcase_products ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`,
 ];
 
 let schemaReady = null;
@@ -152,7 +154,7 @@ export async function onRequestGet({ request, env }) {
       `SELECT id, category_id, sku, name, description, features_json, materials,
               image, gallery_json, colors_json, sizes_json, pricing_json,
               price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort
-       FROM showcase_products ORDER BY sort ASC, name ASC`
+       FROM showcase_products WHERE COALESCE(hidden, 0) = 0 ORDER BY sort ASC, name ASC`
     ).all();
 
     // Customer-visible stock: only `available` per tracked variant (no sku, reserved,

@@ -36,7 +36,7 @@ async function catalog(db, customerId) {
   try {
     await ensureClientShowcaseSchema(db);
     const c = await db.prepare('SELECT id,name FROM showcase_categories ORDER BY sort ASC,name ASC').all();
-    const p = await db.prepare(`SELECT id,sku,name,image,pricing_json FROM showcase_products ORDER BY sort ASC,name ASC`).all();
+    const p = await db.prepare(`SELECT id,sku,name,image,pricing_json FROM showcase_products WHERE COALESCE(hidden,0)=0 ORDER BY sort ASC,name ASC`).all();
     const names = new Map((c.results || []).map((x) => [x.id, x.name]));
     const list = (p.results || []).map((x) => {
       let price = 0;

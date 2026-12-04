@@ -14,7 +14,12 @@ main{max-width:1200px;margin:24px auto;padding:0 16px 80px}
 h1{margin:0 0 6px;font-size:22px}h2{font-size:16px;margin:0 0 12px}h3{font-size:13px;margin:0 0 8px}
 .field{margin-bottom:12px}label{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
 input,select,textarea{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;font-size:14px;font-family:inherit}
+input[type=checkbox]{width:auto;accent-color:var(--blue);cursor:pointer}
 textarea{min-height:70px;resize:vertical}
+.row-dim{opacity:.55}
+.pill.warn{background:#fff1eb;color:#9a3d22}
+.check-line{display:flex;align-items:center;gap:8px;font-size:13px;color:var(--text);margin:0}
+.check-line input{flex:0 0 auto}
 button{border:0;border-radius:8px;padding:9px 14px;background:var(--navy);color:#fff;font-weight:700;cursor:pointer;font-size:13px}
 button:hover{opacity:.9}
 button:disabled{opacity:.35;cursor:not-allowed}
@@ -144,6 +149,10 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
       <div class="field"><label>Recipients (one per line — name, email)</label><textarea id="m_recipients"></textarea></div>
       <div class="field"><label>Linked jobs (one per line — label, value)</label><textarea id="m_jobs"></textarea></div>
       <div class="field"><label>Disclaimer</label><textarea id="m_disclaimer" style="min-height:90px"></textarea></div>
+      <div class="field" style="margin-top:14px;padding-top:12px;border-top:1px solid var(--line)">
+        <label class="check-line"><input type="checkbox" id="m_compact"> Compact display on the live Showcase</label>
+        <span class="hint" style="display:block;margin-top:5px">Show only Image, MOQ, Lead time, Colors, Sizes and Quantity Price on each product card. Visitors can still switch to Full view on the page.</span>
+      </div>
       <button id="saveMeta">Save page info</button>
     </div>
   </section>
@@ -482,15 +491,24 @@ function renderProds(){
     const cat=DATA.categories.find(c=>c.id===p.categoryId);
     const price=(p.pricing&&p.pricing.length)?(groupAmount(p.pricing[0].price)+(p.currency||'$')):'—';
     const img=p.image?'<img class="thumb" src="'+esc(p.image)+'" alt="">':'<div class="thumb"></div>';
-    return '<div class="list-row">'+img
-      +'<div><b>'+esc(p.name)+'</b><br><span class="hint">'+esc(p.sku||'No SKU')+' · '+esc(cat?cat.name:'Uncategorised')+' · from '+esc(price)+' · '+((p.colors||[]).length)+' colours</span></div>'
+    const isHidden=!!p.hidden;
+    return '<div class="list-row'+(isHidden?' row-dim':'')+'">'+img
+      +'<div><b>'+esc(p.name)+'</b>'+(isHidden?' <span class="pill warn">Hidden</span>':'')+'<br><span class="hint">'+esc(p.sku||'No SKU')+' · '+esc(cat?cat.name:'Uncategorised')+' · from '+esc(price)+' · '+((p.colors||[]).length)+' colours</span></div>'
       +'<div class="row" style="gap:6px">'
       +'<button class="secondary small move-btn" data-move="up" data-id="'+esc(p.id)+'" title="Move up" aria-label="Move up"'+(i===0?' disabled':'')+'>↑</button>'
       +'<button class="secondary small move-btn" data-move="down" data-id="'+esc(p.id)+'" title="Move down" aria-label="Move down"'+(i===list.length-1?' disabled':'')+'>↓</button>'
+      +'<button class="'+(isHidden?'':'secondary ')+'small" data-hide="'+esc(p.id)+'" data-hidden="'+isHidden+'" title="'+(isHidden?'Show on':'Hide from')+' the live Showcase">'+(isHidden?'Unhide':'Hide')+'</button>'
       +'<button class="small" data-edit="'+esc(p.id)+'">Edit</button>'
       +'<button class="secondary small" data-del="'+esc(p.id)+'">Delete</button></div></div>';
   }).join('');
   el.querySelectorAll('[data-move]').forEach(b=>b.addEventListener('click',()=>moveProduct(b.dataset.id,b.dataset.move==='up'?-1:1)));
+  el.querySelectorAll('[data-hide]').forEach(b=>b.addEventListener('click',async()=>{
+    const id=b.dataset.hide,next=b.dataset.hidden!=='true';
+    try{
+      await api('/api/admin/showcase',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'setHidden',id,hidden:next})});
+      await load();showMsg(next?'Product hidden from the live Showcase':'Product is visible on the Showcase again','ok');
+    }catch(e){showMsg('Hide failed: '+e.message,'err')}
+  }));
   el.querySelectorAll('[data-edit]').forEach(b=>b.addEventListener('click',()=>openEditor(b.dataset.edit)));
   el.querySelectorAll('[data-del]').forEach(b=>b.addEventListener('click',async()=>{
     const p=DATA.products.find(x=>x.id===b.dataset.del);
@@ -509,7 +527,7 @@ function openEditor(id){
     id:'cy-'+Date.now().toString(36),categoryId:(SEL_CAT||DATA.categories[0].id),sku:'',name:'',
     description:'',features:[],materials:'',image:'',gallery:[],colors:[],sizes:[],sizeChart:[],
     pricing:[{quantity:300,price:''}],priceIncludes:'',priceNotes:[],currency:'$',
-    spec:'',moq:null,leadTime:null
+    spec:'',moq:null,leadTime:null,hidden:false
   };
   const d=document.createElement('div');
   d.className='card';
@@ -531,6 +549,8 @@ function openEditor(id){
     +'<div class="field"><label>Category *</label><select id="e_cat">'+DATA.categories.map(c=>'<option value="'+esc(c.id)+'"'+(c.id===p.categoryId?' selected':'')+'>'+esc(c.name)+'</option>').join('')+'</select></div>'
     +'<div class="field"><label>Product id (unique)</label><input id="e_id" value="'+esc(p.id)+'"'+(id?' readonly':'')+'></div>'
     +'</div>'
+    +'<div class="field"><label class="check-line"><input type="checkbox" id="e_hidden"'+(p.hidden?' checked':'')+'> Hide this product from the live Showcase</label>'
+    +'<span class="hint" style="display:block;margin-top:5px">Hidden products stay here in the catalogue but are not shown to visitors.</span></div>'
     +'<div class="field"><label>Description</label><textarea id="e_desc">'+esc(p.description||'')+'</textarea></div>'
     +'<div class="field"><label>Features (one per line)</label><textarea id="e_features">'+esc((p.features||[]).join('\n'))+'</textarea></div>'
     +'<div class="field"><label>Materials</label><input id="e_materials" value="'+esc(p.materials||'')+'"></div>'
@@ -800,6 +820,7 @@ function openEditor(id){
       spec:$('e_spec').value.trim(),
       moq:$('e_moq').value===''?null:Number($('e_moq').value),
       leadTime:$('e_lead').value===''?null:Number($('e_lead').value),
+      hidden:$('e_hidden').checked,
     };
     try{
       await postGuarded({op:'saveProduct',product:prod});
@@ -821,6 +842,7 @@ function renderMeta(){
   $('m_recipients').value=(m.recipients||[]).map(r=>[r.name,r.email].filter(Boolean).join(', ')).join('\n');
   $('m_jobs').value=(m.jobs||[]).map(j=>[j.label,j.value].filter(Boolean).join(', ')).join('\n');
   $('m_disclaimer').value=m.disclaimer||'';
+  $('m_compact').checked=!!m.compactMode;
 }
 $('saveMeta').addEventListener('click',async()=>{
   const meta={
@@ -833,6 +855,7 @@ $('saveMeta').addEventListener('click',async()=>{
       const[lb,vl]=l.split(/[,，]/).map(s=>s.trim());return{label:lb,value:vl||''};
     }),
     disclaimer:$('m_disclaimer').value.trim(),
+    compactMode:$('m_compact').checked,
   };
   try{await api('/api/admin/showcase',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'saveMeta',meta})});await load();showMsg('Page info saved','ok')}catch(e){showMsg(e.message,'err')}
 });
