@@ -195,7 +195,7 @@ test('the run-time schema creates the mockup tables without triggers, and the do
   assert.equal(count(sqlite, 'sqlite_master', "type = 'table' AND name IN ('mockups', 'mockup_files', 'mockup_comments', 'project_assets')"), 4);
   // the file table holds no data of the file: no blob / base64 column
   assert.deepEqual(rows(sqlite, "SELECT name FROM pragma_table_info('mockup_files') ORDER BY cid").map((r) => r.name),
-    ['id', 'mockup_id', 'label', 'r2_key', 'content_type', 'size_bytes', 'sha256', 'round', 'uploaded_by', 'created_at']);
+    ['id', 'mockup_id', 'label', 'r2_key', 'content_type', 'size_bytes', 'sha256', 'round', 'uploaded_by', 'created_at', 'position']);
 });
 
 // =====================================================================================================
@@ -597,9 +597,9 @@ test('rounds: a returned mockup keeps the files of earlier rounds read-only; Cyn
   sqlThrows(w.sqlite, 'UPDATE mockup_files SET label = ? WHERE mockup_id = ? AND round = 1', /MOCKUP_FILE_LOCKED/, 'x', ids.p1);
   sqlThrows(w.sqlite, 'DELETE FROM mockup_files WHERE mockup_id = ? AND round = 1', /MOCKUP_FILE_LOCKED/, ids.p1);
   sqlThrows(w.sqlite, 'UPDATE mockup_files SET round = NULL WHERE mockup_id = ?', /MOCKUP_FILE_LOCKED/, ids.p1);
-  // the client sees both rounds, grouped by the round number, and can approve round 2
+  // the client sees only the current set (round 2: the older rounds are replaced, not listed) and can approve round 2
   const view = await getMockup(w.db, { ...asAdminA(), mockupId: ids.p1 });
-  assert.deepEqual(view.files.map((f) => f.round), [1, 1, 2]);
+  assert.deepEqual(view.files.map((f) => f.round), [2]);
   assert.equal(view.round, 2); assert.equal(view.contentHash, r2.contentHash); assert.equal(view.decision, null);
   const ok = await approveMockup(w.db, { ...asAdminA(), mockupId: ids.p1, round: 2, contentHash: r2.contentHash });
   assert.equal(ok.mockup.status, 'approved');

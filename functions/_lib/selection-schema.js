@@ -148,6 +148,28 @@ export const MOCKUP_FILES_DDL = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_project_assets_project ON project_assets(client_id, project_no)',
 ];
+// Migration 0022 A: images attached to a comment (comments and return reasons), same checks as mockup_files.
+export const MOCKUP_IMAGES_DDL = [
+  `CREATE TABLE IF NOT EXISTS mockup_comment_images (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    comment_id   INTEGER NOT NULL REFERENCES mockup_comments(id),
+    mockup_id    INTEGER NOT NULL REFERENCES mockups(id),
+    client_id    INTEGER NOT NULL REFERENCES clients(id),
+    position     INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+    r2_key       TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL CHECK (content_type IN ('image/png','image/jpeg','image/webp')),
+    size_bytes   INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+    sha256       TEXT NOT NULL CHECK (length(sha256) = 64),
+    created_at   TEXT NOT NULL,
+    UNIQUE (comment_id, position)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_mockup_comment_images_comment ON mockup_comment_images(comment_id, position)',
+];
+// Migration 0022 B: [table, column, definition] added to the 0021 mockup tables.
+export const MOCKUP_COLUMNS = [
+  ['mockup_files', 'position', 'INTEGER NOT NULL DEFAULT 0'],
+  ['mockup_comments', 'kind', "TEXT NOT NULL DEFAULT 'comment'"],
+];
 
 // Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).
 export const SEL_COLUMNS = [
@@ -246,6 +268,8 @@ export function ensureMockupSchema(db) {
       await ensureSelectionSchema(db);
       await assertNotOldShape(db, MOCKUP_OLD_SHAPE_COLUMNS); // before the DDL: the index on mockup_id fails on an old mockup_files
       for (const sql of MOCKUP_FILES_DDL) await db.prepare(sql).run();
+      for (const sql of MOCKUP_IMAGES_DDL) await db.prepare(sql).run();
+      await tenAddMissingColumns(db, MOCKUP_COLUMNS); // a database that only has 0021 (no 0022 B yet) gets the columns here
     })().catch((e) => { mockupSchemaByDb.delete(db); throw e; });
     mockupSchemaByDb.set(db, ready);
   }

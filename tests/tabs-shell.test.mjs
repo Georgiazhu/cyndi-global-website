@@ -385,8 +385,9 @@ test('Mockups: client_admin approves or returns; designer only comments and uplo
   assert.match(designer.text(), /Waiting for approval/);
   for (const c of [admin, designer]) {
     assert.ok(allNodes(c.section).some((n) => n.tag === 'textarea'), 'comment box');
-    const file = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
-    assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
+    const files = allNodes(c.section).filter((n) => n.tag === 'input' && n.attrs.type === 'file');
+    assert.equal(files.length, 2, 'the asset upload and the comment image picker');
+    for (const file of files) assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
   }
   const readOnly = await portal({ open: 'mockups', caps: ['shortlist.view', 'mockup.view'], mockups: data });
   assert.ok(!allNodes(readOnly.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')), 'view-only role: no comment box, no upload');
@@ -436,7 +437,7 @@ test('Mockups: comment box posts the text; empty comment cannot be sent', async 
 
 test('Mockups: brand-asset upload checks type and 10 MB client-side, then posts multipart', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
-  const file = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  const file = c.section.querySelector('.tb-assets input[type=file]');
   const up = c.btn(/^Upload$/);
   assert.equal(up.disabled, true);
   file.files = [{ name: 'x.svg', type: 'image/svg+xml', size: 10 }]; fire(file, 'change');
@@ -698,18 +699,19 @@ test('item view: hostile shortlist values stay text inside the shared row (name,
 test('item view: one mockup design is the Portal mockup row; the product card uses .section, .info and .footbar with .btn buttons', async () => {
   const dec = { by: 'Fei', at: '2026-11-24T12:00', reason: 'Logo too small' };
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([
-    mockVersion({ files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }, { id: 3023, label: 'Tote back', contentType: 'application/pdf', size: 1, round: 2 }, { label: 'No file id', contentType: 'image/png', round: 2 }] }),
+    mockVersion({ files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }] }),
     mockVersion({ id: 301, productName: 'Bottle', status: 'returned', decision: dec, files: [] }),
-  ], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })] }) });
-  const designs = c.section.querySelectorAll('.tb-vcard .section').find((s) => s.querySelector('h2').textContent === 'Designs for review');
-  const rows = designs.querySelectorAll('tbody tr');
+  ], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 },
+    { id: 3021, name: 'Tote front', contentType: 'image/png', size: 2048 }, { id: 3023, name: 'Tote back', contentType: 'application/pdf', size: 1 }, { name: 'No file id', contentType: 'image/png' }] })] }) });
+  assert.ok(!c.section.querySelectorAll('.tb-vcard .section').length, 'the set of images is the gallery now, not a table');
+  const rows = c.section.querySelectorAll('.tb-assets .section tbody tr').slice(1);
   assert.equal(rows.length, 3);
   const [img, pdf, none] = rows;
-  assert.ok(has(img.querySelector('img'), 'thumb') && img.querySelector('img').attrs.src === '/api/client/mockup-files/3021' && img.querySelector('img').attrs.alt === '');
+  assert.ok(has(img.querySelector('img'), 'thumb') && img.querySelector('img').attrs.src === '/api/client/mockup-files/3021?kind=asset' && img.querySelector('img').attrs.alt === '');
   assert.equal(img.children[1].querySelector('b').textContent, 'Tote front');
   assert.deepEqual(img.children[1].querySelectorAll('.tb-subline').map((n) => n.textContent), ['2 KB']);
   const a = pdf.querySelector('a');
-  assert.equal(a.textContent, 'PDF'); assert.equal(a.attrs.target, '_blank'); assert.equal(a.attrs.rel, 'noopener'); assert.equal(a.attrs.href, '/api/client/mockup-files/3023');
+  assert.equal(a.textContent, 'PDF'); assert.equal(a.attrs.target, '_blank'); assert.equal(a.attrs.rel, 'noopener'); assert.equal(a.attrs.href, '/api/client/mockup-files/3023?kind=asset');
   assert.ok(has(none.querySelector('.thumb'), 'thumb') && none.querySelector('.thumb').textContent === 'MK', 'no image: <span class="thumb">MK</span>');
   // status pills, decision box, action bar
   assert.ok(c.section.querySelector('.tb-vhead .pill.wait'), 'submitted = pill wait');
@@ -741,7 +743,7 @@ test('item view: hostile mockup values stay text in the shared rows and the deci
   assert.ok(!markup.includes('<script') && !markup.includes('<b>alert'), 'no markup from server values');
   assert.ok(markup.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   allNodes(c.section).forEach((n) => Object.entries(n.attrs).forEach(([k, v]) => { assert.ok(!/^on/i.test(k)); if (k === 'src' || k === 'href') assert.ok(!/^\s*javascript:/i.test(v)); }));
-  const img = c.section.querySelector('.tb-vcard tbody img');
+  const img = c.section.querySelector('.tb-vcard .tb-latestimg');
   assert.equal(img.attrs.src, '/api/client/mockup-files/1%22%3E%3Cb%3E', 'id is URL-encoded inside the file route');
 });
 test('item view: legacy shortlist items use the old compact row (thumb | name | sku) in the same section frame', async () => {

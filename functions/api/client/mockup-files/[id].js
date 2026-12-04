@@ -1,4 +1,4 @@
-// GET /api/client/mockup-files/:id[?kind=asset] — the bytes of one design file (default) or one brand asset of the caller's company.
+// GET /api/client/mockup-files/:id[?kind=asset|comment] — the bytes of one design file (default) or one brand asset of the caller's company.
 // Authenticated (customer session), capability mockup.view, scoped by the client of the membership: a file of another company, a file
 // of a round still in preparation, a file of a `todo` mockup and an unknown id are all the same 404. The stored type (from the signature
 // check at upload) must be png / jpeg / webp; nosniff, a sandboxing CSP and `private, no-store`. Never reachable through /api/media.
@@ -16,7 +16,7 @@ export async function onRequestGet({ request, env, params }) {
   const fileId = parseId(params?.id);
   if (!fileId) return notFoundResponse();
   const kind = new URL(request.url).searchParams.get('kind') || 'mockup';
-  if (kind !== 'mockup' && kind !== 'asset') return notFoundResponse();
+  if (kind !== 'mockup' && kind !== 'asset' && kind !== 'comment') return notFoundResponse();
   try {
     const file = await getFileForRead(env.DB, {
       actor: { kind: 'client_user', id: ctx.customer.id }, clientId: ctx.clientId, caps: ctx.caps, kind, fileId,

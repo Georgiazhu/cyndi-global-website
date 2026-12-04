@@ -4,8 +4,9 @@
  *                                                          mockups (ONE card per product, each with image = product thumbnail and latestFile = the latest design), removed, assets }, counts.toReview (approvers only)
  *   GET  /api/client/mockup-files/:id[?kind=asset]         image bytes, signed-in route only (never /api/media)
  *   POST /api/client/mockups/:id/approve  { round, contentHash }          (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
- *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve)
- *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment)
+ *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve); multipart with up to 3 `images` when the client attaches pictures
+ *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 3 `images` when the client attaches pictures
+ *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
  *   POST /api/client/projects/:no/assets  multipart field "file"          (asset.upload; PNG/JPEG/WebP, 10 MB)
  * Roles: client_admin approves or returns; client_designer views, comments, uploads brand assets; client_viewer has no tab.
  * No e-mail is sent by anything here (D31): the page says "Cyndi is preparing your designs (N of M ready)" instead.
@@ -19,7 +20,7 @@
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
   var STATUSES = [['', 'All'], ['submitted', 'Needs review'], ['approved', 'Approved'], ['returned', 'Returned'], ['void', 'Removed']];
   var ASSET_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-  var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000;
+  var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 3;
   var FILE_ROUTE = '/api/client/mockup-files/';
 
   var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {} };
@@ -165,7 +166,16 @@
   }
 
   // ---------- images: always through the signed-in file route (never /api/media) ----------
-  function fileUrl(id, kind) { return id == null || id === '' ? '' : FILE_ROUTE + encodeURIComponent(String(id)) + (kind === 'asset' ? '?kind=asset' : ''); }
+  function fileUrl(id, kind) { return id == null || id === '' ? '' : FILE_ROUTE + encodeURIComponent(String(id)) + (kind === 'asset' ? '?kind=asset' : kind === 'comment' ? '?kind=comment' : ''); }
+  function commentUrl(id) { return fileUrl(id, 'comment'); }
+  // a comment or return reason with pictures goes as multipart/form-data (fields as strings + `images`); without pictures it stays JSON
+  function withImages(fields, files) {
+    if (!files.length) return fields;
+    var fd = new FormData();
+    Object.keys(fields).forEach(function (k) { if (fields[k] !== undefined && fields[k] !== null) fd.append(k, String(fields[k])); });
+    files.forEach(function (f) { fd.append('images', f); });
+    return fd;
+  }
 
   function linesText(lines) {
     return objs(lines).map(function (l) { return [l.colorName, l.size].filter(Boolean).join(' ') + (l.qty != null ? ' × ' + l.qty : ''); }).filter(function (t) { return t.trim(); }).join('; ');
@@ -181,7 +191,7 @@
     if (v.linesChanged && !readOnly) right.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
     if (readOnly) right.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
 
-    var dec = I.decision(v);
+    var dec = I.decision(v, { commentUrl: commentUrl });
     if (dec) right.appendChild(dec);
 
     var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
@@ -210,15 +220,7 @@
       right.appendChild(h('p', { class: 'tb-hint', text: 'Returned to Cyndi. A new round will appear here when Cyndi submits it.' }));
     }
     card.appendChild(I.cardBody(left, right));
-    var tables = h('div');
-    // only the latest round is listed: one mockup per product, no history of older rounds (D32)
-    var files = objs(v.files);
-    var top = files.reduce(function (m, f) { return f.round == null ? m : Math.max(m, num(f.round)); }, 0);
-    var latest = files.filter(function (f) { return f.round != null && num(f.round) === top; });
-    if (latest.length > 1) {
-      tables.appendChild(I.table({ title: 'Designs for review', head: I.MOCKUP_HEAD, caption: 'Designs, round ' + top, rows: latest.map(function (f) { return I.mockupRow({ label: f.label || 'Design', contentType: f.contentType }, { url: fileUrl(f.id), sub: [T.bytes(f.size)] }); }) }));
-    }
-    if (tables.firstChild) card.appendChild(tables);
+    // only the latest set is shown (the gallery above): one mockup per product, no history of older rounds (D32)
     card.appendChild(renderThread(v, showMsg, canAct));
     return card;
   }
@@ -230,8 +232,9 @@
     comments.forEach(function (c) {
       var cyndi = String(c.side || c.author_type || '').toLowerCase() === 'cyndi';
       ul.appendChild(h('li', null, [
-        h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cyndi ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cyndi ? 'tb-side-cyndi' : 'tb-side-client'), text: cyndi ? 'Cyndi' : 'Client' }), c.at ? h('span', { text: T.when(c.at) }) : null]),
-        h('div', { class: 'tb-body', text: c.body || '' })
+        h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cyndi ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cyndi ? 'tb-side-cyndi' : 'tb-side-client'), text: cyndi ? 'Cyndi' : 'Client' }), c.kind === 'return' ? h('span', { class: 'tb-side tb-side-return', text: 'Returned' }) : null, c.at ? h('span', { text: T.when(c.at) }) : null]),
+        h('div', { class: 'tb-body', text: c.body || '' }),
+        I.commentImages(c.images, commentUrl)
       ]));
     });
     if (ul.firstChild) wrap.appendChild(ul);
@@ -242,16 +245,17 @@
       var ta = h('textarea', { id: id, maxlength: MAX_COMMENT, rows: 2 });
       var post = h('button', { type: 'button', class: 'btn line small', text: 'Post comment', disabled: true });
       ta.addEventListener('input', function () { post.disabled = !ta.value.trim(); });
+      var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to the comment' });
       post.addEventListener('click', function () {
         var body = ta.value.trim();
         if (!body) return;
-        T.runAction([post], function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/comments', { body: body }); }).then(function (r) {
-          if (r.kind === 'ok') { load('Comment posted.'); return; }
+        T.runAction([post], function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/comments', withImages({ body: body }, pick.files())); }).then(function (r) {
+          if (r.kind === 'ok') { pick.clear(); load('Comment posted.'); return; }
           showMsg(T.actionMessage(r, 'comment'), 'err', r.code === 'STALE_VERSION');
           post.disabled = !ta.value.trim();
         });
       });
-      wrap.appendChild(h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), post]));
+      wrap.appendChild(h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), pick.el, post]));
     }
     if (!comments.length && !wrap.firstChild) return wrap;
     return I.commentsBlock(comments.length, [wrap], S.cOpen, String(v.id));
@@ -281,15 +285,16 @@
   function returnDialog(g, v, btns, showMsg) {
     var ta = h('textarea', { id: 'tbReturnReason', maxlength: MAX_REASON, rows: 4, 'aria-required': 'true' });
     var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
+    var pick = I.imagePicker({ max: MAX_IMAGES, id: 'tbReturnImages', label: 'Attach images to the return reason' });
     ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; });
     T.openModal({
       title: 'Return ' + (v.productName || 'mockup'), confirmLabel: 'Return to Cyndi', focus: ta,
-      body: h('div', null, [h('p', { text: 'Tell Cyndi what to change. A reason is required.' }), T.field('tbReturnReason', 'Reason', ta), count]),
+      body: h('div', null, [h('p', { text: 'Tell Cyndi what to change. A reason is required. You can add up to 3 pictures that show the change.' }), T.field('tbReturnReason', 'Reason', ta), count, pick.el]),
       onConfirm: function () {
         var reason = ta.value.trim();
         if (!reason) { ta.setAttribute('aria-invalid', 'true'); return { ok: false, message: 'Enter a reason for returning this mockup.' }; }
         if (reason.length > MAX_REASON) return { ok: false, message: 'The reason can be at most ' + MAX_REASON + ' characters.' };
-        return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/return', { round: v.round, reason: reason, contentHash: v.contentHash }); }).then(function (r) {
+        return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/return', withImages({ round: v.round, reason: reason, contentHash: v.contentHash }, pick.files())); }).then(function (r) {
           if (r.kind === 'ok') { load('Mockup returned to Cyndi.'); return { ok: true }; }
           if (r.code === 'STALE_VERSION') { showMsg(T.actionMessage(r), 'err', true); return { ok: true }; }
           return { ok: false, message: T.actionMessage(r, 'return this mockup') };

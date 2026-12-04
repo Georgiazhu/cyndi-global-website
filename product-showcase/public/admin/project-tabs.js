@@ -260,10 +260,20 @@
 
   // ---------- Mockups ----------
   // Real endpoints: GET /api/admin/mockups?projectNo= (one group; every status incl. todo and the files of the round in preparation),
-  // POST /api/admin/mockups/ensure {projectNo}, POST|DELETE /api/admin/mockups/:id/files (multipart file,label), POST /api/admin/mockups/:id/submit,
+  // POST /api/admin/mockups/ensure {projectNo}, POST|DELETE /api/admin/mockups/:id/files (multipart file,label; a design holds up to 6 images),
+  // POST /api/admin/mockups/:id/reorder {fileIds} (the first image is the main one), POST /api/admin/mockups/:id/comments (JSON or multipart with up to 3 images),
+  // POST /api/admin/mockups/:id/submit,
   // GET /api/admin/mockup-files/:id[?kind=asset] (images). ONE card per product (D32). There is no approve, return or reply on this side.
   var ADMIN_FILE = '/api/admin/mockup-files/';
-  function adminFileUrl(id, kind) { return id == null || id === '' ? '' : ADMIN_FILE + enc(String(id)) + (kind === 'asset' ? '?kind=asset' : ''); }
+  function adminFileUrl(id, kind) { return id == null || id === '' ? '' : ADMIN_FILE + enc(String(id)) + (kind === 'asset' ? '?kind=asset' : kind === 'comment' ? '?kind=comment' : ''); }
+  var MAX_IMAGES_PER_DESIGN = 6, MAX_COMMENT_IMAGES = 3;
+  function withImages(fields, files) {
+    if (!files.length) return fields;
+    var fd = new FormData();
+    Object.keys(fields).forEach(function (k) { fd.append(k, String(fields[k])); });
+    files.forEach(function (x) { fd.append('images', x); });
+    return fd;
+  }
   function objs(a) { return (Array.isArray(a) ? a : []).filter(function (x) { return x && typeof x === 'object'; }); }
   function num(n) { n = Number(n); return Number.isFinite(n) ? n : 0; }
   function linesText(lines) {
@@ -272,7 +282,7 @@
   function badgeRefresh() { try { if (global.CyndiMockupBadge && global.CyndiMockupBadge.refresh) global.CyndiMockupBadge.refresh(); } catch { /* the badge is optional */ } }
 
   function mockupsPanel(holder, proj) {
-    var f = frame(holder, 'Mockups', 'One design per product. Upload the files, then submit the round to the client. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
+    var f = frame(holder, 'Mockups', 'One design per product (up to 6 images, the first one is the main image). Upload the images, then submit the round to the client. Submitting again replaces the whole set. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
     function load(flash) {
       return fetchInto(f, '/api/admin/mockups?projectNo=' + enc(proj.no), render, function () { load(); }).then(function () { if (typeof flash === 'string' && flash) f.live.say(flash, 'ok'); badgeRefresh(); });
     }
@@ -302,14 +312,26 @@
       assetsInto(f.content, g.assets);
     }
     function fileRows(list, removable, fail) {
-      return list.map(function (x) {
-        var tr = I.mockupRow({ label: x.label || 'Design', contentType: x.contentType }, { url: adminFileUrl(x.id), sub: [[x.uploadedBy ? 'by ' + x.uploadedBy : '', T.when(x.createdAt), T.bytes(x.size)].filter(Boolean).join(' · ')] });
+      return list.map(function (x, i) {
+        var tr = I.mockupRow({ label: x.label || 'Design', contentType: x.contentType }, { url: adminFileUrl(x.id), sub: [i === 0 && removable ? 'Main image' : '', [x.uploadedBy ? 'by ' + x.uploadedBy : '', T.when(x.createdAt), T.bytes(x.size)].filter(Boolean).join(' · ')] });
         if (removable) {
           var rm = btn('Remove', 'line sm', function () {
             act(f, [rm], function () { return T.request('DELETE', '/api/admin/mockups/' + enc(removable) + '/files?fileId=' + enc(x.id), undefined); }, 'File removed.', load, 'remove the file', fail);
           });
           rm.setAttribute('aria-label', 'Remove ' + (x.label || 'file'));
-          tr.appendChild(h('td', { 'data-label': '' }, rm));
+          // move up / down: the whole new order goes to the server in one request (the first image is the main image)
+          var move = function (d) {
+            var ids = list.map(function (y) { return y.id; });
+            var j = i + d;
+            ids.splice(i, 1); ids.splice(j, 0, x.id);
+            act(f, [up, down, rm], function () { return T.request('POST', '/api/admin/mockups/' + enc(removable) + '/reorder', { fileIds: ids }); }, 'Order saved.', load, 'save the order', fail);
+          };
+          var up = btn('Up', 'line sm', function () { move(-1); });
+          var down = btn('Down', 'line sm', function () { move(1); });
+          up.setAttribute('aria-label', 'Move ' + (x.label || 'image') + ' up'); down.setAttribute('aria-label', 'Move ' + (x.label || 'image') + ' down');
+          if (i === 0) up.disabled = true;
+          if (i === list.length - 1) down.disabled = true;
+          tr.appendChild(h('td', { 'data-label': '' }, [up, down, rm]));
         }
         return tr;
       });
@@ -320,63 +342,87 @@
       card.appendChild(I.cardHead(m, { selection: linesText(m.lines), roundText: open ? 'Next: round ' + (num(m.round) + 1) : 'Round ' + num(m.round), when: m.updatedAt || m.submittedAt }));
       var right = h('div', { class: 'tb-vstack' });
       if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) right.appendChild(h('p', { class: 'hint', text: 'The client changed the colours, sizes or quantities after this round was submitted.' }));
-      var dec = I.decision(m);
+      var dec = I.decision(m, { commentUrl: function (id) { return adminFileUrl(id, 'comment'); } });
       if (dec) right.appendChild(dec);
       var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
       function fail(t) { err.textContent = t; T.show(err, !!t); }
       var files = objs(m.files);
       var prep = files.filter(function (x) { return x.round == null; });
-      var sent = files.filter(function (x) { return x.round != null; });
       var tables = h('div');
-      var rounds = {};
-      sent.forEach(function (x) { (rounds[num(x.round)] = rounds[num(x.round)] || []).push(x); });
-      var keys = Object.keys(rounds).map(Number).sort(function (a, b) { return b - a; });
       if (prep.length) tables.appendChild(I.table({ title: 'Round ' + (num(m.round) + 1) + ' in preparation (the client cannot see these yet)', head: I.MOCKUP_HEAD.concat(['']), caption: 'Files in preparation', rows: fileRows(prep, m.id, fail) }));
-      // only the latest submitted round is listed: one mockup per product, no history of older rounds (D32)
-      if (keys.length && rounds[keys[0]].length > 1) tables.appendChild(I.table({ title: 'Round ' + keys[0] + (open ? ' (locked)' : ''), head: I.MOCKUP_HEAD, caption: 'Files of round ' + keys[0], rows: fileRows(rounds[keys[0]], null, fail) }));
+      // the submitted set (the latest round only: no history of older rounds, D32) is shown in the gallery above (preview, thumbnails, viewer)
       right.appendChild(err);
       if (open && confirmed) right.appendChild(uploadRow(m, prep.length, fail));
       else if (open) right.appendChild(h('p', { class: 'hint', text: 'Upload and submit are paused until the client confirms the selection.' }));
       card.appendChild(I.cardBody(I.latestDesign(m, { fileUrl: function (id) { return adminFileUrl(id); } }), right));
       if (tables.firstChild) card.appendChild(tables);
       var comments = objs(m.comments);
-      if (comments.length) {
-        var ul = h('ul', { class: 'tb-thread' });
-        comments.forEach(function (c) {
-          var cy = String(c.side || '').toLowerCase() === 'cyndi';
-          ul.appendChild(h('li', null, [h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cy ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cy ? 'tb-side-cyndi' : 'tb-side-client'), text: cy ? 'Cyndi' : 'Client' }), c.at ? h('span', { text: T.when(c.at) }) : null]), h('div', { class: 'tb-body', text: c.body || '' })]));
-        });
-        card.appendChild(I.commentsBlock(comments.length, [ul]));
-      }
+      var ul = h('ul', { class: 'tb-thread' });
+      comments.forEach(function (c) {
+        var cy = String(c.side || '').toLowerCase() === 'cyndi';
+        ul.appendChild(h('li', null, [h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cy ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cy ? 'tb-side-cyndi' : 'tb-side-client'), text: cy ? 'Cyndi' : 'Client' }), c.kind === 'return' ? h('span', { class: 'tb-side tb-side-return', text: 'Returned' }) : null, c.at ? h('span', { text: T.when(c.at) }) : null]), h('div', { class: 'tb-body', text: c.body || '' }), I.commentImages(c.images, function (id) { return adminFileUrl(id, 'comment'); })]));
+      });
+      var kids = comments.length ? [ul] : [];
+      if (m.status !== 'void' && confirmed) kids.push(commentForm(m));
+      if (kids.length) card.appendChild(I.commentsBlock(comments.length, kids));
       return card;
+    }
+    // Cyndi's own comment: text plus up to 3 images, to the same thread the client sees (the client sees it on a submitted / decided mockup).
+    function commentForm(m) {
+      var id = 'tbAc' + String(m.id).replace(/[^A-Za-z0-9]/g, '');
+      var ta = h('textarea', { id: id, maxlength: 2000, rows: 2 });
+      var pick = I.imagePicker({ max: MAX_COMMENT_IMAGES, id: id + 'i', label: 'Attach images to the comment' });
+      var post = h('button', { type: 'button', class: 'line sm', text: 'Post comment', disabled: true });
+      ta.addEventListener('input', function () { post.disabled = !ta.value.trim(); });
+      post.addEventListener('click', function () {
+        var body = ta.value.trim();
+        if (!body) return;
+        act(f, [post], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/comments', withImages({ body: body }, pick.files())); }, 'Comment posted.', load, 'post the comment');
+      });
+      return h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), pick.el, post]);
     }
     function uploadRow(m, prepCount, fail) {
       var id = 'tbUp' + String(m.id).replace(/[^A-Za-z0-9]/g, '');
-      var file = h('input', { type: 'file', id: id, accept: 'image/png,image/jpeg,image/webp' });
+      var file = h('input', { type: 'file', id: id, accept: 'image/png,image/jpeg,image/webp', multiple: true });
       var label = h('input', { type: 'text', id: id + 'l', maxlength: 80 });
       var up = h('button', { type: 'button', class: 'line sm', text: 'Upload file', disabled: true });
       var submit = h('button', { type: 'button', class: 'primary sm', text: 'Submit round ' + (num(m.round) + 1) + ' to client' });
       if (!prepCount) { submit.disabled = true; submit.title = 'Upload at least one file first.'; }
+      var room = MAX_IMAGES_PER_DESIGN - prepCount;
+      var picked = function () { return Array.prototype.slice.call(file.files || []); };
       file.addEventListener('change', function () {
         fail(''); up.disabled = true;
-        var x = file.files && file.files[0];
-        if (!x) return;
-        if (FILE_TYPES.indexOf(x.type) < 0) { fail('Only PNG, JPEG or WebP images can be uploaded.'); return; }
-        if (x.size > MAX_FILE) { fail('This file is larger than 10 MB.'); return; }
+        var list = picked();
+        if (!list.length) return;
+        for (var i = 0; i < list.length; i++) {
+          if (FILE_TYPES.indexOf(list[i].type) < 0) { fail('Only PNG, JPEG or WebP images can be uploaded.'); return; }
+          if (list[i].size > MAX_FILE) { fail('This file is larger than 10 MB.'); return; }
+        }
+        if (list.length > room) { fail('A design holds up to ' + MAX_IMAGES_PER_DESIGN + ' images (' + prepCount + ' already uploaded).'); return; }
         up.disabled = false;
       });
       up.addEventListener('click', function () {
-        var x = file.files && file.files[0];
-        if (!x) return;
-        var fd = new FormData(); fd.append('file', x); fd.append('label', label.value.trim());
-        act(f, [up, submit], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/files', fd); }, 'File uploaded.', load, 'upload the file', fail);
+        var list = picked();
+        if (!list.length) return;
+        if (list.length > room) { fail('A design holds up to ' + MAX_IMAGES_PER_DESIGN + ' images (' + prepCount + ' already uploaded).'); return; }
+        // one request per image, in the order picked (so the order of the set follows the order of selection); stop at the first failure
+        var done = 0;
+        var next = function () {
+          var x = list[done];
+          var fd = new FormData(); fd.append('file', x); fd.append('label', list.length === 1 ? label.value.trim() : '');
+          return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/files', fd).then(function (r) {
+            if (r.kind === 'ok' && ++done < list.length) return next();
+            return r;
+          });
+        };
+        act(f, [up, submit], next, list.length > 1 ? list.length + ' images uploaded.' : 'File uploaded.', load, 'upload the file', fail);
       });
       submit.addEventListener('click', function () {
-        T.openModal({ title: 'Submit round ' + (num(m.round) + 1) + ' to the client', confirmLabel: 'Submit', body: h('p', { text: 'Submit these files for ' + (m.productName || 'this product') + '? The client sees them straight away, no e-mail is sent, and the files are locked. To change them later you need a new round.' }),
+        T.openModal({ title: 'Submit round ' + (num(m.round) + 1) + ' to the client', confirmLabel: 'Submit', body: h('p', { text: 'Submit these images for ' + (m.productName || 'this product') + '? The client sees them straight away, no e-mail is sent, and the images are locked. They replace the earlier design as a whole set. To change them later you need a new round.' }),
           onConfirm: function () { return T.runAction([up, submit], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/submit', {}); }).then(function (r) { if (r.kind === 'ok') { load('Submitted to the client.'); return { ok: true }; } return { ok: false, message: amsg(r, 'submit this round') }; }); } });
       });
       return h('div', { class: 'tb-adm-upload' }, [
-        h('div', { class: 'tb-bar' }, [T.field(id, 'Design file (PNG, JPEG or WebP, up to 10 MB)', file), T.field(id + 'l', 'Label (optional)', label)]),
+        h('div', { class: 'tb-bar' }, [T.field(id, 'Design images (up to ' + MAX_IMAGES_PER_DESIGN + '; PNG, JPEG or WebP, up to 10 MB each)', file), T.field(id + 'l', 'Label (optional, for a single image)', label)]),
         h('div', { class: 'row' }, [up, submit])
       ]);
     }

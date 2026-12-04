@@ -101,27 +101,163 @@
     if (state && key) d.addEventListener('toggle', function () { state[key] = d.open; });
     return d;
   }
-  // o.fileUrl(id) -> access-checked route URL. Moderate fixed-size preview; click opens a lightbox, the link opens it full size in a new tab.
-  // Status, round and update time are shown only in the card header.
+  // ---------- the latest design: a SET of up to 6 images ----------
+  // The current set = the files of the highest submitted round, in the order the server sends them (position; the first is the main image).
+  // Falls back to latestFile when a response carries no files list.
+  function currentSet(m) {
+    var files = (Array.isArray(m.files) ? m.files : []).filter(function (f) { return f && f.id != null && f.round != null; });
+    var top = files.reduce(function (n, f) { return Math.max(n, Number(f.round) || 0); }, 0);
+    var set = files.filter(function (f) { return Number(f.round) === top; });
+    if (!set.length && m.latestFile && m.latestFile.id != null) set = [m.latestFile];
+    return set;
+  }
+  // The only place after h() that writes a URL attribute: the value goes through safeUrl() first (an unsafe value leaves the attribute unchanged).
+  function setSafe(el, name, url) { var u = T.safeUrl(url); if (u) el.setAttribute(name, u); }
+  // Full-screen viewer: items = [{ url, label }]. Previous / Next buttons and the arrow keys move, Escape and Close leave; every image keeps its
+  // "Open full size" link. The key listener lives only while the viewer is open.
+  function openViewer(items, start) {
+    items = (items || []).filter(function (x) { return x && x.url; });
+    if (!items.length) return null;
+    var doc = global.document;
+    var opener = doc.activeElement;
+    var at = Math.max(0, Math.min(items.length - 1, start || 0));
+    var many = items.length > 1;
+    var title = h('h3', { text: '' });
+    var img = h('img', { alt: '' });
+    var counter = h('span', { class: 'tb-viewer-count', 'aria-live': 'polite' });
+    var full = h('a', { class: 'tb-link tb-fulllink', target: '_blank', rel: 'noopener', text: 'Open full size' });
+    var prev = many ? h('button', { type: 'button', class: T.isAdmin() ? 'line sm' : 'btn gray small', text: 'Previous', 'aria-label': 'Previous image' }) : null;
+    var next = many ? h('button', { type: 'button', class: T.isAdmin() ? 'line sm' : 'btn gray small', text: 'Next', 'aria-label': 'Next image' }) : null;
+    var closeBtn = h('button', { type: 'button', class: T.isAdmin() ? 'primary sm' : 'btn small', text: 'Close' });
+    var dlg = h('div', { class: 'tb-dialog tb-viewer', role: 'dialog', 'aria-modal': 'true', 'aria-label': 'Image viewer' }, [
+      title, h('div', { class: 'tb-lightbox' }, img),
+      h('div', { class: 'tb-viewer-nav' }, [prev, counter, next]),
+      h('div', { class: 'tb-dialog-actions' }, [full, closeBtn])
+    ]);
+    var overlay = h('div', { class: 'tb-overlay tb-viewer-overlay' }, dlg);
+    function paint() {
+      var it = items[at];
+      setSafe(img, 'src', it.url); img.setAttribute('alt', it.label || 'Image');
+      setSafe(full, 'href', it.url);
+      title.textContent = it.label || 'Image';
+      counter.textContent = many ? (at + 1) + ' / ' + items.length : '';
+    }
+    function go(d) { if (!many) return; at = (at + d + items.length) % items.length; paint(); }
+    function close() {
+      doc.removeEventListener('keydown', onKey, true);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (opener && opener.focus) opener.focus();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+      else if (e.key === 'ArrowLeft') { e.preventDefault(); go(-1); }
+      else if (e.key === 'ArrowRight') { e.preventDefault(); go(1); }
+    }
+    if (prev) prev.addEventListener('click', function () { go(-1); });
+    if (next) next.addEventListener('click', function () { go(1); });
+    closeBtn.addEventListener('click', close);
+    overlay.addEventListener('click', function (e) { if (e.target === overlay) close(); });
+    doc.addEventListener('keydown', onKey, true);
+    paint();
+    doc.body.appendChild(overlay);
+    closeBtn.focus();
+    return { close: close, go: go };
+  }
+  // o.fileUrl(id) -> access-checked route URL. A fixed 240px preview of the current image with a "1 / N" counter; a row of ~48px
+  // thumbnails under it switches the preview; a click on the preview opens the viewer. Status, round and update time are shown only in the card header.
   function latestDesign(m, o) {
     o = o || {};
-    var f = m.latestFile;
-    var url = f && f.id != null && o.fileUrl ? T.safeUrl(o.fileUrl(f.id)) : '';
+    var set = currentSet(m);
+    var items = set.map(function (f, i) {
+      return { url: f.id != null && o.fileUrl ? T.safeUrl(o.fileUrl(f.id)) : '', label: (m.productName || 'Design') + (set.length > 1 ? ' (image ' + (i + 1) + ' of ' + set.length + ')' : '') + (f.round != null ? ' (round ' + Number(f.round) + ')' : '') };
+    }).filter(function (x) { return x.url; });
     var box = h('div', { class: 'tb-latestbox' });
-    if (!url || T.preview) {
+    if (!items.length || T.preview) {
       box.appendChild(h('div', { class: 'tb-nodesign', role: 'img', 'aria-label': 'Design not uploaded yet', text: 'Design not uploaded yet' }));
       return box;
     }
-    var label = (m.productName || 'Design') + ' (round ' + Number(f.round) + ')';
-    var img = h('img', { class: 'tb-latestimg', src: url, alt: label, loading: 'lazy' });
-    var btnZoom = h('button', { type: 'button', class: 'tb-thumb-btn tb-latestbtn', 'aria-label': 'View larger: ' + label }, img);
-    btnZoom.addEventListener('click', function () {
-      T.openModal({ title: label, body: h('div', { class: 'tb-lightbox' }, h('img', { src: url, alt: label })), confirmLabel: 'Close', onConfirm: function () { return { ok: true }; } });
-    });
+    var at = 0, n = items.length;
+    var img = h('img', { class: 'tb-latestimg', src: items[0].url, alt: items[0].label, loading: 'lazy' });
+    var btnZoom = h('button', { type: 'button', class: 'tb-thumb-btn tb-latestbtn', 'aria-label': 'View larger: ' + items[0].label }, img);
+    var counter = n > 1 ? h('span', { class: 'tb-counter', 'aria-live': 'polite', text: '1 / ' + n }) : null;
+    var full = h('a', { class: 'tb-link tb-fulllink', href: items[0].url, target: '_blank', rel: 'noopener', text: 'Open full size' });
+    var thumbs = [];
+    function show(i) {
+      at = i;
+      setSafe(img, 'src', items[i].url); img.setAttribute('alt', items[i].label);
+      btnZoom.setAttribute('aria-label', 'View larger: ' + items[i].label);
+      setSafe(full, 'href', items[i].url);
+      if (counter) counter.textContent = (i + 1) + ' / ' + n;
+      thumbs.forEach(function (t, k) { if (k === i) t.setAttribute('aria-current', 'true'); else t.removeAttribute('aria-current'); });
+    }
+    btnZoom.addEventListener('click', function () { openViewer(items, at); });
     img.addEventListener('error', function () { var p = btnZoom.parentNode; if (p) p.replaceChild(h('div', { class: 'tb-nodesign', text: 'The design could not be loaded' }), btnZoom); });
     box.appendChild(btnZoom);
-    box.appendChild(h('a', { class: 'tb-link tb-fulllink', href: url, target: '_blank', rel: 'noopener', text: 'Open full size' }));
+    if (counter) box.appendChild(counter);
+    if (n > 1) {
+      var row = h('div', { class: 'tb-thumbs', role: 'group', 'aria-label': 'Images of this design' });
+      items.forEach(function (it, i) {
+        var t = h('button', { type: 'button', class: 'tb-thumbbtn', 'aria-label': 'Show image ' + (i + 1) + ' of ' + n }, h('img', { class: 'tb-thumbimg', src: it.url, alt: '', loading: 'lazy' }));
+        t.addEventListener('click', function () { show(i); });
+        thumbs.push(t); row.appendChild(t);
+      });
+      thumbs[0].setAttribute('aria-current', 'true');
+      box.appendChild(row);
+    }
+    box.appendChild(full);
     return box;
+  }
+  // Small thumbnails of the images of one comment or return reason; a click opens the viewer at that image (full size).
+  // images = [{ id }], urlFor(id) = access-checked route URL.
+  function commentImages(images, urlFor, label) {
+    var items = (Array.isArray(images) ? images : []).filter(function (i) { return i && i.id != null; }).map(function (i, k) {
+      return { url: T.safeUrl(urlFor(i.id)), label: (label || 'Comment image') + ' ' + (k + 1) };
+    }).filter(function (x) { return x.url; });
+    if (!items.length || T.preview) return null;
+    return h('div', { class: 'tb-cimgs' }, items.map(function (it, i) {
+      var b = h('button', { type: 'button', class: 'tb-cimgbtn', 'aria-label': 'View larger: ' + it.label }, h('img', { class: 'tb-cimg', src: it.url, alt: it.label, loading: 'lazy' }));
+      b.addEventListener('click', function () { openViewer(items, i); });
+      return b;
+    }));
+  }
+  // Image picker for a comment or a return reason: up to `max` PNG / JPEG / WebP files of at most 10 MB. The server checks again (the bytes decide).
+  // Returns { el, files(), clear() }; o.onChange() runs after every change.
+  var PICK_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
+  var PICK_MAX_BYTES = 10 * 1024 * 1024;
+  function imagePicker(o) {
+    o = o || {};
+    var max = o.max || 3;
+    var chosen = [];
+    var hint = 'Up to ' + max + ' images, PNG, JPEG or WebP, 10 MB each';
+    var input = h('input', { type: 'file', accept: PICK_TYPES.join(','), multiple: true, id: o.id || null, 'aria-label': o.label || 'Attach images' });
+    var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
+    var list = h('ul', { class: 'tb-pickedlist' });
+    var el = h('div', { class: 'tb-picker' }, [input, h('div', { class: 'tb-hint', text: hint }), err, list]);
+    function setErr(t) { err.textContent = t || ''; T.show(err, !!t); }
+    function paint() {
+      T.clear(list);
+      chosen.forEach(function (f, i) {
+        var kids = [];
+        kids.push(h('span', { class: 'tb-pickedname', text: String(f.name || 'image') }));
+        kids.push(h('button', { type: 'button', class: T.isAdmin() ? 'line sm' : 'link-btn', text: 'Remove', 'aria-label': 'Remove ' + String(f.name || 'image'), onclick: function () { chosen.splice(i, 1); setErr(''); paint(); if (o.onChange) o.onChange(); } }));
+        list.appendChild(h('li', null, kids));
+      });
+    }
+    input.addEventListener('change', function () {
+      setErr('');
+      var picked = Array.prototype.slice.call(input.files || []);
+      var bad = '';
+      picked.forEach(function (f) {
+        if (PICK_TYPES.indexOf(f.type) < 0 || f.size > PICK_MAX_BYTES) { bad = hint + '.'; return; }
+        if (chosen.length >= max) { bad = hint + '.'; return; }
+        chosen.push(f);
+      });
+      input.value = ''; // the same file can be picked again after it was removed
+      if (bad) setErr(bad);
+      paint();
+      if (o.onChange) o.onChange();
+    });
+    return { el: el, files: function () { return chosen.slice(); }, clear: function () { chosen = []; setErr(''); paint(); }, input: input };
   }
   // ---------- table frame ----------
   // o: { title, head:[strings], rows:[<tr>], caption }
@@ -224,17 +360,21 @@
   }
   var MOCKUP_HEAD = ['', 'Design'];
   // Approved / returned record of a mockup version. Portal: the page's .info box; admin: the page's .msg.ok / .msg.err box.
-  function decision(v) {
+  // o.commentUrl(id): route of a comment image; the images of the return reason are shown inside the box.
+  function decision(v, o) {
     var d = v && v.decision;
     if (!d || (v.status !== 'approved' && v.status !== 'returned')) return null;
     var ret = v.status === 'returned';
     var text = (ret ? 'Returned' : 'Approved') + (d.by ? ' by ' + d.by : '') + (d.at ? ' on ' + T.when(d.at) : '') + (ret && d.reason ? '. Reason: ' + d.reason : '.');
     var cls = T.isAdmin() ? 'msg ' + (ret ? 'err' : 'ok') : 'info' + (ret ? ' tb-returned' : '');
-    return h('div', { class: cls, text: text });
+    var box = h('div', { class: cls, text: text });
+    var pics = ret && o && o.commentUrl ? commentImages(d.images, o.commentUrl, 'Return reason image') : null;
+    if (pics) box.appendChild(pics);
+    return box;
   }
   function mockupSub(f) {
     return [f.productName, f.sku ? 'SKU ' + f.sku : '', f.by ? 'by ' + f.by : ''];
   }
 
-  T.items = { thumb: thumb, table: table, shortlistRow: shortlistRow, shortlistHead: shortlistHead, optionSelect: optionSelect, pickerItem: pickerItem, mockupRow: mockupRow, productHead: productHead, cardHead: cardHead, cardBody: cardBody, commentsBlock: commentsBlock, latestDesign: latestDesign, mockupSub: mockupSub, decision: decision, MOCKUP_HEAD: MOCKUP_HEAD, button: button, link: link, subLine: subLine, optNames: optNames };
+  T.items = { thumb: thumb, table: table, shortlistRow: shortlistRow, shortlistHead: shortlistHead, optionSelect: optionSelect, pickerItem: pickerItem, mockupRow: mockupRow, productHead: productHead, cardHead: cardHead, cardBody: cardBody, commentsBlock: commentsBlock, latestDesign: latestDesign, currentSet: currentSet, openViewer: openViewer, commentImages: commentImages, imagePicker: imagePicker, mockupSub: mockupSub, decision: decision, MOCKUP_HEAD: MOCKUP_HEAD, button: button, link: link, subLine: subLine, optNames: optNames };
 })(typeof window !== 'undefined' ? window : globalThis);

@@ -158,7 +158,7 @@ test('Cyndi has no approve or return endpoint, and no route file of the admin tr
     const src = readFileSync(f, 'utf8');
     assert.doesNotMatch(src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'), /approveMockup|returnMockup/, f.pathname);
   }
-  assert.deepEqual(readdirSync(new URL('mockups/[id]/', dir)).sort(), ['files.js', 'submit.js']);
+  assert.deepEqual(readdirSync(new URL('mockups/[id]/', dir)).sort(), ['comments.js', 'files.js', 'reorder.js', 'submit.js']);
   assert.deepEqual(readdirSync(new URL('mockups/', dir)).sort(), ['[id]', 'ensure.js']);
 });
 test('every client mockup handler calls requireClientCapability before anything else, with the capability the spec names; the admin ones requireCyndiAdmin', () => {
@@ -440,7 +440,7 @@ test('Cyndi upload and submit rules: a file per round, NO_FILES, submitted round
   const r2 = await w.design(ids.p1, 4);
   assert.equal(r2.round, 2); assert.notEqual(r2.contentHash, round1.contentHash);
   const view = (await jsonOf(await w.list('admin'))).groups[0].mockups.find((m) => m.productId === 'p1');
-  assert.equal(view.round, 2); assert.equal(view.status, 'submitted'); assert.deepEqual(view.files.map((f) => f.round), [1, 2]);
+  assert.equal(view.round, 2); assert.equal(view.status, 'submitted'); assert.deepEqual(view.files.map((f) => f.round), [2], 'only the current set is listed (a resubmit replaces the whole set)');
   assert.equal(view.decision, null, 'the older return reason is no longer shown as the current decision');
 });
 test('Cyndi submit and ensure: the note is optional, validated and visible; ensure is idempotent and refuses an unconfirmed or unknown project', async () => {
