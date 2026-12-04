@@ -1,0 +1,246 @@
+// Schema for the S3a documents: migration 0021 (A: tables, B: columns, C: indexes on new columns).
+// The SQL files in migrations/ mirror these constants; tests/selection.test.mjs compares both.
+//
+// Like redemption-schema.js and tenancy-schema.js: the function creates tables, adds missing columns and
+// creates indexes defensively, so the code keeps working before the owner pastes the migration. It NEVER
+// creates triggers (0021b is pasted by the owner after deploy), never DELETEs or UPDATEs business rows and
+// never backfills (the phase backfill is the owner's part C).
+//
+// Older drafts of 0021 created project_showcases WITH versions, selection_sheets WITH a showcase_id / id / version
+// column (several sheet rows per project, a 'superseded' state) and selection_sheet_lines keyed by sheet_id.
+// CREATE TABLE IF NOT EXISTS never changes an existing table, so the helper does not try: it detects that shape and
+// throws SCHEMA_OUTDATED (selection.js maps it to a 503 SelectionError). Fix for a LOCAL database:
+// scripts/reset-local-showcase-tables.sql, then paste migration 0021 A and D again. Production never had them.
+//
+// The mockup tables of 0021 A (steps 4-5, D32): `mockups` is created by ensureSelectionSchema (confirmSheet writes it);
+// mockup_files, mockup_comments and project_assets are created by ensureMockupSchema (functions/_lib/mockups.js).
+// The table `mockup_versions` of the earlier draft is gone: nothing reads or creates it any more. A LOCAL database that
+// still has it and the old mockup_files / mockup_comments shape (column mockup_version_id) gets SCHEMA_OUTDATED from
+// ensureMockupSchema only; the S3a functions are not blocked by it (reset: scripts/reset-local-mockup-tables.sql).
+import { RDX_TABLES_DDL } from './redemption-schema.js';
+import { ensureTenancyColumns, tenAddMissingColumns } from './tenancy-schema.js';
+
+export const SEL_TABLES_DDL = [
+  // Showcase (D26): one row per project, no versions. draft = hidden from the client, published = visible.
+  `CREATE TABLE IF NOT EXISTS project_showcases (
+    project_no   TEXT NOT NULL PRIMARY KEY REFERENCES client_projects(project_no),
+    client_id    INTEGER NOT NULL REFERENCES clients(id),
+    status       TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','published')),
+    published_at TEXT,
+    updated_at   TEXT NOT NULL,
+    updated_by   TEXT NOT NULL,
+    CONSTRAINT showcase_published_at CHECK (status = 'draft' OR published_at IS NOT NULL)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_project_showcases_client ON project_showcases(client_id, project_no)',
+  `CREATE TABLE IF NOT EXISTS project_showcase_items (
+    project_no TEXT NOT NULL REFERENCES project_showcases(project_no),
+    client_id  INTEGER NOT NULL REFERENCES clients(id),
+    product_id TEXT NOT NULL,
+    note       TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 300),
+    sort_order INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (project_no, product_id)
+  )`,
+  // Selection sheet (D27): ONE row per project, states draft and confirmed only, revision + content_hash instead of versions.
+  `CREATE TABLE IF NOT EXISTS selection_sheets (
+    project_no        TEXT NOT NULL PRIMARY KEY REFERENCES client_projects(project_no),
+    client_id         INTEGER NOT NULL REFERENCES clients(id),
+    status            TEXT NOT NULL DEFAULT 'draft' CHECK (status IN ('draft','confirmed')),
+    revision          INTEGER NOT NULL DEFAULT 1 CHECK (revision >= 1),
+    content_hash      TEXT,
+    confirmed_by      INTEGER REFERENCES customers(id),
+    confirmed_at      TEXT,
+    confirmed_ip_hash TEXT,
+    created_by        TEXT NOT NULL,
+    created_at        TEXT NOT NULL,
+    updated_at        TEXT NOT NULL,
+    CONSTRAINT sheet_confirmed_fields CHECK (
+      (status = 'draft' AND content_hash IS NULL AND confirmed_by IS NULL AND confirmed_at IS NULL)
+      OR (status = 'confirmed' AND content_hash IS NOT NULL AND confirmed_by IS NOT NULL AND confirmed_at IS NOT NULL))
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_selection_sheets_client ON selection_sheets(client_id, project_no, status)',
+  `CREATE TABLE IF NOT EXISTS selection_sheet_lines (
+    project_no TEXT NOT NULL REFERENCES selection_sheets(project_no) ON DELETE CASCADE,
+    line_no    INTEGER NOT NULL CHECK (line_no >= 1),
+    product_id TEXT NOT NULL,
+    color_id   TEXT NOT NULL DEFAULT '' CHECK (length(color_id) <= 24),
+    size       TEXT NOT NULL DEFAULT '' CHECK (length(size) <= 40),
+    qty        INTEGER NOT NULL CONSTRAINT sel_line_qty CHECK (qty >= 1 AND qty <= 100000),
+    note       TEXT NOT NULL DEFAULT '' CONSTRAINT sel_line_note CHECK (length(note) <= 300),
+    PRIMARY KEY (project_no, line_no)
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS ux_selection_lines_variant
+    ON selection_sheet_lines(project_no, product_id, color_id, size)`,
+];
+
+// Steps 4-5 (D32, D33). `mockups` is part of the S3a schema because confirmSheet writes one `todo` row per product in the
+// same batch that confirms the selection. The files, comments and assets tables are only used by functions/_lib/mockups.js:
+// ensureMockupSchema() below creates them (and refuses an old shape), so the S3a functions keep working on a local
+// database that still has the old mockup_versions-era tables.
+export const SEL_MOCKUPS_DDL = [
+  `CREATE TABLE IF NOT EXISTS mockups (
+    id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_no         TEXT NOT NULL REFERENCES client_projects(project_no),
+    client_id          INTEGER NOT NULL REFERENCES clients(id),
+    product_id         TEXT NOT NULL,
+    status             TEXT NOT NULL DEFAULT 'todo' CHECK (status IN ('todo','submitted','approved','returned','void')),
+    round              INTEGER NOT NULL DEFAULT 0 CHECK (round >= 0),
+    selection_revision INTEGER NOT NULL CHECK (selection_revision >= 1),
+    selection_hash     TEXT NOT NULL,
+    lines_hash         TEXT,
+    note               TEXT NOT NULL DEFAULT '' CHECK (length(note) <= 600),
+    content_hash       TEXT,
+    submitted_at       TEXT,
+    decided_by         INTEGER REFERENCES customers(id),
+    decided_at         TEXT,
+    decided_ip_hash    TEXT,
+    decision_note      TEXT CHECK (decision_note IS NULL OR length(decision_note) <= 600),
+    created_by         TEXT NOT NULL,
+    created_at         TEXT NOT NULL,
+    updated_at         TEXT NOT NULL,
+    UNIQUE (project_no, product_id),
+    CONSTRAINT mockup_round_with_status CHECK (status IN ('todo','void') OR round >= 1),
+    CONSTRAINT mockup_submitted_fields CHECK (status NOT IN ('submitted','approved','returned') OR (content_hash IS NOT NULL AND submitted_at IS NOT NULL)),
+    CONSTRAINT mockup_decision_fields CHECK (
+      (status = 'approved' AND decided_by IS NOT NULL AND decided_at IS NOT NULL)
+      OR (status = 'returned' AND decided_by IS NOT NULL AND decided_at IS NOT NULL AND decision_note IS NOT NULL AND length(decision_note) >= 1)
+      OR status = 'void'
+      OR (status IN ('todo','submitted') AND decided_by IS NULL AND decided_at IS NULL AND decision_note IS NULL))
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_mockups_client ON mockups(client_id, project_no, status)',
+  'CREATE INDEX IF NOT EXISTS idx_mockups_status ON mockups(status, updated_at)',
+];
+export const MOCKUP_FILES_DDL = [
+  `CREATE TABLE IF NOT EXISTS mockup_files (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    mockup_id    INTEGER NOT NULL REFERENCES mockups(id),
+    label        TEXT NOT NULL DEFAULT '' CHECK (length(label) <= 80),
+    r2_key       TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL CHECK (content_type IN ('image/png','image/jpeg','image/webp')),
+    size_bytes   INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+    sha256       TEXT NOT NULL CHECK (length(sha256) = 64),
+    round        INTEGER CHECK (round IS NULL OR round >= 1),
+    uploaded_by  TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_mockup_files_mockup ON mockup_files(mockup_id, round)',
+  `CREATE TABLE IF NOT EXISTS mockup_comments (
+    id          INTEGER PRIMARY KEY AUTOINCREMENT,
+    mockup_id   INTEGER NOT NULL REFERENCES mockups(id),
+    client_id   INTEGER NOT NULL REFERENCES clients(id),
+    author_kind TEXT NOT NULL CHECK (author_kind IN ('cyndi_admin','client_user')),
+    author_id   TEXT NOT NULL,
+    body        TEXT NOT NULL CHECK (length(body) >= 1 AND length(body) <= 2000),
+    created_at  TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_mockup_comments_mockup ON mockup_comments(mockup_id, id)',
+  `CREATE TABLE IF NOT EXISTS project_assets (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_no   TEXT NOT NULL REFERENCES client_projects(project_no),
+    client_id    INTEGER NOT NULL REFERENCES clients(id),
+    r2_key       TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL,
+    size_bytes   INTEGER NOT NULL CHECK (size_bytes > 0),
+    file_name    TEXT NOT NULL DEFAULT '',
+    uploaded_by  TEXT NOT NULL,
+    created_at   TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_project_assets_project ON project_assets(client_id, project_no)',
+];
+
+// Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).
+export const SEL_COLUMNS = [
+  ['client_projects', 'phase', "TEXT NOT NULL DEFAULT 'BRIEF'"],
+  ['client_projects', 'categories_json', "TEXT NOT NULL DEFAULT '[]'"],
+  ['client_projects', 'qty_estimate', 'INTEGER'],
+  ['client_projects', 'needed_by', 'TEXT'],
+  ['client_projects', 'budget_note', "TEXT NOT NULL DEFAULT ''"],
+  ['client_projects', 'created_for', 'TEXT'],
+];
+
+// Part C index (it sits on a part B column, so it is created after the columns).
+export const SEL_INDEXES_AFTER_COLUMNS = [
+  'CREATE INDEX IF NOT EXISTS idx_client_projects_phase ON client_projects(phase)',
+];
+
+// batch_guard (the sentinel table of guardStmt) and audit_log come from 0019 A; selection.js writes to both.
+const SHARED_FROM_0019 = RDX_TABLES_DDL.filter((sql) => /\b(batch_guard|audit_log)\b/.test(sql));
+
+/** Old-shape columns that must not exist any more: [table, column]. */
+export const SEL_OLD_SHAPE_COLUMNS = [
+  ['project_showcases', 'id'],
+  ['project_showcases', 'version'],
+  ['project_showcase_items', 'showcase_id'],
+  ['project_showcase_items', 'reused_from_quote_no'],
+  ['selection_sheets', 'showcase_id'],
+  // D27 (2026-11-27): one selection sheet per project, no versions, lines keyed by project_no
+  ['selection_sheets', 'id'],
+  ['selection_sheets', 'version'],
+  ['selection_sheet_lines', 'sheet_id'],
+];
+/** Old shape of the mockup tables (before D32: files and comments pointed at mockup_versions). Only ensureMockupSchema looks at it. */
+export const MOCKUP_OLD_SHAPE_COLUMNS = [
+  ['mockup_files', 'mockup_version_id'],
+  ['mockup_comments', 'mockup_version_id'],
+];
+async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
+  const found = [];
+  for (const [table, column] of list) {
+    // table and column are fixed literals above, never input
+    const row = await db.prepare(`SELECT 1 AS x FROM pragma_table_info('${table}') WHERE name = ?1`).bind(column).first();
+    if (row) found.push(`${table}.${column}`);
+  }
+  if (found.length) {
+    const mockupShape = list === MOCKUP_OLD_SHAPE_COLUMNS;
+    const err = new Error(mockupShape
+      ? `The mockup tables have an old shape (one row per version, before D32) (${found.join(', ')}). Local database: run scripts/reset-local-mockup-tables.sql, then paste migration 0021 A, 0021b and 0021c again.`
+      : `The workflow tables have an old shape (versioned Showcase or versioned selection sheets) (${found.join(', ')}). Local database: run scripts/reset-local-showcase-tables.sql, then paste migration 0021 A and D again.`);
+    err.code = 'SCHEMA_OUTDATED';
+    err.columns = found;
+    throw err;
+  }
+}
+
+// Per-binding cache: previews and tests use several D1 bindings in one isolate.
+const schemaByDb = new WeakMap();
+/**
+ * Tables, project columns and indexes of 0021 A/B/C (plus the 0019/0020 pieces they stand on:
+ * batch_guard, audit_log, client_projects.client_id). No triggers, no data changes, no backfill.
+ */
+export function ensureSelectionSchema(db) {
+  let ready = schemaByDb.get(db);
+  if (!ready) {
+    ready = (async () => {
+      await ensureTenancyColumns(db);
+      for (const sql of SHARED_FROM_0019) await db.prepare(sql).run();
+      await assertNotOldShape(db); // before the DDL: an index on a new column would fail on an old-shape table
+      for (const sql of SEL_TABLES_DDL) await db.prepare(sql).run();
+      for (const sql of SEL_MOCKUPS_DDL) await db.prepare(sql).run();
+      await tenAddMissingColumns(db, SEL_COLUMNS);
+      for (const sql of SEL_INDEXES_AFTER_COLUMNS) {
+        try { await db.prepare(sql).run(); } catch (e) { console.error('selection schema (index):', e?.message); }
+      }
+    })().catch((e) => { schemaByDb.delete(db); throw e; });
+    schemaByDb.set(db, ready);
+  }
+  return ready;
+}
+
+const mockupSchemaByDb = new WeakMap();
+/**
+ * Everything ensureSelectionSchema does, plus the tables of the mockup files, comments and the client brand assets.
+ * Throws SCHEMA_OUTDATED when the mockup tables still have the shape of the earlier draft (mockup_version_id columns):
+ * CREATE TABLE IF NOT EXISTS would keep them and every later statement would fail with "no such column". No triggers.
+ */
+export function ensureMockupSchema(db) {
+  let ready = mockupSchemaByDb.get(db);
+  if (!ready) {
+    ready = (async () => {
+      await ensureSelectionSchema(db);
+      await assertNotOldShape(db, MOCKUP_OLD_SHAPE_COLUMNS); // before the DDL: the index on mockup_id fails on an old mockup_files
+      for (const sql of MOCKUP_FILES_DDL) await db.prepare(sql).run();
+    })().catch((e) => { mockupSchemaByDb.delete(db); throw e; });
+    mockupSchemaByDb.set(db, ready);
+  }
+  return ready;
+}

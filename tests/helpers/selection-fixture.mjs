@@ -1,0 +1,82 @@
+// Fixture for the S3a data-layer tests (tests/selection.test.mjs): a database shaped like production after
+// 0020 (client tier), the 0021 migration helpers, two clients with catalogues, and a few shortcuts.
+// Needs Node >= 22.5 (node:sqlite). Every name, address and id below is made up.
+import { DatabaseSync } from 'node:sqlite';
+import { d1 } from './d1.mjs';
+import { applyOneByOne, applyWhole } from './apply-migration.mjs';
+import { MIGRATIONS_0020, addAccounts, prodBefore0020 } from './tenancy-fixture.mjs';
+
+export const MIGRATIONS_0021 = {
+  A: '0021_workflow_documents.sql',
+  B: '0021_workflow_documents_columns.sql',
+  C: '0021_workflow_documents_finish.sql',
+  D: '0021b_workflow_documents_after_deploy.sql',
+  E: '0021c_mockups_after_deploy.sql',   // the second part-D file: state machine and freeze triggers of the mockup tables (S3b)
+};
+export const T0 = '2026-03-01T10:00:00.000Z';
+// Accounts of tenancy-fixture: 6 admin-a (client 7), 8 viewer-a (client 7), 10 admin-b (client 8).
+export const A_ADMIN = { kind: 'client_user', id: '6' };
+export const B_ADMIN = { kind: 'client_user', id: '10' };
+export const CYNDI = { kind: 'cyndi_admin', id: 'cyndi-test' };
+export const CLIENT_A = 7;
+export const CLIENT_B = 8;
+
+/**
+ * Catalogue. Client 7: p1 hoodie (1 colour, S/M), p2 cap (no colour, OS), p3 tote (no colour, no size),
+ * p5 tee (2 colours, no sizes), p6 badge (colour without id), p7 mug (not in any Showcase). Client 8: q1.
+ * Colours carry ids the way the admin showcase save assigns them.
+ */
+export function seedCatalogue(sqlite) {
+  sqlite.exec('DELETE FROM inventory; DELETE FROM showcase_products; DELETE FROM showcase_categories;');
+  sqlite.exec(`INSERT INTO showcase_categories (id, name, sort, updated_at, client_id) VALUES
+    ('apparel', 'Apparel', 1, '2026-01-01', 7), ('drink', 'Drinkware', 2, '2026-01-01', 7), ('other-cat', 'Other client cat', 1, '2026-01-01', 8)`);
+  const ins = sqlite.prepare(`INSERT INTO showcase_products (id, category_id, sku, name, image, colors_json, sizes_json, pricing_json, sort, updated_at, client_id)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, '2026-01-01', ?10)`);
+  const tiers = (a, b) => JSON.stringify([{ quantity: 1, price: a }, { quantity: 100, price: b }]);
+  ins.run('p1', 'apparel', 'HD-01', 'Hoodie', '/img/hd.png', '[{"id":"blk","name":"Black","hex":"#000000"}]', '["S","M"]', tiers(38, 30), 1, 7);
+  ins.run('p2', 'apparel', 'CP-02', 'Cap', '', '[]', '["OS"]', tiers(14, 11), 2, 7);
+  ins.run('p3', 'apparel', 'TB-03', 'Tote', '', '[]', '[]', tiers(9, 7), 3, 7);
+  ins.run('p5', 'apparel', 'TE-05', 'Tee', '', '[{"id":"red","name":"Red"},{"id":"blu","name":"Blue"}]', '[]', tiers(20, 16), 5, 7);
+  ins.run('p6', 'apparel', 'BD-06', 'Badge', '', '[{"name":"No id colour"}]', '[]', tiers(3, 2), 6, 7);
+  ins.run('p7', 'drink', 'MG-07', 'Mug', '', '[]', '[]', tiers(8, 6), 7, 7);
+  ins.run('q1', 'other-cat', 'XX-01', 'Other client item', '', '[]', '["OS"]', tiers(99, 90), 1, 8);
+  sqlite.exec(`INSERT INTO inventory (sku, product_id, color_id, size, available, reserved, incoming, damaged, created_by, created_at, updated_at) VALUES
+    ('HD-01-BLK-S', 'p1', 'blk', 'S', 5, 1, 40, 0, 'admin', '2026-01-01', '2026-01-01'),
+    ('CP-02-OS', 'p2', '', 'OS', 12, 0, 0, 0, 'admin', '2026-01-01', '2026-01-01')`);
+}
+
+/** A database with 0020 A/B, the catalogue, and 0021 applied to the chosen parts (E = 0021c, off by default: the older tests edit mockup rows by hand). */
+export function selSqlite({ A = true, B = true, C = true, D = true, E = false, catalogue = true } = {}) {
+  const sqlite = prodBefore0020();
+  applyWhole(sqlite, MIGRATIONS_0020.A);
+  applyOneByOne(sqlite, MIGRATIONS_0020.B);
+  addAccounts(sqlite);
+  if (catalogue) seedCatalogue(sqlite);
+  if (A) applyWhole(sqlite, MIGRATIONS_0021.A);
+  if (B) applyOneByOne(sqlite, MIGRATIONS_0021.B);
+  if (C) applyWhole(sqlite, MIGRATIONS_0021.C);
+  if (D) applyWhole(sqlite, MIGRATIONS_0021.D);
+  if (E) applyWhole(sqlite, MIGRATIONS_0021.E);
+  return sqlite;
+}
+export function selWorld(opts) {
+  const sqlite = selSqlite(opts);
+  return { sqlite, db: d1(sqlite) };
+}
+export { DatabaseSync, d1 };
+
+/** Insert a project by SQL (legacy shape plus the 0021 columns left at their defaults). */
+export function insertProject(sqlite, p = {}) {
+  const row = {
+    project_no: 'PRJ-26-901', user_id: '6', title: 'Fixture project', created_by: 'Fixture', status: 'active', stage: 1,
+    shortlist_json: '[]', mockups_json: '[]', client_id: CLIENT_A, ...p,
+  };
+  sqlite.prepare(`INSERT INTO client_projects (project_no, user_id, title, created_by, created_at, stage, status, shortlist_json, mockups_json, updated_at, client_id)
+    VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?5, ?10)`).run(row.project_no, row.user_id, row.title, row.created_by, T0, row.stage, row.status,
+    row.shortlist_json, row.mockups_json, row.client_id);
+  return row.project_no;
+}
+
+export const count = (sqlite, table, where = '1=1', ...binds) => sqlite.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).get(...binds).n;
+export const one = (sqlite, sql, ...binds) => sqlite.prepare(sql).get(...binds);
+export const rows = (sqlite, sql, ...binds) => sqlite.prepare(sql).all(...binds);
