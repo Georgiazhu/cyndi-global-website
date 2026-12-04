@@ -8,6 +8,7 @@ import { json } from './auth.js';
 import { authThrottle, throttleResponse } from './auth-throttle.js';
 import { CLIENT_NO_STORE } from './client-auth.js';
 import { MOCKUP_LIMITS } from './mockups.js';
+import { readCappedJson } from './public-guard.js';
 import { SelectionError } from './selection.js';
 
 /** R2 key prefixes of everything this feature stores. /api/media serves `warehouse/` only and refuses these explicitly. */
@@ -99,6 +100,46 @@ export async function readUpload(request, headers = CLIENT_NO_STORE) {
   if (file.size > MOCKUP_LIMITS.FILE_BYTES) return { error: json({ error: 'The file must be smaller than 10 MB', code: 'FILE_TOO_LARGE' }, 413, headers) };
   const str = (name) => { const v = form.get(name); return typeof v === 'string' ? v : undefined; };
   return { bytes: new Uint8Array(await file.arrayBuffer()), label: str('label'), fileName: str('fileName') ?? (typeof file.name === 'string' ? file.name : undefined) };
+}
+
+/**
+ * A multipart/form-data body with string fields plus 0..`max` images in the field `images` (comments and return reasons).
+ * Returns { fields, images: [Uint8Array] } or { error: Response }. The body is read with a cap of max x 10 MB + overhead; more than
+ * `max` files is a 409 FILE_LIMIT, a non-file value in the field is a 400. Type and content are judged by the domain (leading bytes).
+ */
+export async function readImages(request, { max, headers = CLIENT_NO_STORE }) {
+  const type = request.headers.get('Content-Type') || '';
+  const raw = await readCappedBytes(request, max * MOCKUP_LIMITS.FILE_BYTES + MULTIPART_OVERHEAD);
+  if (raw.status) return { error: json({ error: raw.status === 413 ? 'The images must be smaller than 10 MB each' : 'A body is required', code: raw.code }, raw.status, headers) };
+  let form;
+  try { form = await new Response(raw.bytes, { headers: { 'Content-Type': type } }).formData(); } catch {
+    return { error: json({ error: 'Invalid upload', code: 'INVALID_INPUT', field: 'images' }, 400, headers) };
+  }
+  const entries = form.getAll('images');
+  const files = entries.filter((f) => f && typeof f === 'object' && typeof f.arrayBuffer === 'function');
+  if (files.length !== entries.length) return { error: json({ error: 'The field "images" takes files only', code: 'INVALID_INPUT', field: 'images' }, 400, headers) };
+  if (files.length > max) return { error: json({ error: `At most ${max} images`, code: 'FILE_LIMIT' }, 409, headers) };
+  if (files.some((f) => f.size > MOCKUP_LIMITS.FILE_BYTES)) return { error: json({ error: 'Each image must be smaller than 10 MB', code: 'FILE_TOO_LARGE' }, 413, headers) };
+  const fields = {};
+  for (const [k, v] of form.entries()) if (k !== 'images' && typeof v === 'string' && !Object.hasOwn(fields, k)) fields[k] = v;
+  const images = [];
+  for (const f of files) images.push(new Uint8Array(await f.arrayBuffer()));
+  return { fields, images };
+}
+
+/**
+ * The input of a comment or a return: JSON (no images) or multipart/form-data (fields + up to 3 `images`). Returns { input, images }
+ * or { error: Response }. A multipart `round` arrives as a string; the domain accepts digit strings.
+ */
+export async function readCommentInput(request, headers = CLIENT_NO_STORE) {
+  const type = (request.headers.get('Content-Type') || '').toLowerCase();
+  if (type.startsWith('multipart/form-data')) {
+    const out = await readImages(request, { max: MOCKUP_LIMITS.COMMENT_IMAGES, headers });
+    return out.error ? out : { input: out.fields, images: out.images };
+  }
+  const parsed = await readCappedJson(request, JSON_BODY_BYTES.text);
+  if (parsed.error) return { error: json({ error: parsed.error }, parsed.status, headers) };
+  return { input: parsed.body, images: [] };
 }
 
 /**

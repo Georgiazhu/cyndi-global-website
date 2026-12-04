@@ -121,6 +121,8 @@ export const TEN_INDEXES_AFTER_COLUMNS = [
 ];
 // Columns that the P1 session and membership code reads on every request.
 const RUNTIME_COLUMNS = TEN_COLUMNS.filter((c) => c[0] === 'customers');
+import { runOnce } from './ready-once.js';
+import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 export async function tenAddMissingColumns(db, columns = TEN_COLUMNS) {
   const tables = [...new Set(columns.map((c) => c[0]))];
   for (const table of tables) {
@@ -144,7 +146,7 @@ export async function tenAddMissingColumns(db, columns = TEN_COLUMNS) {
 // run-time-only columns). Same defensive pattern as above; tables that do not exist yet (the lazily
 // created showcase and redemption tables on a brand-new database) are skipped and retried on the next
 // call, so the answer is only cached once every table was present.
-const columnsByDb = new WeakMap();
+const columnsDone = new WeakSet();
 async function addColumnsWhereTableExists(db) {
   let complete = true;
   const columns = [...TEN_COLUMNS.filter((c) => c[0] !== 'customers'), ...SHOWCASE_FLAG_COLUMNS];
@@ -172,27 +174,21 @@ async function addColumnsWhereTableExists(db) {
  * exist only because run-time code creates them. No triggers, no data changes, never a backfill.
  */
 export function ensureTenancyColumns(db) {
-  let ready = columnsByDb.get(db);
-  if (!ready) {
-    ready = (async () => {
+  return runOnce(columnsDone, db, async () => {
+      // Fast path: one read when every table, index and column is already there (the normal case in production).
+      const cols = [...TEN_COLUMNS.filter((c) => c[0] !== 'customers'), ...SHOWCASE_FLAG_COLUMNS].map((c) => `${c[0]}.${c[1]}`);
+      if (await schemaPresent(db, { objects: ddlObjectNames(TEN_RUNTIME_TABLES_DDL), columns: cols })) return true;
       for (const sql of TEN_RUNTIME_TABLES_DDL) await db.prepare(sql).run();
       return addColumnsWhereTableExists(db);
-    })().then((complete) => { if (!complete) columnsByDb.delete(db); }, (e) => { columnsByDb.delete(db); throw e; });
-    columnsByDb.set(db, ready);
-  }
-  return ready;
+  });
 }
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
-const schemaByDb = new WeakMap();
+const schemaDone = new WeakSet();
 /** client_users, client_user_invites and customers.sessions_valid_after. No triggers, no data changes. */
 export function ensureTenancySchema(db) {
-  let ready = schemaByDb.get(db);
-  if (!ready) {
-    ready = (async () => {
+  return runOnce(schemaDone, db, async () => {
+      if (await schemaPresent(db, { objects: ddlObjectNames(TEN_TABLES_DDL), columns: RUNTIME_COLUMNS.map((c) => `${c[0]}.${c[1]}`) })) return;
       for (const sql of TEN_TABLES_DDL) await db.prepare(sql).run();
       await tenAddMissingColumns(db, RUNTIME_COLUMNS);
-    })().catch((e) => { schemaByDb.delete(db); throw e; });
-    schemaByDb.set(db, ready);
-  }
-  return ready;
+  });
 }

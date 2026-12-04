@@ -13,6 +13,12 @@ export const MIGRATIONS_0021 = {
   D: '0021b_workflow_documents_after_deploy.sql',
   E: '0021c_mockups_after_deploy.sql',   // the second part-D file: state machine and freeze triggers of the mockup tables (S3b)
 };
+export const MIGRATIONS_0022 = {
+  A: '0022_mockup_images.sql',
+  B: '0022_mockup_images_columns.sql',
+  C: '0022_mockup_images_finish.sql',
+  D: '0022b_mockup_images_after_deploy.sql',  // replaces the file-freeze trigger of 0021c (reorder) and guards the comment images
+};
 export const T0 = '2026-03-01T10:00:00.000Z';
 // Accounts of tenancy-fixture: 6 admin-a (client 7), 8 viewer-a (client 7), 10 admin-b (client 8).
 export const A_ADMIN = { kind: 'client_user', id: '6' };
@@ -45,8 +51,8 @@ export function seedCatalogue(sqlite) {
     ('CP-02-OS', 'p2', '', 'OS', 12, 0, 0, 0, 'admin', '2026-01-01', '2026-01-01')`);
 }
 
-/** A database with 0020 A/B, the catalogue, and 0021 applied to the chosen parts (E = 0021c, off by default: the older tests edit mockup rows by hand). */
-export function selSqlite({ A = true, B = true, C = true, D = true, E = false, catalogue = true } = {}) {
+/** A database with 0020 A/B, the catalogue, and 0021 applied to the chosen parts (E = 0021c, off by default: the older tests edit mockup rows by hand; F = 0022 A/B/C, G = 0022b). */
+export function selSqlite({ A = true, B = true, C = true, D = true, E = false, F = false, G = false, catalogue = true } = {}) {
   const sqlite = prodBefore0020();
   applyWhole(sqlite, MIGRATIONS_0020.A);
   applyOneByOne(sqlite, MIGRATIONS_0020.B);
@@ -57,6 +63,10 @@ export function selSqlite({ A = true, B = true, C = true, D = true, E = false, c
   if (C) applyWhole(sqlite, MIGRATIONS_0021.C);
   if (D) applyWhole(sqlite, MIGRATIONS_0021.D);
   if (E) applyWhole(sqlite, MIGRATIONS_0021.E);
+  if (F) { applyWhole(sqlite, MIGRATIONS_0022.A); applyOneByOne(sqlite, MIGRATIONS_0022.B); applyWhole(sqlite, MIGRATIONS_0022.C); }
+  // 0022 C installs the (0022 version of the) file-update trigger even where 0021c is not installed; the worlds that test the trigger-free code path want none
+  if (F && !E) sqlite.exec('DROP TRIGGER IF EXISTS trg_mockup_files_frozen_upd');
+  if (G) applyWhole(sqlite, MIGRATIONS_0022.D);
   return sqlite;
 }
 export function selWorld(opts) {

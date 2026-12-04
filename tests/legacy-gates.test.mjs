@@ -390,3 +390,29 @@ test('loadDashboard keeps working for projects without a selection sheet (old de
   assert.deepEqual(p.shortlist.map((r) => r[0]), ['Old hoodie']);
   assert.deepEqual(p.mockups.map((m) => m.label), ['Old']);
 });
+
+// ---- census: no page calls a retired endpoint, and only the known code can create an order -------------------------------------------
+import { readdirSync as readDirSync, statSync as statPath } from 'node:fs';
+function walk(dir, out = []) {
+  for (const name of readDirSync(dir)) {
+    const p = `${dir.replace(/\/$/, '')}/${name}`;
+    if (statPath(p).isDirectory()) walk(p, out); else out.push(p);
+  }
+  return out;
+}
+test('no portal or admin page calls a retired endpoint or action (no dead buttons)', () => {
+  const root = new URL('../product-showcase/public/', import.meta.url).pathname;
+  const files = walk(root).filter((f) => /\.(html|js)$/.test(f));
+  const retired = /mockup-upload|action\s*:\s*['"](uploadMockup|removeMockup|returnMockup|confirmMockup|publishMockups|createOrder)['"]/;
+  for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), retired, `${f} calls a retired endpoint or action`);
+});
+test('only three places create an order row: the store order (shared lib), confirmOrder (gated) and the redemption flow; a new one must be reviewed', () => {
+  const root = new URL('../functions', import.meta.url).pathname + '/';
+  const hits = walk(root).filter((f) => f.endsWith('.js') && /INSERT\s+INTO\s+orders\b/i.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length)).sort();
+  assert.deepEqual(hits, ['_lib/dashboard.js', '_lib/orders.js', '_lib/redemption.js']);
+});
+test('nothing but the confirm path and the selection library writes a project phase or the old mockups_json', () => {
+  const root = new URL('../functions', import.meta.url).pathname + '/';
+  const writers = walk(root).filter((f) => f.endsWith('.js') && /UPDATE\s+client_projects\s+SET[^`'"]*\b(phase|mockups_json|stage)\s*=/i.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length)).sort();
+  for (const w of writers) assert.ok(['_lib/dashboard.js', '_lib/selection.js', '_lib/mockups.js', '_lib/selection-admin.js'].includes(w), `${w} writes the phase or the old mockups list`);
+});

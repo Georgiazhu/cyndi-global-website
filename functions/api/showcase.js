@@ -1,4 +1,5 @@
 import { json } from '../_lib/auth.js';
+import { runOnce } from '../_lib/ready-once.js';
 import { showcaseSeed } from '../_lib/showcaseSeed.js';
 import { authErrorResponse, requireClientCapability } from '../_lib/client-auth.js';
 import { invClassifyError } from '../_lib/inventory.js';
@@ -60,12 +61,11 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN compact INTEGER NOT NULL DEFAULT 0`,
 ];
 
-let schemaReady = null;
+const schemaDone = new WeakSet();
 
 // Exported so functions/api/showcase/orders.js reuses the same DDL instead of duplicating it.
 export async function ensureSchema(env) {
-  if (schemaReady) return schemaReady;
-  schemaReady = (async () => {
+  return runOnce(schemaDone, env.DB, async () => {
     for (const stmt of SCHEMA) {
       try { await env.DB.prepare(stmt).run(); }
       catch (e) { console.error('showcase schema:', e?.message); }
@@ -75,8 +75,7 @@ export async function ensureSchema(env) {
       try { await env.DB.prepare(stmt).run(); }
       catch (e) { console.error('showcase migration:', e?.message); }
     }
-  })();
-  return schemaReady;
+  });
 }
 
 // Seeds D1 on first access so the page is never blank with an empty admin console.

@@ -191,7 +191,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261204a" />
 </head>
 <body>
 
@@ -409,9 +409,13 @@ const $ = id=>document.getElementById(id);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Server-supplied URLs used in href/src: http(s) or a relative/same-origin path only, never javascript:/data:/protocol-relative.
 const safeUrl = u => { const v=String(u==null?'':u).trim(); if(/^https?:\/\//i.test(v))return v; if(/^[\\/\\\\]{2}/.test(v)||/^[^/?#]*:/.test(v))return ''; return v; };
-
 const money=n=>'$'+Number(n||0).toFixed(2);
+
+let myCaps=null;
+// null = capabilities unknown (preview data): do not hide anything.
+function can(c){return !myCaps||myCaps.indexOf(c)!==-1;}
 function apply(d){
+  myCaps=Array.isArray(d.capabilities)?d.capabilities:null;
   projects=d.projects||[];orders=d.orders||[];inventory=d.inventory||[];
   showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
   live=!!d.user;
@@ -420,7 +424,7 @@ function apply(d){
 }
 async function load(){
   try{
-    const r=await fetch('/api/portal/dashboard/',{cache:'no-store'});
+    const r=await fetch('/api/portal/dashboard/',{cache:'no-store',signal:AbortSignal.timeout(25000)});
     if(r.status===403){
       // P2: 403 carries a code. No company / disabled -> the no-access page; a role without project access still gets the other tabs.
       const e=await r.json().catch(()=>({}));
@@ -435,6 +439,7 @@ async function load(){
     if(location.protocol==='file:'){apply(DEMO);return;}
     console.warn('Dashboard API unavailable:',e.message);
     if(/not signed in|401/i.test(String(e.message||''))){location.replace('/portal/login/?next=/portal/dashboard/');return;}
+    if(projects.length||live){const t=$('activeProjects');if(t&&!t.children.length)t.textContent='Could not refresh your projects. Please reload the page.';return;}
     document.querySelector('.wrap').innerHTML='<div class="section"><div class="body"><b>Could not load your projects.</b><div class="hint">'+esc(e.message||'The dashboard service did not respond.')+' <button class="btn line small" onclick="location.reload()">Refresh</button></div></div></div>';
   }
 }
@@ -466,7 +471,21 @@ function setView(v){
   v=v==='purchase-orders'?'orders':v==='requisitions'?'portals':v;
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+v));
   document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===v));
+  syncViewUrl(v);
   window.scrollTo(0,0);
+}
+// Keep the address bar equal to the tab on screen, so a reload or a shared link opens the same tab. ?view= uses the public names
+// (purchase-orders, requisitions); Projects has no parameter. A #shortlist / #mockups hash belongs to its own tab only.
+function syncViewUrl(v){
+  try{
+    const u=new URL(location.href);
+    const pub=v==='orders'?'purchase-orders':v==='portals'?'requisitions':v;
+    if(v==='projects')u.searchParams.delete('view');else u.searchParams.set('view',pub);
+    const own={'tab-shortlist':'#shortlist','tab-mockups':'#mockups'}[v]||'';
+    const h=u.hash.split('?')[0];
+    if((h==='#shortlist'||h==='#mockups')&&h!==own)u.hash='';
+    if(u.href!==location.href)history.replaceState(null,'',u.pathname+u.search+u.hash);
+  }catch(_){}
 }
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
 function backToProjects(){ setView('projects'); }
@@ -535,7 +554,7 @@ function projectCard(p){
     latest='<div class="latest"><span class="newdot"></span><b>Latest action</b> · '+esc(who)+' — '+detail+' <span class="when">'+esc((p.latest.at||'').slice(0,16).replace('T',' '))+'</span></div>';
   }
   const city=p.deliveryCity?' · Delivery City: <b>'+esc(p.deliveryCity)+'</b>':'';
-  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+esc(p.name)+'</h3><span class="pid">'+esc(p.id)+'</span></div><div class="pmeta">Created by <b>'+esc(p.creator)+'</b> · '+esc(p.created)+city+'</div>'+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
+  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+esc(p.name)+'</h3><span class="pid">'+esc(p.id)+'</span>'+(p.closed?'<span class="pid">Closed</span>':'')+'</div><div class="pmeta">Created by <b>'+esc(p.creator)+'</b> · '+esc(p.created)+city+'</div>'+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
 }
 function renderProjects(){
   $('activeProjects').innerHTML=projects.filter(p=>!p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No current projects.</div></div>';
@@ -685,8 +704,10 @@ const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewar
 let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
 
 async function loadPortals(){
+  // Requisition channels belong to redemption.manage; other roles never ask for them (no 403 after sign-in).
+  if(live&&!can('redemption.manage')){renderPortals();renderRequisitions();return;}
   try{
-    const r=await fetch('/api/portal/portals/',{cache:'no-store'});
+    const r=await fetch('/api/portal/portals/',{cache:'no-store',signal:AbortSignal.timeout(30000)});
     if(!r.ok)return;
     const d=await r.json();
     if(d.error)return;
@@ -696,8 +717,8 @@ async function loadPortals(){
       if(found)activePortal=found;
     }
   }catch(e){console.warn('Portals load failed:',e.message);}
-  renderPortals();
-  renderRequisitions();
+  safeRender(renderPortals,'portals');
+  safeRender(renderRequisitions,'requisitions');
 }
 async function portalPost(body){
   const r=await fetch('/api/portal/portals/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -708,7 +729,8 @@ async function portalPost(body){
 function portalLinkOf(p){return p.openLink?location.origin+p.openLink:'';}
 function renderPortals(){
   const list=portalData.portals||[];
-  $('portalRows').innerHTML=list.map(p=>{
+  const rows=$('portalRows'),pending=$('portalPending');
+  if(rows)rows.innerHTML=list.map(p=>{
     const badge='<span class="badge '+esc(String(p.status||'').toLowerCase())+'">'+esc(String(p.status||'').toLowerCase())+'</span>';
     const link=p.openLink?('<div class="pc-sub">Link: '+esc(p.openLink)+'</div>'):'';
     const extra=(p.requiresApproval?' · approval required':' · no approval')+(p.maxTotalOrders?(' · limit '+esc(Number(p.maxTotalOrders))):'')+(p.status==='TEST'&&Number(p.testOrderCount)?(' · '+esc(Number(p.testOrderCount))+' test order(s)'):'');
@@ -720,7 +742,7 @@ function renderPortals(){
       +'<button class="btn gray small" data-act="editPortal" data-id="'+esc(p.id)+'">Edit</button></div></div>';
   }).join('')||'<div style="color:var(--muted);font-size:11.6px">No portals yet — choose a method above to set one up.</div>';
 
-  $('portalPending').innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
+  if(pending)pending.innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
 }
 
 function startBulkPortal(){toast('Bulk shipments use a purchase order — go to a project and use Go To Purchase Order.');setView('projects');}
@@ -973,11 +995,11 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js"></script>
-<script src="/portal/dashboard/tabs-common.js"></script>
-<script src="/portal/dashboard/item-views.js"></script>
-<script src="/portal/dashboard/shortlist-tab.js"></script>
-<script src="/portal/dashboard/mockups-tab.js"></script>
-<script src="/portal/dashboard/team-tab.js"></script>
+<script src="/portal/dashboard/access.js?v=20261204a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261204a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261204a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261204a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261204a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261204a"></script>
 </body>
 </html>
