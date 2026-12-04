@@ -10,6 +10,7 @@
 // defensively on first use (tables, columns, indexes only; never triggers or data changes), so the code
 // also works before migration 0019 is pasted.
 
+import { runOnce } from './ready-once.js';
 import {
   INV_ORDER_NO_ATTEMPTS,
   invClassifyError,
@@ -99,11 +100,9 @@ export function shippingCountries() {
 const COUNTRY_CODES = new Set(COUNTRIES.map(([c]) => c));
 
 // Per-binding cache so multiple DBs (tests, previews) each migrate themselves.
-const schemaByDb = new WeakMap();
+const schemaDone = new WeakSet();
 export async function ensureRedemptionSchema(db) {
-  let schemaPromise = schemaByDb.get(db);
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
+  return runOnce(schemaDone, db, async () => {
       await db.prepare(`CREATE TABLE IF NOT EXISTS redemption_portals (
         id             TEXT PRIMARY KEY,
         customer_id    TEXT NOT NULL,
@@ -179,10 +178,7 @@ export async function ensureRedemptionSchema(db) {
       await ensureOrderChannelSchema(db);
       // 0019 A/B/C: claims, throttle, outbox, audit, batch guard, new columns and their indexes.
       await ensureRedemptionHardeningSchema(db);
-    })().catch((e) => { schemaByDb.delete(db); throw e; });
-    schemaByDb.set(db, schemaPromise);
-  }
-  return schemaPromise;
+  });
 }
 
 function randomHex(bytes) {

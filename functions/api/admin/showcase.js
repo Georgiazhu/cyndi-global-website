@@ -1,4 +1,5 @@
 import { getAdminSecret, isAuthenticated, json } from '../../_lib/auth.js';
+import { runOnce } from '../../_lib/ready-once.js';
 import { repricePendingShowcaseOrders } from '../../_lib/showcase-order-pricing.js';
 import { catalogClientId, tagClient } from '../../_lib/client-scope.js';
 import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
@@ -63,10 +64,9 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN compact INTEGER NOT NULL DEFAULT 0`,
 ];
 
-let schemaReady = null;
+const schemaDone = new WeakSet();
 async function ensureSchema(env) {
-  if (schemaReady) return schemaReady;
-  schemaReady = (async () => {
+  return runOnce(schemaDone, env.DB, async () => {
     for (const stmt of SCHEMA) {
       try { await env.DB.prepare(stmt).run(); } catch (e) { console.error('showcase schema:', e?.message); }
     }
@@ -74,8 +74,7 @@ async function ensureSchema(env) {
     for (const stmt of MIGRATIONS) {
       try { await env.DB.prepare(stmt).run(); } catch (e) { console.error('showcase migration:', e?.message); }
     }
-  })();
-  return schemaReady;
+  });
 }
 
 async function authed(request, env) {

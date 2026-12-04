@@ -115,8 +115,8 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   assert.match(page, /id="navTabMockups" class="hidden"/);
   assert.match(page, /<section class="view" id="view-tab-shortlist"/);
   assert.match(page, /<section class="view" id="view-tab-mockups"/);
-  assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css"/);
-  for (const f of ['tabs-common.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}"></script>`));
+  assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css(\?v=\w+)?"/);
+  for (const f of ['tabs-common.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
   assert.ok(!/preview-data/.test(page), 'preview data must not be referenced by the page');
   const admin = readFileSync(new URL('admin/projects.html', PUBLIC), 'utf8');
   assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js"><\/script>/);

@@ -2488,7 +2488,7 @@ test('pages (P3): admin Client users page and Customers page: nav link everywher
   const dash = src(`${PUBLIC_DIR}/portal/dashboard/index.html`);
   assert.match(dash, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
   assert.match(dash, /<section class="view" id="view-team"/);
-  assert.match(dash, /<script src="\/portal\/dashboard\/team-tab\.js"><\/script>/);
+  assert.match(dash, /<script src="\/portal\/dashboard\/team-tab\.js(\?v=\w+)?"><\/script>/);
   assert.doesNotMatch(dash, /data-view="shortlist"|data-view="mockups"/, 'the Shortlist and Mockups tabs are not part of P3');
   const team = src(`${PUBLIC_DIR}/portal/dashboard/team-tab.js`);
   assert.match(team, /caps\.indexOf\('users\.manage'\) === -1\) return;/, 'shown only with users.manage');
