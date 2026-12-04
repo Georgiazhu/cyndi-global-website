@@ -10,7 +10,11 @@
 // No existing row is modified unless the customer explicitly confirms a shortlist/mockup/order.
 
 import { logActivity, listActivity } from './project-activity.js';
-import { legacyAddToDraft, removeLine, syncLegacyStage } from './selection.js';
+import { legacyAddToDraft, removeLine, syncLegacyStage, assertGate1, phaseStmt, phaseAuditStmt } from './selection.js';
+import { assertGate2 } from './mockups.js';
+import { gate2ConditionSql } from './mockup-sql.js';
+import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
+import { auditStatement } from './audit.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly, tagClient } from './client-scope.js';
 import {
@@ -154,62 +158,6 @@ function orderNoForProject(db, projectNo) {
   })();
 }
 
-// First visit only: if BOTH tables are empty for this customer, seed the demo program into D1.
-// If the account already has real orders we never inject fake ones.
-async function seedIfEmpty(db, user) {
-  const id = uid(user);
-  const projects = await db.prepare(
-    'SELECT project_no FROM client_projects WHERE user_id = ?1 LIMIT 1'
-  ).bind(id).first();
-  const orders = await db.prepare(
-    'SELECT order_no FROM orders WHERE customer_id = ?1 LIMIT 1'
-  ).bind(Number(id)).first();
-  if (projects || orders) return;
-
-  const ts = now();
-  const seeds = [
-    ['PRJ-26-001', 'Q4 Onboarding Kit', 1, 'active',
-      [['Heavyweight Hoodie', 'CW-HOOD-01', 38], ['Embroidered Cap', 'KP-CAP-02', 14], ['Insulated Bottle', 'BT-BTL-08', 22]],
-      ['Left chest embroidery · Hoodie', 'Centre print · Tote']],
-    ['PRJ-26-002', 'Global Sales Summit 2027', 2, 'active',
-      [['Recycled Tote Bag', 'BG-TP-12', 18]],
-      ['Front logo · Tote', 'Sleeve print · Tote']],
-    ['PRJ-26-003', 'APAC Employee Care Package', 3, 'active',
-      [['Insulated Bottle', 'BT-BTL-08', 22]],
-      ['Laser engraving · Bottle']],
-    ['PRJ-26-004', 'Brand Refresh Merch Drop', 3, 'completed',
-      [['Organic Cotton Tee', 'CW-TEE-04', 26], ['Recycled Tote Bag', 'BG-TP-12', 18]],
-      ['Front print · Tee']],
-    ['PRJ-26-005', 'EMEA Client Gifts', 3, 'completed',
-      [['Insulated Bottle', 'BT-BTL-08', 22]],
-      ['Deboss · Bottle']],
-  ];
-  for (const [no, title, stage, status, shortlist, mockups] of seeds) {
-    await db.prepare(`INSERT OR IGNORE INTO client_projects
-      (project_no,user_id,title,created_by,created_at,stage,status,shortlist_json,mockups_json,updated_at)
-      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`).bind(
-      no, id, title, uname(user), ts, stage, status,
-      JSON.stringify(shortlist), JSON.stringify(mockups), ts
-    ).run();
-  }
-  const realOrders = [
-    ['ORD-26-004-01', 'PRJ-26-004', '2026-10-18',
-      [['Organic Cotton Tee', 'CW-TEE-04', 'M', 600], ['Recycled Tote Bag', 'BG-TP-12', 'OS', 320]]],
-    ['ORD-26-005-01', 'PRJ-26-005', '2026-09-02',
-      [['Insulated Bottle', 'BT-BTL-08', 'OS', 280]]],
-  ];
-  for (const [no, project, createdAt, items] of realOrders) {
-    const stamp = `${createdAt}T09:00:00.000Z`;
-    await db.prepare(`INSERT OR IGNORE INTO orders
-      (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no)
-      VALUES (?1,?2,?3,?4,?5,?6,0,'confirmed',?7,?7,?8)`).bind(
-      no, Number(id), uname(user), user.email,
-      JSON.stringify(items.map((it) => ({ name: it[0], sku: it[1], size: it[2], quantity: it[3] }))),
-      units(items), stamp, project
-    ).run();
-  }
-}
-
 // The client's catalogue (price lookup for the legacy order actions and the old product picker). The old per-account showcase pool
 // is retired (D30): it is not read. Which products a project may add is its Showcase list (selection.js); the server checks every add.
 async function showcaseForDashboard(db, customerId, scope = null) {
@@ -257,12 +205,21 @@ export const DASHBOARD_ACTION_CAPS = Object.freeze({
   addShortlist: 'selection.edit',
   removeShortlist: 'selection.edit',
   confirmShortlist: 'selection.confirm',
-  uploadMockup: 'asset.upload',
-  confirmMockup: 'mockup.approve',
-  returnMockup: 'mockup.approve',
-  removeMockup: 'mockup.approve',
   confirmOrder: 'order.confirm',
 });
+// Client actions of the old JSON flow that no longer exist. They answer 410 for every member, whatever the role, and write nothing:
+// the design step lives in the Mockups tab (authenticated mockup routes, one row per product, Gate 1 and Gate 2 enforced by the server).
+// The old column client_projects.mockups_json is read-only history now.
+export const RETIRED_DASHBOARD_ACTIONS = Object.freeze({
+  uploadMockup: 'USE_MOCKUPS_TAB',
+  removeMockup: 'USE_MOCKUPS_TAB',
+  returnMockup: 'USE_MOCKUPS_TAB',
+  confirmMockup: 'USE_MOCKUPS_TAB',
+});
+export function retiredActionError(action) {
+  const code = Object.prototype.hasOwnProperty.call(RETIRED_DASHBOARD_ACTIONS, action) ? RETIRED_DASHBOARD_ACTIONS[action] : null;
+  return code ? Object.assign(new Error('This action has moved: upload, review and approve designs in the Mockups tab'), { status: 410, code }) : null;
+}
 // Activity lines whose text carries an amount ("$123.00 · 600 pcs").
 const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
 
@@ -492,6 +449,8 @@ function selectionToHttp(e) {
 export async function mutateDashboard(db, user, body, scope = null) {
   await ensureDashboardSchema(db);
   const action = text(body?.action, 40);
+  const retired = retiredActionError(action);
+  if (retired) throw retired;
   // Client tier: the capability for this action, checked here as well as at the endpoint (default deny).
   if (scope) {
     const need = DASHBOARD_ACTION_CAPS[action];
@@ -518,16 +477,6 @@ export async function mutateDashboard(db, user, body, scope = null) {
   const projectNo = text(body?.projectNo, 40);
   const row = await getProject(db, user, projectNo, scope);
   const ts = now();
-
-  const save = (patch) => {
-    const shortlist = patch.shortlist !== undefined ? patch.shortlist : parseJson(row.shortlist_json, []);
-    const mockups = patch.mockups !== undefined ? patch.mockups : parseJson(row.mockups_json, []);
-    return db.prepare(`UPDATE client_projects SET stage=?1,status=?2,shortlist_json=?3,mockups_json=?4,updated_at=?5
-      WHERE project_no=?6 AND ${scope ? 'client_id' : 'user_id'}=?7`).bind(
-      patch.stage ?? int(row.stage, 1), patch.status ?? row.status,
-      JSON.stringify(shortlist), JSON.stringify(mockups), ts, projectNo, scope ? Number(scope.clientId) : uid(user)
-    ).run();
-  };
 
   switch (action) {
     // S3a compatibility layer (workflow-redesign.md §16 S3a row). The three old shortlist actions now work on the project's selection
@@ -583,93 +532,106 @@ export async function mutateDashboard(db, user, body, scope = null) {
     case 'confirmShortlist': {
       throw Object.assign(new Error('Confirm your selection in the Shortlist tab'), { status: 410, code: 'USE_SELECTION_CONFIRM' });
     }
-    case 'removeMockup': {
-      const list = arrayOf(parseJson(row.mockups_json, []));
-      const i = int(body?.index, -1);
-      if (i < 0 || i >= list.length) throw Object.assign(new Error('Invalid index'), { status: 400 });
-      const reason = text(body?.reason, 200) || 'no reason given';
-      const removed = list[i];
-      const label = typeof removed === 'string' ? removed : (removed?.label || 'Design mockup');
-      list.splice(i, 1);
-      await save({ mockups: list });
-      await logActivity(db, projectNo, uname(user), 'mockup_rejected', `Client rejected "${label}" · ${reason}`, 'client');
-      return { ok: true, message: `Design removed · reason: ${reason}` };
-    }
-    case 'uploadMockup': {
-      const list = arrayOf(parseJson(row.mockups_json, []));
-      const fileName = text(body?.fileName, 120);
-      const imageUrl = text(body?.imageUrl, 500);
-      // Only URLs handed out by /api/portal/mockup-upload are stored; anything else (javascript:, foreign hosts) is refused.
-      if (imageUrl && !/^\/api\/media\?(?:key|id)=/.test(imageUrl)) {
-        throw Object.assign(new Error('Invalid image URL'), { status: 400 });
-      }
-      if (!imageUrl && !fileName) throw Object.assign(new Error('Choose a file first'), { status: 400 });
-      list.push({ label: fileName || 'Client design', image: imageUrl, by: uname(user), role: 'client' });
-      await save({ mockups: list });
-      await logActivity(db, projectNo, uname(user), 'mockup_uploaded', `Client uploaded ${fileName || 'a design'} for review`, 'client');
-      return { ok: true, message: 'Design uploaded for Cyndi to review' };
-    }
-    case 'returnMockup': {
-      const reason = text(body?.reason, 600);
-      if (!reason) throw Object.assign(new Error('Add a note for Cyndi'), { status: 400 });
-      await save({ stage: 2 });
-      await logActivity(db, projectNo, uname(user), 'mockup_returned', `Client returned mockups · ${reason}`, 'client');
-      return { ok: true, message: 'Mockups returned to Cyndi with your notes' };
-    }
-    case 'confirmMockup': {
-      const list = arrayOf(parseJson(row.mockups_json, []));
-      if (!list.length) throw Object.assign(new Error('Cyndi has not uploaded any mockups yet'), { status: 409 });
-      await save({ stage: 3 });
-      await logActivity(db, projectNo, uname(user), 'mockup_confirmed', 'Client approved the mockup · ready for order', 'client');
-      return { ok: true, message: 'Mockup confirmed · choose colors, sizes and quantities' };
-    }
-    case 'confirmOrder': {
-      if (int(row.stage, 1) < 3) throw Object.assign(new Error('Mockup is not confirmed yet'), { status: 409 });
-      const selections = Array.isArray(body?.items) ? body.items : [];
-      if (!selections.length) throw Object.assign(new Error('No items to order'), { status: 400 });
-      const shortlist = arrayOf(parseJson(row.shortlist_json, []));
-      const catalogue = await showcaseForDashboard(db, uid(user), scope);
-      const items = selections.map((sel, i) => {
-        // A line can duplicate a shortlist product (different colour/size), so
-        // the client sends productIndex explicitly. Legacy clients fall back to
-        // the old one-line-per-shortlist-item mapping.
-        const requested = sel?.productIndex !== undefined ? int(sel.productIndex, -1) : i;
-        const index = requested >= 0 && requested < shortlist.length ? requested : i;
-        const src = shortlist[index] || ['Product', 'ITEM', 0];
-        const sku = String(src[1] || 'ITEM');
-        const qty = Math.max(1, int(sel?.qty, 1));
-        const color = String(text(sel?.color, 40));
-        const size = String(text(sel?.size, 20) || 'OS');
-        const priced = priceLine(catalogue, sku, qty);
-        return [String(src[0] || 'Product'), sku, size, qty, color,
-          priced.unitPrice, priced.lineTotal, priced.setupFee, priced.printFee, priced.decoration];
-      });
-      const orderNo = await orderNoForProject(db, projectNo);
-      const channel = normalizeChannel(body?.channel, 'M1');
-      if (!['M1', 'M2'].includes(channel)) {
-        throw Object.assign(new Error('Only M1/M2 orders can be created from a project'), { status: 400 });
-      }
-      const meta = CHANNELS[channel];
-      const snapshot = items.map((it) => ({
-        name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
-        unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
-      }));
-      await db.prepare(`INSERT INTO orders
-        (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-         source_type,approval_status,fulfilment_status,order_channel,origin_type${scope ? ',client_id' : ''})
-        VALUES (?1,?2,?3,?4,?5,?6,?7,'confirmed',?8,?8,?9,?10,'NOT_REQUIRED','READY_FOR_DISPATCH',?11,?12${scope ? ',?13' : ''})`).bind(
-        orderNo, Number(uid(user)), uname(user), user.email,
-        JSON.stringify(snapshot), units(items), orderTotal(items), ts, projectNo,
-        meta.sourceType, channel, meta.origin, ...(scope ? [Number(scope.clientId)] : [])
-      ).run();
-      await save({ status: 'completed' });
-      await logActivity(db, projectNo, uname(user), 'order_created',
-        `${orderNo} created · $${orderTotal(items).toFixed(2)} · ${units(items)} pcs`, 'client');
-      return { ok: true, orderNo, total: orderTotal(items), message: `${orderNo} created · $${orderTotal(items).toFixed(2)} · ${units(items)} pcs` };
-    }
+    case 'confirmOrder':
+      return confirmProjectOrder(db, user, { projectNo, scope, row, now: ts });
     default:
       throw Object.assign(new Error('Unknown action'), { status: 400 });
   }
+}
+
+
+const orderError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
+const ORDER_LINE_COLS = `l.line_no, l.product_id, l.color_id, l.size, l.qty, p.sku, p.name, p.pricing_json, p.colors_json, COALESCE(p.hidden, 0) AS hidden,
+  p.id AS found_id`;
+
+/**
+ * "Confirm Purchase Order" (step 6) under the two gates, until the quote step (S4a) exists. The order is built ONLY from the confirmed
+ * selection sheet (product, colour, size, quantity) with the unit price from the product's price tiers on the server; nothing the
+ * request carries (items, prices, channel) is read. One batch: the gates are checked again inside the INSERT ... WHERE and in a guard
+ * statement, so a reopen between the read and the write rolls everything back. Phase -> ORDER_CONFIRMED, audit row with revision and hash.
+ * Errors (status code): 403 NO_CAPABILITY | CLIENT_SCOPE_REQUIRED; 404; 409 ALREADY_CONFIRMED, GATE1_NOT_CONFIRMED, GATE2_NOT_APPROVED,
+ * WRONG_PHASE, PRODUCT_UNAVAILABLE, PRICE_MISSING, EMPTY_SELECTION, STALE_VERSION.
+ */
+async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts }) {
+  if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
+  if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
+  const clientId = Number(scope.clientId);
+  if (Number(row.client_id) !== clientId) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  await ensureSelectionSchema(db);
+  await ensureOrderChannelSchema(db);
+  const existing = async () => (await db.prepare(`SELECT order_no FROM orders WHERE project_no = ?1 AND client_id = ?2 AND order_no LIKE 'ORD-%'
+    ORDER BY created_at ASC LIMIT 1`).bind(projectNo, clientId).first())?.order_no || null;
+  const already = async () => orderError(409, 'ALREADY_CONFIRMED', 'This project already has a confirmed purchase order', { orderNo: await existing() });
+  // Re-read the phase here (the row above may be a moment old).
+  const phase = (await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first())?.phase;
+  if (phase === 'ORDER_CONFIRMED' || phase === 'COMPLETED' || await existing()) throw await already();
+  const g1 = await assertGate1(db, projectNo, { clientId });
+  if (!g1.ok) throw orderError(409, g1.code, g1.message);
+  const g2 = await assertGate2(db, projectNo, { clientId, revision: g1.revision, contentHash: g1.contentHash });
+  if (!g2.ok) throw orderError(409, g2.code, g2.message);
+  if (phase !== 'MOCKUP_APPROVED') throw orderError(409, 'WRONG_PHASE', 'The project is not at the order step', { phase });
+  const res = await db.prepare(`SELECT ${ORDER_LINE_COLS} FROM selection_sheet_lines l
+    LEFT JOIN showcase_products p ON p.id = l.product_id AND p.client_id = ?2
+    WHERE l.project_no = ?1 ORDER BY l.line_no ASC`).bind(projectNo, clientId).all();
+  const lines = res.results || [];
+  if (!lines.length) throw orderError(409, 'EMPTY_SELECTION', 'The confirmed selection has no lines');
+  const snapshot = [];
+  for (const l of lines) {
+    if (l.found_id == null || Number(l.hidden) === 1) throw orderError(409, 'PRODUCT_UNAVAILABLE', 'A product of this selection is no longer available; ask Cyndi');
+    const qty = int(l.qty, 0);
+    const priced = priceLine([{ sku: l.sku, pricing: arrayOf(parseJson(l.pricing_json, [])) }], l.sku, qty);
+    if (qty < 1 || !(priced.unitPrice > 0)) throw orderError(409, 'PRICE_MISSING', 'A product of this selection has no price yet; ask Cyndi');
+    const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
+    snapshot.push({
+      name: String(l.name || 'Product'), sku: String(l.sku || l.product_id), size: String(l.size || ''), quantity: qty,
+      color: String(colour?.name || l.color_id || ''), colorId: String(l.color_id || ''), productId: String(l.product_id),
+      unitPrice: priced.unitPrice, lineTotal: priced.lineTotal, setupFee: priced.setupFee, printFee: priced.printFee, decoration: priced.decoration,
+    });
+  }
+  const total = round2(snapshot.reduce((sum, it) => sum + it.lineTotal, 0));
+  const pieces = snapshot.reduce((sum, it) => sum + it.quantity, 0);
+  const meta = CHANNELS.M1;
+  const orderNo = await orderNoForProject(db, projectNo);
+  // ?1 project, ?2 client, ?3 revision, ?4 hash. The same text is the guard and the WHERE of the INSERT.
+  const gates = `EXISTS (SELECT 1 FROM client_projects cp WHERE cp.project_no = ?1 AND cp.client_id = ?2 AND cp.phase = 'MOCKUP_APPROVED')
+    AND ${gate2ConditionSql('?1', '?3', '?4')}
+    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.project_no = ?1 AND o.order_no LIKE 'ORD-%')
+    AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
+      SELECT 1 FROM showcase_products p WHERE p.id = l.product_id AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 0))`;
+  const orderBinds = [projectNo, clientId, g1.revision, g1.contentHash];
+  const statements = [
+    guardStmt(db, gates, orderBinds),
+    rdxBind(db, `INSERT INTO orders
+      (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
+       source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id)
+      SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2 WHERE ${gates}`,
+    [...orderBinds, orderNo, Number(uid(user)) || 0, uname(user), user.email || '', JSON.stringify(snapshot), pieces, total, ts,
+      meta.sourceType, 'M1', meta.origin]),
+    phaseStmt(db, {
+      projectNo, clientId, from: ['MOCKUP_APPROVED'], to: 'ORDER_CONFIRMED', now: ts,
+      cond: "EXISTS (SELECT 1 FROM orders WHERE order_no = ?5 AND project_no = ?1)", condBinds: [orderNo],
+    }),
+    phaseAuditStmt(db, { projectNo, clientId, actor: { actorKind: 'client_user', actorId: String(user.id) }, from: 'MOCKUP_APPROVED', to: 'ORDER_CONFIRMED', now: ts }),
+    rdxBind(db, "UPDATE client_projects SET status = 'completed' WHERE project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED'", [projectNo, clientId]),
+    auditStatement(db, {
+      at: ts, actorKind: 'client_user', actorId: String(user.id), clientId, entity: 'order', entityId: orderNo, action: 'order.confirm',
+      before: { phase: 'MOCKUP_APPROVED' },
+      after: { project: projectNo, revision: g1.revision, hash: g1.contentHash, lines: snapshot.length, units: pieces, total },
+    }, 'EXISTS (SELECT 1 FROM orders WHERE order_no = ?12 AND project_no = ?13)', [orderNo, projectNo]),
+    guardStmt(db, "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND project_no = ?2) AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?2 AND phase = 'ORDER_CONFIRMED')",
+      [orderNo, projectNo]),
+  ];
+  try {
+    await db.batch(statements);
+  } catch (e) {
+    if (isBatchGuardError(e) || /UNIQUE constraint failed: orders/i.test(String(e?.message || e))) {
+      if (await existing()) throw await already();
+      throw orderError(409, 'STALE_VERSION', 'The selection or the designs changed while confirming; reload and check them again');
+    }
+    throw e;
+  }
+  await logActivity(db, projectNo, uname(user), 'order_created', `${orderNo} created · $${total.toFixed(2)} · ${pieces} pcs`, 'client');
+  return { ok: true, orderNo, total, message: `${orderNo} created · $${total.toFixed(2)} · ${pieces} pcs` };
 }
 
 // ---------------------------------------------------------------------------
@@ -761,32 +723,6 @@ export async function adminCreateProject(db, customer, data, adminName) {
   return { ok: true, projectNo };
 }
 
-/** Admin uploads design mockups (label + optional image URL) for the client to review. */
-export async function adminPublishMockups(db, projectNo, mockups, adminName, confirm = false) {
-  await ensureDashboardSchema(db);
-  const list = (Array.isArray(mockups) ? mockups : []).slice(0, 100).map((m) => {
-    if (typeof m === 'string') return text(m, 300);
-    return {
-      label: text(m?.label, 200) || 'Design mockup',
-      sku: text(m?.sku, 60),
-      image: text(m?.image, 500),
-      kind: text(m?.kind, 20),
-      pdfUrl: text(m?.pdfUrl, 500),
-      by: adminName,
-      role: 'admin',
-    };
-  });
-  const current = await db.prepare('SELECT stage, status, shortlist_json, brief FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-  if (!current) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const ts = now();
-  await db.prepare(`UPDATE client_projects SET mockups_json=?1, stage=?2, updated_at=?3 WHERE project_no=?4`).bind(
-    JSON.stringify(list), confirm ? 3 : int(current.stage, 1), ts, projectNo
-  ).run();
-  await logActivity(db, projectNo, adminName, confirm ? 'mockup_confirmed' : 'mockups_published',
-    confirm ? 'Cyndi confirmed the mockups — ready for order' : `Cyndi uploaded ${list.length} design mockup${list.length === 1 ? '' : 's'} for review`, 'admin');
-  return { ok: true, count: list.length };
-}
-
 export async function adminUpdateProject(db, projectNo, data, adminName) {
   await ensureDashboardSchema(db);
   const title = text(data?.title, 160);
@@ -805,53 +741,13 @@ export async function adminUpdateProject(db, projectNo, data, adminName) {
   return { ok: true };
 }
 
-/** Admin creates a production order for a project from its shortlist. */
-export async function adminCreateOrder(db, projectNo, items, adminName, channelInput) {
-  await ensureDashboardSchema(db);
-  const row = await db.prepare('SELECT * FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-  if (!row) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const channel = normalizeChannel(channelInput, 'M1');
-  if (!['M1', 'M2'].includes(channel)) {
-    throw Object.assign(new Error('Only M1/M2 orders can be created from a project'), { status: 400 });
-  }
-  const meta = CHANNELS[channel];
-  const selections = Array.isArray(items) ? items : [];
-  if (!selections.length) throw Object.assign(new Error('No items to order'), { status: 400 });
-  const shortlist = arrayOf(parseJson(row.shortlist_json, []));
-  const catalogue = await showcaseForDashboard(db, row.user_id);
-  const mapped = selections.map((sel, i) => {
-    const requested = sel?.productIndex !== undefined ? int(sel.productIndex, -1) : i;
-    const index = requested >= 0 && requested < shortlist.length ? requested : i;
-    const src = shortlist[index] || ['Product', 'ITEM', 0];
-    const sku = String(src[1] || 'ITEM');
-    const qty = Math.max(1, int(sel?.qty, 1));
-    const priced = priceLine(catalogue, sku, qty, sel?.setupFee, sel?.printFee, sel?.decoration);
-    return [
-      String(src[0] || 'Product'), sku, String(text(sel?.size, 20) || 'OS'), qty,
-      String(text(sel?.color, 40)), priced.unitPrice, priced.lineTotal,
-      priced.setupFee, priced.printFee, priced.decoration,
-    ];
-  });
-  const orderNo = await orderNoForProject(db, projectNo);
-  const snapshot = mapped.map((it) => ({
-    name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
-    unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
-  }));
-  const ts = now();
-  const customerId = Number(uid({ id: row.user_id })) || 0;
-  await db.prepare(`INSERT INTO orders
-    (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-     source_type,approval_status,fulfilment_status,order_channel,origin_type)
-    VALUES (?1,?2,?3,?4,?5,?6,?7,'confirmed',?8,?8,?9,?10,'NOT_REQUIRED','READY_FOR_DISPATCH',?11,?12)`).bind(
-    orderNo, customerId, row.creator || 'Cyndi Global', '',
-    JSON.stringify(snapshot), units(mapped), orderTotal(mapped), ts, projectNo,
-    meta.sourceType, channel, meta.origin
-  ).run();
-  await db.prepare("UPDATE client_projects SET stage=3, status='completed', updated_at=?1 WHERE project_no=?2").bind(ts, projectNo).run();
-  await tagClient(db, 'orders', orderNo, row.client_id ?? null);
-  await logActivity(db, projectNo, adminName, 'order_created',
-    `Cyndi created order ${orderNo} · $${orderTotal(mapped).toFixed(2)} · ${units(mapped)} pcs`, 'admin');
-  return { ok: true, orderNo, total: orderTotal(mapped), units: units(mapped) };
+/**
+ * Retired: Cyndi cannot create or sign a purchase order for a client (she cannot sign for the client, D2), and the old path built the lines from
+ * the shortlist and the request body without the gates. The order is the client's "Confirm Purchase Order" (confirmOrder) until the quote step
+ * (S4a) replaces it. Always 410; nothing is read or written.
+ */
+export async function adminCreateOrder() {
+  throw Object.assign(new Error('Orders are confirmed by the client after the designs are approved; the quote step will replace this'), { status: 410, code: 'USE_CLIENT_CONFIRM' });
 }
 
 /** Cyndi adds setup / per-piece decoration fees to an existing project order. */

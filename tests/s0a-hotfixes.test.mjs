@@ -16,7 +16,7 @@ import { capsForRole } from '../functions/_lib/capabilities.js';
 import { ensureTenancyColumns, ensureTenancySchema } from '../functions/_lib/tenancy-schema.js';
 import { sniffImageType } from '../functions/_lib/upload-sniff.js';
 import { onRequestGet as redeemGet, onRequestPost as redeemPost } from '../functions/api/public/redeem.js';
-import { onRequestPost as uploadPost } from '../functions/api/portal/mockup-upload.js';
+import { onRequest as uploadRoute } from '../functions/api/portal/mockup-upload.js';
 
 async function fixture() {
   const sqlite = new DatabaseSync(':memory:');
@@ -122,93 +122,23 @@ test('S0a-2: sniffImageType accepts PNG/JPEG/WebP only, by leading bytes', () =>
   }
 });
 
-async function uploadFixture({ withMedia = true } = {}) {
-  const { db, sqlite, customer } = await fixture();
-  const env = { DB: db, CUSTOMER_SESSION_SECRET: 'test-secret' };
+// The old customer upload route and the uploadMockup action are retired (close-legacy-gates): the S0a-2 checks that stood here
+// (SVG refused, real PNG stored in R2, session / ownership, URL allow-list) are replaced by one test of the 410. The image sniffing itself
+// is still tested above and is what the authenticated asset route uses (tests/mockup-endpoints.test.mjs).
+test('S0a-2: the old customer upload route is retired: 410 for every method, nothing stored, nothing read', async () => {
   const puts = [];
-  if (withMedia) env.MEDIA = { async put(key, body, opts) { puts.push({ key, opts }); } };
-  // P2: the upload endpoint needs a company membership with asset.upload and finds the project by client_id.
-  await ensureTenancySchema(db);
-  await ensureTenancyColumns(db);
-  sqlite.exec(`INSERT INTO clients VALUES (7,'HRT','HRT','active'), (8,'OTH','Other','active');
-    INSERT INTO client_users (customer_id, client_id, role, status, invited_by, created_at, updated_at)
-      VALUES (1, 7, 'client_admin', 'active', 'test', '2026-01-01', '2026-01-01'), (2, 8, 'client_admin', 'active', 'test', '2026-01-01', '2026-01-01')`);
-  const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Mine' },
-    { clientId: 7, caps: capsForRole('client_admin') });
-  const cookie = `customer_session=${await createCustomerSession(env, 1)}`;
-  const send = (file, projectNo = created.projectNo, cookieHeader = cookie) => {
+  const env = { MEDIA: { async put(key) { puts.push(key); } }, DB: { prepare() { throw new Error('the database must not be touched'); } } };
+  for (const method of ['POST', 'GET', 'PUT']) {
     const form = new FormData();
-    form.set('projectNo', projectNo);
-    if (file) form.set('file', file);
-    return uploadPost({
-      request: new Request('http://localhost/api/portal/mockup-upload', { method: 'POST', body: form, headers: { Cookie: cookieHeader } }),
-      env,
-    });
-  };
-  return { db, sqlite, env, puts, send, projectNo: created.projectNo, customer };
-}
-const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
-
-test('S0a-2: SVG upload is rejected even when declared as image/png or image/svg+xml', async () => {
-  const { send, puts } = await uploadFixture();
-  const svg = '<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>';
-  let res = await send(new File([svg], 'logo.svg', { type: 'image/svg+xml' }));
-  assert.equal(res.status, 400);
-  res = await send(new File([svg], 'logo.png', { type: 'image/png' }));
-  assert.equal(res.status, 400, 'declared type does not matter');
-  res = await send(new File(['not an image at all'], 'x.png', { type: 'image/png' }));
-  assert.equal(res.status, 400, 'text file with an image name is refused');
-  assert.equal(puts.length, 0, 'nothing reached R2');
-});
-
-test('S0a-2: a real PNG is stored in R2 with the sniffed content type and extension', async () => {
-  const { send, puts, projectNo } = await uploadFixture();
-  // Declared as JPEG with a .jpg name: the bytes (PNG) decide.
-  const res = await send(new File([PNG_BYTES], 'photo.jpg', { type: 'image/jpeg' }));
-  assert.equal(res.status, 200);
-  const body = await res.json();
-  assert.equal(puts.length, 1);
-  assert.equal(puts[0].opts.httpMetadata.contentType, 'image/png');
-  assert.match(puts[0].key, new RegExp(`^warehouse/${projectNo}/[0-9a-f-]{36}\\.png$`));
-  assert.equal(body.url, `/api/media?key=${encodeURIComponent(puts[0].key)}`);
-});
-
-test('S0a-2: without an R2 binding the upload is refused and nothing goes into D1', async () => {
-  const { send, sqlite } = await uploadFixture({ withMedia: false });
-  const res = await send(new File([PNG_BYTES], 'a.png', { type: 'image/png' }));
-  assert.equal(res.status, 503);
-  const table = sqlite.prepare("SELECT name FROM sqlite_master WHERE name='logistics_media'").get();
-  assert.ok(!table || sqlite.prepare('SELECT COUNT(*) AS n FROM logistics_media').get().n === 0);
-});
-
-test('S0a-2: upload needs a session, an owned project and a file', async () => {
-  const { send } = await uploadFixture();
-  assert.equal((await send(new File([PNG_BYTES], 'a.png', { type: 'image/png' }), undefined, '')).status, 401);
-  assert.equal((await send(new File([PNG_BYTES], 'a.png', { type: 'image/png' }), 'PRJ-99-999')).status, 404);
-  assert.equal((await send(null)).status, 400);
-});
-
-test('S0a-2: another customer cannot upload into my project', async () => {
-  const { send, env } = await uploadFixture();
-  const other = `customer_session=${await createCustomerSession(env, 2)}`;
-  const res = await send(new File([PNG_BYTES], 'a.png', { type: 'image/png' }), undefined, other);
-  assert.equal(res.status, 404);
-});
-
-test('S0a-2: uploadMockup stores only /api/media URLs (no javascript: or foreign URLs)', async () => {
-  const { db, customer, projectNo } = await uploadFixture();
-  for (const imageUrl of ['javascript:alert(1)', 'https://evil.example/x.png', 'data:text/html,x', '//evil.example/a']) {
-    await assert.rejects(
-      () => mutateDashboard(db, customer, { action: 'uploadMockup', projectNo, fileName: 'x.png', imageUrl }),
-      (e) => e.status === 400,
-    );
+    form.set('projectNo', 'PRJ-26-001');
+    form.set('file', new File([PNG_BYTES], 'a.png', { type: 'image/png' }));
+    const res = await uploadRoute({ request: new Request('http://localhost/api/portal/mockup-upload', { method, ...(method === 'POST' ? { body: form } : {}) }), env });
+    assert.equal(res.status, 410);
+    assert.equal((await res.json()).code, 'USE_MOCKUPS_TAB');
   }
-  const ok = await mutateDashboard(db, customer, {
-    action: 'uploadMockup', projectNo, fileName: 'x.png', imageUrl: '/api/media?key=warehouse%2FPRJ%2Fa.png',
-  });
-  assert.equal(ok.ok, true);
+  assert.equal(puts.length, 0);
 });
-
+const PNG_BYTES = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
 // ---------------- Fix 3 lives in tests/portal-dashboard-xss.test.mjs ----------------
 
 // ---------------- Fix 4: RDM numbers do not collide ----------------

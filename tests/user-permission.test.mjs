@@ -40,7 +40,7 @@ import { onRequestGet as scAuthGet } from '../functions/api/showcase/auth.js';
 import { onRequestGet as dashGet, onRequestPost as dashPost } from '../functions/api/portal/dashboard.js';
 import { onRequestGet as portalsGet, onRequestPost as portalsPost } from '../functions/api/portal/portals.js';
 import { onRequestGet as downloadGet } from '../functions/api/portal/download.js';
-import { onRequestPost as uploadPost } from '../functions/api/portal/mockup-upload.js';
+import { onRequest as uploadPost } from '../functions/api/portal/mockup-upload.js';
 import { onRequestGet as projectGet } from '../functions/api/portal/project.js';
 import { onRequestGet as ordersGet } from '../functions/api/orders.js';
 import { onRequestGet as ordersMineGet } from '../functions/api/orders/mine.js';
@@ -816,7 +816,7 @@ const SWITCHED = [
   ['POST /api/portal/portals listInvites', 'redemption.manage', (env, c) => callOf(portalsPost, env)('/api/portal/portals/', { cookie: c, method: 'POST', body: { action: 'listInvites', portalId: 'nope' } })],
   ['POST /api/portal/portals pendingApprovals', 'redemption.approve', (env, c) => callOf(portalsPost, env)('/api/portal/portals/', { cookie: c, method: 'POST', body: { action: 'pendingApprovals' } })],
   ['GET /api/portal/download', 'catalog.download', (env, c) => callOf(downloadGet, env)('/api/portal/download?productId=pa1', { cookie: c })],
-  ['POST /api/portal/mockup-upload', 'asset.upload', (env, c) => uploadFor(env, c)],
+  // POST /api/portal/mockup-upload is retired (410 for everyone, tests/legacy-gates.test.mjs), so it is not a capability endpoint any more.
   ['GET /api/portal/project', 'shortlist.view', (env, c) => callOf(projectGet, env)('/api/portal/project', { cookie: c })],
 ];
 const snapshotTables = (sqlite, tables) => JSON.stringify(tables.map((t) => sqlite.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()));
@@ -921,13 +921,16 @@ test('T2: cross-client matrix: client B (admin and viewer) against client A proj
   // Projects: every action on A's project number, by B's admin (who holds every capability), is a 404.
   for (const body of [
     { action: 'addShortlist', productId: 'pb1' }, { action: 'removeShortlist', index: 0 }, { action: 'confirmShortlist' },
-    { action: 'uploadMockup', fileName: 'x.png' }, { action: 'confirmMockup' }, { action: 'returnMockup', reason: 'r' },
-    { action: 'removeMockup', index: 0 }, { action: 'confirmOrder', items: [{ qty: 1 }] },
+    { action: 'confirmOrder', items: [{ qty: 1 }] },
   ]) {
     const res = await dash('adminB', { ...body, projectNo: 'PRJ-26-001' });
     assert.equal(res.status, 404, body.action);
   }
-  assert.equal((await uploadFor(w.env, w.cookies.adminB, 'PRJ-26-001')).status, 404, 'upload into A\'s project');
+  // The old mockup actions and the old upload route are retired: 410 whoever asks, whichever project (tests/legacy-gates.test.mjs).
+  for (const body of [{ action: 'uploadMockup', fileName: 'x.png' }, { action: 'confirmMockup' }, { action: 'returnMockup', reason: 'r' }, { action: 'removeMockup', index: 0 }]) {
+    assert.equal((await dash('adminB', { ...body, projectNo: 'PRJ-26-001' })).status, 410, body.action);
+  }
+  assert.equal((await uploadFor(w.env, w.cookies.adminB, 'PRJ-26-001')).status, 410, 'the old upload route is gone');
   // Reads show only B's own rows.
   const dB = await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies.adminB }));
   assert.deepEqual(dB.projects.map((p) => p.id), ['PRJ-26-002']);
@@ -1311,16 +1314,16 @@ test('T13 (P2): every handler of a switched endpoint starts with the capability 
       assert.doesNotMatch(body.slice(0, guard), /env\.DB|\.prepare\(|request\.(json|text|formData|arrayBuffer)\(|new URL\(request/, `${f} ${h[1]}: nothing before the check`);
     }
   }
-  // The upload handler checks through its session() helper, which is its first awaited statement.
+  // The old upload route is retired: it reads nothing and has no capability check (it answers 410 to everyone).
   const upload = readFileSync(new URL('../functions/api/portal/mockup-upload.js', import.meta.url), 'utf8');
-  assert.match(upload, /requireClientCapability\(request, env, 'asset\.upload'\)/);
-  assert.match(upload.slice(upload.indexOf('export async function onRequestPost')), /^export async function onRequestPost\(\{ request, env \}\) \{\s*const s = await session\(request, env\);\s*if \(s\.error\) return s\.error;/);
+  assert.doesNotMatch(upload, /env\.DB|env\.MEDIA|requireClientCapability|request\.(formData|json|text)/);
+  assert.match(upload, /410/);
 });
 test('T13 (P2): the capability named in each handler is the one of the spec table (§5.4 and §6.4)', () => {
   const need = {
     'functions/api/showcase.js': ["'catalog.view'"], 'functions/api/showcase/media.js': ["'catalog.view'"],
     'functions/api/showcase/orders.js': ["'order.place'"], 'functions/api/portal/download.js': ["'catalog.download'"],
-    'functions/api/portal/project.js': ["'shortlist.view'"], 'functions/api/portal/mockup-upload.js': ["'asset.upload'"],
+    'functions/api/portal/project.js': ["'shortlist.view'"],
     'functions/api/portal/dashboard.js': ["'shortlist.view'", 'ANY_MEMBER', 'DASHBOARD_ACTION_CAPS'],
     'functions/api/portal/portals.js': ["'redemption.manage'", "'redemption.approve'"],
   };
@@ -1330,7 +1333,7 @@ test('T13 (P2): the capability named in each handler is the one of the spec tabl
   }
   assert.deepEqual(DASHBOARD_ACTION_CAPS, {
     createProject: 'project.create', addShortlist: 'selection.edit', removeShortlist: 'selection.edit', confirmShortlist: 'selection.confirm',
-    uploadMockup: 'asset.upload', confirmMockup: 'mockup.approve', returnMockup: 'mockup.approve', removeMockup: 'mockup.approve', confirmOrder: 'order.confirm',
+    confirmOrder: 'order.confirm',
   });
   for (const cap of Object.values(DASHBOARD_ACTION_CAPS)) assert.ok(isCapability(cap), cap);
 });
@@ -1398,8 +1401,9 @@ test('dashboard: every member of the client sees the same projects; actions need
   assert.equal((await dash('buyer')).status, 403, 'no shortlist.view');
   assert.equal((await dash('shared')).status, 403, 'no shortlist.view');
   // designer: asset.upload yes, approvals no
-  assert.equal((await post('designer', { action: 'uploadMockup', projectNo: 'PRJ-26-001', fileName: 'x.png', imageUrl: '/api/media?key=warehouse%2Fx.png' })).status, 200);
-  assert.equal((await post('designer', { action: 'confirmMockup', projectNo: 'PRJ-26-001' })).status, 403);
+  // The old mockup actions are retired: 410 for every role, nothing written (tests/legacy-gates.test.mjs).
+  assert.equal((await post('designer', { action: 'uploadMockup', projectNo: 'PRJ-26-001', fileName: 'x.png', imageUrl: '/api/media?key=warehouse%2Fx.png' })).status, 410);
+  assert.equal((await post('designer', { action: 'confirmMockup', projectNo: 'PRJ-26-001' })).status, 410);
   assert.equal((await post('designer', { action: 'confirmShortlist', projectNo: 'PRJ-26-001' })).status, 403);
   assert.equal((await post('designer', { action: 'createProject', title: 'x' })).status, 403);
   // admin: acts on a project a colleague started; the client_id of a new project comes from the membership
@@ -1422,10 +1426,13 @@ test('dashboard: every member of the client sees the same projects; actions need
   assert.equal((await jsonOf(foreign)).code, 'NOT_IN_SHOWCASE');
   assert.deepEqual(w.sqlite.prepare("SELECT product_id FROM selection_sheet_lines WHERE project_no = 'PRJ-26-002'").all().map((r) => r.product_id), ['pb1'], 'the foreign one never landed');
   assert.equal(JSON.parse(w.sqlite.prepare("SELECT shortlist_json FROM client_projects WHERE project_no = 'PRJ-26-002'").get().shortlist_json).length, 1, 'the old column is not written any more');
-  // confirmOrder writes the order with the client of the membership
-  w.sqlite.exec("UPDATE client_projects SET stage = 3 WHERE project_no = 'PRJ-26-001'");
-  const order = await jsonOf(await post('admin', { action: 'confirmOrder', projectNo: 'PRJ-26-001', items: [{ productIndex: 0, qty: 5, color: 'Black', size: 'S' }] }));
-  assert.equal(w.sqlite.prepare('SELECT client_id FROM orders WHERE order_no = ?').get(order.orderNo).client_id, 7);
+  // confirmOrder is gated (Gate 1 and Gate 2): a project without a confirmed selection cannot be ordered, whatever the old stage says.
+  // (The order row carrying the client of the membership is tested in tests/legacy-gates.test.mjs.)
+  w.sqlite.exec("UPDATE client_projects SET stage = 3 WHERE project_no = 'PRJ-26-003'");
+  const refused = await post('admin', { action: 'confirmOrder', projectNo: 'PRJ-26-003', items: [{ productIndex: 0, qty: 5, color: 'Black', size: 'S' }] });
+  assert.equal(refused.status, 409);
+  assert.equal((await jsonOf(refused)).code, 'GATE1_NOT_CONFIRMED');
+  assert.equal(w.sqlite.prepare("SELECT COUNT(*) AS n FROM orders WHERE project_no = 'PRJ-26-003'").get().n, 0);
 });
 test('showcase images: a member gets an image of their own client (category or product reference), nosniff, private; ids are validated', async () => {
   const w = await p2World();
