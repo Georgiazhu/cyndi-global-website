@@ -622,9 +622,8 @@ test('item views: every class the shared helpers use for one item is defined by 
   }
   // The old inline renderers still carry exactly these class names (they were not touched).
   // (the old openShortlist row and its inline Remove button were retired in S3a; the shared row keeps their classes)
-  assert.match(PAGE, /<span class="thumb">MK<\/span>/);
-  assert.match(PAGE, /<a href="'\+esc\(safeUrl\(o\.pdfUrl\|\|o\.image\)\)\+'" target="_blank" rel="noopener">PDF<\/a>/);
-  assert.match(PAGE, /<div class="upload"><input type="file" id="mkFile"/);
+  // close-legacy-gates: the old Mockup page of index.html (thumb MK, PDF link, mkFile upload) is retired; the classes stay defined in the CSS above.
+  assert.doesNotMatch(PAGE, /id="mkFile"|id="view-mockup"/);
   // Admin: the admin page's own classes.
   const adminCss = ADMIN_PAGE.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const sel of ['.thumb{', '.pill{', '.pill.done{', '.pill.s1{', '.pill.s2{', 'button.line{', 'button.sm{', '.msg.ok', '.msg.err', '.hint']) assert.ok(adminCss.includes(sel), `projects.html must define ${sel}`);

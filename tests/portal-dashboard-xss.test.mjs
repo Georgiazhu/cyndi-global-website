@@ -143,7 +143,7 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
   const { written } = runHostile();
   assert.ok(written.length >= 12, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
-  for (const id of ['activeProjects', 'pastProjects', 'mkMeta', 'mkRows', 'ofMeta', 'ofRows',
+  for (const id of ['activeProjects', 'pastProjects', 'ofMeta', 'ofRows',
     'orderRows', 'idInfo', 'reqPending', 'reqRows', 'invRows', 'portalRows', 'portalPending', 'ptItems',
     'ptInviteRows', 'ptDetailLinks']) {
     assert.ok(targets.has(id), `${id} was rendered`);
@@ -233,10 +233,12 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // Classification table lives in .agents/tasks/s0a-s1/s0a-notes.md. A new innerHTML site must be classified there.
   const sites = (html.match(/innerHTML\s*=/g) || []).length;
   // S3a: 22 -> 19, the three sites of the retired per-project Shortlist page (slMeta, slRows, slPicker) are gone.
-  assert.equal(sites, 19, 'innerHTML assignments across the page (re-classify if this changes)');
+  // close-legacy-gates: 19 -> 16 (the old Mockup page, the editable order lines and the order-form total are gone: mkMeta, mkRows, ofRows lines).
+  assert.equal(sites, 16, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
-  assert.ok(dynamic.length > 0);
+  // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still
+  // fails the moment one appears with anything but a client-generated value.
   for (const attr of dynamic) {
     const vars = [...attr.matchAll(/\+\s*([A-Za-z_.]+)\s*\+/g)].map((m) => m[1]).concat([...attr.matchAll(/\$\{([^}]+)\}/g)].map((m) => m[1]));
     for (const v of vars) assert.ok(['ln.id', 'i', 'field'].includes(v), `inline handler embeds ${v}: ${attr}`);
