@@ -293,6 +293,9 @@ export async function loadDashboard(db, user, scope = null) {
       ? db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
       : db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
   const [pRes, oRes] = await Promise.all([pPromise, oPromise]);
+  // Orders Cyndi created for the client (the audit rows); the client sees that it was done on their behalf, not which admin did it.
+  const behalf = scope && withOrders && (oRes.results || []).some((r) => String(r.order_no || '').startsWith('ORD-'))
+    ? await onBehalfMarkers(db, scope.clientId) : new Map();
   const orders = (oRes.results || []).map((r) => {
     const channel = normalizeChannel(r.order_channel, r.source_type === 'REWARDS_STORE' ? 'M2'
       : r.source_type === 'PERSONAL_LINK' ? 'M3' : r.source_type === 'OPEN_PORTAL' ? 'M4' : 'M1');
@@ -313,6 +316,7 @@ export async function loadDashboard(db, user, scope = null) {
       sourceType: r.source_type || meta.sourceType,
       approvalStatus: r.approval_status || 'NOT_REQUIRED',
       fulfilmentStatus: r.fulfilment_status || 'READY_FOR_DISPATCH',
+      createdOnBehalf: behalf.has(r.order_no) ? { at: behalf.get(r.order_no).at, for: String(r.customer_name || '') } : null,
       shipping: r.shipping_name ? {
         name: r.shipping_name, email: r.shipping_email || '', phone: r.shipping_phone || '',
         countryCode: r.shipping_country_code || '', state: r.shipping_state || '',
@@ -562,51 +566,92 @@ export async function mutateDashboard(db, user, body, scope = null) {
 const orderError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
 const ORDER_LINE_COLS = `l.line_no, l.product_id, l.color_id, l.size, l.qty, p.sku, p.name, p.pricing_json, p.colors_json, COALESCE(p.hidden, 0) AS hidden,
   p.id AS found_id`;
-
+export const ON_BEHALF_AUDIT_ACTION = 'order.create_on_behalf';
+const MAX_UNIT_PRICE = 100000;
 /**
- * "Confirm Purchase Order" (step 6) under the two gates, until the quote step (S4a) exists. The order is built ONLY from the confirmed
- * selection sheet (product, colour, size, quantity) with the unit price from the product's price tiers on the server; nothing the
- * request carries (items, prices, channel) is read. One batch: the gates are checked again inside the INSERT ... WHERE and in a guard
- * statement, so a reopen between the read and the write rolls everything back. Phase -> ORDER_CONFIRMED, audit row with revision and hash.
+ * The order step for a project, shared by the client's "Confirm Purchase Order" (confirmOrder) and Cyndi's "Create order for client"
+ * (adminCreateOrderForClient). ONE code path builds the order: the checks of Gate 1, Gate 2 and the phase (checkOrderGates), the lines
+ * from the confirmed selection sheet only (readOrderLines + buildOrderSnapshot) and the batch (placeProjectOrder) in which the gates are
+ * checked again inside the INSERT ... WHERE. Nothing the request carries but the optional unit prices of Cyndi is read.
  * Errors (status code): 403 NO_CAPABILITY | CLIENT_SCOPE_REQUIRED; 404; 409 ALREADY_CONFIRMED, GATE1_NOT_CONFIRMED, GATE2_NOT_APPROVED,
- * WRONG_PHASE, PRODUCT_UNAVAILABLE, PRICE_MISSING, EMPTY_SELECTION, STALE_VERSION.
+ * WRONG_PHASE, PRODUCT_UNAVAILABLE, PRICE_MISSING, EMPTY_SELECTION, STALE_VERSION, PROJECT_NO_CLIENT; 400 BAD_PRICE | UNKNOWN_LINE.
  */
-async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts }) {
-  if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
-  if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
-  const clientId = Number(scope.clientId);
-  if (Number(row.client_id) !== clientId) throw orderError(404, 'NOT_FOUND', 'Project not found');
+async function existingOrderNo(db, projectNo, clientId) {
+  return (await db.prepare(`SELECT order_no FROM orders WHERE project_no = ?1 AND client_id = ?2 AND order_no LIKE 'ORD-%'
+    ORDER BY created_at ASC LIMIT 1`).bind(projectNo, clientId).first())?.order_no || null;
+}
+async function alreadyOrdered(db, projectNo, clientId) {
+  return orderError(409, 'ALREADY_CONFIRMED', 'This project already has a confirmed purchase order', { orderNo: await existingOrderNo(db, projectNo, clientId) });
+}
+/** Phase, Gate 1 and Gate 2 for the order step; throws the stable error, otherwise returns the confirmed revision and hash. */
+async function checkOrderGates(db, projectNo, clientId) {
   await ensureSelectionSchema(db);
   await ensureOrderChannelSchema(db);
-  const existing = async () => (await db.prepare(`SELECT order_no FROM orders WHERE project_no = ?1 AND client_id = ?2 AND order_no LIKE 'ORD-%'
-    ORDER BY created_at ASC LIMIT 1`).bind(projectNo, clientId).first())?.order_no || null;
-  const already = async () => orderError(409, 'ALREADY_CONFIRMED', 'This project already has a confirmed purchase order', { orderNo: await existing() });
-  // Re-read the phase here (the row above may be a moment old).
+  // Re-read the phase here (the row the caller has may be a moment old).
   const phase = (await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first())?.phase;
-  if (phase === 'ORDER_CONFIRMED' || phase === 'COMPLETED' || await existing()) throw await already();
+  if (phase === 'ORDER_CONFIRMED' || phase === 'COMPLETED' || await existingOrderNo(db, projectNo, clientId)) throw await alreadyOrdered(db, projectNo, clientId);
   const g1 = await assertGate1(db, projectNo, { clientId });
   if (!g1.ok) throw orderError(409, g1.code, g1.message);
   const g2 = await assertGate2(db, projectNo, { clientId, revision: g1.revision, contentHash: g1.contentHash });
   if (!g2.ok) throw orderError(409, g2.code, g2.message);
   if (phase !== 'MOCKUP_APPROVED') throw orderError(409, 'WRONG_PHASE', 'The project is not at the order step', { phase });
+  return { phase, revision: g1.revision, contentHash: g1.contentHash };
+}
+/** The lines of the confirmed selection sheet with their product (the only source of order lines). */
+async function readOrderLines(db, projectNo, clientId) {
   const res = await db.prepare(`SELECT ${ORDER_LINE_COLS} FROM selection_sheet_lines l
     LEFT JOIN showcase_products p ON p.id = l.product_id AND p.client_id = ?2
     WHERE l.project_no = ?1 ORDER BY l.line_no ASC`).bind(projectNo, clientId).all();
   const lines = res.results || [];
   if (!lines.length) throw orderError(409, 'EMPTY_SELECTION', 'The confirmed selection has no lines');
-  const snapshot = [];
   for (const l of lines) {
     if (l.found_id == null || Number(l.hidden) === 1) throw orderError(409, 'PRODUCT_UNAVAILABLE', 'A product of this selection is no longer available; ask Cyndi');
+  }
+  return lines;
+}
+const tierPriceOf = (l) => priceLine([{ sku: l.sku, pricing: arrayOf(parseJson(l.pricing_json, [])) }], l.sku, int(l.qty, 0));
+/** Cyndi's unit prices: [{ lineNo, unitPrice }] into a Map(lineNo -> price). Anything else is a 400. */
+function parseUnitPrices(raw, lines) {
+  const out = new Map();
+  if (raw == null) return out;
+  if (!Array.isArray(raw)) throw orderError(400, 'BAD_PRICE', 'Unit prices must be a list');
+  const known = new Set(lines.map((l) => Number(l.line_no)));
+  for (const e of raw) {
+    const lineNo = typeof e?.lineNo === 'number' ? e.lineNo : Number.NaN;
+    if (!Number.isInteger(lineNo) || !known.has(lineNo) || out.has(lineNo)) throw orderError(400, 'UNKNOWN_LINE', 'A unit price names a line that is not in the confirmed selection');
+    const v = e.unitPrice;
+    const price = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : Number.NaN);
+    if (!Number.isFinite(price) || price <= 0 || price > MAX_UNIT_PRICE) throw orderError(400, 'BAD_PRICE', `A unit price must be a number above 0 and at most ${MAX_UNIT_PRICE}`);
+    out.set(lineNo, round2(price));
+  }
+  return out;
+}
+function buildOrderSnapshot(lines, overrides = new Map()) {
+  const snapshot = [];
+  for (const l of lines) {
     const qty = int(l.qty, 0);
-    const priced = priceLine([{ sku: l.sku, pricing: arrayOf(parseJson(l.pricing_json, [])) }], l.sku, qty);
-    if (qty < 1 || !(priced.unitPrice > 0)) throw orderError(409, 'PRICE_MISSING', 'A product of this selection has no price yet; ask Cyndi');
+    const tier = tierPriceOf(l);
+    const given = overrides.get(Number(l.line_no));
+    const unitPrice = given ?? tier.unitPrice;
+    if (qty < 1 || !(unitPrice > 0)) throw orderError(409, 'PRICE_MISSING', 'A product of this selection has no price yet; ask Cyndi');
     const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
     snapshot.push({
       name: String(l.name || 'Product'), sku: String(l.sku || l.product_id), size: String(l.size || ''), quantity: qty,
       color: String(colour?.name || l.color_id || ''), colorId: String(l.color_id || ''), productId: String(l.product_id),
-      unitPrice: priced.unitPrice, lineTotal: priced.lineTotal, setupFee: priced.setupFee, printFee: priced.printFee, decoration: priced.decoration,
+      unitPrice, lineTotal: round2(qty * unitPrice), setupFee: 0, printFee: 0, decoration: '',
     });
   }
+  return snapshot;
+}
+/**
+ * One batch: the gates are checked again inside the INSERT ... WHERE and in a guard statement, so a reopen (or the other party's order)
+ * between the read and the write rolls everything back. Phase -> ORDER_CONFIRMED, audit row with revision and hash.
+ * `actor` is { kind: 'client_user' | 'cyndi_admin', id }, `buyer` the customer columns of the row, `audit` the audit action name.
+ */
+async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit, unitPrices, activity, now: ts }) {
+  const gate = await checkOrderGates(db, projectNo, clientId);
+  const lines = await readOrderLines(db, projectNo, clientId);
+  const snapshot = buildOrderSnapshot(lines, parseUnitPrices(unitPrices, lines));
   const total = round2(snapshot.reduce((sum, it) => sum + it.lineTotal, 0));
   const pieces = snapshot.reduce((sum, it) => sum + it.quantity, 0);
   const meta = CHANNELS.M1;
@@ -617,25 +662,27 @@ async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts })
     AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.project_no = ?1 AND o.order_no LIKE 'ORD-%')
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
       SELECT 1 FROM showcase_products p WHERE p.id = l.product_id AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 0))`;
-  const orderBinds = [projectNo, clientId, g1.revision, g1.contentHash];
+  const orderBinds = [projectNo, clientId, gate.revision, gate.contentHash];
+  const onBehalf = audit === ON_BEHALF_AUDIT_ACTION;
   const statements = [
     guardStmt(db, gates, orderBinds),
     rdxBind(db, `INSERT INTO orders
       (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
        source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id)
       SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2 WHERE ${gates}`,
-    [...orderBinds, orderNo, Number(uid(user)) || 0, uname(user), user.email || '', JSON.stringify(snapshot), pieces, total, ts,
+    [...orderBinds, orderNo, buyer.customerId, buyer.name, buyer.email, JSON.stringify(snapshot), pieces, total, ts,
       meta.sourceType, 'M1', meta.origin]),
     phaseStmt(db, {
       projectNo, clientId, from: ['MOCKUP_APPROVED'], to: 'ORDER_CONFIRMED', now: ts,
       cond: "EXISTS (SELECT 1 FROM orders WHERE order_no = ?5 AND project_no = ?1)", condBinds: [orderNo],
     }),
-    phaseAuditStmt(db, { projectNo, clientId, actor: { actorKind: 'client_user', actorId: String(user.id) }, from: 'MOCKUP_APPROVED', to: 'ORDER_CONFIRMED', now: ts }),
+    phaseAuditStmt(db, { projectNo, clientId, actor: { actorKind: actor.kind, actorId: actor.id }, from: 'MOCKUP_APPROVED', to: 'ORDER_CONFIRMED', now: ts }),
     rdxBind(db, "UPDATE client_projects SET status = 'completed' WHERE project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED'", [projectNo, clientId]),
     auditStatement(db, {
-      at: ts, actorKind: 'client_user', actorId: String(user.id), clientId, entity: 'order', entityId: orderNo, action: 'order.confirm',
+      at: ts, actorKind: actor.kind, actorId: actor.id, clientId, entity: 'order', entityId: orderNo, action: audit,
       before: { phase: 'MOCKUP_APPROVED' },
-      after: { project: projectNo, revision: g1.revision, hash: g1.contentHash, lines: snapshot.length, units: pieces, total },
+      after: { project: projectNo, revision: gate.revision, hash: gate.contentHash, lines: snapshot.length, units: pieces, total,
+        ...(onBehalf ? { onBehalf: true, pricedLines: unitPrices ? unitPrices.length : 0 } : {}) },
     }, 'EXISTS (SELECT 1 FROM orders WHERE order_no = ?12 AND project_no = ?13)', [orderNo, projectNo]),
     guardStmt(db, "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND project_no = ?2) AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?2 AND phase = 'ORDER_CONFIRMED')",
       [orderNo, projectNo]),
@@ -644,15 +691,84 @@ async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts })
     await db.batch(statements);
   } catch (e) {
     if (isBatchGuardError(e) || /UNIQUE constraint failed: orders/i.test(String(e?.message || e))) {
-      if (await existing()) throw await already();
+      if (await existingOrderNo(db, projectNo, clientId)) throw await alreadyOrdered(db, projectNo, clientId);
       throw orderError(409, 'STALE_VERSION', 'The selection or the designs changed while confirming; reload and check them again');
     }
     throw e;
   }
-  await logActivity(db, projectNo, uname(user), 'order_created', `${orderNo} created · $${total.toFixed(2)} · ${pieces} pcs`, 'client');
-  return { ok: true, orderNo, total, message: `${orderNo} created · $${total.toFixed(2)} · ${pieces} pcs` };
+  const message = `${orderNo} created${onBehalf ? ' by Cyndi on behalf of the client' : ''} · $${total.toFixed(2)} · ${pieces} pcs`;
+  await logActivity(db, projectNo, activity.by, 'order_created', message, activity.audience);
+  return { ok: true, orderNo, total, message };
 }
-
+/** "Confirm Purchase Order" (step 6) by the client, until the quote step (S4a) exists. Request items, prices and channel are never read. */
+async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts }) {
+  if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
+  if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
+  const clientId = Number(scope.clientId);
+  if (Number(row.client_id) !== clientId) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  return placeProjectOrder(db, {
+    projectNo, clientId, now: ts, audit: 'order.confirm', unitPrices: null,
+    actor: { kind: 'client_user', id: String(user.id) },
+    buyer: { customerId: Number(uid(user)) || 0, name: uname(user), email: user.email || '' },
+    activity: { by: uname(user), audience: 'client' },
+  });
+}
+async function adminOrderProject(db, projectNo) {
+  const row = await db.prepare('SELECT project_no, client_id, user_id, title FROM client_projects WHERE project_no = ?1').bind(String(projectNo || '')).first();
+  if (!row) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  if (row.client_id == null) throw orderError(409, 'PROJECT_NO_CLIENT', 'This project is not assigned to a company yet');
+  return row;
+}
+/**
+ * Cyndi's "Create order for client": the same order, phase and side effects as the client's confirm, made on the client's behalf and
+ * marked by an audit row (action order.create_on_behalf, actor = the admin id, at = the time). Same Gate 1, Gate 2 and phase; the lines come
+ * only from the confirmed selection sheet. `unitPrices` ([{ lineNo, unitPrice }], optional) are the unit prices Cyndi enters; a line
+ * without one keeps the product's price tier. The caller (the admin route) has checked the admin session.
+ */
+export async function adminCreateOrderForClient(db, projectNo, unitPrices, adminId) {
+  await ensureDashboardSchema(db);
+  const row = await adminOrderProject(db, projectNo);
+  const customer = await db.prepare('SELECT id, email, display_name, username FROM customers WHERE CAST(id AS TEXT) = ?1').bind(String(row.user_id)).first();
+  return placeProjectOrder(db, {
+    projectNo: row.project_no, clientId: Number(row.client_id), now: now(), audit: ON_BEHALF_AUDIT_ACTION,
+    unitPrices: unitPrices == null ? null : unitPrices,
+    actor: { kind: 'cyndi_admin', id: String(adminId || 'admin') },
+    buyer: { customerId: Number(row.user_id) || 0, name: customer?.display_name || customer?.username || '', email: customer?.email || '' },
+    activity: { by: 'Cyndi Global', audience: 'admin' },
+  });
+}
+/** What the admin dialog shows: whether the order can be created now (the same checks) and the lines with the tier price as a suggestion. */
+export async function adminPreviewClientOrder(db, projectNo) {
+  await ensureDashboardSchema(db);
+  const row = await adminOrderProject(db, projectNo);
+  const clientId = Number(row.client_id);
+  try {
+    await checkOrderGates(db, row.project_no, clientId);
+    const lines = await readOrderLines(db, row.project_no, clientId);
+    return {
+      ready: true, projectNo: row.project_no,
+      lines: lines.map((l) => {
+        const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
+        const tier = tierPriceOf(l).unitPrice;
+        return { lineNo: Number(l.line_no), name: String(l.name || 'Product'), sku: String(l.sku || ''), color: String(colour?.name || l.color_id || ''),
+          size: String(l.size || ''), qty: int(l.qty, 0), tierUnitPrice: tier > 0 ? tier : null };
+      }),
+    };
+  } catch (e) {
+    if (!e?.code || e.status !== 409) throw e;
+    return { ready: false, projectNo: row.project_no, code: e.code, message: e.message, ...(e.orderNo ? { orderNo: e.orderNo } : {}) };
+  }
+}
+/** Orders created by Cyndi on a client's behalf: Map(order_no -> { at, by }). Read from the audit rows; a failure only hides the marker. */
+async function onBehalfMarkers(db, clientId = null) {
+  const out = new Map();
+  try {
+    const sql = `SELECT entity_id, actor_id, at FROM audit_log WHERE entity = 'order' AND action = ?1${clientId == null ? '' : ' AND client_id = ?2'} LIMIT 2000`;
+    const res = await (clientId == null ? db.prepare(sql).bind(ON_BEHALF_AUDIT_ACTION) : db.prepare(sql).bind(ON_BEHALF_AUDIT_ACTION, Number(clientId))).all();
+    for (const r of res.results || []) out.set(String(r.entity_id), { at: day(r.at), by: String(r.actor_id || '') });
+  } catch (e) { console.error('on-behalf markers:', String(e?.message || e).slice(0, 120)); }
+  return out;
+}
 // ---------------------------------------------------------------------------
 // Admin-side project management. These write the SAME client_projects rows the
 // customer dashboard reads, so anything published here appears in the client's
@@ -682,6 +798,7 @@ export async function listAdminProjects(db) {
     'SELECT * FROM orders WHERE project_no IS NOT NULL ORDER BY created_at DESC LIMIT 200'
   ).all();
   const ordersByProject = new Map();
+  const behalf = await onBehalfMarkers(db);
   for (const o of orderRes.results || []) {
     if (!ordersByProject.has(o.project_no)) ordersByProject.set(o.project_no, []);
     const channel = normalizeChannel(o.order_channel, o.source_type === 'REWARDS_STORE' ? 'M2' : 'M1');
@@ -690,6 +807,7 @@ export async function listAdminProjects(db) {
       created: day(o.created_at), items: shapeOrderItems(o.items_json),
       channel, channelLabel: channelLabel(channel),
       approvalStatus: o.approval_status || 'NOT_REQUIRED',
+      createdOnBehalf: behalf.has(o.order_no) ? { at: behalf.get(o.order_no).at, by: behalf.get(o.order_no).by, for: String(o.customer_name || '') } : null,
     });
   }
   const feed = await listActivity(db, rows.map((r) => r.project_no));
@@ -712,6 +830,7 @@ export async function listAdminProjects(db) {
     brief: text(r.brief, 600),
     deliveryCity: text(r.delivery_city, 120),
     stage: int(r.stage, 1),
+    phase: r.phase || '',
     status: r.status || 'active',
     done: projectIsClosed(r),
     closed: projectIsClosed(r) && r.status !== 'completed',
@@ -762,9 +881,8 @@ export async function adminUpdateProject(db, projectNo, data, adminName) {
 }
 
 /**
- * Retired: Cyndi cannot create or sign a purchase order for a client (she cannot sign for the client, D2), and the old path built the lines from
- * the shortlist and the request body without the gates. The order is the client's "Confirm Purchase Order" (confirmOrder) until the quote step
- * (S4a) replaces it. Always 410; nothing is read or written.
+ * Retired: the old free-form admin create (lines from the shortlist and the request body, no gates). It stays impossible: always 410, nothing is
+ * read or written. Cyndi's gated way is adminCreateOrderForClient (the same code path as the client's confirmOrder).
  */
 export async function adminCreateOrder() {
   throw Object.assign(new Error('Orders are confirmed by the client after the designs are approved; the quote step will replace this'), { status: 410, code: 'USE_CLIENT_CONFIRM' });

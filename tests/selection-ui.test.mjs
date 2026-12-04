@@ -63,7 +63,7 @@ test('admin: the old 01 Shortlist pane, its picker and the customer pool editor 
   // of existing orders (no "Create order", no "Confirm & push to client").
   assert.match(adminPage, /data-tab="2"[^>]*>02 Mockup</);
   assert.match(adminPage, /data-tab="3"[^>]*>03 Order & Activity</);
-  assert.ok(!/publishMockups|action:'createOrder'|id="saveMK"|id="pushMK"|Design mockups for client review|Create order|id="orderBtn"/.test(adminPage));
+  assert.ok(!/publishMockups|action:'createOrder'|id="saveMK"|id="pushMK"|Design mockups for client review|Create order(?! for client)|id="orderBtn"/.test(adminPage));
   assert.match(adminPage, /Earlier designs \(read-only history\)/);
   assert.match(adminPage, /updateOrderPricing/);
 });

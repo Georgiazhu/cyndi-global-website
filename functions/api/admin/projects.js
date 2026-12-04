@@ -3,7 +3,9 @@
 //  POST -> { action, ... } actions:
 //     createProject         { customerId, title, brief }
 //     publishMockups        retired, always 410 USE_MOCKUPS_TAB (the Mockups tab replaces it)
-//     createOrder           retired, always 410 USE_CLIENT_CONFIRM (the client confirms the order under Gate 1 and Gate 2; quotes come later)
+//     createOrder           retired, always 410 USE_CLIENT_CONFIRM (the old free-form create stays impossible)
+//     previewClientOrder    read-only: can the order be created now, and its lines (confirmed selection)
+//     createOrderForClient  Cyndi creates the order on behalf of the client under Gate 1 and Gate 2 (same path as the client's confirm)
 //     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}] }
 //     deleteProject         { projectNo }
 // Everything published here is written to the same rows the client portal reads.
@@ -14,7 +16,7 @@
 import { getAdminSecret, isAuthenticated, json, readSession } from '../../_lib/auth.js';
 import {
   listAdminProjects, adminCreateProject,
-  adminCreateOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
+  adminCreateOrder, adminCreateOrderForClient, adminPreviewClientOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
 } from '../../_lib/dashboard.js';
 import { clientIdOfMember } from '../../_lib/client-scope.js';
 
@@ -125,6 +127,18 @@ export async function onRequestPost({ request, env }) {
       case 'createOrder': {
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
         out = await adminCreateOrder(env.DB, body.projectNo, body.items, who, body.channel);
+        break;
+      }
+      case 'previewClientOrder': {
+        // Read-only: the checks of the order step (Gate 1, Gate 2, phase) and the lines of the confirmed selection for the admin dialog.
+        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
+        out = await adminPreviewClientOrder(env.DB, body.projectNo);
+        break;
+      }
+      case 'createOrderForClient': {
+        // Cyndi creates the order on behalf of the client: the same gated path as the client's confirmOrder. Only projectNo and the unit prices are read.
+        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
+        out = await adminCreateOrderForClient(env.DB, body.projectNo, body.unitPrices, sessionUser);
         break;
       }
       case 'updateOrderPricing': {

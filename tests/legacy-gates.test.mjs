@@ -406,13 +406,221 @@ test('no portal or admin page calls a retired endpoint or action (no dead button
   const retired = /mockup-upload|action\s*:\s*['"](uploadMockup|removeMockup|returnMockup|confirmMockup|publishMockups|createOrder)['"]/;
   for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), retired, `${f} calls a retired endpoint or action`);
 });
-test('only three places create an order row: the store order (shared lib), confirmOrder (gated) and the redemption flow; a new one must be reviewed', () => {
+test('only three places create an order row: the store order (shared lib), the project order step (gated, one shared function) and the redemption flow; a new one must be reviewed', () => {
   const root = new URL('../functions', import.meta.url).pathname + '/';
   const hits = walk(root).filter((f) => f.endsWith('.js') && /INSERT\s+INTO\s+orders\b/i.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length)).sort();
   assert.deepEqual(hits, ['_lib/dashboard.js', '_lib/orders.js', '_lib/redemption.js']);
+  // dashboard.js has exactly ONE insert of an order row: the shared function that the client confirm and Cyndi's create both call (the gates cannot drift apart)
+  const dashSrc = readFileSync(`${root}_lib/dashboard.js`, 'utf8').replace(/^\s*\/\/.*$/gm, '');
+  assert.equal((dashSrc.match(/INSERT\s+INTO\s+orders\b/gi) || []).length, 1);
+  assert.equal((dashSrc.match(/\bplaceProjectOrder\(/g) || []).length, 3, 'the definition and exactly two callers (confirm, create for client)');
+  assert.match(dashSrc, /async function confirmProjectOrder[\s\S]*?return placeProjectOrder\(/);
+  assert.match(dashSrc, /export async function adminCreateOrderForClient[\s\S]*?return placeProjectOrder\(/);
+  // no admin route inserts or updates orders itself except the fee editor and the status routes that already existed; none calls the old create
+  const route = readFileSync(`${root}api/admin/projects.js`, 'utf8');
+  assert.doesNotMatch(route, /INSERT\s+INTO/i);
+  assert.match(route, /case 'createOrder': \{[\s\S]*?adminCreateOrder\(/, 'the old create stays wired to the 410 stub');
 });
 test('nothing but the confirm path and the selection library writes a project phase or the old mockups_json', () => {
   const root = new URL('../functions', import.meta.url).pathname + '/';
   const writers = walk(root).filter((f) => f.endsWith('.js') && /UPDATE\s+client_projects\s+SET[^`'"]*\b(phase|mockups_json|stage)\s*=/i.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length)).sort();
   for (const w of writers) assert.ok(['_lib/dashboard.js', '_lib/selection.js', '_lib/mockups.js', '_lib/selection-admin.js'].includes(w), `${w} writes the phase or the old mockups list`);
+});
+
+// ====================================================================================================
+// (D) Cyndi's "Create order for client" (admin route createOrderForClient): the same gated path as the client's confirm, on the client's behalf
+// ====================================================================================================
+const adminCall = (w, body, cookie) => w.call(adminProjects.onRequestPost, '/api/admin/projects', { cookie: cookie === undefined ? w.cookies.cyndi : cookie, method: 'POST', body });
+const forClient = (w, extra = {}, cookie) => adminCall(w, { action: 'createOrderForClient', projectNo: w.projectNo, ...extra }, cookie);
+const lineNos = (w) => rows(w.sqlite, 'SELECT line_no FROM selection_sheet_lines WHERE project_no = ? ORDER BY line_no', w.projectNo).map((r) => Number(r.line_no));
+test('create order for client: Gate 1, Gate 2 and the phase are enforced exactly as for the client; nothing is written when closed', async () => {
+  const w = await world();
+  const before = snapshot(w.sqlite);
+  // confirmed selection, mockups still todo
+  let res = await forClient(w);
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'GATE2_NOT_APPROVED');
+  const pv = await jsonOf(await adminCall(w, { action: 'previewClientOrder', projectNo: w.projectNo }));
+  assert.equal(pv.ready, false); assert.equal(pv.code, 'GATE2_NOT_APPROVED');
+  assert.equal(snapshot(w.sqlite), before);
+  // one approved is not enough either; approve everything, then reopen the selection: Gate 1
+  await w.approveAll();
+  await reopenSheet(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A });
+  res = await forClient(w);
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'GATE1_NOT_CONFIRMED');
+  assert.equal(w.orders().length, 0);
+  // a project with no selection at all (old project): closed, the old stage and lists are not trusted
+  const old = await world({ world: {}, confirm: false });
+  old.sqlite.prepare("UPDATE client_projects SET stage = 3, shortlist_json = '[[\"Hoodie\",\"HD-01\",38,\"\"]]' WHERE project_no = ?").run(old.projectNo);
+  old.sqlite.exec('DELETE FROM selection_sheet_lines; DELETE FROM selection_sheets');
+  res = await forClient(old, { items: [{ productIndex: 0, qty: 1 }] });
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'GATE1_NOT_CONFIRMED');
+  assert.equal(old.orders().length, 0);
+  // an unknown project is a 404
+  assert.equal((await forClient(w, { projectNo: 'PRJ-26-999' })).status, 404);
+  assert.equal((await adminCall(w, { action: 'createOrderForClient' })).status, 400);
+});
+test('create order for client: the lines come ONLY from the confirmed selection; items, prices, totals, channel in the body are ignored; the phase moves and the old create stays 410', async () => {
+  const w = await world();
+  await w.approveAll();
+  const sheet = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
+  const res = await forClient(w, {
+    items: [{ productIndex: 7, qty: 99999, color: 'Gold', size: 'XXL', unitPrice: 0.01 }], lines: [{ productId: 'q1', qty: 1000, price: 0.01 }],
+    total: 1, channel: 'M2', orderNo: 'ORD-26-999-01', clientId: 8, status: 'shipped', phase: 'COMPLETED', shortlist: [['Evil', 'EVIL-1', 0, '']],
+  });
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
+  const out = await jsonOf(res);
+  const [order] = w.orders();
+  assert.equal(order.order_no, out.orderNo); assert.notEqual(order.order_no, 'ORD-26-999-01');
+  assert.deepEqual(pick(JSON.parse(order.items_json)), pick(EXPECTED_LINES), 'exactly the confirmed lines, tier prices where Cyndi entered none');
+  assert.equal(order.total, 525); assert.equal(order.client_id, CLIENT_A); assert.equal(order.order_channel, 'M1'); assert.equal(order.status, 'confirmed');
+  assert.ok(!order.items_json.includes('Gold') && !order.items_json.includes('EVIL'));
+  assert.deepEqual({ ...w.sqlite.prepare('SELECT phase, stage, status FROM client_projects WHERE project_no = ?').get(w.projectNo) }, { phase: 'ORDER_CONFIRMED', stage: 3, status: 'completed' });
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
+  assert.equal(count(w.sqlite, 'client_project_activity', "action = 'order_created'"), 1);
+  // the confirmed selection stands as it was and cannot be reopened (D6), exactly as after the client's confirm
+  assert.equal((await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet.contentHash, sheet.contentHash);
+  await assert.rejects(reopenSheet(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A }), (e) => e.code === 'ORDER_EXISTS');
+  // the old free-form create is still impossible
+  assert.equal((await adminCall(w, { action: 'createOrder', projectNo: w.projectNo, items: [{ productIndex: 0, qty: 1 }] })).status, 410);
+});
+test('create order for client: the unit prices Cyndi enters are stored and priced into the totals; a line without one keeps the tier price; bad prices and unknown lines are 400 and write nothing', async () => {
+  const w = await world();
+  await w.approveAll();
+  const [l1, l2] = lineNos(w);
+  const before = snapshot(w.sqlite);
+  for (const bad of [[{ lineNo: l1, unitPrice: 0 }], [{ lineNo: l1, unitPrice: -3 }], [{ lineNo: l1, unitPrice: 'abc' }], [{ lineNo: l1, unitPrice: null }], [{ lineNo: l1, unitPrice: 1e9 }],
+    [{ lineNo: 9999, unitPrice: 5 }], [{ lineNo: l1, unitPrice: 5 }, { lineNo: l1, unitPrice: 6 }], 'x', { lineNo: l1, unitPrice: 5 }, [{ unitPrice: 5 }]]) {
+    const res = await forClient(w, { unitPrices: bad });
+    assert.equal(res.status, 400, JSON.stringify(bad));
+    assert.match((await jsonOf(res)).code, /BAD_PRICE|UNKNOWN_LINE/);
+  }
+  assert.equal(snapshot(w.sqlite), before);
+  const res = await forClient(w, { unitPrices: [{ lineNo: l1, unitPrice: 40.456 }, { lineNo: l2, unitPrice: '10.5' }] });
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
+  const items = JSON.parse(w.orders()[0].items_json);
+  assert.equal(items[0].unitPrice, 40.46); assert.equal(items[0].lineTotal, 404.6);
+  assert.equal(items[1].unitPrice, 10.5); assert.equal(items[1].lineTotal, 52.5);
+  assert.equal(items[2].unitPrice, 20); assert.equal(items[3].unitPrice, 20);
+  assert.equal(w.orders()[0].total, 404.6 + 52.5 + 60 + 40);
+  assert.equal(JSON.parse(rows(w.sqlite, "SELECT after_json FROM audit_log WHERE action = 'order.create_on_behalf'")[0].after_json).pricedLines, 2);
+  // the admin fee editor still works on this order
+  const priced = await adminCall(w, { action: 'updateOrderPricing', orderNo: w.orders()[0].order_no, lines: [{ index: 0, setupFee: 10, printFee: 0, decoration: 'print' }] });
+  assert.equal(priced.status, 200);
+});
+test('create order for client: a product without a tier price needs the price Cyndi enters (PRICE_MISSING otherwise), a hidden product still blocks', async () => {
+  const w = await world();
+  await w.approveAll();
+  w.sqlite.prepare("UPDATE showcase_products SET pricing_json = '[]' WHERE id = 'p5'").run();
+  let res = await forClient(w);
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'PRICE_MISSING');
+  const pv = await jsonOf(await adminCall(w, { action: 'previewClientOrder', projectNo: w.projectNo }));
+  assert.equal(pv.ready, true); assert.deepEqual(pv.lines.filter((l) => l.sku === 'TE-05').map((l) => l.tierUnitPrice), [null, null]);
+  assert.equal(w.orders().length, 0);
+  const priced = pv.lines.filter((l) => l.sku === 'TE-05').map((l) => ({ lineNo: l.lineNo, unitPrice: 22 }));
+  w.sqlite.prepare("UPDATE showcase_products SET hidden = 1 WHERE id = 'p3'").run();
+  res = await forClient(w, { unitPrices: priced });
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'PRODUCT_UNAVAILABLE');
+  w.sqlite.prepare("UPDATE showcase_products SET hidden = 0 WHERE id = 'p3'").run();
+  res = await forClient(w, { unitPrices: priced });
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
+  assert.equal(w.orders()[0].total, 380 + 45 + 5 * 22);
+});
+test('create order for client: the order is marked as created by Cyndi on behalf of the client (audit row with the admin id and the time, no personal data) and Portal and admin show it', async () => {
+  const w = await world();
+  await w.approveAll();
+  const out = await jsonOf(await forClient(w));
+  const audit = rows(w.sqlite, "SELECT * FROM audit_log WHERE action = 'order.create_on_behalf'");
+  assert.equal(audit.length, 1);
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'order.confirm'"), 0, 'it is not recorded as the client\'s confirm');
+  assert.equal(audit[0].actor_kind, 'cyndi_admin'); assert.equal(audit[0].actor_id, 'ops-a');
+  assert.equal(audit[0].entity, 'order'); assert.equal(audit[0].entity_id, out.orderNo); assert.equal(audit[0].client_id, CLIENT_A);
+  assert.ok(audit[0].at && !Number.isNaN(Date.parse(audit[0].at)));
+  const after = JSON.parse(audit[0].after_json);
+  assert.equal(after.onBehalf, true); assert.equal(after.project, w.projectNo); assert.equal(after.total, 525); assert.equal(after.units, 20);
+  assert.ok(!/@/.test(JSON.stringify(audit)), 'no address in the audit row');
+  assert.equal(rows(w.sqlite, "SELECT * FROM audit_log WHERE action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'")[0].actor_kind, 'cyndi_admin');
+  const act = rows(w.sqlite, "SELECT * FROM client_project_activity WHERE action = 'order_created'")[0];
+  assert.match(act.detail, /by Cyndi on behalf of the client/);
+  // Portal: the client sees the marker, never the admin id
+  const d = await jsonOf(await w.call(dash.onRequestGet, DASH, { cookie: w.cookies.admin }));
+  const portal = d.orders.find((o) => o.id === out.orderNo);
+  assert.ok(portal.createdOnBehalf && portal.createdOnBehalf.at && typeof portal.createdOnBehalf.for === 'string');
+  assert.ok(!JSON.stringify(portal.createdOnBehalf).includes('ops-a'));
+  // Admin: marker with the admin id, the same order shape otherwise
+  const list = await jsonOf(await w.call(adminProjects.onRequestGet, '/api/admin/projects', { cookie: w.cookies.cyndi }));
+  const proj = list.projects.find((p) => p.id === w.projectNo);
+  assert.equal(proj.phase, 'ORDER_CONFIRMED');
+  assert.equal(proj.orders.find((o) => o.id === out.orderNo).createdOnBehalf.by, 'ops-a');
+  // a client's own confirm carries no marker
+  const x = await world();
+  await x.approveAll();
+  const mine = await jsonOf(await x.confirmOrder());
+  const dx = await jsonOf(await x.call(dash.onRequestGet, DASH, { cookie: x.cookies.admin }));
+  assert.equal(dx.orders.find((o) => o.id === mine.orderNo).createdOnBehalf, null);
+});
+test('create order for client: only a Cyndi admin session may call it; a client user (any role), another cookie and no cookie get 401 and nothing is written', async () => {
+  const w = await world();
+  await w.approveAll();
+  const before = snapshot(w.sqlite);
+  for (const who of ['admin', 'designer', 'viewer', 'buyer', 'shared', 'adminB']) {
+    for (const action of ['createOrderForClient', 'previewClientOrder']) {
+      const res = await adminCall(w, { action, projectNo: w.projectNo }, w.cookies[who]);
+      assert.ok([401, 403].includes(res.status), `${who} ${action} ${res.status}`);
+    }
+  }
+  for (const action of ['createOrderForClient', 'previewClientOrder']) assert.equal((await adminCall(w, { action, projectNo: w.projectNo }, null)).status, 401);
+  assert.equal(snapshot(w.sqlite), before);
+  assert.equal(w.phase(), 'MOCKUP_APPROVED');
+});
+test('create order for client: double submit, and the client confirm at the same moment, make exactly one order (the loser gets 409 ALREADY_CONFIRMED)', async () => {
+  const dbl = await world();
+  await dbl.approveAll();
+  const [a, b] = await Promise.all([forClient(dbl), forClient(dbl)]);
+  assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+  assert.equal(dbl.orders().length, 1);
+  assert.equal(count(dbl.sqlite, 'audit_log', "action = 'order.create_on_behalf'"), 1);
+  const w = await world();
+  await w.approveAll();
+  const results = await Promise.all([w.confirmOrder(), forClient(w), w.confirmOrder(), forClient(w)]);
+  assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409, 409]);
+  for (const r of results.filter((x) => x.status === 409)) assert.equal((await jsonOf(r)).code, 'ALREADY_CONFIRMED');
+  assert.equal(w.orders().length, 1);
+  assert.equal(count(w.sqlite, 'audit_log', "action IN ('order.confirm', 'order.create_on_behalf')"), 1, 'one audit row, for the winner');
+  assert.equal(w.phase(), 'ORDER_CONFIRMED');
+  // the gate re-check inside the batch: the client reopens between Cyndi's read and write -> nothing is written
+  const z = await world();
+  await z.approveAll();
+  let reopened = false;
+  const racing = { prepare: (sql) => z.db.prepare(sql), async batch(st) { if (!reopened) { reopened = true; await reopenSheet(z.db, { clientId: CLIENT_A, projectNo: z.projectNo, actor: ADMIN_A }); } return z.db.batch(st); } };
+  const res = await z.call(adminProjects.onRequestPost, '/api/admin/projects', { cookie: z.cookies.cyndi, method: 'POST', body: { action: 'createOrderForClient', projectNo: z.projectNo }, envOver: { DB: racing } });
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'STALE_VERSION');
+  assert.equal(z.orders().length, 0);
+  assert.equal(count(z.sqlite, 'audit_log', "action = 'order.create_on_behalf'"), 0);
+});
+test('create order for client: a project already ordered (old ORD- row, ORDER_CONFIRMED or COMPLETED) answers 409 ALREADY_CONFIRMED and writes nothing', async () => {
+  const w = await world();
+  await w.approveAll();
+  await jsonOf(await w.confirmOrder());
+  const before = snapshot(w.sqlite);
+  const res = await forClient(w);
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'ALREADY_CONFIRMED');
+  const pv = await jsonOf(await adminCall(w, { action: 'previewClientOrder', projectNo: w.projectNo }));
+  assert.equal(pv.ready, false); assert.equal(pv.code, 'ALREADY_CONFIRMED');
+  assert.equal(snapshot(w.sqlite), before);
+  const y = await world();
+  await y.approveAll();
+  y.sqlite.prepare("UPDATE client_projects SET phase = 'COMPLETED' WHERE project_no = ?").run(y.projectNo);
+  assert.equal((await jsonOf(await forClient(y))).code, 'ALREADY_CONFIRMED');
+  assert.equal(y.orders().length, 0);
+});
+test('create order for client: the admin page has the button (disabled with the reason unless the project is at MOCKUP_APPROVED) and the confirm dialog with unit price inputs', () => {
+  const page = readFileSync(new URL('../product-showcase/public/admin/projects.html', import.meta.url), 'utf8');
+  assert.match(page, /id="createForClient"'\+\(gate\.ok\?'':' disabled'\)/);
+  assert.match(page, /Waiting for the client to approve all mockups/);
+  assert.match(page, /p\.phase==='MOCKUP_APPROVED'/);
+  assert.match(page, /action:'previewClientOrder'/); assert.match(page, /action:'createOrderForClient'/);
+  assert.match(page, /data-up=/);
+  assert.match(page, /Created by Cyndi on behalf of/);
+  const portal = readFileSync(new URL('../product-showcase/public/portal/dashboard/index.html', import.meta.url), 'utf8');
+  assert.match(portal, /Created by Cyndi on behalf of '\+esc\(o\.createdOnBehalf/);
 });

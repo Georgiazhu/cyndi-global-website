@@ -42,6 +42,9 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
 .msg{padding:10px 12px;border-radius:8px;font-size:12px;margin-bottom:12px;display:none}.msg.err{display:block;background:#fff1eb;color:#9a3d22}.msg.ok{display:block;background:#e8f8ef;color:#1e7040}
 .feed{list-style:none;margin:0;padding:0}.feed li{padding:7px 0;border-bottom:1px solid #f0f3f6;font-size:12px}.feed li .t{color:var(--muted);font-size:10.5px}
 .empty{padding:22px;text-align:center;color:var(--muted)}.hidden{display:none!important}
+.ofc-back{position:fixed;inset:0;background:#0f1f3a99;display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
+.ofc{background:#fff;border-radius:12px;padding:20px;max-width:760px;width:100%;max-height:90vh;overflow:auto}
+.ofc input.up{width:110px}.behalf{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:10px;background:#fff3e8;color:#9a5a1f;font-size:10.5px;font-weight:700}
 .tabs{display:flex;gap:6px;margin-bottom:14px}.tabs button{background:#eef1f4;color:#45566a}.tabs button.on{background:var(--navy);color:#fff}
 </style>
 <link rel="stylesheet" href="/portal/dashboard/tabs.css">
@@ -217,15 +220,49 @@ function renderTab(p){
         '<td><select data-dec="'+o.id+'-'+i+'">'+['','print','embroidery'].map(x=>'<option'+(String(it[9]||'')===x?' selected':'')+'>'+x+'</option>').join('')+'</select></td>'+
         '<td><input type="number" min="0" step="0.01" value="'+Number(it[7]||0)+'" data-setup="'+o.id+'-'+i+'"></td>'+
         '<td><input type="number" min="0" step="0.01" value="'+Number(it[8]||0)+'" data-print="'+o.id+'-'+i+'"></td><td><b>'+money(it[6])+'</b></td></tr>').join('');
-      return '<div style="border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px"><h3>'+esc(o.id)+' · <span class="pill">'+esc(o.channelLabel||o.channel||'M1')+'</span> · '+esc(o.created)+' · current total '+money(o.total)+'</h3>'+
+      const behalf=o.createdOnBehalf?'<div class="behalf">Created by Cyndi on behalf of '+esc(o.createdOnBehalf.for||'the client')+' · '+esc(o.createdOnBehalf.by||'')+' · '+esc(o.createdOnBehalf.at||'')+'</div>':'';
+      return '<div style="border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px"><h3>'+esc(o.id)+' · <span class="pill">'+esc(o.channelLabel||o.channel||'M1')+'</span> · '+esc(o.created)+' · current total '+money(o.total)+'</h3>'+behalf+
         '<table><thead><tr><th>Product</th><th>SKU</th><th>Variant</th><th>Qty</th><th>Unit</th><th>Decoration</th><th>Setup fee</th><th>Print fee / pc</th><th>Line</th></tr></thead><tbody>'+lines+'</tbody></table>'+
         '<div class="row" style="margin-top:8px"><button class="line sm" data-price-order="'+esc(o.id)+'">Save fees & update total</button><span class="hint">Clients see the updated total in their Orders page.</span></div></div>';
     }).join('')||'<div class="hint">No orders for this project yet.</div>';
-    box.innerHTML='<h3>Orders</h3><div class="hint">The client confirms the purchase order after every design is approved; Cyndi cannot create or sign it. Add setup and per-piece decoration fees below; clients see the updated total in their Orders page. (Quotes will replace this step.)</div>'+
+    const gate=orderGate(p);
+    box.innerHTML='<h3>Orders</h3><div class="hint">The client can confirm the purchase order after every design is approved, or Cyndi can create it here on the client\'s behalf (same checks: the client\'s confirmed selection and all mockups approved; the lines come only from that selection). Add setup and per-piece decoration fees below; clients see the updated total in their Orders page.</div>'+
+      '<div class="row" style="margin-top:10px"><button class="primary" id="createForClient"'+(gate.ok?'':' disabled')+'>Create order for client</button>'+(gate.ok?'':'<span class="hint" id="createForClientWhy">'+esc(gate.reason)+'</span>')+'</div>'+
       ordersHtml+
       '<h3>Latest actions</h3><ul class="feed">'+feedHtml(p)+'</ul>';
     document.querySelectorAll('[data-price-order]').forEach(b=>b.addEventListener('click',()=>saveOrderPricing(p,b.dataset.priceOrder)));
+    if(gate.ok)$('createForClient').addEventListener('click',()=>openCreateForClient(p));
   }
+}
+function orderGate(p){
+  if((p.orders||[]).some(o=>/^ORD-/.test(o.id))||p.phase==='ORDER_CONFIRMED'||p.phase==='COMPLETED')return{ok:false,reason:'This project already has an order'};
+  if(p.phase==='MOCKUP_APPROVED')return{ok:true};
+  if(p.phase==='SELECTION_CONFIRMED')return{ok:false,reason:'Waiting for the client to approve all mockups'};
+  if(p.phase==='CANCELLED')return{ok:false,reason:'This project is cancelled'};
+  return{ok:false,reason:'Waiting for the client to confirm the selection'};
+}
+function closeCreateForClient(){const el=$('ofcBack');if(el)el.remove()}
+async function openCreateForClient(p){
+  closeCreateForClient();
+  let pv;
+  try{pv=await post({action:'previewClientOrder',projectNo:p.id})}catch(e){msg(e.message,false);return}
+  if(!pv.ready){msg(pv.message||'The order cannot be created yet',false);return}
+  const back=document.createElement('div');back.className='ofc-back';back.id='ofcBack';
+  const rows=pv.lines.map(l=>'<tr><td><b>'+esc(l.name)+'</b><div class="hint">'+esc(l.sku)+'</div></td><td>'+esc(l.color||'—')+'</td><td>'+esc(l.size||'—')+'</td><td>'+Number(l.qty)+'</td>'+
+    '<td><input class="up" type="number" min="0.01" step="0.01" data-up="'+Number(l.lineNo)+'" value="'+(l.tierUnitPrice==null?'':Number(l.tierUnitPrice))+'" placeholder="required"></td></tr>').join('');
+  back.innerHTML='<div class="ofc" role="dialog" aria-modal="true" aria-label="Create order for client"><h2>Create order for client</h2>'+
+    '<div class="hint">'+esc(p.title)+' · '+esc(p.id)+' · for '+esc(p.customerName||p.customerEmail||'the client')+'. The order takes effect immediately, as if the client had confirmed it; it is marked "Created by Cyndi on behalf of the client". The lines are the client\'s confirmed selection.</div>'+
+    '<table style="margin-top:10px"><thead><tr><th>Product</th><th>Colour</th><th>Size</th><th>Qty</th><th>Unit price ($)</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="line" id="ofcCancel">Cancel</button><button class="primary" id="ofcOk">Create the order now</button></div></div>';
+  document.body.appendChild(back);
+  $('ofcCancel').addEventListener('click',closeCreateForClient);
+  $('ofcOk').addEventListener('click',async()=>{
+    const unitPrices=[];
+    for(const inp of back.querySelectorAll('[data-up]')){const v=Number(inp.value);if(!(v>0)){inp.focus();msg('Enter a unit price above 0 for every line',false);return}unitPrices.push({lineNo:Number(inp.dataset.up),unitPrice:v})}
+    $('ofcOk').disabled=true;
+    try{const r=await post({action:'createOrderForClient',projectNo:p.id,unitPrices});closeCreateForClient();state.tab=3;await refresh();msg('Order '+r.orderNo+' created for the client · '+money(r.total),true)}
+    catch(e){$('ofcOk').disabled=false;msg(e.message,false)}
+  });
 }
 function feedHtml(p){return (p.activity.slice(0,12).map(a=>'<li><b>'+esc(a.action.replace(/_/g,' '))+'</b> — '+esc(a.detail)+' <span class="t">· '+esc(a.actor)+' · '+esc((a.at||'').slice(0,16).replace('T',' '))+'</span></li>').join('')||'<li class="hint">No activity yet.</li>')}
 async function refresh(custId){

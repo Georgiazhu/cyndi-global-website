@@ -669,7 +669,7 @@ function renderOrders(){
       return esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+esc(i[3])+') · '+money(i[6]||0)+(fees?' ['+esc(fees)+']':'');
     }).join('<br>');
     const cancelled=String(o.status||'').toLowerCase()==='cancelled';
-    return '<tr><td><b>'+esc(o.id)+'</b></td><td>'+channelPill(o.channel||'M1')+'</td><td>'+esc(o.project||'—')+'</td><td>'+items+'</td>'
+    return '<tr><td><b>'+esc(o.id)+'</b>'+(o.createdOnBehalf?'<div style="font-size:11px;color:var(--muted);margin-top:3px">Created by Cyndi on behalf of '+esc(o.createdOnBehalf.for||'your team')+'</div>':'')+'</td><td>'+channelPill(o.channel||'M1')+'</td><td>'+esc(o.project||'—')+'</td><td>'+items+'</td>'
       +'<td><b>'+esc(o.items.reduce((a,b)=>a+(Number(b[3])||0),0))+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
       +'<td><span class="pill '+(cancelled?'orange':'green')+'">'+esc(o.status||'Confirmed')+'</span></td>'
       +'<td>'+(cancelled?'<span style="color:var(--muted)">No change</span>':'<span class="pill ok">+ Add to stock</span>')+'</td></tr>';
