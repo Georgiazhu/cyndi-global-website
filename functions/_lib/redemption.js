@@ -523,9 +523,18 @@ export async function setPortalItems(db, customer, portalId, items, actor) {
   await ownedPortal(db, customer, portalId);
   const allowed = new Set();
   // Client tier: only products of the caller's own client that sit in its showcase pool (pool null = not curated).
-  const rows = customer?.clientId != null
-    ? await db.prepare('SELECT id FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0').bind(Number(customer.clientId)).all()
-    : await db.prepare('SELECT id FROM showcase_products').all();
+  // Hidden products are never offered to a client; a database without the `hidden` column has nothing hidden.
+  let rows;
+  if (customer?.clientId != null) {
+    try {
+      rows = await db.prepare('SELECT id FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0').bind(Number(customer.clientId)).all();
+    } catch (e) {
+      if (!/no such column: hidden/i.test(e?.message || '')) throw e;
+      rows = await db.prepare('SELECT id FROM showcase_products WHERE client_id = ?1').bind(Number(customer.clientId)).all();
+    }
+  } else {
+    rows = await db.prepare('SELECT id FROM showcase_products').all();
+  }
   for (const r of rows.results || []) allowed.add(String(r.id));
   if (customer?.clientId != null) {
     const pool = await getClientPool(db, customer.clientId, customer.id);

@@ -303,7 +303,7 @@ export async function onRequestPost({ request, env }) {
       // An existing row is only overwritten while its colours, sizes and stock are what the
       // guard (and a concurrent inventory track) saw; otherwise 0 rows change -> 409.
       const lock = existing
-        ? ` WHERE showcase_products.colors_json IS ?27 AND showcase_products.sizes_json IS ?28${invRows ? ` AND ${INV_FINGERPRINT_SQL} IS ?29` : ''}`
+        ? ` WHERE showcase_products.colors_json IS ?25 AND showcase_products.sizes_json IS ?26${invRows ? ` AND ${INV_FINGERPRINT_SQL} IS ?27` : ''}`
         : '';
       const lockBinds = existing
         ? [existing.colors_json ?? null, existing.sizes_json ?? null, ...(invRows ? [inventoryFingerprint(invRows)] : [])]
@@ -315,7 +315,7 @@ export async function onRequestPost({ request, env }) {
             image, gallery_json, colors_json, sizes_json, pricing_json,
             price_includes, price_notes_json, charges_json, currency, spec, moq, lead_time,
             size_chart, hidden, compact, sort, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24)
          ON CONFLICT(id) DO UPDATE SET
            category_id=?2, sku=?3, name=?4, description=?5, features_json=?6,
            materials=?7, image=?8, gallery_json=?9, colors_json=?10, sizes_json=?11,

@@ -116,7 +116,7 @@ import { ensureDashboardSchema } from '../../functions/_lib/dashboard.js';
 const PRODUCTS_DDL = `CREATE TABLE showcase_products (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, sku TEXT, name TEXT NOT NULL,
   description TEXT, features_json TEXT, materials TEXT, image TEXT, gallery_json TEXT, colors_json TEXT, sizes_json TEXT, pricing_json TEXT,
   price_includes TEXT, price_notes_json TEXT, charges_json TEXT, currency TEXT NOT NULL DEFAULT '$', spec TEXT, moq INTEGER, lead_time INTEGER,
-  size_chart TEXT, sort INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, client_id INTEGER)`;
+  size_chart TEXT, hidden INTEGER NOT NULL DEFAULT 0, compact INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL, client_id INTEGER)`;
 const CATEGORIES_DDL = `CREATE TABLE showcase_categories (id TEXT PRIMARY KEY, name TEXT NOT NULL, sort INTEGER NOT NULL DEFAULT 0,
   updated_at TEXT NOT NULL, client_id INTEGER)`;
 export const ITEM = (extra = {}) => ({

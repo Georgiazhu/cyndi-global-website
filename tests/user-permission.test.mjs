@@ -1028,7 +1028,7 @@ test('T4: what a viewer / designer does see: the catalogue without price keys, n
   const w = await p2World();
   const sc = await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies.viewer }));
   const hoodie = sc.categories[0].products.find((p) => p.id === 'pa1');
-  assert.deepEqual(Object.keys(hoodie).sort(), ['colors', 'description', 'features', 'gallery', 'id', 'image', 'leadTime', 'materials', 'moq', 'name', 'sizeChart', 'sizes', 'sku', 'spec']);
+  assert.deepEqual(Object.keys(hoodie).sort(), ['colors', 'compact', 'description', 'features', 'gallery', 'id', 'image', 'leadTime', 'materials', 'moq', 'name', 'sizeChart', 'sizes', 'sku', 'spec']);
   assert.deepEqual(sc.meta.recipients, [{ name: 'Rita Example', company: 'Example Co' }]);
   assert.equal(sc.meta.disclaimer, undefined, 'the price disclaimer goes to roles that see prices');
   assert.doesNotMatch(JSON.stringify(sc), /rita@example|stock|available/);
