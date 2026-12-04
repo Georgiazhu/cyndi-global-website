@@ -50,9 +50,10 @@ export const ROLE_CAPS = Object.freeze({
   // Viewer: only the shortlist (D23: no mockups). No price, no stock.
   client_viewer: Object.freeze([...BASE, 'shortlist.view']),
   // Transitional shared HRT account: exactly what it can do today (browse, price, stock, cart orders,
-  // channels, approvals). No signing, no user management, no reports, no mockups.
+  // channels, approvals) plus the company projects and shortlist. No signing, no user management, no reports,
+  // no mockups.
   client_shared: Object.freeze([
-    ...BASE, 'price.view', 'inventory.view', 'order.place', 'redemption.manage', 'redemption.approve',
+    ...BASE, 'price.view', 'inventory.view', 'shortlist.view', 'order.place', 'redemption.manage', 'redemption.approve',
   ]),
 });
 // Passed to requireClientCapability by endpoints that any active member may call (GET /api/client/me).

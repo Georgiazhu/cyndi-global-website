@@ -19,6 +19,7 @@
 // ensureMockupSchema only; the S3a functions are not blocked by it (reset: scripts/reset-local-mockup-tables.sql).
 import { RDX_TABLES_DDL } from './redemption-schema.js';
 import { ensureTenancyColumns, tenAddMissingColumns } from './tenancy-schema.js';
+import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 
 export const SEL_TABLES_DDL = [
   // Showcase (D26): one row per project, no versions. draft = hidden from the client, published = visible.
@@ -212,6 +213,12 @@ export function ensureSelectionSchema(db) {
   if (!ready) {
     ready = (async () => {
       await ensureTenancyColumns(db);
+      // Fast path (one read): every table, index and column already exists, so no DDL runs on a cold isolate.
+      // The old-shape check still runs (reads only): an old-shape table has the same names.
+      if (await schemaPresent(db, {
+        objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS]),
+        columns: SEL_COLUMNS.map(([t, c]) => `${t}.${c}`),
+      })) { await assertNotOldShape(db); return; }
       for (const sql of SHARED_FROM_0019) await db.prepare(sql).run();
       await assertNotOldShape(db); // before the DDL: an index on a new column would fail on an old-shape table
       for (const sql of SEL_TABLES_DDL) await db.prepare(sql).run();

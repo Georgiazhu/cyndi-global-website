@@ -463,7 +463,11 @@ function newOrderLine(productIndex){
   return {id:'line'+(++lineSeq),productIndex,color:colors[0],size:sizes[0],qty:24};
 }
 
+let myCaps=null;
+// null = capabilities unknown (preview data): do not hide anything.
+function can(c){return !myCaps||myCaps.indexOf(c)!==-1;}
 function apply(d){
+  myCaps=Array.isArray(d.capabilities)?d.capabilities:null;
   projects=d.projects||[];orders=d.orders||[];inventory=d.inventory||[];
   showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
   live=!!d.user;
@@ -798,6 +802,8 @@ const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewar
 let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
 
 async function loadPortals(){
+  // Requisition channels belong to redemption.manage; other roles never ask for them (no 403 after sign-in).
+  if(live&&!can('redemption.manage')){renderPortals();renderRequisitions();return;}
   try{
     const r=await fetch('/api/portal/portals/',{cache:'no-store'});
     if(!r.ok)return;

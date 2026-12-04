@@ -2,11 +2,18 @@
 // 线上 D1 无需手工执行 migration：首次调用时按需建表/加列（DDL 错误吞掉，幂等）。
 // 与 migrations/0014_customer_portal.sql 完全等价。
 
+import { schemaPresent } from './schema-probe.js';
 let schemaReady = null; // 每个 isolate 只跑一次
 
 export async function ensurePortalSchema(db) {
   if (schemaReady) return schemaReady;
   schemaReady = (async () => {
+    // Fast path: tables, indexes and columns are already in place (the normal case): no DDL, no legacy role upgrade.
+    if (await schemaPresent(db, {
+      objects: ['portal_projects', 'idx_portal_projects_status', 'portal_password_resets', 'idx_portal_resets_customer',
+        'idx_portal_resets_email', 'portal_registrations', 'idx_portal_registrations_email'],
+      columns: ['customers.portal_role', 'customers.must_change_password'],
+    })) return;
     // customers 新列（重复列错误吞掉）
     for (const sql of [
       `ALTER TABLE customers ADD COLUMN portal_role TEXT NOT NULL DEFAULT 'viewer'`,
