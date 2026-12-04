@@ -1,0 +1,889 @@
+// Domain logic for steps 4-5 of the six-step workflow: ONE mockup per product (D32), created automatically when the client
+// confirms the selection (D33), submitted by Cyndi, approved or returned by the client one by one, and Gate 2 (D34).
+// workflow-redesign.md §3 steps 4-5, §4, §5, §13.2, §14.3.2-14.3.4, §16 S3b and §16.2; workflow-decisions.md D31-D35.
+//
+// PURE DOMAIN LAYER, like selection.js: no HTTP, no cookies. The endpoint authenticates first (requireClientCapability /
+// requireCyndiAdmin) and passes in WHO is acting and WHAT that identity may do:
+//   * client tier   args: { clientId, actor: {kind:'client_user', id: customers.id}, caps: ctx.caps, ... }
+//   * Cyndi (admin) args: { actor: {kind:'cyndi_admin', id: <admin user name>}, ... }  (clientId optional; when given the
+//                          mockup / project must belong to it, else NOT_FOUND)
+// Every function re-checks the capability itself (defence in depth): a client function without `caps`, or with the wrong
+// capability, is NO_CAPABILITY (403); a Cyndi admin can NEVER approve or return for the client (NO_CAPABILITY), and a client
+// can never upload a design file or submit. clientId always comes from the membership row, never from the request.
+//
+// Tenant rule: every client-tier query carries client_id. A mockup, file, asset or project of another client looks exactly
+// like one that does not exist (NOT_FOUND). 403 is only for a missing capability and does not depend on the id.
+// Atomicity: every write is one db.batch() that starts with guardStmt() and ends with a result check (§3 hard rule). Nothing
+// relies on meta.changes after the commit. The 0021b / 0021c triggers are a back-stop, the code works without them.
+// No e-mail anywhere (D31). No price, no stock anywhere (a mockup has none). No personal data in audit_log: ids, rounds, counts.
+// Files: PNG / JPEG / WebP only, recognised by the leading bytes (upload-sniff.js), never by the declared type or the name,
+// <= 10 MB, R2 only (no bucket = STORAGE_UNAVAILABLE, nothing is stored in D1). Keys are random and private
+// (`mockups/...`, `assets/...`; /api/media serves `warehouse/...` only); reading goes through getFileForRead + an
+// authenticated route (phase 2).
+//
+// ===== EXPORTED API ======================================================================================
+//   MockupError(code, message, {status, details})   extends SelectionError; MOCKUP_ERROR_CODES; MOCKUP_LIMITS
+//   ensureMockupTodos(db, {projectNo, clientId, actor?, now?}) -> {revision, created, revived, voided, kept, phase}
+//        idempotent; the same four writes as the confirm batch (mockup-sql.js), then Gate 2 is recomputed in BOTH directions
+//        (SELECTION_CONFIRMED <-> MOCKUP_APPROVED). errors: INVALID_INPUT, NOT_FOUND, GATE1_NOT_CONFIRMED, WRONG_PHASE
+//   listMockupTodos(db, {clientId?, projectNo?}) -> {items, counts:{mockups, projects}}   (Cyndi; todo + returned; no actor needed
+//        because it only reads; the endpoint checks the admin cookie)
+//   listMockups(db, {actor, clientId?, caps?, projectNo?, status?}) -> {groups, counts, truncated}
+//        client: needs mockup.view; never a todo, never a file with round NULL; groups have progress {ready,total}
+//        Cyndi: everything incl. todo and files still in preparation
+//   getMockup(db, {actor, mockupId, clientId?, caps?}) -> mockup view (same visibility rules)
+//   uploadMockupFile(db, {actor:cyndi, bucket, mockupId, bytes, label?, clientId?, now?}) -> {file, mockup}
+//   deleteMockupFile(db, {actor:cyndi, bucket?, mockupId, fileId, clientId?, now?}) -> {deleted:true}   only a file of the round in preparation
+//   submitMockup(db, {actor:cyndi, mockupId, note?, clientId?, now?}) -> {mockup, files}
+//   approveMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash, ipHash?, now?}) -> {mockup, project, gate2}
+//   returnMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash?, reason, ipHash?, now?}) -> {mockup, project}
+//   addComment(db, {actor, caps?, clientId?, mockupId, body, now?}) -> {comment}
+//   uploadAsset(db, {actor:client, caps, clientId, bucket, projectNo, bytes, fileName?, now?}) -> {asset}
+//   listAssets(db, {actor, caps?, clientId?, projectNo}) -> {assets}
+//   getFileForRead(db, {actor, kind:'mockup'|'asset', fileId, clientId?, caps?}) -> {key, contentType, size, sha256, fileName?}
+//        the authenticated read path decides here what a caller may open; the route streams the object with the stored type
+//   assertGate2(db, projectNo, {revision?, contentHash?, clientId?}) -> {ok:true, revision, contentHash, mockupIds} | {ok:false, code:'GATE2_NOT_APPROVED', status:409}
+// ==========================================================================================================
+import { auditStatement } from './audit.js';
+import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
+import { logActivity } from './project-activity.js';
+import { ensureMockupSchema } from './selection-schema.js';
+import { PROJECT_NO_RE, SelectionError, computeContentHash, phaseStmt } from './selection.js';
+import {
+  MOCKUP_TODO_STATUSES, gate2ConditionSql, mockupSyncAuditStatement, mockupSyncStatements, mockupsConsistentSql, planMockupSync,
+} from './mockup-sql.js';
+import { sniffImageType } from './upload-sniff.js';
+
+export { gate2ConditionSql };
+export const MOCKUP_LIMITS = Object.freeze({
+  FILE_BYTES: 10 * 1024 * 1024, FILES_PER_ROUND: 20, ASSETS_PER_PROJECT: 50, LABEL: 80, NOTE: 600, REASON: 600, COMMENT: 2000,
+  COMMENTS_PER_MOCKUP: 300, FILE_NAME: 120, MAX_GROUPS: 100, TODO_ITEMS: 200,
+});
+const CHUNK = 90; // D1 allows 100 bound values per statement
+const HASH_RE = /^[a-f0-9]{64}$/;
+const CLIENT_STATUS_FILTER = ['submitted', 'approved', 'returned', 'void'];
+const ADMIN_STATUS_FILTER = ['todo', 'submitted', 'approved', 'returned', 'void'];
+
+// ---- errors ----------------------------------------------------------------------------------------------
+const STATUS = {
+  NO_CAPABILITY: 403, GATE2_NOT_APPROVED: 409, WRONG_STATUS: 409, MOCKUP_VOID: 409, NO_FILES: 409, FILE_LIMIT: 409,
+  FILE_TOO_LARGE: 413, UNSUPPORTED_FILE_TYPE: 400, STORAGE_UNAVAILABLE: 503, STORAGE_ERROR: 503,
+  NOT_FOUND: 404, INVALID_INPUT: 400, STALE_VERSION: 409, GATE1_NOT_CONFIRMED: 409, WRONG_PHASE: 409, CONFLICT: 409,
+  SCHEMA_MISSING: 503, SCHEMA_OUTDATED: 503, LIMIT_EXCEEDED: 400,
+};
+export const MOCKUP_ERROR_CODES = Object.freeze(Object.keys(STATUS));
+export class MockupError extends SelectionError {
+  constructor(code, message, { status, details } = {}) {
+    super(code, message, { status: status || STATUS[code] || 400, details });
+    this.name = 'MockupError';
+  }
+}
+const fail = (code, message, details) => new MockupError(code, message, { details });
+const invalid = (field, reason, message) => fail('INVALID_INPUT', message || `Invalid ${field}`, { field, reason });
+const notFound = (what = 'Not found') => fail('NOT_FOUND', what);
+
+// ---- small helpers -------------------------------------------------------------------------------------------
+const nowIso = () => new Date().toISOString();
+const isObj = (v) => !!v && typeof v === 'object' && !Array.isArray(v);
+const CTRL_ALL = /[\u0000-\u001F\u007F]/g;
+const CTRL_KEEP_NL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+const marks = (n, from = 1) => Array.from({ length: n }, (_, i) => `?${i + from}`).join(', ');
+function chunks(list, size = CHUNK) {
+  const out = [];
+  for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size));
+  return out;
+}
+function posInt(v, field, { optional = false } = {}) {
+  if (v === undefined || v === null || v === '') {
+    if (optional) return undefined;
+    throw invalid(field, 'required');
+  }
+  const n = typeof v === 'number' ? v : (typeof v === 'string' && /^\d{1,12}$/.test(v) ? Number(v) : NaN);
+  if (!Number.isInteger(n) || n < 1) throw invalid(field, 'range');
+  return n;
+}
+const projectNoOf = (v) => {
+  if (typeof v !== 'string' || !PROJECT_NO_RE.test(v)) throw invalid('projectNo', 'format', 'Invalid project number');
+  return v;
+};
+function text(v, field, max, { newline = false, required = false } = {}) {
+  if (v === undefined || v === null) {
+    if (required) throw invalid(field, 'required');
+    return '';
+  }
+  if (typeof v !== 'string') throw invalid(field, 'type');
+  const s = v.replace(newline ? CTRL_KEEP_NL : CTRL_ALL, '').trim();
+  if (required && !s) throw invalid(field, 'required');
+  if (s.length > max) throw invalid(field, 'too_long', `${field} is too long (max ${max})`);
+  return s;
+}
+const capsOf = (caps) => (caps instanceof Set ? caps : new Set(Array.isArray(caps) ? caps : []));
+/** NO_CAPABILITY unless the passed capability set has `cap`. A missing set fails closed. */
+function needCap(caps, cap) {
+  if (!capsOf(caps).has(cap)) throw fail('NO_CAPABILITY', 'You do not have permission to do this', { capability: cap });
+}
+/** The acting identity. kinds: the allowed actor kinds of the function. Returns the audit shape plus the raw id. */
+function actorOf(actor, kinds) {
+  if (!isObj(actor) || !kinds.includes(actor.kind) || actor.id === undefined || actor.id === null || String(actor.id) === '') {
+    // a wrong KIND is a permission problem (a client calling Cyndi's function or the other way round), not a typo
+    if (isObj(actor) && typeof actor.kind === 'string' && ['client_user', 'cyndi_admin', 'system'].includes(actor.kind)) {
+      throw fail('NO_CAPABILITY', 'You do not have permission to do this', { actorKind: actor.kind });
+    }
+    throw invalid('actor', 'required', 'actor is required');
+  }
+  return { actorKind: actor.kind, actorId: String(actor.id).slice(0, 120) };
+}
+async function prep(db) {
+  if (!db || typeof db.prepare !== 'function') throw new Error('mockups: db is required');
+  try { await ensureMockupSchema(db); } catch (e) {
+    if (e?.code === 'SCHEMA_OUTDATED') throw fail('SCHEMA_OUTDATED', e.message, { columns: e.columns });
+    throw e;
+  }
+}
+class GuardFailure extends Error {}
+function mapDbError(e) {
+  if (e instanceof SelectionError || e instanceof GuardFailure) return e;
+  if (isBatchGuardError(e)) return new GuardFailure('guard');
+  const msg = `${String(e?.message || e || '')} ${String(e?.cause?.message || '')}`;
+  if (/GATE1_NOT_CONFIRMED/.test(msg)) return fail('GATE1_NOT_CONFIRMED', 'The selection sheet is not confirmed (Gate 1)');
+  if (/MOCKUP_FILE_LOCKED|MOCKUP_EDGE_NOT_ALLOWED|DOCUMENT_IMMUTABLE/.test(msg)) return fail('WRONG_STATUS', 'The mockup is not in a state that allows this');
+  if (/UNIQUE constraint failed|PRIMARY KEY/.test(msg)) return fail('CONFLICT', 'The mockup changed at the same moment, please retry');
+  if (/no such table|no such column/i.test(msg)) return fail('SCHEMA_MISSING', 'The mockup tables are not installed yet');
+  return e;
+}
+async function runBatch(db, statements) {
+  try { return await db.batch(statements); } catch (e) { throw mapDbError(e); }
+}
+const sha256Hex = async (bytes) => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes))]
+  .map((b) => b.toString(16).padStart(2, '0')).join('');
+const hashOf = async (value) => sha256Hex(new TextEncoder().encode(JSON.stringify(value)));
+
+// ---- loading ---------------------------------------------------------------------------------------------------
+const MOCKUP_COLS = `m.id, m.project_no, m.client_id, m.product_id, m.status, m.round, m.selection_revision, m.selection_hash, m.lines_hash,
+  m.note, m.content_hash, m.submitted_at, m.decided_by, m.decided_at, m.decision_note, m.created_at, m.updated_at, p.phase AS project_phase, p.title AS project_title`;
+/** A mockup row (with its project's phase) or NOT_FOUND. clientId given = only that client's mockups. */
+async function loadMockup(db, mockupId, clientId) {
+  const sql = `SELECT ${MOCKUP_COLS} FROM mockups m JOIN client_projects p ON p.project_no = m.project_no
+    WHERE m.id = ?1${clientId == null ? '' : ' AND m.client_id = ?2'}`;
+  const row = await (clientId == null ? db.prepare(sql).bind(mockupId) : db.prepare(sql).bind(mockupId, clientId)).first();
+  if (!row) throw notFound('Mockup not found');
+  return row;
+}
+async function sheetOf(db, projectNo) {
+  return db.prepare('SELECT status, revision, content_hash, client_id FROM selection_sheets WHERE project_no = ?1').bind(projectNo).first();
+}
+/** Gate 1 for one mockup: the sheet is confirmed (else GATE1_NOT_CONFIRMED) and the mockup is bound to it (else STALE_VERSION). */
+function assertBound(m, sheet) {
+  if (!sheet || sheet.status !== 'confirmed') throw fail('GATE1_NOT_CONFIRMED', 'The selection sheet is being changed (Gate 1)');
+  if (Number(sheet.revision) !== Number(m.selection_revision) || sheet.content_hash !== m.selection_hash) {
+    throw fail('STALE_VERSION', 'The mockup was made for an earlier version of the selection', { currentRevision: Number(sheet.revision) });
+  }
+  if (!['SELECTION_CONFIRMED', 'MOCKUP_APPROVED'].includes(m.project_phase)) throw fail('WRONG_PHASE', 'The project is closed', { phase: m.project_phase });
+}
+// "This mockup (?1) is bound to the confirmed sheet and its project is open": the SQL form of assertBound, first statement of every write.
+const BOUND_SQL = `EXISTS (SELECT 1 FROM mockups m JOIN selection_sheets s ON s.project_no = m.project_no AND s.status = 'confirmed'
+  AND s.revision = m.selection_revision AND s.content_hash = m.selection_hash
+  JOIN client_projects p ON p.project_no = m.project_no AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED') WHERE m.id = ?1`;
+const productLines = async (db, projectNo, productId) => (await db.prepare(`SELECT product_id, color_id, size, qty, note FROM selection_sheet_lines
+  WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no`).bind(projectNo, productId).all()).results || [];
+const touch = async (db, projectNo, actorName, kind, detail, side) => logActivity(db, projectNo, actorName || (side === 'admin' ? 'Cyndi' : 'Client'), kind, detail, side);
+
+// ---- ensureMockupTodos -----------------------------------------------------------------------------------
+/**
+ * Make the mockups of a confirmed selection exactly right, idempotently. confirmSheet does the same inside its own batch
+ * (mockup-sql.js); this is the standalone version (repair, seed scripts, tests). One todo per distinct product, a void mockup whose
+ * product is back returns to todo on the same row, mockups of products that left become void, kept ones move to the current
+ * (revision, hash), then Gate 2 is recomputed in both directions. A second call changes nothing.
+ */
+export async function ensureMockupTodos(db, args) {
+  await prep(db);
+  const projectNo = projectNoOf(args?.projectNo);
+  const clientId = posInt(args?.clientId, 'clientId');
+  const actor = actorOf(args?.actor || { kind: 'system', id: 'system' }, ['client_user', 'cyndi_admin', 'system']);
+  const now = args?.now || nowIso();
+  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+  if (!project) throw notFound('Project not found');
+  const sheet = await sheetOf(db, projectNo);
+  if (!sheet || sheet.status !== 'confirmed' || Number(sheet.client_id) !== clientId) throw fail('GATE1_NOT_CONFIRMED', 'The selection sheet is not confirmed (Gate 1)');
+  if (!['SELECTION_CONFIRMED', 'MOCKUP_APPROVED'].includes(project.phase)) throw fail('WRONG_PHASE', 'The project is not at the mockup step', { phase: project.phase });
+  const revision = Number(sheet.revision);
+  const hash = sheet.content_hash;
+  const lines = (await db.prepare('SELECT DISTINCT product_id FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).all()).results || [];
+  const plan = await planMockupSync(db, { projectNo, clientId, productIds: lines.map((l) => l.product_id) });
+  const changed = plan.created + plan.revived + plan.voided > 0;
+  const statements = [
+    guardStmt(db, `EXISTS (SELECT 1 FROM selection_sheets s JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
+      WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'confirmed' AND s.revision = ?3 AND s.content_hash = ?4
+        AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))`, [projectNo, clientId, revision, hash]),
+    ...mockupSyncStatements(db, { projectNo, clientId, revision, hash, now }),
+    // Gate 2 forwards (all live mockups approved) and backwards (a new todo appeared on a project that was already approved)
+    phaseStmt(db, { projectNo, clientId, from: 'SELECTION_CONFIRMED', to: 'MOCKUP_APPROVED', now, cond: gate2ConditionSql('?1', '?5', '?6'), condBinds: [revision, hash] }),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'project', entityId: projectNo, action: 'project.phase',
+      before: { phase: 'SELECTION_CONFIRMED' }, after: { phase: 'MOCKUP_APPROVED' },
+    }, 'changes() > 0'),
+    phaseStmt(db, { projectNo, clientId, from: 'MOCKUP_APPROVED', to: 'SELECTION_CONFIRMED', now, cond: `NOT ${gate2ConditionSql('?1', '?5', '?6')}`, condBinds: [revision, hash] }),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'project', entityId: projectNo, action: 'project.phase',
+      before: { phase: 'MOCKUP_APPROVED' }, after: { phase: 'SELECTION_CONFIRMED' },
+    }, 'changes() > 0'),
+    ...(changed ? [mockupSyncAuditStatement(db, { projectNo, clientId, actor, revision, plan, now })] : []),
+    guardStmt(db, `EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?1 AND status = 'confirmed' AND revision = ?3 AND content_hash = ?2)
+      AND ${mockupsConsistentSql('?1', '?3', '?2')}`, [projectNo, hash, revision]),
+  ];
+  try { await runBatch(db, statements); } catch (e) {
+    if (e instanceof GuardFailure) throw fail('CONFLICT', 'The selection changed at the same moment, please retry');
+    throw e;
+  }
+  const after = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+  return { revision, ...plan, phase: after?.phase || project.phase };
+}
+
+// ---- Gate 2 ----------------------------------------------------------------------------------------------------
+/**
+ * Gate 2 (D34): every live (non-void) mockup of the project is approved at the CONFIRMED selection, there is at least one, and
+ * every product of the selection has one. Returns a result and never throws for "closed". Quotes and orders call this (S4a);
+ * its SQL form, gate2ConditionSql, goes into the INSERT ... WHERE of the writing statement.
+ */
+export async function assertGate2(db, projectNo, opts = {}) {
+  await prep(db);
+  const closed = { ok: false, code: 'GATE2_NOT_APPROVED', status: 409, message: 'Not every design is approved yet (Gate 2)' };
+  if (typeof projectNo !== 'string' || !PROJECT_NO_RE.test(projectNo)) return closed;
+  const sheet = await sheetOf(db, projectNo);
+  if (!sheet || sheet.status !== 'confirmed') return closed;
+  if (opts.revision !== undefined && Number(opts.revision) !== Number(sheet.revision)) return closed;
+  if (opts.contentHash !== undefined && opts.contentHash !== sheet.content_hash) return closed;
+  if (opts.clientId !== undefined && Number(opts.clientId) !== Number(sheet.client_id)) return closed;
+  const ok = await db.prepare(`SELECT 1 AS x WHERE ${gate2ConditionSql('?1', '?2', '?3')}`).bind(projectNo, Number(sheet.revision), sheet.content_hash).first();
+  if (!ok) return closed;
+  const ids = (await db.prepare("SELECT id FROM mockups WHERE project_no = ?1 AND status <> 'void' ORDER BY id").bind(projectNo).all()).results || [];
+  return { ok: true, revision: Number(sheet.revision), contentHash: sheet.content_hash, mockupIds: ids.map((r) => Number(r.id)) };
+}
+
+// ---- Cyndi's to do list ------------------------------------------------------------------------------------
+/**
+ * `todo` (new) and `returned` (needs rework) mockups, across projects and clients, oldest first, at most 200; counts are over ALL
+ * of them (nav badge). Cancelled projects are left out. `selectionOpen` = the client reopened the selection (Gate 1 is closed, so
+ * Cyndi cannot act yet). clientId / projectNo narrow the list. The endpoint checks the admin cookie; there is no personal data here.
+ */
+export async function listMockupTodos(db, args = {}) {
+  await prep(db);
+  const where = ["m.status IN ('todo', 'returned')", "p.phase <> 'CANCELLED'"];
+  const binds = [];
+  if (args.clientId !== undefined && args.clientId !== null) {
+    const id = posInt(args.clientId, 'clientId');
+    const exists = await db.prepare('SELECT 1 AS x FROM clients WHERE id = ?1').bind(id).first();
+    if (!exists) throw notFound('Client not found');
+    binds.push(id); where.push(`m.client_id = ?${binds.length}`);
+  }
+  if (args.projectNo !== undefined && args.projectNo !== null) {
+    binds.push(projectNoOf(args.projectNo)); where.push(`m.project_no = ?${binds.length}`);
+  }
+  const from = `FROM mockups m JOIN client_projects p ON p.project_no = m.project_no JOIN clients cl ON cl.id = m.client_id
+    LEFT JOIN showcase_products sp ON sp.id = m.product_id AND sp.client_id = m.client_id
+    LEFT JOIN selection_sheets s ON s.project_no = m.project_no
+    WHERE ${where.join(' AND ')}`;
+  const list = await db.prepare(`SELECT m.id, m.project_no, m.client_id, m.product_id, m.status, m.round, m.updated_at, m.decided_at, m.decision_note,
+      p.title AS project_title, cl.name AS client_name, sp.name AS product_name, sp.sku AS product_sku,
+      CASE WHEN s.status = 'confirmed' THEN 0 ELSE 1 END AS selection_open
+    ${from}
+    ORDER BY CASE WHEN m.status = 'returned' THEN m.decided_at ELSE m.updated_at END ASC, m.id ASC LIMIT ${MOCKUP_LIMITS.TODO_ITEMS}`)
+    .bind(...binds).all();
+  const totals = await db.prepare(`SELECT COUNT(*) AS mockups, COUNT(DISTINCT m.project_no) AS projects ${from}`).bind(...binds).first();
+  return {
+    items: (list.results || []).map((r) => ({
+      mockupId: Number(r.id), projectNo: r.project_no, projectName: r.project_title, clientId: Number(r.client_id), clientName: r.client_name,
+      productId: r.product_id, productName: r.product_name ?? null, sku: r.product_sku ?? null,
+      status: r.status, round: Number(r.round), waitingSince: r.status === 'returned' ? r.decided_at : r.updated_at,
+      returnReason: r.status === 'returned' ? r.decision_note : null, selectionOpen: Number(r.selection_open) === 1,
+    })),
+    counts: { mockups: Number(totals?.mockups) || 0, projects: Number(totals?.projects) || 0 },
+  };
+}
+
+// ---- views -----------------------------------------------------------------------------------------------------
+async function inChunks(list, fn) {
+  const out = [];
+  for (const part of chunks(list)) out.push(...(await fn(part)));
+  return out;
+}
+const fileOut = (f, admin) => ({
+  id: Number(f.id), label: f.label, contentType: f.content_type, size: Number(f.size_bytes), round: f.round == null ? null : Number(f.round),
+  createdAt: f.created_at, ...(admin ? { uploadedBy: f.uploaded_by } : {}),
+});
+/**
+ * Views of mockup rows (already filtered by the caller). admin = Cyndi's view (everything, also files still in preparation and
+ * todo); client = only what the client may see. Products are looked up per client, never across clients.
+ */
+async function buildViews(db, rows, { admin }) {
+  if (!rows.length) return [];
+  const ids = rows.map((r) => Number(r.id));
+  const files = await inChunks(ids, async (part) => (await db.prepare(`SELECT id, mockup_id, label, content_type, size_bytes, round, uploaded_by, created_at
+    FROM mockup_files WHERE mockup_id IN (${marks(part.length)})${admin ? '' : ' AND round IS NOT NULL'} ORDER BY COALESCE(round, 2147483647), id`).bind(...part).all()).results || []);
+  const comments = await inChunks(ids, async (part) => (await db.prepare(`SELECT c.id, c.mockup_id, c.author_kind, c.body, c.created_at, cu.display_name
+    FROM mockup_comments c LEFT JOIN customers cu ON c.author_kind = 'client_user' AND cu.id = CAST(c.author_id AS INTEGER) AND cu.client_id = c.client_id
+    WHERE c.mockup_id IN (${marks(part.length)}) ORDER BY c.id`).bind(...part).all()).results || []);
+  const decidedBy = [...new Set(rows.map((r) => r.decided_by).filter((v) => v != null))];
+  const names = new Map();
+  for (const r of await inChunks(decidedBy, async (part) => (await db.prepare(`SELECT id, client_id, display_name FROM customers WHERE id IN (${marks(part.length)})`).bind(...part).all()).results || [])) {
+    names.set(Number(r.id), r);
+  }
+  const byClient = new Map();
+  for (const r of rows) {
+    if (!byClient.has(r.client_id)) byClient.set(r.client_id, new Set());
+    byClient.get(r.client_id).add(r.product_id);
+  }
+  const products = new Map();
+  for (const [cid, set] of byClient) {
+    const list = [...set];
+    for (const r of await inChunks(list, async (part) => (await db.prepare(`SELECT id, sku, name, image, colors_json FROM showcase_products
+      WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(cid, ...part).all()).results || [])) products.set(`${cid}:${r.id}`, r);
+  }
+  const projects = [...new Set(rows.map((r) => r.project_no))];
+  const lineRows = await inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
+    WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || []);
+  const byFile = new Map(); const byComment = new Map(); const byLines = new Map();
+  for (const f of files) (byFile.get(Number(f.mockup_id)) || byFile.set(Number(f.mockup_id), []).get(Number(f.mockup_id))).push(f);
+  for (const c of comments) (byComment.get(Number(c.mockup_id)) || byComment.set(Number(c.mockup_id), []).get(Number(c.mockup_id))).push(c);
+  for (const l of lineRows) {
+    const k = `${l.project_no}:${l.product_id}`;
+    (byLines.get(k) || byLines.set(k, []).get(k)).push(l);
+  }
+  const colourName = (p, id) => {
+    try { const c = (JSON.parse(p?.colors_json || '[]') || []).find((x) => x && x.id === id); return c ? String(c.name ?? '') : ''; } catch { return ''; }
+  };
+  const out = [];
+  for (const r of rows) {
+    const product = products.get(`${r.client_id}:${r.product_id}`) || null;
+    const lines = byLines.get(`${r.project_no}:${r.product_id}`) || [];
+    const hash = r.lines_hash ? await computeContentHash(lines) : null;
+    const decider = r.decided_by != null ? names.get(Number(r.decided_by)) : null;
+    const view = {
+      id: Number(r.id), projectNo: r.project_no, productId: r.product_id,
+      productName: product ? product.name : null, sku: product ? product.sku : null, image: product ? product.image : null,
+      status: r.status, round: Number(r.round), submittedAt: r.submitted_at || null, note: r.note,
+      // the approve request carries it together with `round`; only a submitted mockup can be approved
+      contentHash: admin || r.status === 'submitted' ? r.content_hash || null : null,
+      // computed, not stored: the product's lines changed after the mockup was submitted (D35)
+      linesChanged: r.lines_hash ? hash !== r.lines_hash : false,
+      lines: lines.map((l) => ({ colorId: l.color_id, colorName: colourName(product, l.color_id), size: l.size, qty: Number(l.qty), note: l.note })),
+      files: (byFile.get(Number(r.id)) || []).map((f) => fileOut(f, admin)),
+      comments: (byComment.get(Number(r.id)) || []).map((c) => ({
+        id: Number(c.id), side: c.author_kind === 'cyndi_admin' ? 'cyndi' : 'client',
+        author: c.author_kind === 'cyndi_admin' ? 'Cyndi' : (c.display_name || 'Client user'), at: c.created_at, body: c.body,
+      })),
+      decision: r.decided_at ? {
+        by: decider && Number(decider.client_id) === Number(r.client_id) ? decider.display_name || 'Client user' : 'Client user',
+        at: r.decided_at, reason: r.decision_note || null,
+      } : null,
+      updatedAt: r.updated_at,
+    };
+    if (admin) { view.clientId = Number(r.client_id); view.selectionRevision = Number(r.selection_revision); }
+    out.push(view);
+  }
+  return out;
+}
+
+/** The identity of a read call: { admin: true } for Cyndi, { admin: false, clientId } for a client member with mockup.view. */
+function readerOf(args) {
+  const actor = actorOf(args?.actor, ['client_user', 'cyndi_admin']);
+  if (actor.actorKind === 'cyndi_admin') {
+    return { admin: true, clientId: args.clientId == null ? null : posInt(args.clientId, 'clientId') };
+  }
+  needCap(args?.caps, 'mockup.view');
+  return { admin: false, clientId: posInt(args?.clientId, 'clientId') };
+}
+function statusFilter(v, admin) {
+  if (v === undefined || v === null || v === '') return null;
+  if (typeof v !== 'string' || !(admin ? ADMIN_STATUS_FILTER : CLIENT_STATUS_FILTER).includes(v)) throw invalid('status', 'enum', 'Unknown status');
+  return v;
+}
+
+/**
+ * Mockups grouped by project. Client: every project of the client (newest first, at most 100 groups) with its live mockups,
+ * `removed` (void mockups that were submitted once, read-only), `progress` {ready, total} (the todo ones only count in `total`),
+ * the selection state, and the brand assets of the project; counts.toReview (submitted ones) only for a role with mockup.approve.
+ * A todo mockup and a file of a round in preparation are never returned to a client. Cyndi sees everything.
+ */
+export async function listMockups(db, args) {
+  await prep(db);
+  const who = readerOf(args);
+  const filter = statusFilter(args?.status, who.admin);
+  const projectNo = args?.projectNo == null || args.projectNo === '' ? null : projectNoOf(args.projectNo);
+  const where = ["p.phase <> 'CANCELLED'"]; const binds = [];
+  if (who.clientId != null) { binds.push(who.clientId); where.push(`p.client_id = ?${binds.length}`); }
+  else where.push('p.client_id IS NOT NULL');
+  if (projectNo) { binds.push(projectNo); where.push(`p.project_no = ?${binds.length}`); }
+  const projects = ((await db.prepare(`SELECT p.project_no, p.client_id, p.title, p.phase, p.updated_at FROM client_projects p
+    WHERE ${where.join(' AND ')} ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ${MOCKUP_LIMITS.MAX_GROUPS + 1}`).bind(...binds).all()).results || []);
+  if (projectNo && !projects.length) throw notFound('Project not found');
+  const truncated = projects.length > MOCKUP_LIMITS.MAX_GROUPS;
+  const shown = projects.slice(0, MOCKUP_LIMITS.MAX_GROUPS);
+  const nos = shown.map((p) => p.project_no);
+  const rows = nos.length ? await inChunks(nos, async (part) => (await db.prepare(`SELECT ${MOCKUP_COLS} FROM mockups m JOIN client_projects p ON p.project_no = m.project_no
+    WHERE m.project_no IN (${marks(part.length)}) ORDER BY m.project_no, m.id`).bind(...part).all()).results || []) : [];
+  const sheets = new Map();
+  for (const r of await inChunks(nos, async (part) => (await db.prepare(`SELECT project_no, status, revision FROM selection_sheets WHERE project_no IN (${marks(part.length)})`).bind(...part).all()).results || [])) sheets.set(r.project_no, r);
+  const visible = who.admin ? rows : rows.filter((r) => r.status !== 'todo' && (r.status !== 'void' || Number(r.round) >= 1));
+  const views = new Map((await buildViews(db, visible, { admin: who.admin })).map((v) => [v.id, v]));
+  const assets = await assetsByProject(db, nos);
+  const groups = shown.map((p) => {
+    const mine = rows.filter((r) => r.project_no === p.project_no);
+    const live = mine.filter((r) => r.status !== 'void');
+    const sheet = sheets.get(p.project_no) || null;
+    const pick = (r) => views.get(Number(r.id));
+    let main = mine.filter((r) => r.status !== 'void' && (who.admin || r.status !== 'todo')).map(pick);
+    let removed = mine.filter((r) => r.status === 'void' && views.has(Number(r.id))).map(pick);
+    if (filter) {
+      main = main.filter((v) => v.status === filter);
+      if (filter !== 'void') removed = [];
+    }
+    return {
+      project: { projectNo: p.project_no, name: p.title, phase: p.phase, ...(who.admin ? { clientId: Number(p.client_id) } : {}) },
+      selectionStatus: sheet ? sheet.status : 'none',
+      selectionConfirmed: !!sheet && sheet.status === 'confirmed',
+      // the client reopened a selection that was confirmed once (a first draft has revision 1): Gate 1 is closed
+      selectionOpen: !!sheet && sheet.status === 'draft' && Number(sheet.revision) > 1,
+      progress: { ready: live.filter((r) => ['submitted', 'approved', 'returned'].includes(r.status)).length, total: live.length },
+      mockups: main, removed, assets: assets.get(p.project_no) || [],
+    };
+  });
+  const out = { groups, truncated };
+  if (who.admin || capsOf(args?.caps).has('mockup.approve')) {
+    out.counts = { toReview: rows.filter((r) => r.status === 'submitted').length };
+    if (!who.admin && who.clientId != null) {
+      // the number counts every project of the client, not only the ones shown
+      const all = await db.prepare("SELECT COUNT(*) AS n FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.client_id = ?1 AND m.status = 'submitted' AND p.phase <> 'CANCELLED'").bind(who.clientId).first();
+      out.counts = { toReview: Number(all?.n) || 0 };
+    }
+  }
+  return out;
+}
+
+/** One mockup, with the same visibility rules as listMockups (a todo mockup is NOT_FOUND for a client). */
+export async function getMockup(db, args) {
+  await prep(db);
+  const who = readerOf(args);
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const row = await loadMockup(db, mockupId, who.clientId);
+  if (!who.admin && (row.status === 'todo' || (row.status === 'void' && Number(row.round) < 1))) throw notFound('Mockup not found');
+  return (await buildViews(db, [row], { admin: who.admin }))[0];
+}
+
+// ---- Cyndi: upload, delete, submit ------------------------------------------------------------------------
+/** Validated bytes of an upload: size, signature, sha-256. The declared type and the file name are never looked at. */
+async function inspectUpload(bytesIn) {
+  const view = bytesIn instanceof Uint8Array ? bytesIn : (bytesIn instanceof ArrayBuffer ? new Uint8Array(bytesIn) : null);
+  if (!view) throw invalid('file', 'type', 'A file is required');
+  if (view.byteLength < 1) throw invalid('file', 'empty', 'The file is empty');
+  if (view.byteLength > MOCKUP_LIMITS.FILE_BYTES) throw fail('FILE_TOO_LARGE', 'The file must be smaller than 10 MB', { max: MOCKUP_LIMITS.FILE_BYTES });
+  const sniffed = sniffImageType(view.subarray(0, 16));
+  if (!sniffed) throw fail('UNSUPPORTED_FILE_TYPE', 'Only PNG, JPEG or WebP images are allowed');
+  return { view, sniffed, size: view.byteLength, sha256: await sha256Hex(view) };
+}
+function requireBucket(bucket) {
+  if (!bucket || typeof bucket.put !== 'function') throw fail('STORAGE_UNAVAILABLE', 'Image storage is not available');
+}
+async function storeObject(bucket, key, upload) {
+  try { await bucket.put(key, upload.view, { httpMetadata: { contentType: upload.sniffed.type } }); } catch (e) {
+    console.error('mockup storage put failed:', String(e?.message || e).slice(0, 120));
+    throw fail('STORAGE_ERROR', 'The image could not be stored, please retry');
+  }
+}
+async function dropObject(bucket, key) {
+  try { await bucket?.delete?.(key); } catch (e) { console.error('mockup storage cleanup failed:', String(e?.message || e).slice(0, 120)); }
+}
+const newKey = (prefix, ext) => `${prefix}/${globalThis.crypto.randomUUID()}.${ext}`;
+
+/**
+ * Cyndi adds a design file to a mockup in `todo` or `returned` (round in preparation: client cannot see it yet).
+ * Needs Gate 1 and the mockup bound to the confirmed sheet. The stored content type is the sniffed one.
+ */
+export async function uploadMockupFile(db, args) {
+  await prep(db);
+  const actor = actorOf(args?.actor, ['cyndi_admin']);
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const clientId = args?.clientId == null ? null : posInt(args.clientId, 'clientId');
+  const label = text(args?.label, 'label', MOCKUP_LIMITS.LABEL);
+  const now = args?.now || nowIso();
+  const upload = await inspectUpload(args?.bytes);
+  requireBucket(args?.bucket);
+  const m = await loadMockup(db, mockupId, clientId);
+  if (m.status === 'void') throw fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  if (!MOCKUP_TODO_STATUSES.includes(m.status)) throw fail('WRONG_STATUS', 'Files can only be added while the mockup is new or returned', { status: m.status });
+  assertBound(m, await sheetOf(db, m.project_no));
+  const key = newKey(`mockups/${m.client_id}/${m.project_no}/${m.id}`, upload.sniffed.ext);
+  await storeObject(args.bucket, key, upload);
+  const statements = [
+    guardStmt(db, `${BOUND_SQL} AND m.status IN ('todo', 'returned'))
+      AND (SELECT COUNT(*) FROM mockup_files WHERE mockup_id = ?1 AND round IS NULL) < ?2`, [mockupId, MOCKUP_LIMITS.FILES_PER_ROUND]),
+    rdxBind(db, `INSERT INTO mockup_files (mockup_id, label, r2_key, content_type, size_bytes, sha256, round, uploaded_by, created_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, NULL, ?7, ?8)`, [mockupId, label, key, upload.sniffed.type, upload.size, upload.sha256, actor.actorId, now]),
+    auditStatement(db, {
+      at: now, ...actor, clientId: Number(m.client_id), entity: 'mockup', entityId: String(mockupId), action: 'mockup.file_add',
+      after: { round: Number(m.round) + 1, size: upload.size, type: upload.sniffed.type },
+    }, 'EXISTS (SELECT 1 FROM mockup_files WHERE r2_key = ?12 AND mockup_id = ?13)', [key, mockupId]),
+    guardStmt(db, 'EXISTS (SELECT 1 FROM mockup_files WHERE r2_key = ?1 AND mockup_id = ?2 AND round IS NULL)', [key, mockupId]),
+  ];
+  try { await runBatch(db, statements); } catch (e) {
+    await dropObject(args.bucket, key);
+    if (e instanceof GuardFailure) {
+      const again = await loadMockup(db, mockupId, clientId);
+      if (!MOCKUP_TODO_STATUSES.includes(again.status)) throw fail('WRONG_STATUS', 'Files can only be added while the mockup is new or returned', { status: again.status });
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM mockup_files WHERE mockup_id = ?1 AND round IS NULL').bind(mockupId).first();
+      if (Number(n.n) >= MOCKUP_LIMITS.FILES_PER_ROUND) throw fail('FILE_LIMIT', `At most ${MOCKUP_LIMITS.FILES_PER_ROUND} files per round`);
+      throw fail('GATE1_NOT_CONFIRMED', 'The selection sheet is being changed (Gate 1)');
+    }
+    throw e;
+  }
+  const file = await db.prepare(`SELECT id, label, content_type, size_bytes, round, uploaded_by, created_at FROM mockup_files WHERE r2_key = ?1`).bind(key).first();
+  return { file: fileOut(file, true), mockup: { id: mockupId, status: m.status, round: Number(m.round) } };
+}
+
+/** Cyndi removes a file of the round in preparation (round NULL). Returns the object key so the caller can also drop it from R2 (done here when a bucket is passed). */
+export async function deleteMockupFile(db, args) {
+  await prep(db);
+  const actor = actorOf(args?.actor, ['cyndi_admin']);
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const fileId = posInt(args?.fileId, 'fileId');
+  const clientId = args?.clientId == null ? null : posInt(args.clientId, 'clientId');
+  const now = args?.now || nowIso();
+  const m = await loadMockup(db, mockupId, clientId);
+  const file = await db.prepare('SELECT id, r2_key, round FROM mockup_files WHERE id = ?1 AND mockup_id = ?2').bind(fileId, mockupId).first();
+  if (!file) throw notFound('File not found');
+  if (file.round != null) throw fail('WRONG_STATUS', 'A file of a submitted round is read-only', { round: Number(file.round) });
+  if (!MOCKUP_TODO_STATUSES.includes(m.status)) throw fail('WRONG_STATUS', 'Files can only be removed while the mockup is new or returned', { status: m.status });
+  try {
+    await runBatch(db, [
+      guardStmt(db, `EXISTS (SELECT 1 FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id WHERE f.id = ?1 AND f.mockup_id = ?2
+        AND f.round IS NULL AND m.status IN ('todo', 'returned'))`, [fileId, mockupId]),
+      auditStatement(db, {
+        at: now, ...actor, clientId: Number(m.client_id), entity: 'mockup', entityId: String(mockupId), action: 'mockup.file_remove', after: { round: Number(m.round) + 1 },
+      }),
+      rdxBind(db, 'DELETE FROM mockup_files WHERE id = ?1 AND mockup_id = ?2 AND round IS NULL', [fileId, mockupId]),
+      guardStmt(db, 'NOT EXISTS (SELECT 1 FROM mockup_files WHERE id = ?1)', [fileId]),
+    ]);
+  } catch (e) {
+    if (e instanceof GuardFailure) throw fail('WRONG_STATUS', 'The file can no longer be removed');
+    throw e;
+  }
+  await dropObject(args?.bucket, file.r2_key);
+  return { deleted: true };
+}
+
+/**
+ * Cyndi submits the round in preparation: todo|returned -> submitted. Needs Gate 1 (bound to the confirmed sheet) and at least one
+ * file in preparation. round + 1; the files of this round get the round number and are read-only from then on; content_hash (the
+ * files of the round) and lines_hash (the product's selection lines now) are stored. A previous decision (return reason) is cleared.
+ */
+export async function submitMockup(db, args) {
+  await prep(db);
+  const actor = actorOf(args?.actor, ['cyndi_admin']);
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const clientId = args?.clientId == null ? null : posInt(args.clientId, 'clientId');
+  const note = text(args?.note, 'note', MOCKUP_LIMITS.NOTE, { newline: true });
+  const now = args?.now || nowIso();
+  const m = await loadMockup(db, mockupId, clientId);
+  if (m.status === 'void') throw fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  if (!MOCKUP_TODO_STATUSES.includes(m.status)) throw fail('WRONG_STATUS', 'Only a new or returned mockup can be submitted', { status: m.status });
+  assertBound(m, await sheetOf(db, m.project_no));
+  const files = (await db.prepare('SELECT id, sha256 FROM mockup_files WHERE mockup_id = ?1 AND round IS NULL ORDER BY id').bind(mockupId).all()).results || [];
+  if (!files.length) throw fail('NO_FILES', 'Upload at least one file for this round first');
+  const round = Number(m.round) + 1;
+  const shas = files.map((f) => f.sha256).sort();
+  const contentHash = await hashOf(['mk1', round, shas]);
+  const linesHash = await computeContentHash(await productLines(db, m.project_no, m.product_id));
+  const statements = [
+    // the files in preparation are exactly the ones that were hashed (a file added between read and write fails the guard)
+    guardStmt(db, `${BOUND_SQL} AND m.status IN ('todo', 'returned') AND m.round = ?2)
+      AND (SELECT COUNT(*) FROM mockup_files WHERE mockup_id = ?1 AND round IS NULL) = ?3
+      AND NOT EXISTS (SELECT 1 FROM json_each(?4) j WHERE NOT EXISTS (SELECT 1 FROM mockup_files f WHERE f.mockup_id = ?1 AND f.round IS NULL AND f.sha256 = j.value))`,
+    [mockupId, Number(m.round), files.length, JSON.stringify(shas)]),
+    rdxBind(db, `UPDATE mockups SET status = 'submitted', round = ?3, content_hash = ?4, lines_hash = ?5, note = ?6, submitted_at = ?7,
+        decided_by = NULL, decided_at = NULL, decided_ip_hash = NULL, decision_note = NULL, updated_at = ?7
+      WHERE id = ?1 AND status IN ('todo', 'returned') AND round = ?2`, [mockupId, Number(m.round), round, contentHash, linesHash, note, now]),
+    rdxBind(db, `UPDATE mockup_files SET round = ?2 WHERE mockup_id = ?1 AND round IS NULL
+      AND EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'submitted' AND round = ?2)`, [mockupId, round]),
+    auditStatement(db, {
+      at: now, ...actor, clientId: Number(m.client_id), entity: 'mockup', entityId: String(mockupId), action: 'mockup.submit',
+      before: { status: m.status, round: Number(m.round) }, after: { status: 'submitted', round, files: files.length, hash: contentHash },
+    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'submitted' AND round = ?13)", [mockupId, round]),
+    guardStmt(db, `EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'submitted' AND round = ?2 AND content_hash = ?3)
+      AND NOT EXISTS (SELECT 1 FROM mockup_files WHERE mockup_id = ?1 AND round IS NULL)
+      AND (SELECT COUNT(*) FROM mockup_files WHERE mockup_id = ?1 AND round = ?2) = ?4`, [mockupId, round, contentHash, files.length]),
+  ];
+  try { await runBatch(db, statements); } catch (e) {
+    if (e instanceof GuardFailure) {
+      const again = await loadMockup(db, mockupId, clientId);
+      if (!MOCKUP_TODO_STATUSES.includes(again.status)) throw fail('WRONG_STATUS', 'Only a new or returned mockup can be submitted', { status: again.status });
+      assertBound(again, await sheetOf(db, again.project_no));
+      throw fail('CONFLICT', 'The files changed at the same moment, please retry');
+    }
+    throw e;
+  }
+  await touch(db, m.project_no, args?.actorName, 'mockup_submitted', `Design submitted (round ${round})`, 'admin');
+  return { mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'submitted', round, contentHash }, files: files.length };
+}
+
+// ---- the client decides: approve, return ------------------------------------------------------------------
+/** Shared checks of approve and return. The client names the exact round and file set it looked at. */
+async function loadForDecision(db, args, cap) {
+  actorOf(args?.actor, ['client_user']);
+  needCap(args?.caps, cap);
+  const clientId = posInt(args?.clientId, 'clientId');
+  const customerId = posInt(args?.actor?.id, 'actor.id');
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const round = posInt(args?.round, 'round');
+  const m = await loadMockup(db, mockupId, clientId);
+  if (m.status === 'void') throw fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  if (m.status !== 'submitted') throw fail('WRONG_STATUS', 'Only a submitted mockup can be approved or returned', { status: m.status });
+  assertBound(m, await sheetOf(db, m.project_no));
+  if (Number(m.round) !== round) throw fail('STALE_VERSION', 'The mockup changed, please reload', { currentRound: Number(m.round) });
+  return { m, clientId, customerId, mockupId, round };
+}
+const DECIDE_GUARD = `${BOUND_SQL} AND m.client_id = ?2 AND m.status = 'submitted' AND m.round = ?3 AND m.content_hash = ?4)
+  AND EXISTS (SELECT 1 FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.id = ?1 AND p.phase = 'SELECTION_CONFIRMED')`;
+
+/**
+ * client_admin (capability mockup.approve) approves ONE mockup: submitted -> approved, bound to its round and content_hash and to the
+ * CURRENT confirmed selection. In the same batch Gate 2 is recomputed: when this was the last live mockup to approve, the project goes
+ * to MOCKUP_APPROVED. A returned mockup does not stop the others from being approved (D34). Cyndi cannot call this.
+ */
+export async function approveMockup(db, args) {
+  await prep(db);
+  const { m, clientId, customerId, mockupId, round } = await loadForDecision(db, args, 'mockup.approve');
+  if (typeof args?.contentHash !== 'string' || !HASH_RE.test(args.contentHash)) throw invalid('contentHash', 'format');
+  if (args.contentHash !== m.content_hash) throw fail('STALE_VERSION', 'The mockup changed, please reload');
+  const actor = { actorKind: 'client_user', actorId: String(customerId) };
+  const ipHash = args?.ipHash == null ? null : String(args.ipHash).slice(0, 64);
+  const now = args?.now || nowIso();
+  const revision = Number(m.selection_revision);
+  const hash = m.selection_hash;
+  const statements = [
+    guardStmt(db, DECIDE_GUARD, [mockupId, clientId, round, m.content_hash]),
+    rdxBind(db, `UPDATE mockups SET status = 'approved', decided_by = ?5, decided_at = ?6, decided_ip_hash = ?7, decision_note = NULL, updated_at = ?6
+      WHERE id = ?1 AND client_id = ?2 AND status = 'submitted' AND round = ?3 AND content_hash = ?4`, [mockupId, clientId, round, m.content_hash, customerId, now, ipHash]),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.approve',
+      before: { status: 'submitted', round }, after: { status: 'approved', round, revision, hash: m.content_hash }, ipHash,
+    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'approved' AND round = ?13 AND decided_at = ?14)", [mockupId, round, now]),
+    // Gate 2 (D34) in the same batch: the last approval moves the project, no second action needed
+    phaseStmt(db, { projectNo: m.project_no, clientId, from: 'SELECTION_CONFIRMED', to: 'MOCKUP_APPROVED', now, cond: gate2ConditionSql('?1', '?5', '?6'), condBinds: [revision, hash] }),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'project', entityId: m.project_no, action: 'project.phase',
+      before: { phase: 'SELECTION_CONFIRMED' }, after: { phase: 'MOCKUP_APPROVED' },
+    }, 'changes() > 0'),
+    guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'approved' AND round = ?2 AND decided_by = ?3)", [mockupId, round, customerId]),
+  ];
+  try { await runBatch(db, statements); } catch (e) { throw await decisionFailure(db, e, mockupId, clientId, round, m); }
+  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  await touch(db, m.project_no, args?.actorName, 'mockup_approved', `Design approved (round ${round})`, 'client');
+  return {
+    mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'approved', round, decidedAt: now },
+    project: { projectNo: m.project_no, phase: project?.phase },
+    gate2: { ok: project?.phase === 'MOCKUP_APPROVED' },
+  };
+}
+
+/** client_admin returns ONE mockup with a required reason (<= 600 characters): submitted -> returned; back on Cyndi's to do list. */
+export async function returnMockup(db, args) {
+  await prep(db);
+  const reason = text(args?.reason, 'reason', MOCKUP_LIMITS.REASON, { newline: true, required: true });
+  const { m, clientId, customerId, mockupId, round } = await loadForDecision(db, args, 'mockup.approve');
+  if (args?.contentHash !== undefined && args.contentHash !== m.content_hash) throw fail('STALE_VERSION', 'The mockup changed, please reload');
+  const actor = { actorKind: 'client_user', actorId: String(customerId) };
+  const ipHash = args?.ipHash == null ? null : String(args.ipHash).slice(0, 64);
+  const now = args?.now || nowIso();
+  const statements = [
+    guardStmt(db, DECIDE_GUARD, [mockupId, clientId, round, m.content_hash]),
+    rdxBind(db, `UPDATE mockups SET status = 'returned', decided_by = ?5, decided_at = ?6, decided_ip_hash = ?7, decision_note = ?8, updated_at = ?6
+      WHERE id = ?1 AND client_id = ?2 AND status = 'submitted' AND round = ?3 AND content_hash = ?4`, [mockupId, clientId, round, m.content_hash, customerId, now, ipHash, reason]),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.return',
+      before: { status: 'submitted', round }, after: { status: 'returned', round, reasonLength: reason.length }, ipHash,
+    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'returned' AND round = ?13 AND decided_at = ?14)", [mockupId, round, now]),
+    guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'returned' AND round = ?2 AND decided_by = ?3)", [mockupId, round, customerId]),
+  ];
+  try { await runBatch(db, statements); } catch (e) { throw await decisionFailure(db, e, mockupId, clientId, round, m); }
+  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  await touch(db, m.project_no, args?.actorName, 'mockup_returned', `Design returned (round ${round})`, 'client');
+  return {
+    mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'returned', round, decidedAt: now },
+    project: { projectNo: m.project_no, phase: project?.phase },
+  };
+}
+/** A guard failed in a decision batch: say why from a fresh read (somebody else decided first, or the selection moved). */
+async function decisionFailure(db, e, mockupId, clientId, round, before) {
+  if (!(e instanceof GuardFailure)) return e;
+  const now = await loadMockup(db, mockupId, clientId);
+  if (now.status === 'void') return fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  if (now.status !== 'submitted') return fail('WRONG_STATUS', 'Somebody else already decided this mockup', { status: now.status });
+  try { assertBound(now, await sheetOf(db, now.project_no)); } catch (err) { return err; }
+  if (Number(now.round) !== round || now.content_hash !== before.content_hash) return fail('STALE_VERSION', 'The mockup changed, please reload');
+  return fail('CONFLICT', 'The project changed at the same moment, please retry');
+}
+
+// ---- comments ---------------------------------------------------------------------------------------------------
+/**
+ * One comment thread per mockup; text only (stored as given after removing control characters; the page escapes it). A client needs
+ * mockup.comment (and mockup.view), a mockup that is not todo and not void; Cyndi may comment on any live mockup. Needs Gate 1 (§5).
+ */
+export async function addComment(db, args) {
+  await prep(db);
+  const actor = actorOf(args?.actor, ['client_user', 'cyndi_admin']);
+  const admin = actor.actorKind === 'cyndi_admin';
+  let clientId = null;
+  if (admin) clientId = args?.clientId == null ? null : posInt(args.clientId, 'clientId');
+  else {
+    needCap(args?.caps, 'mockup.comment');
+    needCap(args?.caps, 'mockup.view');
+    clientId = posInt(args?.clientId, 'clientId');
+    posInt(actor.actorId, 'actor.id');
+  }
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const body = text(args?.body, 'body', MOCKUP_LIMITS.COMMENT, { newline: true, required: true });
+  const now = args?.now || nowIso();
+  const m = await loadMockup(db, mockupId, clientId);
+  if (!admin && m.status === 'todo') throw notFound('Mockup not found'); // the client cannot see a todo
+  if (m.status === 'void') throw fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  assertBound(m, await sheetOf(db, m.project_no));
+  const kind = admin ? 'cyndi_admin' : 'client_user';
+  const statements = [
+    guardStmt(db, `${BOUND_SQL} AND m.client_id = ?2 AND m.status <> 'void'${admin ? '' : " AND m.status <> 'todo'"})
+      AND (SELECT COUNT(*) FROM mockup_comments WHERE mockup_id = ?1) < ?3`, [mockupId, Number(m.client_id), MOCKUP_LIMITS.COMMENTS_PER_MOCKUP]),
+    rdxBind(db, `INSERT INTO mockup_comments (mockup_id, client_id, author_kind, author_id, body, created_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6)`,
+      [mockupId, Number(m.client_id), kind, actor.actorId, body, now]),
+    // the text itself never goes into the audit row
+    auditStatement(db, {
+      at: now, ...actor, clientId: Number(m.client_id), entity: 'mockup', entityId: String(mockupId), action: 'mockup.comment', after: { length: body.length },
+    }, 'changes() > 0'),
+    guardStmt(db, 'EXISTS (SELECT 1 FROM mockup_comments WHERE mockup_id = ?1 AND author_kind = ?2 AND author_id = ?3 AND created_at = ?4 AND body = ?5)',
+      [mockupId, kind, actor.actorId, now, body]),
+  ];
+  try { await runBatch(db, statements); } catch (e) {
+    if (e instanceof GuardFailure) {
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM mockup_comments WHERE mockup_id = ?1').bind(mockupId).first();
+      if (Number(n.n) >= MOCKUP_LIMITS.COMMENTS_PER_MOCKUP) throw fail('LIMIT_EXCEEDED', `At most ${MOCKUP_LIMITS.COMMENTS_PER_MOCKUP} comments per mockup`);
+      throw fail('GATE1_NOT_CONFIRMED', 'The selection sheet is being changed (Gate 1)');
+    }
+    throw e;
+  }
+  const row = await db.prepare(`SELECT c.id, c.created_at FROM mockup_comments c WHERE c.mockup_id = ?1 AND c.author_kind = ?2 AND c.author_id = ?3 ORDER BY c.id DESC LIMIT 1`)
+    .bind(mockupId, kind, actor.actorId).first();
+  return { comment: { id: Number(row.id), mockupId, side: admin ? 'cyndi' : 'client', at: row.created_at, body } };
+}
+
+// ---- client brand assets (project level) --------------------------------------------------------------------
+const cleanFileName = (v) => {
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v !== 'string') throw invalid('fileName', 'type');
+  // only the display name: no path, no control characters, never used to build the storage key
+  return v.replace(/^.*[\\/]/, '').replace(CTRL_ALL, '').trim().slice(0, MOCKUP_LIMITS.FILE_NAME);
+};
+/**
+ * client_admin or client_designer (asset.upload) stores a brand file (logo, ...) for one of the client's projects. Same file rules as
+ * the design files; kept apart from the mockups (project_assets). A project of another client is NOT_FOUND.
+ */
+export async function uploadAsset(db, args) {
+  await prep(db);
+  const actor = actorOf(args?.actor, ['client_user']);
+  needCap(args?.caps, 'asset.upload');
+  const clientId = posInt(args?.clientId, 'clientId');
+  posInt(actor.actorId, 'actor.id');
+  const projectNo = projectNoOf(args?.projectNo);
+  const fileName = cleanFileName(args?.fileName);
+  const now = args?.now || nowIso();
+  const upload = await inspectUpload(args?.bytes);
+  requireBucket(args?.bucket);
+  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+  if (!project) throw notFound('Project not found');
+  if (project.phase === 'CANCELLED') throw fail('WRONG_PHASE', 'The project is closed', { phase: project.phase });
+  const key = newKey(`assets/${clientId}/${projectNo}`, upload.sniffed.ext);
+  await storeObject(args.bucket, key, upload);
+  const statements = [
+    guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND phase <> 'CANCELLED')
+      AND (SELECT COUNT(*) FROM project_assets WHERE project_no = ?1 AND client_id = ?2) < ?3`, [projectNo, clientId, MOCKUP_LIMITS.ASSETS_PER_PROJECT]),
+    rdxBind(db, `INSERT INTO project_assets (project_no, client_id, r2_key, content_type, size_bytes, file_name, uploaded_by, created_at)
+      VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`, [projectNo, clientId, key, upload.sniffed.type, upload.size, fileName, actor.actorId, now]),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'project_asset', entityId: projectNo, action: 'asset.upload', after: { size: upload.size, type: upload.sniffed.type },
+    }, 'EXISTS (SELECT 1 FROM project_assets WHERE r2_key = ?12)', [key]),
+    guardStmt(db, 'EXISTS (SELECT 1 FROM project_assets WHERE r2_key = ?1 AND client_id = ?2)', [key, clientId]),
+  ];
+  try { await runBatch(db, statements); } catch (e) {
+    await dropObject(args.bucket, key);
+    if (e instanceof GuardFailure) {
+      const n = await db.prepare('SELECT COUNT(*) AS n FROM project_assets WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+      if (Number(n.n) >= MOCKUP_LIMITS.ASSETS_PER_PROJECT) throw fail('FILE_LIMIT', `At most ${MOCKUP_LIMITS.ASSETS_PER_PROJECT} files per project`);
+      throw fail('WRONG_PHASE', 'The project is closed');
+    }
+    throw e;
+  }
+  return { asset: (await assetsByKey(db, key)) };
+}
+const assetOut = (r, names) => ({
+  id: Number(r.id), projectNo: r.project_no, name: r.file_name || '', contentType: r.content_type, size: Number(r.size_bytes), at: r.created_at,
+  by: names.get(String(r.uploaded_by)) || (String(r.uploaded_by).startsWith('cyndi') ? 'Cyndi' : 'Client user'),
+});
+async function namesOf(db, rows) {
+  const ids = [...new Set(rows.map((r) => r.uploaded_by).filter((v) => /^\d{1,12}$/.test(String(v))).map(Number))];
+  const names = new Map();
+  for (const r of await inChunks(ids, async (part) => (await db.prepare(`SELECT id, client_id, display_name FROM customers WHERE id IN (${marks(part.length)})`).bind(...part).all()).results || [])) {
+    names.set(String(r.id), { clientId: Number(r.client_id), name: r.display_name || 'Client user' });
+  }
+  return names;
+}
+async function assetsByKey(db, key) {
+  const r = await db.prepare('SELECT id, project_no, client_id, content_type, size_bytes, file_name, uploaded_by, created_at FROM project_assets WHERE r2_key = ?1').bind(key).first();
+  const names = await namesOf(db, [r]);
+  return assetOut(r, new Map([...names].filter(([, v]) => v.clientId === Number(r.client_id)).map(([k, v]) => [k, v.name])));
+}
+async function assetsByProject(db, projectNos) {
+  const out = new Map();
+  if (!projectNos.length) return out;
+  const rows = await inChunks(projectNos, async (part) => (await db.prepare(`SELECT id, project_no, client_id, content_type, size_bytes, file_name, uploaded_by, created_at
+    FROM project_assets WHERE project_no IN (${marks(part.length)}) ORDER BY id`).bind(...part).all()).results || []);
+  const names = await namesOf(db, rows);
+  for (const r of rows) {
+    const mine = new Map([...names].filter(([, v]) => v.clientId === Number(r.client_id)).map(([k, v]) => [k, v.name]));
+    (out.get(r.project_no) || out.set(r.project_no, []).get(r.project_no)).push(assetOut(r, mine));
+  }
+  return out;
+}
+/** Brand assets of one project (client: needs mockup.view; Cyndi: any project). */
+export async function listAssets(db, args) {
+  await prep(db);
+  const who = readerOf(args);
+  const projectNo = projectNoOf(args?.projectNo);
+  const sql = who.clientId == null ? 'SELECT 1 AS x FROM client_projects WHERE project_no = ?1' : 'SELECT 1 AS x FROM client_projects WHERE project_no = ?1 AND client_id = ?2';
+  const own = await (who.clientId == null ? db.prepare(sql).bind(projectNo) : db.prepare(sql).bind(projectNo, who.clientId)).first();
+  if (!own) throw notFound('Project not found');
+  return { assets: (await assetsByProject(db, [projectNo])).get(projectNo) || [] };
+}
+
+// ---- the authenticated read path -------------------------------------------------------------------------------
+/**
+ * What the file route may open. Client: capability mockup.view (403 without it, whatever the id), then only a file of the client's own
+ * mockup with a round (never a file still in preparation), of a mockup that is not todo; or an asset of the client's own project.
+ * Anything else, another client's id and an unknown id alike, is NOT_FOUND. Cyndi: any mockup file or asset. The caller streams
+ * `key` from R2 with `contentType` (the type stored from the signature check), `nosniff`, `private, no-store`.
+ */
+export async function getFileForRead(db, args) {
+  await prep(db);
+  const who = readerOf(args);
+  const fileId = posInt(args?.fileId, 'fileId');
+  if (args?.kind !== 'mockup' && args?.kind !== 'asset') throw invalid('kind', 'enum');
+  let row = null;
+  if (args.kind === 'mockup') {
+    const scope = who.admin
+      ? (who.clientId == null ? '' : ' AND m.client_id = ?2')
+      : " AND m.client_id = ?2 AND f.round IS NOT NULL AND m.status <> 'todo'";
+    const sql = `SELECT f.r2_key, f.content_type, f.size_bytes, f.sha256 FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id WHERE f.id = ?1${scope}`;
+    row = await (who.clientId == null ? db.prepare(sql).bind(fileId) : db.prepare(sql).bind(fileId, who.clientId)).first();
+  } else {
+    const sql = `SELECT r2_key, content_type, size_bytes, file_name FROM project_assets WHERE id = ?1${who.clientId == null ? '' : ' AND client_id = ?2'}`;
+    row = await (who.clientId == null ? db.prepare(sql).bind(fileId) : db.prepare(sql).bind(fileId, who.clientId)).first();
+  }
+  if (!row) throw notFound('File not found');
+  return { key: row.r2_key, contentType: row.content_type, size: Number(row.size_bytes), sha256: row.sha256 || null, fileName: row.file_name ?? null };
+}
