@@ -52,12 +52,13 @@ export async function getClientPool(db, clientId, customerId) {
 /**
  * The client's categories and products (pool applied). `productColumns` is a fixed column list written in
  * code by the caller, never request data. Rows of other clients and rows without a client are never read.
+ * Hidden products (hidden = 1) are never offered to a client, so they are left out here and in loadClientProductsById.
  */
 export async function loadClientCatalog(db, ctx, productColumns) {
   const clientId = Number(ctx.clientId);
   const cats = await db.prepare('SELECT id, name, sort FROM showcase_categories WHERE client_id = ?1 ORDER BY sort ASC, name ASC')
     .bind(clientId).all();
-  const prods = await db.prepare(`SELECT ${productColumns} FROM showcase_products WHERE client_id = ?1 ORDER BY sort ASC, name ASC`)
+  const prods = await db.prepare(`SELECT ${productColumns} FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0 ORDER BY sort ASC, name ASC`)
     .bind(clientId).all();
   const pool = await getClientPool(db, clientId, ctx.customer.id);
   return { categories: cats.results || [], products: filterByPool(prods.results || [], pool), pool };
@@ -68,7 +69,7 @@ export async function loadClientProductsById(db, clientId, ids, columns) {
   const list = [...new Set((ids || []).map(String))];
   if (!list.length) return new Map();
   const marks = list.map((_, i) => `?${i + 2}`).join(', ');
-  const res = await db.prepare(`SELECT ${columns} FROM showcase_products WHERE client_id = ?1 AND id IN (${marks})`)
+  const res = await db.prepare(`SELECT ${columns} FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0 AND id IN (${marks})`)
     .bind(Number(clientId), ...list).all();
   return new Map((res.results || []).map((r) => [String(r.id), r]));
 }

@@ -524,7 +524,7 @@ export async function setPortalItems(db, customer, portalId, items, actor) {
   const allowed = new Set();
   // Client tier: only products of the caller's own client that sit in its showcase pool (pool null = not curated).
   const rows = customer?.clientId != null
-    ? await db.prepare('SELECT id FROM showcase_products WHERE client_id = ?1').bind(Number(customer.clientId)).all()
+    ? await db.prepare('SELECT id FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0').bind(Number(customer.clientId)).all()
     : await db.prepare('SELECT id FROM showcase_products').all();
   for (const r of rows.results || []) allowed.add(String(r.id));
   if (customer?.clientId != null) {
@@ -632,11 +632,19 @@ export async function getInviteTokens(db, customer, portalId) {
 // ---------------- Public redemption (no login) ----------------
 
 async function portalItems(db, portalId) {
-  const res = await db.prepare(`
+  // Hidden products are never offered. A database that has no `hidden` column yet has nothing hidden.
+  const sql = (hiddenFilter) => `
     SELECT p.id, p.sku, p.name, p.image, p.colors_json, p.sizes_json,
            i.max_qty_per_order, i.sort_order
     FROM redemption_portal_items i JOIN showcase_products p ON p.id = i.product_id
-    WHERE i.portal_id = ?1 ORDER BY i.sort_order ASC`).bind(portalId).all();
+    WHERE i.portal_id = ?1${hiddenFilter} ORDER BY i.sort_order ASC`;
+  let res;
+  try {
+    res = await db.prepare(sql(' AND COALESCE(p.hidden, 0) = 0')).bind(portalId).all();
+  } catch (e) {
+    if (!/no such column/i.test(e?.message || '')) throw e;
+    res = await db.prepare(sql('')).bind(portalId).all();
+  }
   return res.results || [];
 }
 

@@ -17,7 +17,7 @@ export async function onRequestGet({ request, env }) {
   if (!productId || productId.length > 200) return json({ error: 'Invalid productId' }, 400, cors);
 
   try {
-    const p = await env.DB.prepare('SELECT * FROM showcase_products WHERE id = ?1 AND client_id = ?2').bind(productId, ctx.clientId).first();
+    const p = await env.DB.prepare('SELECT * FROM showcase_products WHERE id = ?1 AND client_id = ?2 AND COALESCE(hidden, 0) = 0').bind(productId, ctx.clientId).first();
     if (!p) return json({ error: 'Product not found' }, 404, cors);
     const lines = [];
     lines.push('CYNDI GLOBAL — PRODUCT SPECIFICATION');

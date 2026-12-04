@@ -24,11 +24,17 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS client_showcase_pools (
   updated_at TEXT NOT NULL
 )`;
 
+const HIDDEN_COLUMN = `ALTER TABLE showcase_products ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`;
 const schemaReady = new WeakMap();
 
 export async function ensureClientShowcaseSchema(db) {
   if (schemaReady.has(db)) return schemaReady.get(db);
-  const ready = db.prepare(SCHEMA).run();
+  const ready = (async () => {
+    await db.prepare(SCHEMA).run();
+    // Older databases predate the hide flag. Adding it here keeps every
+    // client-facing catalogue query able to filter hidden products.
+    try { await db.prepare(HIDDEN_COLUMN).run(); } catch { /* already there or table not created yet */ }
+  })();
   schemaReady.set(db, ready);
   try { await ready; } catch (e) { schemaReady.delete(db); throw e; }
 }

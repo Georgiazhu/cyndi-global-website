@@ -124,3 +124,5 @@ POST /api/admin/upload
 | `REDEEM_MAIL_MODE=log` | **只用于本地** | 不发邮件，只在控制台打印邮件类型、收件人域名，以及一行 `invite[log] … link=…`（本地调试用的一次性链接）。生产环境必须不设。 |
 
 顺序：粘贴 0020 A、B、C → 部署代码并检查 `GET /api/client/me` → 粘贴 `0020b_tenancy_after_deploy.sql`（最后一位 `client_admin` 的后备触发器）。
+
+> **Migration number collision.** Two published migrations use the same numbers (`0019_showcase_hidden.sql`, `0020_showcase_compact.sql`: each adds one column to `showcase_products` and is replayed automatically at run time; paste them only if the column is missing). Our `0019_redemption_hardening*` and `0020_tenancy*` files are different files: always refer to them by full name. New migrations start at 0022.

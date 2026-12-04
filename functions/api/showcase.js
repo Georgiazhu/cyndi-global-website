@@ -38,6 +38,7 @@ const SCHEMA = [
      features_json TEXT, materials TEXT, image TEXT, gallery_json TEXT, colors_json TEXT, sizes_json TEXT,
      pricing_json TEXT, price_includes TEXT, price_notes_json TEXT, charges_json TEXT,
      currency TEXT NOT NULL DEFAULT '$', spec TEXT, moq INTEGER, lead_time INTEGER, size_chart TEXT,
+     hidden INTEGER NOT NULL DEFAULT 0, compact INTEGER NOT NULL DEFAULT 0,
      sort INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS showcase_meta (
      id INTEGER PRIMARY KEY CHECK (id = 1), data_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -55,6 +56,8 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN moq INTEGER`,
   `ALTER TABLE showcase_products ADD COLUMN lead_time INTEGER`,
   `ALTER TABLE showcase_products ADD COLUMN size_chart TEXT`,
+  `ALTER TABLE showcase_products ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE showcase_products ADD COLUMN compact INTEGER NOT NULL DEFAULT 0`,
 ];
 
 let schemaReady = null;
@@ -166,7 +169,7 @@ export async function onRequestGet({ request, env }) {
     const { categories: catRows, products } = await loadClientCatalog(env.DB, ctx,
       `id, category_id, sku, name, description, features_json, materials,
        image, gallery_json, colors_json, sizes_json, pricing_json,
-       price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort`);
+       price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort, compact`);
     // Customer-visible stock: only `available` per tracked variant (no sku, reserved,
     // incoming, damaged or threshold). Any failure degrades to "no stock" (untracked).
     // Only read at all for a role that may see stock.
@@ -207,6 +210,7 @@ export async function onRequestGet({ request, env }) {
           priceNotes: parse(p.price_notes_json, []),
           currency: p.currency || '$',
         }),
+        compact: Number(p.compact || 0) === 1,
         ...(stock ? { stock } : {}),
       });
     }

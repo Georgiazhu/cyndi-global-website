@@ -106,6 +106,12 @@ export const TEN_COLUMNS = [
   ['showcase_products', 'moq', 'INTEGER'],
   ['showcase_products', 'lead_time', 'INTEGER'],
 ];
+// Run-time-only showcase flags (published migrations 0019_showcase_hidden.sql and 0020_showcase_compact.sql add the same
+// columns). Kept out of TEN_COLUMNS because that list mirrors migration 0020_tenancy; the client endpoints filter on hidden.
+const SHOWCASE_FLAG_COLUMNS = [
+  ['showcase_products', 'hidden', 'INTEGER NOT NULL DEFAULT 0'],
+  ['showcase_products', 'compact', 'INTEGER NOT NULL DEFAULT 0'],
+];
 // Part C indexes (they sit on part B columns, so they are created after the columns).
 export const TEN_INDEXES_AFTER_COLUMNS = [
   'CREATE INDEX IF NOT EXISTS idx_orders_client ON orders(client_id)',
@@ -141,7 +147,7 @@ export async function tenAddMissingColumns(db, columns = TEN_COLUMNS) {
 const columnsByDb = new WeakMap();
 async function addColumnsWhereTableExists(db) {
   let complete = true;
-  const columns = TEN_COLUMNS.filter((c) => c[0] !== 'customers');
+  const columns = [...TEN_COLUMNS.filter((c) => c[0] !== 'customers'), ...SHOWCASE_FLAG_COLUMNS];
   for (const table of [...new Set(columns.map((c) => c[0]))]) {
     let have = null;
     try {
