@@ -40,7 +40,7 @@ const SCHEMA = [
      features_json TEXT, materials TEXT, image TEXT, gallery_json TEXT, colors_json TEXT, sizes_json TEXT,
      pricing_json TEXT, price_includes TEXT, price_notes_json TEXT, charges_json TEXT,
      currency TEXT NOT NULL DEFAULT '$', spec TEXT, moq INTEGER, lead_time INTEGER,
-     size_chart TEXT, hidden INTEGER NOT NULL DEFAULT 0,
+     size_chart TEXT, hidden INTEGER NOT NULL DEFAULT 0, compact INTEGER NOT NULL DEFAULT 0,
      sort INTEGER NOT NULL DEFAULT 0, updated_at TEXT NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS showcase_meta (
      id INTEGER PRIMARY KEY CHECK (id = 1), data_json TEXT NOT NULL, updated_at TEXT NOT NULL)`,
@@ -58,6 +58,7 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN lead_time INTEGER`,
   `ALTER TABLE showcase_products ADD COLUMN size_chart TEXT`,
   `ALTER TABLE showcase_products ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`,
+  `ALTER TABLE showcase_products ADD COLUMN compact INTEGER NOT NULL DEFAULT 0`,
 ];
 
 let schemaReady = null;
@@ -169,6 +170,7 @@ export async function onRequestGet({ request, env }) {
       sizeChart: parseCharts(p.size_chart),
       leadTime: p.lead_time ?? null,
       hidden: Number(p.hidden || 0) === 1,
+      compact: Number(p.compact || 0) === 1,
       sort: p.sort,
       trackedVariants: tracked.get(p.id)?.n || 0,
       reservedUnits: tracked.get(p.id)?.r || 0,
@@ -288,7 +290,7 @@ export async function onRequestPost({ request, env }) {
       // An existing row is only overwritten while its colours, sizes and stock are what the
       // guard (and a concurrent inventory track) saw; otherwise 0 rows change -> 409.
       const lock = existing
-        ? ` WHERE showcase_products.colors_json IS ?24 AND showcase_products.sizes_json IS ?25${invRows ? ` AND ${INV_FINGERPRINT_SQL} IS ?26` : ''}`
+        ? ` WHERE showcase_products.colors_json IS ?27 AND showcase_products.sizes_json IS ?28${invRows ? ` AND ${INV_FINGERPRINT_SQL} IS ?29` : ''}`
         : '';
       const lockBinds = existing
         ? [existing.colors_json ?? null, existing.sizes_json ?? null, ...(invRows ? [inventoryFingerprint(invRows)] : [])]
@@ -299,14 +301,14 @@ export async function onRequestPost({ request, env }) {
            (id, category_id, sku, name, description, features_json, materials,
             image, gallery_json, colors_json, sizes_json, pricing_json,
             price_includes, price_notes_json, charges_json, currency, spec, moq, lead_time,
-            size_chart, hidden, sort, updated_at)
-         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23)
+            size_chart, hidden, compact, sort, updated_at)
+         VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21,?22,?23,?24,?25,?26)
          ON CONFLICT(id) DO UPDATE SET
            category_id=?2, sku=?3, name=?4, description=?5, features_json=?6,
            materials=?7, image=?8, gallery_json=?9, colors_json=?10, sizes_json=?11,
            pricing_json=?12, price_includes=?13, price_notes_json=?14, charges_json=?15,
-           currency=?16, spec=?17, moq=?18, lead_time=?19, size_chart=?20, hidden=?21,
-           sort=?22, updated_at=?23${lock}`
+           currency=?16, spec=?17, moq=?18, lead_time=?19, size_chart=?20, hidden=?21, compact=?22,
+           sort=?23, updated_at=?24${lock}`
       ).bind(
         id, categoryId,
         p.sku || null,
@@ -331,6 +333,7 @@ export async function onRequestPost({ request, env }) {
         Number.isFinite(p.leadTime) ? p.leadTime : null,
         JSON.stringify(parseCharts(p.sizeChart)),
         p.hidden === true || p.hidden === 1 || p.hidden === '1' ? 1 : 0,
+        p.compact === true || p.compact === 1 || p.compact === '1' ? 1 : 0,
         sort, ts, ...lockBinds
       ).run();
       if (existing && !saved?.meta?.changes) return reply({ error: CHANGED_WHILE_SAVING }, 409);
@@ -391,6 +394,21 @@ export async function onRequestPost({ request, env }) {
         if (!exists) return reply({ error: 'Product not found' }, 404);
       }
       return reply({ ok: true, id, hidden });
+    }
+
+    if (op === 'setCompact') {
+      // Switch a single product between the full card and the compact card.
+      const id = String(body.id || '').trim();
+      if (!id) return reply({ error: 'id is required' }, 400);
+      const compact = body.compact === true || body.compact === 1 || body.compact === '1' ? 1 : 0;
+      const res = await env.DB.prepare(
+        'UPDATE showcase_products SET compact = ?2, updated_at = ?3 WHERE id = ?1'
+      ).bind(id, compact, ts).run();
+      if (!res?.meta?.changes) {
+        const exists = await env.DB.prepare('SELECT 1 FROM showcase_products WHERE id = ?1').bind(id).first();
+        if (!exists) return reply({ error: 'Product not found' }, 404);
+      }
+      return reply({ ok: true, id, compact });
     }
 
     if (op === 'reorder') {
