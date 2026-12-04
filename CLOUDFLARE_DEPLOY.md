@@ -68,7 +68,7 @@ POST /api/admin/upload
 
 ## 客户账户与 Showcase 登录（`CUSTOMER_SESSION_SECRET`）
 
-商城（`/shop`）和 Showcase（`/showcase/`）共用同一套客户账户（D1 `customers` 表，cookie `customer_session`）。每个人只看到自己下的订单。后台 `/admin/customers.html` 管理客户公司（clients）和客户账户：改邮箱 / 用户名 / 显示名 / 所属客户 / Showcase 权限 / 启用禁用、重置密码（不填密码时生成一次性临时密码，只显示一次）。
+商城（`/shop`）和 Showcase（`/showcase/`）共用同一套客户账户（D1 `customers` 表，cookie `customer_session`）。每个人只看到自己下的订单。后台 `/admin/users.html`（原 Customers 与 Client users 两页合并，旧地址自动跳转）：一个人一行，管理客户公司（clients）、账户（邮箱 / 用户名 / 显示名 / 启用禁用、重置密码：由管理员输入新密码，服务器不生成也不显示密码）和公司内角色（邀请、改角色、停用、共享登录的到期与关闭）。
 
 - **Pages Secret：`CUSTOMER_SESSION_SECRET`（必填）**。客户会话的签名密钥，没有任何兜底：缺了它，客户登录、注册、`/api/me`、我的订单、整个 Showcase 都会返回 503 `Customer sessions are not configured`（fail closed）。
   - 生成：`openssl rand -base64 48`。

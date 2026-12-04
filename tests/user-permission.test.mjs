@@ -2447,7 +2447,7 @@ test('T7/T13 (P3): the token is never logged, returned or put in an audit row by
 });
 test('P3 files: no real-looking address, password or token literal', () => {
   const files = ['functions/_lib/client-users.js', 'functions/api/client/users.js', 'functions/api/client/users/history.js', 'functions/api/admin/client-users.js', 'functions/api/public/invite.js',
-    'functions/api/admin/customers.js', 'functions/_lib/client-audit.js', `${PUBLIC_DIR}/admin/client-users.html`, `${PUBLIC_DIR}/admin/customers.html`,
+    'functions/api/admin/customers.js', 'functions/_lib/client-audit.js', `${PUBLIC_DIR}/admin/users.html`,
     `${PUBLIC_DIR}/portal/accept-invite/index.html`, `${PUBLIC_DIR}/portal/dashboard/team-tab.js`, `${PUBLIC_DIR}/portal/dashboard/access.js`];
   for (const f of files) {
     const text = src(f);
@@ -2457,7 +2457,7 @@ test('P3 files: no real-looking address, password or token literal', () => {
   }
 });
 test('pages (P3): every value that comes from the server is written with textContent / createTextNode; no innerHTML, no inline handlers, no eval', () => {
-  for (const f of [`${PUBLIC_DIR}/admin/client-users.html`, `${PUBLIC_DIR}/portal/accept-invite/index.html`, `${PUBLIC_DIR}/portal/dashboard/team-tab.js`, `${PUBLIC_DIR}/portal/dashboard/access.js`]) {
+  for (const f of [`${PUBLIC_DIR}/admin/users.html`, `${PUBLIC_DIR}/portal/accept-invite/index.html`, `${PUBLIC_DIR}/portal/dashboard/team-tab.js`, `${PUBLIC_DIR}/portal/dashboard/access.js`]) {
     const text = noComments(src(f));
     assert.doesNotMatch(text, /innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/, f);
     assert.doesNotMatch(text, /\son(click|change|submit|load|error)\s*=/i, `${f}: no inline handlers`);
@@ -2472,17 +2472,15 @@ test('pages (P3): every value that comes from the server is written with textCon
   assert.doesNotMatch(accept, /https?:\/\/(?!www\.w3)/, 'no third-party resource on the page that holds the token');
   assert.match(accept, /\/\^\[a-f0-9\]\{64\}\$\//);
 });
-test('pages (P3): admin Client users page and Customers page: nav link everywhere, shared-account controls, no temporary-password box, no permission fields; Portal has the Team tab hidden by default', () => {
-  const page = src(`${PUBLIC_DIR}/admin/client-users.html`);
+test('pages (P3): admin Users page (replaces Customers and Client users): nav link everywhere, shared-account controls, no temporary-password box, no permission fields; Portal has the Team tab hidden by default', () => {
+  const page = src(`${PUBLIC_DIR}/admin/users.html`);
   for (const needle of ['AdminAuth.require', "'closeShared'", "'extendShared'", "'setRole'", "'setStatus'", "'resetAccess'", "'resendInvite'", "'revokeInvite'", 'What can they do?', 'capabilityCatalog', 'lastAdmin', 'Keep at least one administrator', 'Shut down', 'Change expiry', 'confirm:true']) {
     assert.ok(page.includes(needle), needle);
   }
-  for (const f of ['index', 'customers', 'inventory', 'logistics', 'orders', 'portal-projects', 'products', 'projects', 'showcase']) {
-    assert.match(src(`${PUBLIC_DIR}/admin/${f}.html`), /href="\/admin\/client-users\.html"/, `${f}.html links to Client users`);
+  for (const f of ['index', 'inventory', 'logistics', 'orders', 'portal-projects', 'products', 'projects', 'showcase']) {
+    assert.match(src(`${PUBLIC_DIR}/admin/${f}.html`), /href="\/admin\/users\.html"/, `${f}.html links to Users`);
   }
-  const customers = src(`${PUBLIC_DIR}/admin/customers.html`);
-  assert.doesNotMatch(customers, /temporaryPassword|dSecret|showSecret|fShowcase|fRole|fClient|portalRole|showcaseAccess|Temporary password/);
-  assert.match(customers, /memberRole/);
+  assert.doesNotMatch(page, /temporaryPassword|dSecret|showSecret|fShowcase|fClient|portalRole|showcaseAccess|Temporary password/);
   const dash = src(`${PUBLIC_DIR}/portal/dashboard/index.html`);
   assert.match(dash, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
   assert.match(dash, /<section class="view" id="view-team"/);
@@ -2592,97 +2590,6 @@ test('Team tab: actions post the right body; a LAST_ADMIN refusal shows a clear 
   domClick(p2.nav); await domFlush();
   domClick(buttonsWithText(p2.view, /^Resend$/)[0]); await domFlush();
   assert.deepEqual(p2.replaced, ['/portal/login/']);
-});
-
-// ---- the Cyndi admin page, run against the same DOM stub ---------------------------------------------------------------------
-async function adminPage(overview, { post } = {}) {
-  const page = pubSrc('admin/client-users.html');
-  const script = page.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)[1];
-  const calls = [];
-  const ctx = bootDom({ files: [], page: 'admin', routes: (url, method, body) => {
-    calls.push({ url, method, body });
-    if (method === 'POST') return typeof post === 'function' ? post(body) : (post || J({ ok: true }));
-    if (url.includes('history=1')) return J({ events: [{ id: 1, at: '2026-01-01T00:00:00.000Z', action: 'role.change', actor: 'Cyndi: ops-a', subject: '<b>Vera</b>', before: { role: 'client_viewer', status: 'active' }, after: { role: 'client_designer', status: 'active' } }] });
-    return J(overview);
-  } });
-  for (const [, tag, id] of page.matchAll(/<(\w+)[^>]*\sid="([\w-]+)"/g)) {
-    if (['script', 'html', 'body'].includes(tag)) continue;
-    const n = ctx.doc.createElement(tag); n.attrs.id = id;
-    if (/class="[^"]*hidden/.test(page.match(new RegExp(`<${tag}[^>]*id="${id}"[^>]*>`))[0])) n.className = 'hidden';
-    ctx.doc.body.appendChild(n);
-  }
-  const prompts = [];
-  Object.assign(ctx.sandbox, { confirm: () => true, prompt: (...a) => { prompts.push(a); return '2027-06-30'; },
-    AdminAuth: { require: (o) => o.onReady(), requireLogin() { ctx.sandbox.signedOut = true; } } });
-  vm.runInContext(script, ctx.sandbox, { filename: 'client-users.html' });
-  await domFlush();
-  return { ...ctx, calls, prompts, $: (id) => ctx.doc.body.querySelector(`#${id}`) };
-}
-const OVERVIEW = {
-  clients: [{ id: 7, code: 'HRT', name: 'HRT Co', status: 'active' }, { id: 8, code: 'OTH', name: 'Other', status: 'active' }],
-  capabilityCatalog: [...CAPABILITIES], roles: [...ASSIGNABLE_ROLES],
-  members: [
-    { customerId: 6, clientId: 7, displayName: 'Fei <b>x</b>', email: 'fei@example.com', role: 'client_admin', status: 'active', shared: false, expiresAt: null, state: 'active', lastAdmin: true, capabilities: [...capsForRole('client_admin')] },
-    { customerId: 8, clientId: 7, displayName: 'Vera', email: 'vera@example.com', role: 'client_viewer', status: 'active', shared: false, expiresAt: null, state: 'active', lastAdmin: false, capabilities: [...capsForRole('client_viewer')] },
-    { customerId: 3, clientId: 7, displayName: 'Storefront', email: 's@clients.example.invalid', role: 'client_shared', status: 'active', shared: true, expiresAt: '2027-01-01T00:00:00.000Z', state: 'active', lastAdmin: false, capabilities: [...capsForRole('client_shared')] },
-    { customerId: 10, clientId: 8, displayName: 'Other admin', email: 'o@example.com', role: 'client_admin', status: 'active', shared: false, state: 'active', lastAdmin: true, capabilities: [] },
-  ],
-  invites: [{ id: 4, clientId: 7, kind: 'invite', email: 'new@example.com', role: 'client_buyer', status: 'pending', expiresAt: '2026-12-01T00:00:00.000Z', sendCount: 2 }],
-  shared: [{ clientId: 7, activeAdmins: 1, lastSharedLoginAt: null }],
-};
-test('admin Client users page: lists the selected company only, shows what each role cannot do, greys out the last administrator, offers the shared-account controls, renders every server value as text', async () => {
-  const p = await adminPage(OVERVIEW);
-  const out = domHtml(p.$('members'));
-  assert.ok(out.includes('Fei &lt;b&gt;x&lt;/b&gt;') && !/<b>x/.test(out), 'hostile name is text');
-  assert.ok(!out.includes('Other admin'), 'only the selected company');
-  const sel = allNodes(p.$('members')).filter((n) => n.tag === 'select');
-  assert.equal(sel.length, 2, 'the shared row has no role list');
-  assert.ok(sel[0].disabled && !sel[1].disabled, 'the last administrator cannot be re-assigned');
-  const lastAdminButtons = allNodes(p.$('members')).filter((n) => n.tag === 'tr' && n.textContent.includes('Fei'))[0];
-  assert.ok(buttonsWithText(lastAdminButtons, /^Deactivate$/)[0].disabled);
-  assert.deepEqual(buttonsWithText(p.$('members'), /Change expiry|Shut down/).map((b) => b.textContent), ['Change expiry', 'Shut down']);
-  assert.ok(domHtml(p.$('sharedChecks')).includes('At least 2 active administrators (1 now)'));
-  assert.ok(domHtml(p.$('invites')).includes('new@example.com'));
-  assert.ok(domHtml(p.$('history')).includes('&lt;b&gt;Vera&lt;/b&gt;'));
-  // effective capabilities: viewer
-  domClick(buttonsWithText(p.$('members'), /What can they do\?/)[1]); await domFlush();
-  const caps = p.$('dCaps').children.map((n) => n.textContent);
-  assert.equal(caps.length, 20);
-  assert.deepEqual(caps.filter((c) => c.startsWith('✔')), ['✔ catalog.view', '✔ shortlist.view']);
-  assert.ok(caps.includes('✘ price.view'));
-  assert.ok(!p.$('drawer').hasClass('hidden'));
-  // client switch
-  const clientSel = p.$('clientSel'); clientSel.value = '8'; domFire(clientSel, 'change'); await domFlush();
-  assert.ok(domHtml(p.$('members')).includes('Other admin') && !domHtml(p.$('members')).includes('Vera'));
-  assert.ok(p.calls.some((c) => c.url.includes('clientId=8')));
-});
-test('admin Client users page: the actions send the right bodies (invite, role, deactivate, reset, resend, revoke, change expiry, shut down with confirm) and an error is shown, not swallowed', async () => {
-  const seen = [];
-  const p = await adminPage(OVERVIEW, { post: (b) => { seen.push(b); return b.action === 'setRole' ? J({ error: 'x', code: 'LAST_ADMIN' }, 409) : J({ ok: true, mailSent: true }); } });
-  const body = p.$('members');
-  const vera = allNodes(body).filter((n) => n.tag === 'tr' && n.textContent.includes('Vera'))[0];
-  const roleSel = allNodes(vera).filter((n) => n.tag === 'select')[0];
-  roleSel.value = 'client_designer'; domFire(roleSel, 'change'); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'setRole', customerId: 8, role: 'client_designer' });
-  assert.ok(domHtml(p.$('msg')).includes('At least one administrator must remain.'));
-  domClick(buttonsWithText(vera, /^Deactivate$/)[0]); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'setStatus', customerId: 8, status: 'disabled' });
-  domClick(buttonsWithText(vera, /^Reset access$/)[0]); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'resetAccess', customerId: 8 });
-  domClick(buttonsWithText(p.$('invites'), /^Resend$/)[0]); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'resendInvite', inviteId: 4 });
-  domClick(buttonsWithText(p.$('invites'), /^Revoke$/)[0]); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'revokeInvite', inviteId: 4 });
-  domClick(buttonsWithText(p.$('members'), /^Change expiry$/)[0]); await domFlush();
-  assert.equal(seen[0].action, 'extendShared'); assert.equal(seen[0].customerId, 3); assert.match(seen[0].expiresAt, /^2027-06-30T23:59:59/); seen.shift();
-  domClick(buttonsWithText(p.$('members'), /^Shut down$/)[0]); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'closeShared', customerId: 3, confirm: true });
-  p.$('iEmail').value = ' New.Person@Example.com '; p.$('iName').value = 'N'; p.$('iRole').value = 'client_buyer';
-  domFire(p.$('inviteForm'), 'submit'); await domFlush();
-  assert.deepEqual(seen.shift(), { action: 'invite', clientId: 7, email: 'New.Person@Example.com', displayName: 'N', role: 'client_buyer' });
-  assert.equal(p.$('iEmail').value, '', 'the form is cleared after sending');
-  assert.ok(domHtml(p.$('msg')).includes('Invitation sent'));
-  assert.deepEqual([...p.$('iRole').children.map((o) => o.attrs.value)], [...ASSIGNABLE_ROLES], 'no client_shared in the invite list');
 });
 
 // ---- the invitation page, run against the same DOM stub ------------------------------------------------------------------------

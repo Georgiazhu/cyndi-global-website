@@ -508,7 +508,7 @@ test('nav badge: every admin page with the Projects link loads the script right 
   const dir = new URL('admin/', PUBLIC).pathname;
   const pages = readdirSync(dir).filter((f) => f.endsWith('.html'));
   const withNav = pages.filter((f) => readFileSync(path.join(dir, f), 'utf8').includes('href="/admin/projects.html"'));
-  assert.ok(withNav.length >= 10, `expected the admin pages, got ${withNav}`);
+  assert.ok(withNav.length >= 9, `expected the admin pages, got ${withNav}`);
   for (const f of withNav) {
     const page = readFileSync(path.join(dir, f), 'utf8');
     assert.match(page, /<script src="\/admin\/admin-auth\.js"><\/script>\s*<script src="\/admin\/mockup-badge\.js"><\/script>/, f);

@@ -100,8 +100,7 @@ textarea:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
     <a href="/admin/">Home</a>
     <a href="/admin/products.html">Products</a>
     <a href="/admin/orders.html" class="on" aria-current="page">Orders</a>
-    <a href="/admin/customers.html">Customers</a>
-    <a href="/admin/client-users.html">Client users</a>
+    <a href="/admin/users.html">Users</a>
         <a href="/admin/projects.html">Projects</a>
     <a href="/admin/showcase.html">Showcase</a>
     <a href="/admin/inventory.html">Inventory</a>
@@ -472,7 +471,7 @@ function renderDetail(o){
     const a=o.account;
     body.appendChild(h('h3',{text:'Customer account'}));
     body.appendChild(h('dl',{class:'dl'},
-      dlItem('Account',a?h('a',{href:'/admin/customers.html',text:'#'+o.customerId}):'#'+o.customerId+' (deleted)'),
+      dlItem('Account',a?h('a',{href:'/admin/users.html?customer='+encodeURIComponent(o.customerId),text:'#'+o.customerId}):'#'+o.customerId+' (deleted)'),
       a?dlItem('Login email',a.email):null,
       a?dlItem('Username',a.username):null,
       a?dlItem('Client',a.clientCode?(a.clientCode+(a.clientName&&a.clientName!==a.clientCode?' — '+a.clientName:'')):'—'):null,
