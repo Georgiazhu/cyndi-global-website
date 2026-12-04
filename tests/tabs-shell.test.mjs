@@ -195,10 +195,11 @@ test('empty states carry a short explanatory sentence', async () => {
   c.T.modules.shortlist.show(); await flush();
   assert.match(c.nodes.secShort.textContent, /No selection sheets match these filters\./);
   c = await portal({ open: 'mockups', mockups: J({ groups: [] }) });
-  assert.match(c.text(), /There are no mockups yet/);
+  assert.match(c.text(), /No mockups yet\. Mockups start after you confirm a Shortlist\./);
   c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([], { selectionConfirmed: false, selectionStatus: 'draft', project: { projectNo: 'PRJ-26-001' } })] }) });
-  assert.match(c.text(), /Confirm the Shortlist first/);
-  assert.equal(allNodes(c.section).find((n) => n.tag === 'a').getAttribute('href'), '#shortlist?project=PRJ-26-001');
+  assert.ok(!/Confirm the Shortlist first/.test(c.text()));
+  assert.match(c.text(), /No mockups yet\. Mockups start after you confirm a Shortlist\./);
+  assert.equal(allNodes(c.section).find((n) => n.tag === 'a' && /shortlist/.test(n.getAttribute('href') || '')).getAttribute('href'), '#shortlist');
   c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([])] }) });
   assert.match(c.text(), /Cyndi is working on your designs/);
   assert.match(c.text(), /No brand assets uploaded yet\./);

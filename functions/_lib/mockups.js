@@ -436,6 +436,7 @@ function statusFilter(v, admin) {
  * `removed` (void mockups that were submitted once, read-only), `progress` {ready, total} (the todo ones only count in `total`),
  * the selection state, and the brand assets of the project; counts.toReview (submitted ones) only for a role with mockup.approve.
  * A todo mockup and a file of a round in preparation are never returned to a client. Cyndi sees everything.
+ * A client gets no group for a project without a non-void mockup (never confirmed Shortlist); Cyndi still gets every project.
  */
 export async function listMockups(db, args) {
   await prep(db);
@@ -446,6 +447,8 @@ export async function listMockups(db, args) {
   if (who.clientId != null) { binds.push(who.clientId); where.push(`p.client_id = ?${binds.length}`); }
   else where.push('p.client_id IS NOT NULL');
   if (projectNo) { binds.push(projectNo); where.push(`p.project_no = ?${binds.length}`); }
+  // a client only sees a project that has at least one non-void mockup (a Shortlist that was never confirmed has none)
+  if (!who.admin) where.push("EXISTS (SELECT 1 FROM mockups mk WHERE mk.project_no = p.project_no AND mk.status <> 'void')");
   const projects = ((await db.prepare(`SELECT p.project_no, p.client_id, p.title, p.phase, p.updated_at FROM client_projects p
     WHERE ${where.join(' AND ')} ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ${MOCKUP_LIMITS.MAX_GROUPS + 1}`).bind(...binds).all()).results || []);
   if (projectNo && !projects.length) throw notFound('Project not found');
