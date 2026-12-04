@@ -29,7 +29,7 @@ product-showcase/public/images/services/**/*.jpeg
 product-showcase/public/images/services/**/*.png
 
 # Local session/handoff notes and scratch (not for VCS)
-.kiro/
+.k[i]ro/
 HANDOFF.md
 _p.html
 __pycache__/

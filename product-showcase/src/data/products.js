@@ -4398,7 +4398,7 @@ export const products = [
   },
   {
     "id": 33,
-    "name": "Amazon Foreign Trade Cross-Border American-Style Men's Short-Sleeved Fitness Sports Elastic Quick-Drying Ice Silk Short-Sleeved Quick-Drying T-Shirt",
+    "name": "Foreign Trade Cross-Border American-Style Men's Short-Sleeved Fitness Sports Elastic Quick-Drying Ice Silk Short-Sleeved Quick-Drying T-Shirt",
     "brand": "Custom",
     "image": "/images/products/1045385627705/00_O1CN01rxM13j24ucDr8mzzE_!!2211583857451-0-cib.jpg",
     "gallery": [
