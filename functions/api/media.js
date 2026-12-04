@@ -10,6 +10,9 @@ export async function onRequestGet({ request, env }) {
   }
   if (!env.MEDIA) return new Response('Media binding is not configured', { status: 503 });
   const key = query.get('key');
+  // Mockup design files and client brand assets are private: they live under mockups/ and assets/ and are served only by the
+  // authenticated /api/client/mockup-files and /api/admin/mockup-files routes. Refused here before anything is read from the bucket.
+  if (key && /^(mockups|assets)\//i.test(key.trim())) return new Response('Not found', { status: 404 });
   if (!key || !/^warehouse\/[A-Z0-9_-]+\/[a-z0-9-]+\.[a-z0-9]+$/i.test(key)) return new Response('Not found', { status: 404 });
   const object = await env.MEDIA.get(key);
   if (!object) return new Response('Not found', { status: 404 });
