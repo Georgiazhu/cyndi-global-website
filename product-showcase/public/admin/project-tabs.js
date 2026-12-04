@@ -317,31 +317,28 @@
     function productCard(m, confirmed) {
       var open = m.status === 'todo' || m.status === 'returned';
       var card = h('div', { class: 'tb-vcard tb-product', 'data-mockup': String(m.id == null ? '' : m.id) });
-      card.appendChild(h('div', { class: 'tb-vhead' }, [
-        I.productHead(m), T.chip(m.status),
-        h('span', { class: 'tb-sub tb-round', text: open ? 'Next: round ' + (num(m.round) + 1) : 'Round ' + num(m.round) }),
-        m.submittedAt ? h('span', { class: 'tb-sub', text: 'Submitted ' + T.when(m.submittedAt) }) : null
-      ]));
-      card.appendChild(I.latestDesign(m, { fileUrl: function (id) { return adminFileUrl(id); } }));
-      var lt = linesText(m.lines);
-      if (lt) card.appendChild(h('p', { class: 'hint', text: 'Selection: ' + lt }));
-      if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) card.appendChild(h('p', { class: 'hint', text: 'The client changed the colours, sizes or quantities after this round was submitted.' }));
+      card.appendChild(I.cardHead(m, { selection: linesText(m.lines), roundText: open ? 'Next: round ' + (num(m.round) + 1) : 'Round ' + num(m.round), when: m.updatedAt || m.submittedAt }));
+      var right = h('div', { class: 'tb-vstack' });
+      if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) right.appendChild(h('p', { class: 'hint', text: 'The client changed the colours, sizes or quantities after this round was submitted.' }));
       var dec = I.decision(m);
-      if (dec) card.appendChild(dec);
+      if (dec) right.appendChild(dec);
       var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
       function fail(t) { err.textContent = t; T.show(err, !!t); }
       var files = objs(m.files);
       var prep = files.filter(function (x) { return x.round == null; });
       var sent = files.filter(function (x) { return x.round != null; });
+      var tables = h('div');
       var rounds = {};
       sent.forEach(function (x) { (rounds[num(x.round)] = rounds[num(x.round)] || []).push(x); });
       var keys = Object.keys(rounds).map(Number).sort(function (a, b) { return b - a; });
-      if (prep.length) card.appendChild(I.table({ title: 'Round ' + (num(m.round) + 1) + ' in preparation (the client cannot see these yet)', head: I.MOCKUP_HEAD.concat(['']), caption: 'Files in preparation', rows: fileRows(prep, m.id, fail) }));
+      if (prep.length) tables.appendChild(I.table({ title: 'Round ' + (num(m.round) + 1) + ' in preparation (the client cannot see these yet)', head: I.MOCKUP_HEAD.concat(['']), caption: 'Files in preparation', rows: fileRows(prep, m.id, fail) }));
       // only the latest submitted round is listed: one mockup per product, no history of older rounds (D32)
-      if (keys.length && rounds[keys[0]].length > 1) card.appendChild(I.table({ title: 'Round ' + keys[0] + (open ? ' (locked)' : ''), head: I.MOCKUP_HEAD, caption: 'Files of round ' + keys[0], rows: fileRows(rounds[keys[0]], null, fail) }));
-      card.appendChild(err);
-      if (open && confirmed) card.appendChild(uploadRow(m, prep.length, fail));
-      else if (open) card.appendChild(h('p', { class: 'hint', text: 'Upload and submit are paused until the client confirms the selection.' }));
+      if (keys.length && rounds[keys[0]].length > 1) tables.appendChild(I.table({ title: 'Round ' + keys[0] + (open ? ' (locked)' : ''), head: I.MOCKUP_HEAD, caption: 'Files of round ' + keys[0], rows: fileRows(rounds[keys[0]], null, fail) }));
+      right.appendChild(err);
+      if (open && confirmed) right.appendChild(uploadRow(m, prep.length, fail));
+      else if (open) right.appendChild(h('p', { class: 'hint', text: 'Upload and submit are paused until the client confirms the selection.' }));
+      card.appendChild(I.cardBody(I.latestDesign(m, { fileUrl: function (id) { return adminFileUrl(id); } }), right));
+      if (tables.firstChild) card.appendChild(tables);
       var comments = objs(m.comments);
       if (comments.length) {
         var ul = h('ul', { class: 'tb-thread' });
@@ -349,7 +346,7 @@
           var cy = String(c.side || '').toLowerCase() === 'cyndi';
           ul.appendChild(h('li', null, [h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cy ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cy ? 'tb-side-cyndi' : 'tb-side-client'), text: cy ? 'Cyndi' : 'Client' }), c.at ? h('span', { text: T.when(c.at) }) : null]), h('div', { class: 'tb-body', text: c.body || '' })]));
         });
-        card.appendChild(ul);
+        card.appendChild(I.commentsBlock(comments.length, [ul]));
       }
       return card;
     }

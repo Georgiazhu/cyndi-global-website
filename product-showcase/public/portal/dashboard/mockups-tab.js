@@ -22,7 +22,7 @@
   var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000;
   var FILE_ROUTE = '/api/client/mockup-files/';
 
-  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {} };
+  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {} };
   function can(c) { return S.caps.has(c); }
   function phaseLabel(p) { var s = String(p || '').replace(/_/g, ' ').toLowerCase(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
 
@@ -175,27 +175,14 @@
   function renderCard(g, v, readOnly) {
     var canAct = g.selectionConfirmed === true && !readOnly;
     var card = h('div', { class: 'tb-vcard tb-product' + (v.status === 'submitted' ? ' tb-latest' : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
-    card.appendChild(h('div', { class: 'tb-vhead' }, [
-      I.productHead(v),
-      T.chip(v.status),
-      num(v.round) > 0 ? h('span', { class: 'tb-sub tb-round', text: 'Round ' + num(v.round) }) : null,
-      v.submittedAt ? h('span', { class: 'tb-sub', text: 'Submitted ' + T.when(v.submittedAt) }) : null
-    ]));
-    card.appendChild(I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } }));
-    var lt = linesText(v.lines);
-    if (lt) card.appendChild(h('p', { class: 'tb-hint', text: 'In your selection: ' + lt }));
-    if (v.linesChanged && !readOnly) card.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
-    if (readOnly) card.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
+    card.appendChild(I.cardHead(v, { selection: linesText(v.lines), roundText: num(v.round) > 0 ? 'Round ' + num(v.round) : '', when: v.updatedAt || v.submittedAt }));
+    var right = h('div', { class: 'tb-vstack' });
+    var left = I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } });
+    if (v.linesChanged && !readOnly) right.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
+    if (readOnly) right.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
 
-    // only the latest round is listed: one mockup per product, no history of older rounds (D32)
-    var files = objs(v.files);
-    var top = files.reduce(function (m, f) { return f.round == null ? m : Math.max(m, num(f.round)); }, 0);
-    var latest = files.filter(function (f) { return f.round != null && num(f.round) === top; });
-    if (latest.length > 1) {
-      card.appendChild(I.table({ title: 'Designs for review', head: I.MOCKUP_HEAD, caption: 'Designs, round ' + top, rows: latest.map(function (f) { return I.mockupRow({ label: f.label || 'Design', contentType: f.contentType }, { url: fileUrl(f.id), sub: [T.bytes(f.size)] }); }) }));
-    }
     var dec = I.decision(v);
-    if (dec) card.appendChild(dec);
+    if (dec) right.appendChild(dec);
 
     var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
     function showMsg(text, kind, withRefresh) {
@@ -205,7 +192,7 @@
       if (withRefresh) msg.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Refresh', onclick: function () { load(); } }));
       T.show(msg, true);
     }
-    card.appendChild(msg);
+    right.appendChild(msg);
 
     if (v.status === 'submitted' && !readOnly) {
       if (can('mockup.approve') && canAct) {
@@ -213,15 +200,25 @@
         var ret = I.button('Return with reason', 'gray');
         approve.addEventListener('click', function () { approveDialog(g, v, [approve, ret], showMsg); });
         ret.addEventListener('click', function () { returnDialog(g, v, [approve, ret], showMsg); });
-        card.appendChild(h('div', { class: 'footbar' }, [approve, ret]));
+        right.appendChild(h('div', { class: 'footbar' }, [approve, ret]));
       } else if (can('mockup.approve')) {
-        card.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
+        right.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
       } else if (S.caps.known) {
-        card.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
+        right.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
       }
     } else if (v.status === 'returned' && !readOnly) {
-      card.appendChild(h('p', { class: 'tb-hint', text: 'Returned to Cyndi. A new round will appear here when Cyndi submits it.' }));
+      right.appendChild(h('p', { class: 'tb-hint', text: 'Returned to Cyndi. A new round will appear here when Cyndi submits it.' }));
     }
+    card.appendChild(I.cardBody(left, right));
+    var tables = h('div');
+    // only the latest round is listed: one mockup per product, no history of older rounds (D32)
+    var files = objs(v.files);
+    var top = files.reduce(function (m, f) { return f.round == null ? m : Math.max(m, num(f.round)); }, 0);
+    var latest = files.filter(function (f) { return f.round != null && num(f.round) === top; });
+    if (latest.length > 1) {
+      tables.appendChild(I.table({ title: 'Designs for review', head: I.MOCKUP_HEAD, caption: 'Designs, round ' + top, rows: latest.map(function (f) { return I.mockupRow({ label: f.label || 'Design', contentType: f.contentType }, { url: fileUrl(f.id), sub: [T.bytes(f.size)] }); }) }));
+    }
+    if (tables.firstChild) card.appendChild(tables);
     card.appendChild(renderThread(v, showMsg, canAct));
     return card;
   }
@@ -229,8 +226,6 @@
   function renderThread(v, showMsg, allowComment) {
     var wrap = h('div');
     var comments = objs(v.comments);
-    var heading = h('h4', { class: 'tb-hint', text: comments.length ? 'Comments (' + comments.length + ')' : 'No comments yet' });
-    wrap.appendChild(heading);
     var ul = h('ul', { class: 'tb-thread' });
     comments.forEach(function (c) {
       var cyndi = String(c.side || c.author_type || '').toLowerCase() === 'cyndi';
@@ -240,6 +235,7 @@
       ]));
     });
     if (ul.firstChild) wrap.appendChild(ul);
+    else if (comments.length === 0) wrap.appendChild(h('p', { class: 'tb-hint', text: 'No comments yet.' }));
     // Comments live only here (Shortlist has none). Read-only roles and removed products get no box at all.
     if (can('mockup.comment') && allowComment) {
       var id = 'tbCm' + String(v.id == null ? '' : v.id).replace(/[^A-Za-z0-9_-]/g, '');
@@ -257,7 +253,8 @@
       });
       wrap.appendChild(h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), post]));
     }
-    return wrap;
+    if (!comments.length && !wrap.firstChild) return wrap;
+    return I.commentsBlock(comments.length, [wrap], S.cOpen, String(v.id));
   }
 
   // ---------- Gate 2 dialogs ----------

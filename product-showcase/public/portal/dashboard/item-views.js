@@ -72,7 +72,7 @@
   // ---------- mockup card: product thumbnail and latest design ----------
   // Same on the portal and the admin page. The product thumbnail is the Showcase image (public product URL); the latest design is
   // drawn only from a URL the caller built for the access-checked file route, never from a public image URL.
-  function productHead(m) {
+  function productHead(m, sub) {
     var name = m.productName || m.sku || 'Product';
     var u = T.safeUrl(m.image);
     var ph = function () { return h('span', { class: 'tb-prodthumb tb-noimg', 'aria-label': 'No product image', text: 'No image' }); };
@@ -81,9 +81,28 @@
       pic = h('img', { class: 'tb-prodthumb', src: u, alt: name, loading: 'lazy' });
       pic.addEventListener('error', function () { var p = pic.parentNode; if (p) p.replaceChild(ph(), pic); });
     }
-    return h('div', { class: 'tb-prodhead' }, [pic, h('div', { class: 'tb-prodname' }, [h('b', { class: 'tb-ver', text: name }), m.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + m.sku }) : null])]);
+    return h('div', { class: 'tb-prodhead' }, [pic, h('div', { class: 'tb-prodname' }, [h('b', { class: 'tb-ver', text: name }), m.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + m.sku }) : null, sub ? h('span', { class: 'tb-sub', text: sub }) : null])]);
   }
-  // o.fileUrl(id) -> access-checked route URL. Shows status, round and last update; click opens the image in a lightbox, the link opens it full size in a new tab.
+  // Card header, one line: product head (thumbnail, name, SKU, selection text) on the left; ONE status badge, the round and the last update on the right.
+  // o: { selection: 'Variant x qty' text, roundText, when }
+  function cardHead(m, o) {
+    o = o || {};
+    return h('div', { class: 'tb-vhead' }, [
+      productHead(m, o.selection ? 'In your selection: ' + o.selection : ''),
+      h('div', { class: 'tb-vstatus' }, [T.chip(m.status), o.roundText ? h('span', { class: 'tb-sub tb-round', text: o.roundText }) : null, o.when ? h('span', { class: 'tb-sub', text: 'Updated ' + T.when(o.when) }) : null])
+    ]);
+  }
+  // Two columns on a wide screen (stacked on a narrow one): left = latest design, right = state message and actions.
+  function cardBody(left, right) { return h('div', { class: 'tb-vbody' }, [h('div', { class: 'tb-vleft' }, left), h('div', { class: 'tb-vright' }, right)]); }
+  // Comments are collapsed by default. `state` (optional object) remembers the open flag by key across a reload of the list.
+  function commentsBlock(count, kids, state, key) {
+    var d = h('details', { class: 'tb-comments' }, [h('summary', { text: 'Comments (' + count + ')' }), h('div', { class: 'tb-commentsbody' }, kids)]);
+    if (state && key && state[key]) d.open = true;
+    if (state && key) d.addEventListener('toggle', function () { state[key] = d.open; });
+    return d;
+  }
+  // o.fileUrl(id) -> access-checked route URL. Moderate fixed-size preview; click opens a lightbox, the link opens it full size in a new tab.
+  // Status, round and update time are shown only in the card header.
   function latestDesign(m, o) {
     o = o || {};
     var f = m.latestFile;
@@ -101,11 +120,7 @@
     });
     img.addEventListener('error', function () { var p = btnZoom.parentNode; if (p) p.replaceChild(h('div', { class: 'tb-nodesign', text: 'The design could not be loaded' }), btnZoom); });
     box.appendChild(btnZoom);
-    box.appendChild(h('div', { class: 'tb-latestmeta' }, [
-      h('b', { text: 'Latest design' }), T.chip(m.status), h('span', { class: 'tb-sub', text: 'Round ' + Number(f.round) }),
-      m.updatedAt ? h('span', { class: 'tb-sub', text: 'Updated ' + T.when(m.updatedAt) }) : null,
-      h('a', { class: 'tb-link', href: url, target: '_blank', rel: 'noopener', text: 'Open full size' })
-    ]));
+    box.appendChild(h('a', { class: 'tb-link tb-fulllink', href: url, target: '_blank', rel: 'noopener', text: 'Open full size' }));
     return box;
   }
   // ---------- table frame ----------
@@ -221,5 +236,5 @@
     return [f.productName, f.sku ? 'SKU ' + f.sku : '', f.by ? 'by ' + f.by : ''];
   }
 
-  T.items = { thumb: thumb, table: table, shortlistRow: shortlistRow, shortlistHead: shortlistHead, optionSelect: optionSelect, pickerItem: pickerItem, mockupRow: mockupRow, productHead: productHead, latestDesign: latestDesign, mockupSub: mockupSub, decision: decision, MOCKUP_HEAD: MOCKUP_HEAD, button: button, link: link, subLine: subLine, optNames: optNames };
+  T.items = { thumb: thumb, table: table, shortlistRow: shortlistRow, shortlistHead: shortlistHead, optionSelect: optionSelect, pickerItem: pickerItem, mockupRow: mockupRow, productHead: productHead, cardHead: cardHead, cardBody: cardBody, commentsBlock: commentsBlock, latestDesign: latestDesign, mockupSub: mockupSub, decision: decision, MOCKUP_HEAD: MOCKUP_HEAD, button: button, link: link, subLine: subLine, optNames: optNames };
 })(typeof window !== 'undefined' ? window : globalThis);
