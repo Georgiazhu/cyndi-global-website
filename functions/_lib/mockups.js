@@ -284,7 +284,7 @@ export async function listMockupTodos(db, args = {}) {
     LEFT JOIN selection_sheets s ON s.project_no = m.project_no
     WHERE ${where.join(' AND ')}`;
   const list = await db.prepare(`SELECT m.id, m.project_no, m.client_id, m.product_id, m.status, m.round, m.updated_at, m.decided_at, m.decision_note,
-      p.title AS project_title, cl.name AS client_name, sp.name AS product_name, sp.sku AS product_sku,
+      p.title AS project_title, cl.name AS client_name, sp.name AS product_name, sp.sku AS product_sku, sp.image AS product_image,
       CASE WHEN s.status = 'confirmed' THEN 0 ELSE 1 END AS selection_open
     ${from}
     ORDER BY CASE WHEN m.status = 'returned' THEN m.decided_at ELSE m.updated_at END ASC, m.id ASC LIMIT ${MOCKUP_LIMITS.TODO_ITEMS}`)
@@ -293,7 +293,7 @@ export async function listMockupTodos(db, args = {}) {
   return {
     items: (list.results || []).map((r) => ({
       mockupId: Number(r.id), projectNo: r.project_no, projectName: r.project_title, clientId: Number(r.client_id), clientName: r.client_name,
-      productId: r.product_id, productName: r.product_name ?? null, sku: r.product_sku ?? null,
+      productId: r.product_id, productName: r.product_name ?? null, sku: r.product_sku ?? null, image: r.product_image || null,
       status: r.status, round: Number(r.round), waitingSince: r.status === 'returned' ? r.decided_at : r.updated_at,
       returnReason: r.status === 'returned' ? r.decision_note : null, selectionOpen: Number(r.selection_open) === 1,
     })),
@@ -311,6 +311,15 @@ const fileOut = (f, admin) => ({
   id: Number(f.id), label: f.label, contentType: f.content_type, size: Number(f.size_bytes), round: f.round == null ? null : Number(f.round),
   createdAt: f.created_at, ...(admin ? { uploadedBy: f.uploaded_by } : {}),
 });
+/** { id, label, contentType, round, createdAt } of the first file of the highest submitted round, or null (no design yet). */
+function latestOf(files) {
+  let best = null;
+  for (const f of files) {
+    if (f.round == null) continue;
+    if (!best || Number(f.round) > Number(best.round)) best = f;
+  }
+  return best ? { id: Number(best.id), label: best.label, contentType: best.content_type, round: Number(best.round), createdAt: best.created_at } : null;
+}
 /**
  * Views of mockup rows (already filtered by the caller). admin = Cyndi's view (everything, also files still in preparation and
  * todo); client = only what the client may see. Products are looked up per client, never across clients.
@@ -368,6 +377,9 @@ async function buildViews(db, rows, { admin }) {
       linesChanged: r.lines_hash ? hash !== r.lines_hash : false,
       lines: lines.map((l) => ({ colorId: l.color_id, colorName: colourName(product, l.color_id), size: l.size, qty: Number(l.qty), note: l.note })),
       files: (byFile.get(Number(r.id)) || []).map((f) => fileOut(f, admin)),
+      // the LATEST design both sides preview: the first file of the highest SUBMITTED round (never a file still in preparation).
+      // Only ids and metadata; the bytes are read through the access-checked file routes, never from a public URL.
+      latestFile: latestOf(byFile.get(Number(r.id)) || []),
       comments: (byComment.get(Number(r.id)) || []).map((c) => ({
         id: Number(c.id), side: c.author_kind === 'cyndi_admin' ? 'cyndi' : 'client',
         author: c.author_kind === 'cyndi_admin' ? 'Cyndi' : (c.display_name || 'Client user'), at: c.created_at, body: c.body,

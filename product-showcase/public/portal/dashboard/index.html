@@ -522,7 +522,21 @@ function setView(v){
   v=v==='purchase-orders'?'orders':v==='requisitions'?'portals':v;
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+v));
   document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===v));
+  syncViewUrl(v);
   window.scrollTo(0,0);
+}
+// Keep the address bar equal to the tab on screen, so a reload or a shared link opens the same tab. ?view= uses the public names
+// (purchase-orders, requisitions); Projects has no parameter. A #shortlist / #mockups hash belongs to its own tab only.
+function syncViewUrl(v){
+  try{
+    const u=new URL(location.href);
+    const pub=v==='orders'?'purchase-orders':v==='portals'?'requisitions':v;
+    if(v==='projects')u.searchParams.delete('view');else u.searchParams.set('view',pub);
+    const own={'tab-shortlist':'#shortlist','tab-mockups':'#mockups'}[v]||'';
+    const h=u.hash.split('?')[0];
+    if((h==='#shortlist'||h==='#mockups')&&h!==own)u.hash='';
+    if(u.href!==location.href)history.replaceState(null,'',u.pathname+u.search+u.hash);
+  }catch(_){}
 }
 document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
 function backToProjects(){ setView('projects'); }

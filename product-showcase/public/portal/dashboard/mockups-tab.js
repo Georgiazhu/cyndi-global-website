@@ -1,7 +1,7 @@
 /*
  * Portal "Mockups" tab (steps 4-5, Gate 2). Wired to the real endpoints (phase P3):
  *   GET  /api/client/mockups?projectNo=&status=            one group per project: { project, selectionConfirmed, selectionOpen, progress:{ready,total},
- *                                                          mockups (ONE card per product), removed, assets }, counts.toReview (approvers only)
+ *                                                          mockups (ONE card per product, each with image = product thumbnail and latestFile = the latest design), removed, assets }, counts.toReview (approvers only)
  *   GET  /api/client/mockup-files/:id[?kind=asset]         image bytes, signed-in route only (never /api/media)
  *   POST /api/client/mockups/:id/approve  { round, contentHash }          (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
  *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve)
@@ -176,32 +176,23 @@
     var canAct = g.selectionConfirmed === true && !readOnly;
     var card = h('div', { class: 'tb-vcard tb-product' + (v.status === 'submitted' ? ' tb-latest' : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
     card.appendChild(h('div', { class: 'tb-vhead' }, [
-      h('b', { class: 'tb-ver', title: v.contentHash ? 'Fingerprint ' + String(v.contentHash).slice(0, 8) : null, text: v.productName || v.sku || 'Product' }),
-      v.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + v.sku }) : null,
+      I.productHead(v),
       T.chip(v.status),
       num(v.round) > 0 ? h('span', { class: 'tb-sub tb-round', text: 'Round ' + num(v.round) }) : null,
       v.submittedAt ? h('span', { class: 'tb-sub', text: 'Submitted ' + T.when(v.submittedAt) }) : null
     ]));
+    card.appendChild(I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } }));
     var lt = linesText(v.lines);
     if (lt) card.appendChild(h('p', { class: 'tb-hint', text: 'In your selection: ' + lt }));
     if (v.linesChanged && !readOnly) card.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
     if (readOnly) card.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
 
-    // files, newest round first; earlier rounds are folded away
+    // only the latest round is listed: one mockup per product, no history of older rounds (D32)
     var files = objs(v.files);
-    var rounds = {};
-    files.forEach(function (f) { var k = f.round == null ? 0 : num(f.round); (rounds[k] = rounds[k] || []).push(f); });
-    var keys = Object.keys(rounds).map(Number).sort(function (a, b) { return b - a; });
-    var rowsOf = function (list) { return list.map(function (f) { return I.mockupRow({ label: f.label || 'Design', contentType: f.contentType }, { url: fileUrl(f.id), sub: [T.bytes(f.size)] }); }); };
-    if (keys.length) {
-      card.appendChild(I.table({ title: 'Designs for review', head: I.MOCKUP_HEAD, caption: 'Designs, round ' + keys[0], rows: rowsOf(rounds[keys[0]]) }));
-      if (keys.length > 1) {
-        var earlier = h('details', { class: 'tb-history' }, h('summary', { text: 'Earlier rounds (' + (keys.length - 1) + ')' }));
-        keys.slice(1).forEach(function (k) { earlier.appendChild(I.table({ title: 'Round ' + k, head: I.MOCKUP_HEAD, caption: 'Designs, round ' + k, rows: rowsOf(rounds[k]) })); });
-        card.appendChild(earlier);
-      }
-    } else if (!readOnly) {
-      card.appendChild(h('p', { class: 'tb-hint', text: 'No files in this round.' }));
+    var top = files.reduce(function (m, f) { return f.round == null ? m : Math.max(m, num(f.round)); }, 0);
+    var latest = files.filter(function (f) { return f.round != null && num(f.round) === top; });
+    if (latest.length > 1) {
+      card.appendChild(I.table({ title: 'Designs for review', head: I.MOCKUP_HEAD, caption: 'Designs, round ' + top, rows: latest.map(function (f) { return I.mockupRow({ label: f.label || 'Design', contentType: f.contentType }, { url: fileUrl(f.id), sub: [T.bytes(f.size)] }); }) }));
     }
     var dec = I.decision(v);
     if (dec) card.appendChild(dec);

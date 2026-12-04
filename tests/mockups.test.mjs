@@ -1043,7 +1043,7 @@ test('Cyndi\'s to do list: todo and returned only, oldest first, counts over all
   assert.deepEqual(t.items.map((i) => i.status), ['todo', 'todo', 'todo', 'todo']);
   assert.equal(t.items[3].clientId, CLIENT_B, 'the newest waiting item is last');
   assert.equal(t.items[0].waitingSince, '2026-05-01T08:00:00.000Z');
-  assert.deepEqual(Object.keys(t.items[0]).sort(), ['clientId', 'clientName', 'mockupId', 'productId', 'productName', 'projectName', 'projectNo', 'returnReason', 'round', 'selectionOpen', 'sku', 'status', 'waitingSince']);
+  assert.deepEqual(Object.keys(t.items[0]).sort(), ['clientId', 'clientName', 'image', 'mockupId', 'productId', 'productName', 'projectName', 'projectNo', 'returnReason', 'round', 'selectionOpen', 'sku', 'status', 'waitingSince']);
   const only = await listMockupTodos(w.db, { clientId: CLIENT_A });
   assert.deepEqual(only.counts, { mockups: 3, projects: 1 }); assert.equal(only.items.every((i) => i.clientId === CLIENT_A), true);
   assert.equal((await listMockupTodos(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).items.length, 3);

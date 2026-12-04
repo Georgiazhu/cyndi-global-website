@@ -69,6 +69,45 @@
     return b;
   }
 
+  // ---------- mockup card: product thumbnail and latest design ----------
+  // Same on the portal and the admin page. The product thumbnail is the Showcase image (public product URL); the latest design is
+  // drawn only from a URL the caller built for the access-checked file route, never from a public image URL.
+  function productHead(m) {
+    var name = m.productName || m.sku || 'Product';
+    var u = T.safeUrl(m.image);
+    var ph = function () { return h('span', { class: 'tb-prodthumb tb-noimg', 'aria-label': 'No product image', text: 'No image' }); };
+    var pic = ph();
+    if (u) {
+      pic = h('img', { class: 'tb-prodthumb', src: u, alt: name, loading: 'lazy' });
+      pic.addEventListener('error', function () { var p = pic.parentNode; if (p) p.replaceChild(ph(), pic); });
+    }
+    return h('div', { class: 'tb-prodhead' }, [pic, h('div', { class: 'tb-prodname' }, [h('b', { class: 'tb-ver', text: name }), m.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + m.sku }) : null])]);
+  }
+  // o.fileUrl(id) -> access-checked route URL. Shows status, round and last update; click opens the image in a lightbox, the link opens it full size in a new tab.
+  function latestDesign(m, o) {
+    o = o || {};
+    var f = m.latestFile;
+    var url = f && f.id != null && o.fileUrl ? T.safeUrl(o.fileUrl(f.id)) : '';
+    var box = h('div', { class: 'tb-latestbox' });
+    if (!url || T.preview) {
+      box.appendChild(h('div', { class: 'tb-nodesign', role: 'img', 'aria-label': 'Design not uploaded yet', text: 'Design not uploaded yet' }));
+      return box;
+    }
+    var label = (m.productName || 'Design') + ' (round ' + Number(f.round) + ')';
+    var img = h('img', { class: 'tb-latestimg', src: url, alt: label, loading: 'lazy' });
+    var btnZoom = h('button', { type: 'button', class: 'tb-thumb-btn tb-latestbtn', 'aria-label': 'View larger: ' + label }, img);
+    btnZoom.addEventListener('click', function () {
+      T.openModal({ title: label, body: h('div', { class: 'tb-lightbox' }, h('img', { src: url, alt: label })), confirmLabel: 'Close', onConfirm: function () { return { ok: true }; } });
+    });
+    img.addEventListener('error', function () { var p = btnZoom.parentNode; if (p) p.replaceChild(h('div', { class: 'tb-nodesign', text: 'The design could not be loaded' }), btnZoom); });
+    box.appendChild(btnZoom);
+    box.appendChild(h('div', { class: 'tb-latestmeta' }, [
+      h('b', { text: 'Latest design' }), T.chip(m.status), h('span', { class: 'tb-sub', text: 'Round ' + Number(f.round) }),
+      m.updatedAt ? h('span', { class: 'tb-sub', text: 'Updated ' + T.when(m.updatedAt) }) : null,
+      h('a', { class: 'tb-link', href: url, target: '_blank', rel: 'noopener', text: 'Open full size' })
+    ]));
+    return box;
+  }
   // ---------- table frame ----------
   // o: { title, head:[strings], rows:[<tr>], caption }
   function table(o) {
@@ -182,5 +221,5 @@
     return [f.productName, f.sku ? 'SKU ' + f.sku : '', f.by ? 'by ' + f.by : ''];
   }
 
-  T.items = { thumb: thumb, table: table, shortlistRow: shortlistRow, shortlistHead: shortlistHead, optionSelect: optionSelect, pickerItem: pickerItem, mockupRow: mockupRow, mockupSub: mockupSub, decision: decision, MOCKUP_HEAD: MOCKUP_HEAD, button: button, link: link, subLine: subLine, optNames: optNames };
+  T.items = { thumb: thumb, table: table, shortlistRow: shortlistRow, shortlistHead: shortlistHead, optionSelect: optionSelect, pickerItem: pickerItem, mockupRow: mockupRow, productHead: productHead, latestDesign: latestDesign, mockupSub: mockupSub, decision: decision, MOCKUP_HEAD: MOCKUP_HEAD, button: button, link: link, subLine: subLine, optNames: optNames };
 })(typeof window !== 'undefined' ? window : globalThis);

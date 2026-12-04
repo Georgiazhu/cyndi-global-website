@@ -24,7 +24,10 @@ const project = (sheetOrList, extra = {}) => ({ projectNo: 'PRJ-26-001', title: 
 // GET /api/client/projects/:no/showcase (colour and size options for the draft selects)
 const SC = { project: { projectNo: 'PRJ-26-001', title: 'Q4 Kit', phase: 'SHOWCASE' }, showcase: { status: 'published' }, sheet: { status: 'draft', revision: 3 }, items: [{ productId: 'p1', sku: 'CW-HOOD-01', name: 'Hoodie', image: '', note: '', sort: 0, colors: [{ id: 'black', name: 'Black', hex: '#000' }, { id: 'navy', name: 'Navy', hex: '#123' }], sizes: ['S', 'M'] }] };
 // ONE mockup per product (D32): GET /api/client/mockups answers { groups:[{ project, selectionConfirmed, progress, mockups, removed, assets }] }
-const mockVersion = (extra = {}) => ({ id: 302, productId: 'p1', productName: 'Tote Bag', sku: 'BG-TP-12', status: 'submitted', round: 2, submittedAt: '2026-11-24T10:05', contentHash: 'd00dfeed1234abcd', linesChanged: false, lines: [], files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }], comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Logo bigger' }], decision: null, ...extra });
+
+const latestOf = (files) => { const f = files.filter((x) => x.round != null).sort((a, b) => b.round - a.round || a.id - b.id)[0]; return f ? { id: f.id, label: f.label, contentType: f.contentType, round: f.round, createdAt: f.createdAt || null } : null; };
+const withLatest = (m) => ({ ...m, latestFile: latestOf(m.files) });
+const mockVersion = (extra = {}) => withLatest({ id: 302, productId: 'p1', productName: 'Tote Bag', sku: 'BG-TP-12', status: 'submitted', round: 2, submittedAt: '2026-11-24T10:05', contentHash: 'd00dfeed1234abcd', linesChanged: false, lines: [], files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }], comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Logo bigger' }], decision: null, ...extra });
 const mockProject = (mockups, extra = {}) => ({ project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', ...(extra.project || {}) }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false, progress: { ready: mockups.length, total: mockups.length }, mockups, removed: [], assets: [], ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'project')) });
 
 // Boots the portal page scripts and opens one tab. routes: (path, method, body) => response.
@@ -393,7 +396,7 @@ test('Mockups: client_admin approves or returns; designer only comments and uplo
 test('Mockups: images use the signed-in file route, never /api/media', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion({ files: [{ id: 3021, label: 'Tote', contentType: 'image/png', size: 1, round: 2 }, { id: 3023, label: 'Back', contentType: 'image/webp', size: 1, round: 2 }] })], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })] }) });
   const srcs = allNodes(c.section).filter((n) => n.tag === 'img').map((n) => n.attrs.src);
-  assert.deepEqual(srcs.sort(), ['/api/client/mockup-files/3021', '/api/client/mockup-files/3023', '/api/client/mockup-files/901?kind=asset']);
+  assert.deepEqual(srcs.sort(), ['/api/client/mockup-files/3021', '/api/client/mockup-files/3021', '/api/client/mockup-files/3023', '/api/client/mockup-files/901?kind=asset']);
   assert.ok(!c.html().includes('/api/media'));
   assert.match(c.text(), /logo\.png/); assert.match(c.text(), /179 KB/);
 });
@@ -869,9 +872,7 @@ test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.
   body = c.body();
   assert.ok(body.querySelector('.pill.tb-warn') && body.querySelector('.pill.s2'), 'returned and todo pills');
   assert.ok(body.querySelector('.msg.err'), 'returned decision uses the page .msg.err');
-  const rows = body.querySelectorAll('.tb-vcard tbody tr');
-  assert.ok(has(rows[0].querySelector('img'), 'thumb') && rows[0].querySelector('img').attrs.src === '/api/admin/mockup-files/1');
-  assert.deepEqual(rows[0].children[1].querySelectorAll('.hint').map((n) => n.textContent), ['by Ana · 1 KB']);
+  assert.equal(body.querySelector('.tb-vcard .tb-latestimg').attrs.src, '/api/admin/mockup-files/1');
   assert.ok(!body.querySelector('.btn') && !body.querySelector('.info'));
   assert.match(body.querySelector('.tb-assets').textContent, /logo\.png/); assert.match(body.querySelector('.tb-assets').textContent, /by Megan/);
 });

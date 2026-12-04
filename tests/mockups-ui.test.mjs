@@ -14,13 +14,16 @@ const CAPS = {
   admin: ['catalog.view', 'price.view', 'shortlist.view', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve'],
   designer: ['catalog.view', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
 };
+
+const latestOf = (files) => { const f = files.filter((x) => x.round != null).sort((a, b) => b.round - a.round || a.id - b.id)[0]; return f ? { id: f.id, label: f.label, contentType: f.contentType, round: f.round, createdAt: f.createdAt || null } : null; };
+const withLatest = (m) => ({ ...m, latestFile: latestOf(m.files) });
 const J = (json, status = 200) => ({ status, json });
 const ME = (caps) => J({ capabilities: caps, role: 'x', user: {}, client: {} });
 const HASH = 'a'.repeat(64);
 const EVIL = '<img src=x onerror=alert(1)>';
 
 // ---------------------------------------------------------------- Portal: Mockups tab
-const card = (extra = {}) => ({
+const card = (extra = {}) => withLatest({
   id: 11, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'submitted', round: 1, submittedAt: '2026-11-24T10:05', contentHash: HASH, linesChanged: false,
   lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [{ id: 101, label: 'Chest logo', contentType: 'image/png', size: 2048, round: 1 }], comments: [], decision: null, ...extra,
 });
@@ -68,7 +71,7 @@ test('Mockups tab: progress line says how many designs are ready, no e-mail prom
   for (const x of [await portal({ groups: [] }), await portal({ groups: [group([card()])] })]) assert.ok(!/e-?mail/i.test(x.text()), 'D31: the page never promises an e-mail');
 });
 
-test('Mockups tab: one card per product with status chip, round and thumbnails through the signed-in route; earlier rounds are folded', async () => {
+test('Mockups tab: one card per product with status chip, round and the latest design through the signed-in route; no earlier rounds', async () => {
   const c = await portal({ groups: [group([
     card({ id: 11, round: 2, files: [{ id: 101, label: 'Round one', contentType: 'image/png', size: 10, round: 1 }, { id: 102, label: 'Round two', contentType: 'image/png', size: 10, round: 2 }, { id: 103, label: 'Back', contentType: 'image/webp', size: 10, round: 2 }] }),
     card({ id: 12, productId: 'p2', productName: 'Cap', sku: 'KP-CAP-02', status: 'approved', round: 1, files: [{ id: 104, label: 'Front', contentType: 'image/jpeg', size: 10, round: 1 }], decision: { by: 'Fei', at: '2026-11-25T09:00', reason: null } }),
@@ -78,9 +81,9 @@ test('Mockups tab: one card per product with status chip, round and thumbnails t
   assert.match(cards[0].textContent, /Hoodie/); assert.match(cards[0].textContent, /SKU CW-HOOD-01/); assert.match(cards[0].textContent, /Round 2/); assert.ok(cards[0].querySelector('.pill.wait'));
   assert.match(cards[1].textContent, /Cap/); assert.ok(cards[1].querySelector('.pill.ok'));
   assert.match(cards[0].textContent, /In your selection: Black M × 60/);
-  const earlier = cards[0].querySelector('details.tb-history');
-  assert.match(earlier.querySelector('summary').textContent, /Earlier rounds \(1\)/);
-  assert.deepEqual(earlier.querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/101']);
+  assert.ok(!cards[0].querySelector('details.tb-history'), 'D32: no history of earlier rounds');
+  assert.ok(!/Round one/.test(cards[0].textContent), 'a file of an earlier round is not listed');
+  assert.equal(cards[0].querySelector('.tb-latestimg').attrs.src, '/api/client/mockup-files/102', 'the large latest design is the first file of the newest round');
   const current = cards[0].querySelectorAll('.section').find((s) => s.querySelector('h2').textContent === 'Designs for review');
   assert.deepEqual(current.querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/102', '/api/client/mockup-files/103']);
   assert.ok(!c.section.querySelector('details.tb-history ~ x'), 'sanity');
@@ -233,7 +236,7 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
 
 // ---------------------------------------------------------------- Cyndi admin: Mockups tab and to do list
 const FILES = ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'];
-const adminMock = (extra = {}) => ({
+const adminMock = (extra = {}) => withLatest({
   id: 303, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'todo', round: 0, submittedAt: null, contentHash: null, linesChanged: false,
   lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [], comments: [], decision: null, ...extra,
 });
@@ -531,4 +534,47 @@ test('P3 files: no innerHTML sink with data, no /api/media, nothing for e-mail, 
   // the client tab calls only the real client paths
   const clientCode = src('portal/dashboard/mockups-tab.js');
   for (const p of ['/api/client/mockups', '/api/client/mockup-files/', '/approve', '/return', '/comments', '/assets']) assert.ok(clientCode.includes(p), p);
+});
+// ---------------------------------------------------------------- product thumbnail and latest design (both sides)
+test('Mockups tab: every card has the product thumbnail (placeholder without image), the large latest design with status, round and time, and a placeholder before any design', async () => {
+  const c = await portal({ groups: [group([
+    card({ id: 11, image: '/img/hd.png', round: 2, updatedAt: '2026-11-25T09:00', files: [{ id: 102, label: 'Front', contentType: 'image/png', size: 10, round: 2 }] }),
+    card({ id: 12, productId: 'p2', productName: 'Cap', image: '', status: 'approved', files: [{ id: 104, label: 'Cap', contentType: 'image/png', size: 10, round: 1 }] }),
+    card({ id: 13, productId: 'p3', productName: 'Tote', status: 'submitted', files: [], latestFile: null }),
+  ])] });
+  const cards = c.section.querySelectorAll('.tb-product');
+  assert.equal(cards[0].querySelector('.tb-prodhead img.tb-prodthumb').attrs.src, '/img/hd.png');
+  assert.match(cards[0].querySelector('.tb-prodhead').textContent, /Hoodie[\s\S]*SKU CW-HOOD-01/);
+  assert.ok(cards[1].querySelector('.tb-prodhead .tb-noimg') && !cards[1].querySelector('.tb-prodhead img'), 'neutral placeholder without a Showcase image');
+  const big = cards[0].querySelector('.tb-latestimg');
+  assert.equal(big.attrs.src, '/api/client/mockup-files/102');
+  assert.match(cards[0].querySelector('.tb-latestmeta').textContent, /Latest design/);
+  assert.match(cards[0].querySelector('.tb-latestmeta').textContent, /Round 2/);
+  assert.match(cards[0].querySelector('.tb-latestmeta').textContent, /Updated/);
+  assert.ok(cards[0].querySelector('.tb-latestmeta .pill'), 'status');
+  const open = cards[0].querySelector('.tb-latestmeta a');
+  assert.equal(open.attrs.href, '/api/client/mockup-files/102'); assert.equal(open.attrs.target, '_blank');
+  click(cards[0].querySelector('.tb-latestbtn'));
+  assert.ok(overlay(c).querySelector('.tb-lightbox img'), 'click opens the lightbox');
+  assert.equal(overlay(c).querySelector('.tb-lightbox img').attrs.src, '/api/client/mockup-files/102');
+  assert.match(cards[2].textContent, /Design not uploaded yet/); assert.ok(!cards[2].querySelector('.tb-latestimg'));
+});
+test('portal dashboard: the address bar follows the tab on screen (?view=), so a reload or a shared link opens the same tab', async () => {
+  const vm = await import('node:vm');
+  const page = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
+  const from = page.indexOf('function syncViewUrl(v){');
+  const fn = page.slice(from, page.indexOf('\n}\n', from) + 3);
+  assert.match(page, /syncViewUrl\(v\);\s*window\.scrollTo/, 'setView calls it');
+  const run = (start, v) => {
+    const loc = { href: start };
+    const ctx = { URL, location: { get href() { return loc.href; } }, history: { replaceState(_s, _t, u) { loc.href = new URL(u, 'http://x').href; } } };
+    vm.runInNewContext(`${fn}; syncViewUrl(${JSON.stringify(v)});`, ctx);
+    return new URL(loc.href).search + new URL(loc.href).hash;
+  };
+  const base = 'http://x/portal/dashboard/';
+  assert.equal(run(base + '?view=purchase-orders', 'tab-mockups'), '?view=tab-mockups', 'the reported case: Mockups tab with a purchase-orders URL');
+  assert.equal(run(base + '?view=purchase-orders#mockups', 'orders'), '?view=purchase-orders', 'a stale tab hash is dropped when another tab opens');
+  assert.equal(run(base + '#mockups?project=PRJ-26-005', 'tab-mockups'), '?view=tab-mockups#mockups?project=PRJ-26-005', 'its own hash stays');
+  assert.equal(run(base + '?view=inventory', 'projects'), '');
+  assert.equal(run(base, 'portals'), '?view=requisitions');
 });

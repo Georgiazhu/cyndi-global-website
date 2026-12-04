@@ -168,3 +168,13 @@
 /* S3a wiring: a draft line whose product left the Showcase (the client removes it before confirming) */
 .tb-notoffered{color:#B7410E;font-weight:700}
 tr[data-not-offered="true"]{background:#FDF3EA}
+/* mockup card: product thumbnail next to name and SKU, large latest design */
+.tb-prodhead{display:flex;gap:10px;align-items:center}
+.tb-prodthumb{width:48px;height:48px;object-fit:cover;border-radius:8px;border:1px solid var(--line,#E7E3DC);background:var(--band,#F5F1EA);flex:none}
+.tb-prodthumb.tb-noimg{display:inline-flex;align-items:center;justify-content:center;font-size:9px;color:var(--muted,#8C7B66);text-align:center}
+.tb-prodname{display:flex;flex-direction:column;gap:2px}
+.tb-latestbox{margin:8px 0 10px}
+.tb-latestimg{display:block;width:100%;max-width:420px;max-height:320px;object-fit:contain;border:1px solid var(--line,#E7E3DC);border-radius:10px;background:var(--band,#F5F1EA)}
+.tb-latestbtn{display:block}
+.tb-latestmeta{display:flex;flex-wrap:wrap;gap:6px 12px;align-items:center;margin-top:6px;font-size:11.6px}
+.tb-nodesign{display:flex;align-items:center;justify-content:center;min-height:120px;max-width:420px;border:1px dashed var(--line,#E7E3DC);border-radius:10px;background:var(--band,#F5F1EA);color:var(--muted,#8C7B66);font-size:12px}
