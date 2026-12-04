@@ -37,17 +37,20 @@ async function projectOf(db, projectNo) {
   return { ...row, client_id: Number(row.client_id) };
 }
 
-/** Catalogue rows of ONE client by sku and/or product id (chunked; other clients' rows are never read). */
+/**
+ * Catalogue rows of ONE client by sku and/or product id (chunked; other clients' rows are never read). Every row carries
+ * `hidden` (0 or 1): a hidden product is findable (so Cyndi can still remove it) but callers that ADD to a list must skip it.
+ */
 async function productsByKeys(db, clientId, { skus = [], ids = [] }) {
   const out = [];
   for (let i = 0; i < skus.length; i += CHUNK) {
     const part = skus.slice(i, i + CHUNK);
-    const res = await db.prepare(`SELECT id, sku FROM showcase_products WHERE client_id = ?1 AND sku IN (${marks(part.length, 2)})`).bind(clientId, ...part).all();
+    const res = await db.prepare(`SELECT id, sku, COALESCE(hidden, 0) AS hidden FROM showcase_products WHERE client_id = ?1 AND sku IN (${marks(part.length, 2)})`).bind(clientId, ...part).all();
     out.push(...(res.results || []));
   }
   for (let i = 0; i < ids.length; i += CHUNK) {
     const part = ids.slice(i, i + CHUNK);
-    const res = await db.prepare(`SELECT id, sku FROM showcase_products WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(clientId, ...part).all();
+    const res = await db.prepare(`SELECT id, sku, COALESCE(hidden, 0) AS hidden FROM showcase_products WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(clientId, ...part).all();
     out.push(...(res.results || []));
   }
   return out;
@@ -61,7 +64,9 @@ const keyOf = (v, field) => {
 
 /**
  * Showcase editor items -> product ids of THE PROJECT'S CLIENT. Each item names exactly one of `sku` / `productId`.
- * A key that is not in that client's catalogue (another company's product included) is UNKNOWN_PRODUCT (400, details.ids).
+ * A key that is not in that client's catalogue (another company's product included) is UNKNOWN_PRODUCT (400, details.ids). So is
+ * a hidden product that is not already on this project's list (a hidden product is never offered; one that is already listed may
+ * stay when the list is saved again, nothing is added).
  */
 export async function resolveItems(db, args) {
   const projectNo = projectNoOf(args?.projectNo);
@@ -78,10 +83,12 @@ export async function resolveItems(db, args) {
       ? { by: 'sku', key: keyOf(it.sku, `items[${i}].sku`), note: it.note }
       : { by: 'id', key: keyOf(it.productId, `items[${i}].productId`), note: it.note };
   });
-  const rows = await productsByKeys(db, project.client_id, {
+  const listed = new Set(((await db.prepare('SELECT product_id FROM project_showcase_items WHERE project_no = ?1 AND client_id = ?2')
+    .bind(projectNo, project.client_id).all()).results || []).map((r) => r.product_id));
+  const rows = (await productsByKeys(db, project.client_id, {
     skus: [...new Set(wanted.filter((w) => w.by === 'sku').map((w) => w.key))],
     ids: [...new Set(wanted.filter((w) => w.by === 'id').map((w) => w.key))],
-  });
+  })).filter((r) => Number(r.hidden) !== 1 || listed.has(r.id));
   const missing = [];
   const out = wanted.map((w) => {
     const hits = w.by === 'sku' ? rows.filter((r) => r.sku === w.key) : rows.filter((r) => r.id === w.key);
@@ -127,8 +134,8 @@ export async function adminShowcaseView(db, args) {
 
 /**
  * The old shortlist_json ([name, sku, price, image]) -> products of THE PROJECT'S CLIENT, added to the Showcase list (existing
- * items and their order stay). Skipped: a sku that matches no product of that client (UNKNOWN_PRODUCT), a product already on the
- * list (ALREADY_ON_LIST), and what does not fit under the 200 product limit (LIMIT_EXCEEDED). The old column is not changed and
+ * items and their order stay). Skipped: a sku that matches no product of that client (UNKNOWN_PRODUCT), a hidden product
+ * (HIDDEN_PRODUCT, never offered), a product already on the list (ALREADY_ON_LIST), and what does not fit under the 200 product limit (LIMIT_EXCEEDED). The old column is not changed and
  * nothing is published. Re-running adds nothing new.
  */
 export async function showcaseFromLegacy(db, args) {
@@ -147,8 +154,10 @@ export async function showcaseFromLegacy(db, args) {
   const have = new Set(current.map((i) => i.productId));
   const add = [];
   for (const key of keys) {
-    const hits = [...new Set(rows.filter((r) => r.sku === key || r.id === key).map((r) => r.id))];
-    if (!hits.length) { skipped.push({ key, reason: 'UNKNOWN_PRODUCT' }); continue; }
+    const matches = rows.filter((r) => r.sku === key || r.id === key);
+    if (matches.some((r) => have.has(r.id))) { skipped.push({ key, reason: 'ALREADY_ON_LIST' }); continue; }
+    const hits = [...new Set(matches.filter((r) => Number(r.hidden) !== 1).map((r) => r.id))];
+    if (!hits.length) { skipped.push({ key, reason: matches.length ? 'HIDDEN_PRODUCT' : 'UNKNOWN_PRODUCT' }); continue; }
     const id = hits[0];
     if (have.has(id) || add.includes(id)) { skipped.push({ key, reason: 'ALREADY_ON_LIST' }); continue; }
     if (current.length + add.length >= LIMITS.MAX_SHOWCASE_ITEMS) { skipped.push({ key, reason: 'LIMIT_EXCEEDED' }); continue; }

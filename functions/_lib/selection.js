@@ -80,7 +80,7 @@
 //        is SELECTION_CONFIRMED, or MOCKUP_APPROVED when every live mockup is approved. `mockups` = { created, revived, voided, kept }.
 //        No e-mail (D31).
 //        actor.id = customers.id (integer). errors: INVALID_INPUT, NOT_FOUND, NOT_DRAFT, STALE_VERSION, EMPTY_SHEET, WRONG_PHASE,
-//        LINE_NOT_OFFERED (details.lineNos / productIds: a draft line whose product Cyndi removed from the Showcase).
+//        LINE_NOT_OFFERED (details.lineNos / productIds: a draft line whose product Cyndi removed from the Showcase or that was hidden since).
 //        Two concurrent confirms: exactly one succeeds, the other gets NOT_DRAFT. A confirmed sheet is never re-validated.
 //   reopenSheet({clientId, projectNo, actor, expectedRevision?, now?}) -> sheet (the same row, now a draft; revision + 1; lines unchanged)
 //        errors: NOT_FOUND, NOT_CONFIRMED, DRAFT_EXISTS, ORDER_EXISTS, WRONG_PHASE, STALE_VERSION (only when expectedRevision is given)
@@ -99,7 +99,7 @@
 //   listShortlist({clientId, projectNo?, status?, canViewPrice?, canViewStock?}) -> { groups:[...], truncated }
 //        group = { project, showcase, sheet|null, legacyShortlist? }; sheet = { projectNo, revision, status, contentHash, confirmedAt,
 //        confirmedByName, updatedAt, lineCount, unitCount, lines, notOfferedCount (draft only), priceSubtotal (with canViewPrice) }.
-//        draft sheet: each line has notOffered (computed: its product is no longer on the project's Showcase list); a confirmed
+//        draft sheet: each line has notOffered (computed: its product is no longer on the project's Showcase list, or is hidden); a confirmed
 //        sheet carries no such key. status filter: 'draft' | 'confirmed'.
 //        GET /api/client/shortlist and (with the project's client) GET /api/admin/shortlists. errors: INVALID_INPUT, NOT_FOUND
 //   getProjectSelection({clientId, projectNo, canViewPrice?, canViewStock?}) -> one group. errors: INVALID_INPUT, NOT_FOUND
@@ -458,17 +458,20 @@ async function showcaseView(db, projectNo, clientId, { clientMode, canViewPrice 
   if (clientMode && !(row && row.status === 'published')) return { showcase: null, items: [] };
   const items = await loadShowcaseItems(db, projectNo, clientId);
   const byId = new Map();
+  // A hidden product is never offered to a client (owner decision A): the client loader leaves it out, so it is neither shown nor
+  // counted. Cyndi's view keeps it (flagged `hidden: true`) so she can still see and remove it.
   for (const part of chunks(items.map((i) => i.productId))) {
-    for (const [k, v] of await loadClientProductsById(db, clientId, part, PRODUCT_COLS)) byId.set(k, v);
+    for (const [k, v] of await loadClientProductsById(db, clientId, part, PRODUCT_COLS, { includeHidden: !clientMode })) byId.set(k, v);
   }
   const out = [];
   for (const it of items) {
     const p = byId.get(it.productId);
-    if (!p && clientMode) continue; // no longer in this client's catalogue: not offered to the client
+    if (!p && clientMode) continue; // no longer in this client's catalogue, or hidden: not offered to the client
     out.push({
       productId: it.productId, sku: p ? (p.sku || p.id) : null, name: p ? p.name : null, image: p ? (p.image || '') : '',
       note: it.note, sort: it.sort, colors: p ? coloursOf(p) : [], sizes: p ? sizesOf(p) : [],
       ...(canViewPrice === true && p ? { priceTiers: parseArray(p.pricing_json) } : {}),
+      ...(p && Number(p.hidden) === 1 ? { hidden: true } : {}),
     });
   }
   return { showcase: showcaseOut(row, projectNo), items: out };
@@ -507,17 +510,26 @@ function normaliseItems(list) {
     return { p: it.productId, s: index, n: lineText(it.note, 'items.note', LIMITS.NOTE) };
   });
 }
-async function assertCatalogProducts(db, clientId, ids) {
+/**
+ * Every id must be a product of this client that is offered (hidden = 0). A hidden product answers like an unknown one
+ * (UNKNOWN_PRODUCT). `keepListedProjectNo`: a hidden product that is already on THAT project's list may stay when the whole list is
+ * replaced (nothing is added; Cyndi removes it by leaving it out).
+ */
+async function assertCatalogProducts(db, clientId, ids, keepListedProjectNo = null) {
   const found = new Set();
   for (const part of chunks(ids)) {
-    const res = await db.prepare(`SELECT id FROM showcase_products WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(clientId, ...part).all();
+    const res = await db.prepare(`SELECT id FROM showcase_products p WHERE client_id = ?1 AND id IN (${marks(part.length, 3)})
+      AND (COALESCE(hidden, 0) = 0 OR (?2 IS NOT NULL AND EXISTS (SELECT 1 FROM project_showcase_items x WHERE x.project_no = ?2 AND x.client_id = ?1 AND x.product_id = p.id)))`)
+      .bind(clientId, keepListedProjectNo, ...part).all();
     for (const r of res.results || []) found.add(r.id);
   }
   const unknown = ids.filter((id) => !found.has(id));
   if (unknown.length) throw fail('UNKNOWN_PRODUCT', 'Some products are not in this client\'s catalogue', { productIds: unknown });
 }
-const ALL_IN_CATALOG_SQL = (idsParam) => `NOT EXISTS (SELECT 1 FROM json_each(${idsParam}) j WHERE NOT EXISTS (
-  SELECT 1 FROM showcase_products p WHERE p.id = j.value AND p.client_id = ?2))`;
+// ?1 project_no, ?2 client_id. Hidden products are refused, except (keepListed) one that is already on this project's list.
+const ALL_IN_CATALOG_SQL = (idsParam, { keepListed = false } = {}) => `NOT EXISTS (SELECT 1 FROM json_each(${idsParam}) j WHERE NOT EXISTS (
+  SELECT 1 FROM showcase_products p WHERE p.id = j.value AND p.client_id = ?2 AND (COALESCE(p.hidden, 0) = 0${keepListed
+    ? ' OR EXISTS (SELECT 1 FROM project_showcase_items x WHERE x.project_no = ?1 AND x.client_id = ?2 AND x.product_id = p.id)' : ''})))`;
 async function countItems(db, projectNo) {
   return Number((await db.prepare('SELECT COUNT(*) AS n FROM project_showcase_items WHERE project_no = ?1').bind(projectNo).first())?.n);
 }
@@ -537,12 +549,12 @@ export async function setShowcaseItems(db, args) {
   const now = args?.now || nowIso();
   const { projectNo, clientId } = await showcaseProject(db, args);
   const items = normaliseItems(args?.items);
-  await assertCatalogProducts(db, clientId, items.map((i) => i.p));
+  await assertCatalogProducts(db, clientId, items.map((i) => i.p), projectNo);
   const before = await countItems(db, projectNo);
   const payload = JSON.stringify(items);
   const ids = JSON.stringify(items.map((i) => i.p));
   const statements = [
-    guardStmt(db, `${SC_PROJECT_OPEN_SQL()} AND ${ALL_IN_CATALOG_SQL('?5')}`, [projectNo, clientId, now, actor.actorId, ids]),
+    guardStmt(db, `${SC_PROJECT_OPEN_SQL()} AND ${ALL_IN_CATALOG_SQL('?5', { keepListed: true })}`, [projectNo, clientId, now, actor.actorId, ids]),
     rdxBind(db, SC_ENSURE_ROW_SQL, [projectNo, clientId, now, actor.actorId]),
     rdxBind(db, SC_TOUCH_SQL, [projectNo, clientId, now, actor.actorId]),
     rdxBind(db, 'DELETE FROM project_showcase_items WHERE project_no = ?1 AND client_id = ?2', [projectNo, clientId]),
@@ -588,7 +600,8 @@ export async function addShowcaseItem(db, args) {
     rdxBind(db, SC_ENSURE_ROW_SQL, [projectNo, clientId, now, actor.actorId]),
     rdxBind(db, SC_TOUCH_SQL, [projectNo, clientId, now, actor.actorId]),
     rdxBind(db, `INSERT INTO project_showcase_items (project_no, client_id, product_id, note, sort_order, created_at)
-      SELECT ?1, ?2, ?3, ?4, COALESCE(MAX(sort_order), -1) + 1, ?5 FROM project_showcase_items WHERE project_no = ?1`,
+      SELECT ?1, ?2, ?3, ?4, COALESCE(MAX(sort_order), -1) + 1, ?5 FROM project_showcase_items WHERE project_no = ?1
+        AND EXISTS (SELECT 1 FROM showcase_products WHERE id = ?3 AND client_id = ?2 AND COALESCE(hidden, 0) = 0)`,
     [projectNo, clientId, productId, note, now]),
     showcaseAudit(db, {
       at: now, actor, clientId, projectNo, action: 'showcase.item_add', after: { productId, count: n + 1 },
@@ -903,7 +916,7 @@ async function productInShowcase(db, clientId, projectNo, productId) {
   const showcase = await publishedShowcase(db, projectNo, clientId);
   if (!showcase) throw fail('NO_PUBLISHED_SHOWCASE', 'Cyndi has not published a Showcase for this project yet');
   const row = await db.prepare(`SELECT ${PRODUCT_COLS} FROM showcase_products p
-    WHERE p.id = ?1 AND p.client_id = ?2 AND EXISTS (SELECT 1 FROM project_showcase_items i WHERE i.project_no = ?3 AND i.client_id = ?2 AND i.product_id = p.id)`)
+    WHERE p.id = ?1 AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 0 AND EXISTS (SELECT 1 FROM project_showcase_items i WHERE i.project_no = ?3 AND i.client_id = ?2 AND i.product_id = p.id)`)
     .bind(productId, clientId, projectNo).first();
   if (!row) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
   return { product: row };
@@ -934,6 +947,7 @@ export async function addLine(db, args) {
       guardStmt(db, `${DRAFT_EDITABLE_SQL}
         AND (SELECT COUNT(*) FROM selection_sheet_lines WHERE project_no = ?1) < ?4
         AND EXISTS (SELECT 1 FROM project_showcase_items WHERE project_no = ?1 AND client_id = ?2 AND product_id = ?5)
+        AND EXISTS (SELECT 1 FROM showcase_products WHERE id = ?5 AND client_id = ?2 AND COALESCE(hidden, 0) = 0)
         AND EXISTS (SELECT 1 FROM project_showcases WHERE project_no = ?1 AND client_id = ?2 AND status = 'published')`,
       [projectNo, clientId, sheet.revision, LIMITS.MAX_LINES, product.id]),
       rdxBind(db, `INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note)
@@ -948,6 +962,7 @@ export async function addLine(db, args) {
       const inSc = await db.prepare('SELECT 1 AS x FROM project_showcase_items WHERE project_no = ?1 AND client_id = ?2 AND product_id = ?3')
         .bind(projectNo, clientId, product.id).first();
       if (!inSc) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
+      if ((await hiddenProductIds(db, clientId, [product.id])).size) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
       const count2 = await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first();
       if (Number(count2.n) >= LIMITS.MAX_LINES) throw fail('LINE_LIMIT', `A selection sheet holds at most ${LIMITS.MAX_LINES} lines`);
       throw fail('CONFLICT', 'The selection sheet changed at the same moment, please retry');
@@ -1050,10 +1065,21 @@ export async function removeLine(db, args) {
   return { sheet: await sheetOut(db, sheet) };
 }
 
-/** Lines of a draft whose product is no longer on the project's Showcase list (any Showcase status). Pure data, no write. */
+/** Ids (of the given ones) of this client's products that are hidden (hidden = 1). Pure read. */
+async function hiddenProductIds(db, clientId, ids) {
+  const out = new Set();
+  for (const part of chunks([...new Set(ids)])) {
+    const res = await db.prepare(`SELECT id FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 1 AND id IN (${marks(part.length, 2)})`)
+      .bind(clientId, ...part).all();
+    for (const r of res.results || []) out.add(String(r.id));
+  }
+  return out;
+}
+/** Lines of a draft whose product is no longer on the project's Showcase list (any Showcase status) or has been hidden. Pure data, no write. */
 async function notOfferedLines(db, projectNo, clientId, lines) {
   const items = new Set((await loadShowcaseItems(db, projectNo, clientId)).map((i) => i.productId));
-  return lines.filter((l) => !items.has(l.product_id));
+  const hidden = await hiddenProductIds(db, clientId, lines.map((l) => l.product_id));
+  return lines.filter((l) => !items.has(l.product_id) || hidden.has(String(l.product_id)));
 }
 /** LINE_NOT_OFFERED (409) with the lines when the draft still holds a product Cyndi removed from the Showcase. */
 async function assertAllOffered(db, projectNo, clientId, lines) {
@@ -1105,7 +1131,9 @@ export async function confirmSheet(db, args) {
         AND l.color_id = json_extract(j.value, '$.c') AND l.size = json_extract(j.value, '$.s')
         AND l.qty = json_extract(j.value, '$.q') AND l.note = json_extract(j.value, '$.n')))
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
-      SELECT 1 FROM project_showcase_items i WHERE i.project_no = ?1 AND i.client_id = ?2 AND i.product_id = l.product_id))`;
+      SELECT 1 FROM project_showcase_items i WHERE i.project_no = ?1 AND i.client_id = ?2 AND i.product_id = l.product_id))
+    AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND EXISTS (
+      SELECT 1 FROM showcase_products p WHERE p.id = l.product_id AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 1))`;
   // Mockups (D33, D35): one `todo` per distinct product, in the SAME batch. The writes come AFTER the statement that makes
   // the sheet 'confirmed' (the Gate 1 trigger of 0021b looks at that state). The numbers are for the audit row only.
   const productIds = [...new Set(lines.map((l) => l.product_id))];
@@ -1330,7 +1358,9 @@ export async function listShortlist(db, args) {
   const productIds = [...new Set(lineRows.filter((l) => shownNos.has(l.project_no)).map((l) => l.product_id))];
   const products = new Map();
   for (const part of chunks(productIds)) {
-    for (const [k, v] of await loadClientProductsById(db, clientId, part, PRODUCT_COLS)) products.set(k, v);
+    // Hidden products stay readable here: a line the client already chose keeps its name (a confirmed sheet is never re-checked);
+    // on a draft the line is flagged notOffered instead.
+    for (const [k, v] of await loadClientProductsById(db, clientId, part, PRODUCT_COLS, { includeHidden: true })) products.set(k, v);
   }
   const stock = new Map();
   if (canStock && products.size) {
@@ -1368,7 +1398,7 @@ export async function listShortlist(db, args) {
       size: l.size, qty: Number(l.qty), note: l.note,
     };
     // Only a DRAFT line is ever flagged: a confirmed sheet is frozen and never compared with the Showcase.
-    if (sheetStatus === 'draft') out.notOffered = !showcaseItems.get(projectNoOfSheet)?.has(l.product_id);
+    if (sheetStatus === 'draft') out.notOffered = !showcaseItems.get(projectNoOfSheet)?.has(l.product_id) || Number(p?.hidden) === 1;
     if (canPrice) {
       const unit = p ? tierUnitPrice(p.pricing_json, Number(l.qty)) : 0;
       out.unitPrice = unit;
@@ -1425,9 +1455,11 @@ export async function getProjectSelection(db, args) {
 
 // ---- legacy adapter ---------------------------------------------------------------------------------------
 async function findLegacyProduct(db, clientId, key, showcaseSet) {
-  const rows = (await db.prepare(`SELECT ${PRODUCT_COLS} FROM showcase_products WHERE client_id = ?1 AND (sku = ?2 OR id = ?2)
+  const all = (await db.prepare(`SELECT ${PRODUCT_COLS}, COALESCE(hidden, 0) AS hidden FROM showcase_products WHERE client_id = ?1 AND (sku = ?2 OR id = ?2)
     ORDER BY sort ASC, id ASC`).bind(clientId, key).all()).results || [];
-  if (!rows.length) return { product: null, inShowcase: false };
+  // A hidden product is never offered, so it is never converted (the caller reports HIDDEN_PRODUCT).
+  const rows = all.filter((r) => Number(r.hidden) !== 1);
+  if (!rows.length) return { product: null, inShowcase: false, hidden: all.length > 0 };
   const hit = rows.find((r) => showcaseSet.has(r.id));
   return hit ? { product: hit, inShowcase: true } : { product: rows[0], inShowcase: false };
 }
@@ -1460,8 +1492,8 @@ export async function legacyShortlistToDraft(db, projectNo, opts = {}) {
   for (const entry of entries) {
     const key = Array.isArray(entry) && typeof entry[1] === 'string' ? entry[1].trim().slice(0, LIMITS.PRODUCT_ID) : '';
     if (!key) { result.skipped.push({ key: '', reason: 'BAD_ITEM' }); continue; }
-    const { product, inShowcase } = await findLegacyProduct(db, clientId, key, showcaseSet);
-    if (!product) { result.skipped.push({ key, reason: 'UNKNOWN_PRODUCT' }); continue; }
+    const { product, inShowcase, hidden } = await findLegacyProduct(db, clientId, key, showcaseSet);
+    if (!product) { result.skipped.push({ key, reason: hidden ? 'HIDDEN_PRODUCT' : 'UNKNOWN_PRODUCT' }); continue; }
     if (!inShowcase) { result.skipped.push({ key, reason: 'NOT_IN_SHOWCASE' }); continue; }
     if (have.has(product.id)) { result.skipped.push({ key, reason: 'DUPLICATE' }); continue; }
     const def = defaultVariant(product);

@@ -45,12 +45,18 @@ export async function loadClientCatalog(db, ctx, productColumns) {
   return { categories: cats.results || [], products: prods.results || [] };
 }
 
-/** Products of this client by id, as a Map. Ids of other clients are simply not found. */
-export async function loadClientProductsById(db, clientId, ids, columns) {
+/**
+ * Products of this client by id, as a Map. Ids of other clients are simply not found. Hidden products are left out, unless
+ * `includeHidden` is set (Cyndi's own views and the lines of a selection sheet, which must still be readable); then every row
+ * carries `hidden` (0 or 1) so the caller can tell.
+ */
+export async function loadClientProductsById(db, clientId, ids, columns, { includeHidden = false } = {}) {
   const list = [...new Set((ids || []).map(String))];
   if (!list.length) return new Map();
   const marks = list.map((_, i) => `?${i + 2}`).join(', ');
-  const res = await db.prepare(`SELECT ${columns} FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0 AND id IN (${marks})`)
+  const select = includeHidden ? `${columns}, COALESCE(hidden, 0) AS hidden` : columns;
+  const hiddenSql = includeHidden ? '' : ' AND COALESCE(hidden, 0) = 0';
+  const res = await db.prepare(`SELECT ${select} FROM showcase_products WHERE client_id = ?1${hiddenSql} AND id IN (${marks})`)
     .bind(Number(clientId), ...list).all();
   return new Map((res.results || []).map((r) => [String(r.id), r]));
 }

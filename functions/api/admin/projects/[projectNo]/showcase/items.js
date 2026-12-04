@@ -1,7 +1,8 @@
 // PUT  /api/admin/projects/:projectNo/showcase/items  { items: [ {sku | productId, note?} ] }   replace the whole list (order = position)
 // POST /api/admin/projects/:projectNo/showcase/items  { sku | productId, note? }                  add one product (already there = added:false)
 // Step 2 (D26): edits are live at once, also while the Showcase is published. Products come ONLY from the project's own company
-// catalogue: a sku or id of another company is 400 UNKNOWN_PRODUCT (the same as an unknown one). At most 200 products.
+// catalogue: a sku or id of another company is 400 UNKNOWN_PRODUCT (the same as an unknown one), and so is a hidden product that is not
+// already on the list (a hidden product is never offered; Cyndi can still remove one). At most 200 products.
 // Admin cookie only, same origin, JSON only, rate limited per Cyndi user. Never confirms or edits anything for the client.
 import { json } from '../../../../../_lib/auth.js';
 import { authErrorResponse, requireCyndiAdmin } from '../../../../../_lib/client-auth.js';
