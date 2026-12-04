@@ -90,6 +90,7 @@ export const TAB_CAPABILITIES = Object.freeze({
 export const PLANNED_ENDPOINT_CAPABILITIES = Object.freeze({
   'GET /api/client/me': ANY_MEMBER,
   'GET /api/client/shortlist': 'shortlist.view',
+  'GET /api/client/picking': 'selection.edit', // the Showcase bar / project picker: draft projects whose list is published
   'PUT /api/client/projects/:no/selection': 'selection.edit',
   'POST /api/client/projects/:no/selection/confirm': 'selection.confirm',
   'POST /api/client/projects/:no/selection/reopen': 'selection.edit',

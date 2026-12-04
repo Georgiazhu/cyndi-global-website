@@ -91,6 +91,7 @@ const exactKeys = (obj, allowed, field) => {
 /**
  * Body of PUT /api/client/projects/:no/selection:
  *   { revision?: int, lines: [ {op:'add', productId, colorId?, size?, qty, note?}
+ *                                  (or {op:'add', productId, useDefaults:true}: first colour/size, qty 1, no-op when already on the sheet)
  *                            | {op:'update', lineNo, qty?, note?, colorId?, size?}
  *                            | {op:'remove', lineNo} ] }       1..MAX_OPS operations, applied in order.
  * Strict: unknown keys, wrong types and an empty update are INVALID_INPUT; the domain re-checks every value against the data.
@@ -103,8 +104,12 @@ export function parseLineOps(body) {
     const f = `lines[${i}]`;
     if (!isObj(raw)) throw bad(f, 'type');
     if (raw.op === 'add') {
-      exactKeys(raw, ['op', 'productId', 'colorId', 'size', 'qty', 'note'], f);
-      const out = { op: 'add', productId: textField(raw.productId, `${f}.productId`, LIMITS.PRODUCT_ID), qty: wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY) };
+      exactKeys(raw, ['op', 'productId', 'colorId', 'size', 'qty', 'note', 'useDefaults'], f);
+      if (raw.useDefaults !== undefined && raw.useDefaults !== true) throw bad(`${f}.useDefaults`, 'type');
+      const useDefaults = raw.useDefaults === true;
+      if (useDefaults && (raw.colorId !== undefined || raw.size !== undefined)) throw bad(`${f}.useDefaults`, 'conflict');
+      const out = { op: 'add', productId: textField(raw.productId, `${f}.productId`, LIMITS.PRODUCT_ID), qty: useDefaults && raw.qty === undefined ? 1 : wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY) };
+      if (useDefaults) out.useDefaults = true;
       if (!out.productId) throw bad(`${f}.productId`, 'required');
       if (raw.colorId !== undefined) out.colorId = textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
       if (raw.size !== undefined) out.size = textField(raw.size, `${f}.size`, LIMITS.SIZE);

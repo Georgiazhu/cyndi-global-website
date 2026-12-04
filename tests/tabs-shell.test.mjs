@@ -249,13 +249,13 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   const confirmed = J({ projects: [project([sheet({ status: 'confirmed', confirmedAt: '2026-11-18T14:30', confirmedBy: 'Fei', canReopen: true })])] });
   const admin = await portal({ shortlist: draft });
   assert.ok(allNodes(admin.section).some((n) => n.tag === 'input' && n.attrs.type === 'number'), 'quantity input for client_admin');
-  assert.ok(admin.btn(/^Confirm selection$/) && admin.btn(/^Save draft$/) && admin.btn(/^Add products$/));
+  assert.ok(admin.btn(/^Confirm selection$/) && admin.btn(/^Save draft$/) && admin.btn(/^Pick (more products|products in Showcase)$/));
   assert.ok(!admin.btn(/Reopen/));
   assert.match(admin.text(), /Draft/); assert.match(admin.text(), /Not confirmed yet/);
   for (const caps of [CAPS.designer, CAPS.viewer]) {
     const c = await portal({ caps, shortlist: draft });
     assert.ok(!c.section.querySelectorAll('.tb-sheet').some((sh) => allNodes(sh).some((n) => n.tag === 'input' || n.tag === 'textarea' || n.tag === 'select')), 'read-only: no inputs in the sheet');
-    assert.ok(!c.btn(/Confirm|Save|Reopen|Add products|Remove/), 'read-only: no write buttons');
+    assert.ok(!c.btn(/Confirm|Save|Reopen|Pick (more products|products in Showcase)|Remove/), 'read-only: no write buttons');
     assert.match(c.text(), /Waiting for your company admin to confirm/);
     assert.match(c.text(), /Left chest/, 'note is shown read-only');
   }
@@ -267,7 +267,7 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   const noReopen = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: false })])] }) });
   assert.ok(!noReopen.btn(/Reopen/), 'no Reopen when a confirmed quote exists');
   const unknownMe = await portal({ me: J({}, 404), shortlist: draft });
-  assert.ok(!unknownMe.btn(/Confirm|Save|Reopen|Add products/), 'when capabilities are unknown, no write control is shown');
+  assert.ok(!unknownMe.btn(/Confirm|Save|Reopen|Pick (more products|products in Showcase)/), 'when capabilities are unknown, no write control is shown');
 });
 
 test('Shortlist: revision label and fingerprint tooltip, no version history, draft-first order', async () => {
@@ -763,7 +763,7 @@ const watchNav = (c) => { c.assigned = []; c.sandbox.location.assign = (u) => c.
 test('Shortlist: no product picker is left in the tab (no picker markup, no Showcase product call, no picker code)', async () => {
   const c = await portal({ shortlist: J({ projects: [project([sheet()]), project([sheet({ lines: [] })], { projectNo: 'PRJ-26-007', title: 'Empty' })] }) });
   watchNav(c);
-  for (const b of buttonsWithText(c.section, /^Add products$/)) { click(b); await flush(); }
+  for (const b of buttonsWithText(c.section, /^Pick (more products|products in Showcase)$/)) { click(b); await flush(); }
   assert.ok(!c.section.querySelector('.tb-picker') && !c.section.querySelector('.tb-pickerhost') && !c.section.querySelector('.tb-pick'));
   assert.ok(!allNodes(c.section).some((n) => n.tag === 'input' && n.attrs.type === 'checkbox'), 'no checkbox list');
   assert.ok(!c.btn(/Add selected to draft/));
@@ -775,7 +775,7 @@ test('Shortlist: no product picker is left in the tab (no picker markup, no Show
 
 test('Shortlist: "Add products" (client_admin, draft) opens /showcase/?project=<no>&return=shortlist', async () => {
   const c = watchNav(await portal({ shortlist: J({ projects: [project([sheet()])] }) }));
-  const add = c.btn(/^Add products$/);
+  const add = c.btn(/^Pick (more products|products in Showcase)$/);
   assert.ok(add && !add.disabled);
   assert.equal(add.getAttribute('data-href'), SHOWCASE_URL);
   click(add); await flush();
@@ -796,7 +796,7 @@ test('Shortlist: the Showcase URL is built with URLSearchParams (encoded) and on
   assert.equal(q.get('project'), 'PRJ 1&return=evil#x<y>"');
   // a project number the tab does not recognise never gets a button
   const c = await portal({ shortlist: J({ projects: [project([sheet()], { projectNo: 'PRJ-26-001&x=<b>' })] }) });
-  assert.ok(!c.btn(/^Add products$/));
+  assert.ok(!c.btn(/^Pick (more products|products in Showcase)$/));
   assert.ok(c.html().includes('PRJ-26-001&amp;x=&lt;b&gt;'), 'the odd project number is still shown as text');
   const code = stripComments(src('portal/dashboard/shortlist-tab.js'));
   assert.ok(!/['"]\/showcase\/\?/.test(code), 'no string-built Showcase URL in the tab');
@@ -805,42 +805,42 @@ test('Shortlist: the Showcase URL is built with URLSearchParams (encoded) and on
 test('Shortlist: empty draft shows "No products yet" with the same Add products button; unsaved edits ask first', async () => {
   const c = watchNav(await portal({ shortlist: J({ projects: [project([sheet({ lines: [] })])] }) }));
   const empty = c.section.querySelector('.tb-state-empty');
-  assert.match(empty.textContent, /No products yet\. Add products from the Showcase\./);
-  const add = c.btn(/^Add products$/, empty);
+  assert.match(empty.textContent, /No products yet\. Pick products in the Showcase\./);
+  const add = c.btn(/^Pick (more products|products in Showcase)$/, empty);
   assert.ok(add, 'call to action inside the empty state');
-  assert.equal(buttonsWithText(c.section, /^Add products$/).length, 1, 'only one Add products button');
+  assert.equal(buttonsWithText(c.section, /^Pick (more products|products in Showcase)$/).length, 1, 'only one Add products button');
   click(add); await flush();
   assert.deepEqual(c.assigned, [SHOWCASE_URL]);
   // dirty working copy: a dialog first, nothing happens on Cancel
   const d = watchNav(await portal({ shortlist: J({ projects: [project([sheet()])] }) }));
   const qty = allNodes(d.section).find((n) => n.tag === 'input' && n.attrs.type === 'number');
   qty.value = '75'; fire(qty, 'input');
-  click(d.btn(/^Add products$/)); await flush();
+  click(d.btn(/^Pick (more products|products in Showcase)$/)); await flush();
   assert.ok(overlay(d), 'asks before leaving with unsaved changes');
   assert.match(overlay(d).textContent, /unsaved changes/);
   click(d.btn(/^Cancel$/, overlay(d))); await flush();
   assert.deepEqual(d.assigned, []);
-  click(d.btn(/^Add products$/)); click(d.btn(/^Open the Showcase$/, overlay(d))); await flush();
+  click(d.btn(/^Pick (more products|products in Showcase)$/)); click(d.btn(/^Open the Showcase$/, overlay(d))); await flush();
   assert.deepEqual(d.assigned, [SHOWCASE_URL]);
 });
 
 test('Shortlist: confirmed sheet shows Add products disabled with "Reopen to change"; unpublished Showcase disables it; no button for designer or viewer', async () => {
   const conf = watchNav(await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: true })])] }) }));
-  const add = conf.btn(/^Add products$/);
+  const add = conf.btn(/^Pick (more products|products in Showcase)$/);
   assert.ok(add && add.disabled);
   assert.equal(add.getAttribute('title'), 'Reopen to change');
   assert.match(conf.text(), /Reopen to change/);
   click(add); await flush();
   assert.deepEqual(conf.assigned, []);
   const locked = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: false })])] }) });
-  assert.ok(!locked.btn(/^Add products$/), 'no hint when the sheet cannot be reopened');
+  assert.ok(!locked.btn(/^Pick (more products|products in Showcase)$/), 'no hint when the sheet cannot be reopened');
   const unpub = await portal({ shortlist: J({ projects: [project([sheet()], { showcase: null })] }) });
-  assert.equal(unpub.btn(/^Add products$/).disabled, true);
+  assert.equal(unpub.btn(/^Pick (more products|products in Showcase)$/).disabled, true);
   for (const caps of [CAPS.designer, CAPS.viewer]) {
     for (const st of [sheet(), sheet({ lines: [] }), sheet({ status: 'confirmed' })]) {
       const c = await portal({ caps, shortlist: J({ projects: [project([st])] }) });
-      assert.ok(!c.btn(/Add products/), 'no Add products without selection.edit');
-      assert.doesNotMatch(c.text(), /Add products from the Showcase|Reopen to change/);
+      assert.ok(!c.btn(/Pick (more products|products in Showcase)/), 'no Add products without selection.edit');
+      assert.doesNotMatch(c.text(), /Pick products in the Showcase|Reopen to change/);
     }
   }
 });
@@ -851,15 +851,15 @@ test('Shortlist preview: Add products shows a note and never leaves the preview'
   c.T.bootstrap(); await flush();
   c.T.modules.shortlist.show(); await flush(); await flush();
   const sec = c.nodes.secShort;
-  const adds = buttonsWithText(sec, /^Add products$/);
+  const adds = buttonsWithText(sec, /^Pick (more products|products in Showcase)$/);
   assert.ok(adds.length >= 2, 'draft with lines and the empty sample draft');
   click(adds[0]); await flush();
   assert.deepEqual(c.assigned, []); assert.equal(c.calls.length, 0);
   assert.match(sec.textContent, /Preview: this opens the Showcase for project Q4 Onboarding Kit \(PRJ-26-001\)\./);
-  assert.match(sec.textContent, /No products yet\. Add products from the Showcase\./, 'empty sample draft shows the call to action');
+  assert.match(sec.textContent, /No products yet\. Pick products in the Showcase\./, 'empty sample draft shows the call to action');
   const d = boot({ search: '?preview=1&role=designer', routes: () => { throw new Error('network'); } });
   d.T.bootstrap(); await flush(); d.T.modules.shortlist.show(); await flush(); await flush();
-  assert.equal(buttonsWithText(d.nodes.secShort, /Add products/).length, 0);
+  assert.equal(buttonsWithText(d.nodes.secShort, /Pick (more products|products in Showcase)/).length, 0);
 });
 
 test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.s1/.s2, .msg, .hint, button.line.sm) and no portal classes', async () => {

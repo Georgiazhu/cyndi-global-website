@@ -9,7 +9,7 @@
  *   POST /api/client/projects/:no/selection/reopen       { revision }                (selection.edit)
  * ONE selection sheet per project, no history of earlier versions (D27). Reopen turns the same sheet back into a draft; `revision` goes up on
  * every confirm and reopen. Confirm answers 409 LINE_NOT_OFFERED (+ lineNos) while a line's product left the Showcase.
- * Adding products happens only on the Showcase page (D41): "Add products" opens /showcase/?project=<no>&return=shortlist
+ * Adding products happens only on the Showcase page (D41): "Pick products in Showcase" / "Pick more products" opens /showcase/?project=<no>&return=shortlist
  * (T.showcaseUrl / T.SHOWCASE_LINK in tabs-common.js). This tab only edits what is already on the sheet: colour, size,
  * quantity and note, remove a line, save, confirm, reopen. There is no product picker here.
  * No comments here (D22); each row has a note that only client_admin can edit.
@@ -202,8 +202,8 @@
   // A project with no sheet yet: the client starts it on the Showcase page once Cyndi has published the list.
   function renderNoSheet(p) {
     if (showcasePublished(p)) {
-      var btn = can('selection.edit') ? addProductsButton(p, null, null) : null;
-      return T.emptyBox('No products yet', can('selection.edit') ? 'The Showcase is ready. Add products from the Showcase.' : 'The Showcase is ready. Your company admin adds the products.', btn);
+      var btn = can('selection.edit') ? addProductsButton(p, null, null, true) : null;
+      return T.emptyBox('No products yet', can('selection.edit') ? 'The Showcase is ready. Pick the products you want in the Showcase.' : 'The Showcase is ready. Your company admin picks the products.', btn);
     }
     return T.emptyBox('No selection sheet yet', 'No selection sheet yet. Cyndi will publish a Showcase for your project first. You will see it here when it is published.');
   }
@@ -259,9 +259,9 @@
       T.show(msg, true);
     }
 
-    var addBtn = editable ? addProductsButton(p, wc, showMsg) : null;
+    var addBtn = editable ? addProductsButton(p, wc, showMsg, !lines.length) : null;
     if (!lines.length) {
-      if (editable) box.appendChild(T.emptyBox('No products yet', 'No products yet. Add products from the Showcase.', addBtn));
+      if (editable) box.appendChild(T.emptyBox('No products yet', 'No products yet. Pick products in the Showcase.', addBtn));
       else box.appendChild(T.emptyBox('The selection sheet is still empty.', status === 'draft' ? 'Your company admin will add products.' : 'There are no lines on this sheet.'));
     } else {
       box.appendChild(renderTable(sheet, lines, editable, wc, function () { updateButtons(); }));
@@ -287,7 +287,7 @@
       reopenBtn = h('button', { type: 'button', class: 'btn gray small', text: 'Reopen to edit', onclick: function () { reopenSheet(p, sheet, buttons(), showMsg); } });
       row.appendChild(reopenBtn);
       // Confirmed sheets: adding products needs a draft, so the Showcase link stays off with a hint.
-      row.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Add products', disabled: true, title: 'Reopen to change' }));
+      row.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Pick more products', disabled: true, title: 'Reopen to change' }));
       row.appendChild(h('span', { class: 'tb-hint', text: 'Reopen to change' }));
     }
     if (row.firstChild) box.appendChild(row);
@@ -364,7 +364,7 @@
   }
 
   function confirmSheet(p, sheet, btns, showMsg) {
-    var body = h('div', null, [h('p', { text: 'Confirm the selection of ' + (p.title || p.projectNo) + '? Cyndi will start the mockups from exactly these lines and quantities.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
+    var body = h('div', null, [h('p', { text: 'Confirm the selection of ' + (p.title || p.projectNo) + '? Cyndi will start the mockups from exactly these lines and quantities.' }), h('p', { class: 'tb-hint', text: 'Check colour, size and quantity on every line. Products picked in the Showcase start with the first colour and size and a quantity of 1.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
     T.openModal({
       title: 'Confirm selection', body: body, confirmLabel: 'Confirm selection',
       onConfirm: function () {
@@ -393,12 +393,13 @@
 
   // "Add products": leaves this tab for the Showcase page of the project (D41). Unsaved edits ask first.
   // In preview (?preview=1) it never navigates: the Showcase app is not preview-aware and would make real calls.
-  function addProductsButton(p, wc, showMsg) {
+  // `prominent` (an empty sheet): the main button "Pick products in Showcase"; otherwise the small "Pick more products".
+  function addProductsButton(p, wc, showMsg, prominent) {
     var no = String(p.projectNo == null ? '' : p.projectNo);
     if (!PROJECT_NO.test(no)) return null;
     var url = T.showcaseUrl(no);
     var label = String(p.title || no);
-    var btn = h('button', { type: 'button', class: 'btn line small', text: 'Add products', 'data-href': url, onclick: function () {
+    var btn = h('button', { type: 'button', class: prominent ? 'btn' : 'btn line small', text: prominent ? 'Pick products in Showcase' : 'Pick more products', 'data-href': url, onclick: function () {
       if (T.preview) { var t = 'Preview: this opens the Showcase for project ' + label + ' (' + no + '). The Showcase is not opened from the preview.'; if (showMsg) showMsg(t, 'ok'); else S.ui.live.say(t, 'ok'); return; }
       if (!wc || !wc.dirty) { T.navigate(url); return; }
       T.openModal({

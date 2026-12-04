@@ -229,7 +229,7 @@ tr:last-child td{border-bottom:0}
         <div class="field" style="margin-top:8px"><label for="npBudget">Budget note (optional)</label><input id="npBudget" maxlength="200" placeholder="e.g. around $5k, flexible" /></div>
         <div class="field" style="margin-top:8px"><label>Delivery City</label><input id="npCity" placeholder="e.g. Singapore" /></div>
         <button class="btn small" id="npCreateBtn" style="margin-top:10px" onclick="createProject()">Create project</button>
-        <span class="note" style="margin-left:10px">Cyndi prepares a Showcase for your project. You then pick products from it in the Shortlist tab.</span>
+        <span class="note" style="margin-left:10px">Cyndi prepares a Showcase for your project. You then pick products from it in the Showcase.</span>
         <div class="np-error hidden" id="npError"></div>
       </div>
     </div>
@@ -237,6 +237,7 @@ tr:last-child td{border-bottom:0}
 
   <div class="project-block current-block">
     <h2 class="section-title">Current Projects</h2>
+    <div id="startPicking" class="section hidden" role="status"></div>
     <div id="activeProjects"></div>
   </div>
 
@@ -611,6 +612,21 @@ function renderProjects(){
   $('activeProjects').innerHTML=projects.filter(p=>!p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No current projects.</div></div>';
   $('pastProjects').innerHTML=projects.filter(p=>p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No completed projects yet.</div></div>';
 }
+// After "Create project": offer to open the Showcase with the new project chosen. Built with the DOM API (text nodes only).
+function showStartPicking(projectNo){
+  const box=$('startPicking');
+  if(!box||!/^PRJ-\d{2}-\d{3,}$/.test(String(projectNo||'')))return;
+  box.textContent='';
+  const body=document.createElement('div');body.className='body';
+  const msg=document.createElement('p');msg.style.margin='0 0 10px';
+  msg.appendChild(document.createTextNode('Project '+projectNo+' created. Cyndi prepares its Showcase list; you can pick products as soon as it is published.'));
+  const go=document.createElement('a');go.className='btn small';go.textContent='Start picking products';
+  go.href='/showcase/?project='+encodeURIComponent(projectNo)+'&return=shortlist';
+  const later=document.createElement('button');later.type='button';later.className='btn line small';later.style.marginLeft='8px';later.textContent='Later';
+  later.addEventListener('click',()=>box.classList.add('hidden'));
+  body.appendChild(msg);body.appendChild(go);body.appendChild(later);
+  box.appendChild(body);box.classList.remove('hidden');
+}
 function highlightProject(id){
   if(!id)return;
   const card=[...document.querySelectorAll('.pcard')].find(el=>el.textContent.includes(id));
@@ -651,6 +667,7 @@ async function createProject(){
     toggleNewProject(false);
     setView('projects');
     toast(r.message||((r.projectNo||'Project')+' created'));
+    showStartPicking(r.projectNo);
     highlightProject(r.projectNo);
   }catch(e){
     const msg=e?.message||'Could not create project';

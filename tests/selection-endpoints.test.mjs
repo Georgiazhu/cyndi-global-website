@@ -11,6 +11,7 @@ import { PRICE_KEY_RE, STOCK_KEY_RE } from '../functions/_lib/client-scope.js';
 import { MAX_OPS, SEL_RATE, parseLineOps, selectionErrorResponse } from '../functions/_lib/selection-http.js';
 import { SelectionError } from '../functions/_lib/selection.js';
 import * as cShortlist from '../functions/api/client/shortlist.js';
+import * as cPicking from '../functions/api/client/picking.js';
 import * as cProjects from '../functions/api/client/projects.js';
 import * as cSelection from '../functions/api/client/projects/[projectNo]/selection.js';
 import * as cConfirm from '../functions/api/client/projects/[projectNo]/selection/confirm.js';
@@ -95,6 +96,7 @@ async function confirmedWorld() {
 // =====================================================================================================
 const CLIENT_ENDPOINTS = (w) => [
   { name: 'GET shortlist', caps: ['shortlist.view'], ok: 200, run: (cookie) => w.call(cShortlist.onRequestGet, '/api/client/shortlist', { cookie }) },
+  { name: 'GET picking', caps: ['selection.edit'], ok: 200, run: (cookie) => w.call(cPicking.onRequestGet, '/api/client/picking', { cookie }) },
   { name: 'PUT selection', caps: ['selection.edit'], ok: 404, run: (cookie) => w.call(cSelection.onRequestPut, sheetPath('PRJ-26-999'), { cookie, method: 'PUT', params: { projectNo: 'PRJ-26-999' }, body: { lines: [add('p3')] } }) },
   { name: 'POST confirm', caps: ['selection.confirm'], ok: 404, run: (cookie) => w.call(cConfirm.onRequestPost, `${sheetPath('PRJ-26-999')}/confirm`, { cookie, method: 'POST', params: { projectNo: 'PRJ-26-999' }, body: { revision: 2, contentHash: 'a'.repeat(64) } }) },
   { name: 'POST reopen', caps: ['selection.edit'], ok: 404, run: (cookie) => w.call(cReopen.onRequestPost, `${sheetPath('PRJ-26-999')}/reopen`, { cookie, method: 'POST', params: { projectNo: 'PRJ-26-999' }, body: {} }) },
@@ -934,6 +936,7 @@ test('static: every client handler calls requireClientCapability first with the 
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
   const expected = {
     'functions/api/client/shortlist.js': ['shortlist.view'],
+    'functions/api/client/picking.js': ['selection.edit'],
     'functions/api/client/projects.js': ['project.create'],
     'functions/api/client/projects/[projectNo]/selection.js': ['selection.edit'],
     'functions/api/client/projects/[projectNo]/selection/confirm.js': ['selection.confirm'],
@@ -948,7 +951,7 @@ test('static: every client handler calls requireClientCapability first with the 
   }
   // the registry of planned routes names the same capability as the handler's first line
   const routeFile = {
-    'GET /api/client/shortlist': 'functions/api/client/shortlist.js', 'POST /api/client/projects': 'functions/api/client/projects.js',
+    'GET /api/client/shortlist': 'functions/api/client/shortlist.js', 'GET /api/client/picking': 'functions/api/client/picking.js', 'POST /api/client/projects': 'functions/api/client/projects.js',
     'PUT /api/client/projects/:no/selection': 'functions/api/client/projects/[projectNo]/selection.js',
     'POST /api/client/projects/:no/selection/confirm': 'functions/api/client/projects/[projectNo]/selection/confirm.js',
     'POST /api/client/projects/:no/selection/reopen': 'functions/api/client/projects/[projectNo]/selection/reopen.js',
