@@ -4,12 +4,13 @@
 // customer portal — appends one row here. The customer dashboard reads the feed
 // so the "latest action" pushed by Cyndi is always visible on each project.
 
+import { runOnce } from './ready-once.js';
 import { schemaPresent } from './schema-probe.js';
-let readyPromise = null;
+const activityDone = new WeakSet();
+const ACTIVITY_KEY = {};
 
 export async function ensureActivitySchema(db) {
-  if (!readyPromise) {
-    readyPromise = (async () => {
+  return runOnce(activityDone, ACTIVITY_KEY, async () => {
       if (await schemaPresent(db, { objects: ['client_project_activity', 'idx_cpa_project'] })) return;
       await db.prepare(`CREATE TABLE IF NOT EXISTS client_project_activity (
         id            INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -23,9 +24,7 @@ export async function ensureActivitySchema(db) {
       try {
         await db.prepare('CREATE INDEX IF NOT EXISTS idx_cpa_project ON client_project_activity(project_no, id DESC)').run();
       } catch {}
-    })().catch((e) => { readyPromise = null; throw e; });
-  }
-  return readyPromise;
+  });
 }
 
 function clip(value, max) {

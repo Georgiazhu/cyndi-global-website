@@ -9,6 +9,7 @@
 // The database columns are added defensively at runtime (same pattern as the
 // other D1 libs) so existing installs migrate on first request.
 
+import { runOnce } from './ready-once.js';
 import { rdxAddMissingColumns } from './redemption-schema.js';
 import { schemaPresent } from './schema-probe.js';
 
@@ -95,12 +96,10 @@ export function allowedNextStatuses(order) {
   return [];
 }
 
-const schemaByDb = new WeakMap();
+const schemaDone = new WeakSet();
 
 export async function ensureOrderChannelSchema(db) {
-  let promise = schemaByDb.get(db);
-  if (!promise) {
-    promise = (async () => {
+  return runOnce(schemaDone, db, async () => {
       // Fast path: columns and index exist, so the legacy backfill below already ran on an earlier start.
       if (await schemaPresent(db, {
         objects: ['idx_orders_channel'],
@@ -132,8 +131,5 @@ export async function ensureOrderChannelSchema(db) {
       try {
         await db.prepare('CREATE INDEX IF NOT EXISTS idx_orders_channel ON orders(order_channel, status)').run();
       } catch {}
-    })().catch((e) => { schemaByDb.delete(db); throw e; });
-    schemaByDb.set(db, promise);
-  }
-  return promise;
+  });
 }

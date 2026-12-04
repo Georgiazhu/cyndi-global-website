@@ -9,6 +9,7 @@
 //   orders.project_no       (new nullable column; ALTER TABLE ADD COLUMN cannot use IF NOT EXISTS)
 // No existing row is modified unless the customer explicitly confirms a shortlist/mockup/order.
 
+import { runOnce } from './ready-once.js';
 import { logActivity, listActivity } from './project-activity.js';
 import { legacyAddToDraft, removeLine, syncLegacyStage } from './selection.js';
 import { ensureSelectionSchema } from './selection-schema.js';
@@ -19,12 +20,15 @@ import {
 } from './order-channels.js';
 
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
-const schemaByDb = new WeakMap();
+const schemaDone = new WeakSet();
+/** A finished, archived or cancelled project belongs under Past Projects. */
+function projectIsClosed(r) {
+  return r.status === 'completed' || r.status === 'archived' || r.status === 'cancelled'
+    || r.phase === 'COMPLETED' || r.phase === 'CANCELLED';
+}
 
 export async function ensureDashboardSchema(db) {
-  let schemaPromise = schemaByDb.get(db);
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
+  return runOnce(schemaDone, db, async () => {
       // Fast path: the project table, its index and the late columns already exist; only the channel check remains.
       if (await schemaPresent(db, {
         objects: ['client_projects', 'idx_client_projects_user'],
@@ -70,10 +74,7 @@ export async function ensureDashboardSchema(db) {
         }
       }
       await ensureOrderChannelSchema(db);
-    })().catch((e) => { schemaByDb.delete(db); throw e; });
-    schemaByDb.set(db, schemaPromise);
-  }
-  return schemaPromise;
+  });
 }
 
 const now = () => new Date().toISOString();
@@ -394,7 +395,8 @@ export async function loadDashboard(db, user, scope = null) {
       brief: text(r.brief, 600),
       deliveryCity: text(r.delivery_city, 120),
       stage: int(r.stage, 1),
-      done: r.status === 'completed',
+      done: projectIsClosed(r),
+      closed: projectIsClosed(r) && r.status !== 'completed',
       status: r.status || 'active',
       // S3a: the old keys shortlist / stage / done stay (the Showcase app reads them). The shortlist is derived from the project's selection
       // sheet (one entry per product); only a project that has no sheet at all still shows its old shortlist_json (read-only history).
@@ -749,7 +751,8 @@ export async function listAdminProjects(db) {
     deliveryCity: text(r.delivery_city, 120),
     stage: int(r.stage, 1),
     status: r.status || 'active',
-    done: r.status === 'completed',
+    done: projectIsClosed(r),
+    closed: projectIsClosed(r) && r.status !== 'completed',
     shortlist: sheetLists.has(r.project_no) ? sheetLists.get(r.project_no) : arrayOf(parseJson(r.shortlist_json, [])),
     mockups: arrayOf(parseJson(r.mockups_json, [])),
     orders: ordersByProject.get(r.project_no) || [],
