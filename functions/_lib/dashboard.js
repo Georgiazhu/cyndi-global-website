@@ -10,7 +10,8 @@
 // No existing row is modified unless the customer explicitly confirms a shortlist/mockup/order.
 
 import { logActivity, listActivity } from './project-activity.js';
-import { getCustomerPool, filterByPool } from './client-showcase.js';
+import { legacyAddToDraft, removeLine, syncLegacyStage } from './selection.js';
+import { ensureSelectionSchema } from './selection-schema.js';
 import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly, tagClient } from './client-scope.js';
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, channelLabel, orderKind,
@@ -209,19 +210,18 @@ async function seedIfEmpty(db, user) {
   }
 }
 
-// The client's showcase = their curated slice of the global product catalogue.
-// These are the ONLY products a client may pick into a project shortlist.
+// The client's catalogue (price lookup for the legacy order actions and the old product picker). The old per-account showcase pool
+// is retired (D30): it is not read. Which products a project may add is its Showcase list (selection.js); the server checks every add.
 async function showcaseForDashboard(db, customerId, scope = null) {
   try {
-    let cats, prods, pool = null;
+    let cats, prods;
     if (scope) {
-      // Client tier (P2): this client's own categories and products, its showcase pool applied inside the helper.
+      // Client tier (P2): this client's own categories and products.
       const c = await loadClientCatalog(db, { clientId: scope.clientId, customer: { id: customerId } },
         'id, category_id, sku, name, image, colors_json, sizes_json, pricing_json');
       cats = { results: c.categories };
       prods = { results: c.products };
     } else {
-      pool = await getCustomerPool(db, customerId);
       cats = await db.prepare('SELECT id, name FROM showcase_categories ORDER BY sort ASC, name ASC').all();
       prods = await db.prepare(
         `SELECT id, category_id, sku, name, image, colors_json, sizes_json, pricing_json
@@ -243,7 +243,7 @@ async function showcaseForDashboard(db, customerId, scope = null) {
         pricing: arrayOf(parseJson(p.pricing_json, [])),
       };
     });
-    return scope ? list : filterByPool(list, pool);
+    return list;
   } catch (e) {
     console.error('dashboard showcase:', e?.message);
     return [];
@@ -265,6 +265,39 @@ export const DASHBOARD_ACTION_CAPS = Object.freeze({
 });
 // Activity lines whose text carries an amount ("$123.00 · 600 pcs").
 const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
+
+/**
+ * The legacy [name, sku, price, image] shortlist of each project that HAS a selection sheet, derived from the sheet's lines (one entry
+ * per product, in the order of its first line). A project without a sheet is not in the map (the caller falls back to shortlist_json).
+ * The first price tier is the old "price" slot; the caller blanks it for a role without price.view. Never throws: a database that
+ * does not have the S3a tables yet simply has no sheets.
+ */
+async function shortlistsFromSheets(db, projectNos) {
+  const out = new Map();
+  if (!projectNos.length) return out;
+  try {
+    await ensureSelectionSchema(db);
+    for (let i = 0; i < projectNos.length; i += 90) {
+      const part = projectNos.slice(i, i + 90);
+      const marks = part.map((_, k) => `?${k + 1}`).join(', ');
+      const res = await db.prepare(`SELECT s.project_no, l.product_id, MIN(l.line_no) AS first_line, p.name, p.sku, p.image, p.pricing_json
+        FROM selection_sheets s
+        LEFT JOIN selection_sheet_lines l ON l.project_no = s.project_no
+        LEFT JOIN showcase_products p ON p.id = l.product_id AND p.client_id = s.client_id
+        WHERE s.project_no IN (${marks}) GROUP BY s.project_no, l.product_id ORDER BY s.project_no ASC, first_line ASC`).bind(...part).all();
+      for (const r of res.results || []) {
+        if (!out.has(r.project_no)) out.set(r.project_no, []);
+        if (r.product_id == null) continue; // a sheet without lines
+        const tiers = arrayOf(parseJson(r.pricing_json, []));
+        out.get(r.project_no).push([r.name || 'Product', r.sku || r.product_id, Number(tiers[0]?.price) || 0, r.image || '']);
+      }
+    }
+  } catch (e) {
+    console.error('dashboard shortlist from sheets:', String(e?.message || e).slice(0, 120));
+    out.clear();
+  }
+  return out;
+}
 
 // One read assembles every dashboard section from real D1 rows.
 // `scope` = { clientId, caps } from requireClientCapability (the client tier, P2): projects and orders are
@@ -326,8 +359,9 @@ export async function loadDashboard(db, user, scope = null) {
   // Whitelist per capability (client tier): the shortlist keeps its [name, sku, price, image] shape but the
   // price slot is null without price.view; mockups need mockup.view; the order count needs order.view; activity
   // lines that print an amount are dropped without price.view.
+  const sheetLists = await shortlistsFromSheets(db, projectRows.map((r) => r.project_no));
   const shapeShortlist = (raw) => {
-    const list = arrayOf(parseJson(raw, []));
+    const list = Array.isArray(raw) ? raw : arrayOf(parseJson(raw, []));
     if (!scope || hasPrice(caps)) return list;
     return list.map((row) => (Array.isArray(row) ? [row[0], row[1], null, row[3]] : row));
   };
@@ -346,7 +380,9 @@ export async function loadDashboard(db, user, scope = null) {
       stage: int(r.stage, 1),
       done: r.status === 'completed',
       status: r.status || 'active',
-      shortlist: shapeShortlist(r.shortlist_json),
+      // S3a: the old keys shortlist / stage / done stay (the Showcase app reads them). The shortlist is derived from the project's selection
+      // sheet (one entry per product); only a project that has no sheet at all still shows its old shortlist_json (read-only history).
+      shortlist: shapeShortlist(sheetLists.has(r.project_no) ? sheetLists.get(r.project_no) : r.shortlist_json),
       mockups: !scope || caps.has('mockup.view') ? arrayOf(parseJson(r.mockups_json, [])) : [],
       ...(withOrders ? { orderCount: orders.filter((o) => o.project === r.project_no).length } : {}),
       activity,
@@ -444,6 +480,14 @@ async function getProject(db, user, projectNo, scope = null) {
   return r;
 }
 
+// A SelectionError (selection.js) as the plain Error with status + code that the dashboard endpoint turns into a response.
+function selectionToHttp(e) {
+  if (e && e.name === 'SelectionError') {
+    return Object.assign(new Error(e.status >= 500 ? 'The service is not ready yet, please try again later' : e.message), { status: e.status, code: e.code });
+  }
+  return e;
+}
+
 // POST /api/portal/dashboard/ — every dashboard action, written back to D1.
 export async function mutateDashboard(db, user, body, scope = null) {
   await ensureDashboardSchema(db);
@@ -455,7 +499,7 @@ export async function mutateDashboard(db, user, body, scope = null) {
     if (!scope.caps.has(need)) throw Object.assign(new Error('You do not have permission to do this'), { status: 403, code: 'NO_CAPABILITY' });
   }
   // Clients can start a project themselves; it starts empty and the first step
-  // is picking products from their own showcase pool.
+  // is picking products from the project's Showcase (Cyndi publishes it).
   if (action === 'createProject') {
     const title = text(body?.title, 160) || 'New SWAG Project';
     const brief = text(body?.brief, 600);
@@ -486,42 +530,58 @@ export async function mutateDashboard(db, user, body, scope = null) {
   };
 
   switch (action) {
+    // S3a compatibility layer (workflow-redesign.md §16 S3a row). The three old shortlist actions now work on the project's selection
+    // sheet: addShortlist writes ONE line (qty 1, first colour and size) to the DRAFT sheet and only for a product on the project's
+    // PUBLISHED Showcase (409 NOT_IN_SHOWCASE / NO_PUBLISHED_SHOWCASE); removeShortlist deletes only from the draft; confirmShortlist
+    // is retired (410 USE_SELECTION_CONFIRM: the confirmation needs the revision and content hash the Shortlist tab shows).
+    // shortlist_json is not written any more. The stage column follows the phase (syncLegacyStage).
     case 'addShortlist': {
       const ids = (Array.isArray(body?.productIds) ? body.productIds : [body?.productId])
         .map((x) => text(x, 80)).filter(Boolean);
       if (!ids.length) throw Object.assign(new Error('Choose a product first'), { status: 400 });
-      const pool = await showcaseForDashboard(db, uid(user), scope);
-      const list = arrayOf(parseJson(row.shortlist_json, []));
+      const clientId = scope ? Number(scope.clientId) : (row.client_id == null ? null : Number(row.client_id));
+      if (clientId == null) throw Object.assign(new Error('This project is not assigned to a company yet'), { status: 409, code: 'PROJECT_NO_CLIENT' });
       const picked = [];
-      for (const id of ids) {
-        const item = pool.find((x) => x.id === id);
-        // Client tier: another company's product and an unknown id look the same (404); legacy callers keep 403.
-        if (!item) throw Object.assign(new Error('That product is not in your showcase'), { status: scope ? 404 : 403 });
-        if (list.some((s) => String(s[1]) === String(item.sku))) continue;
-        list.push([item.name, item.sku, item.price, item.image]);
-        picked.push(item.name);
-      }
+      try {
+        for (const id of [...new Set(ids)]) {
+          const r = await legacyAddToDraft(db, { clientId, projectNo, productId: id, actor: { kind: 'client_user', id: user.id } });
+          if (r.added) picked.push(id);
+        }
+      } catch (e) { throw selectionToHttp(e); }
       if (picked.length) {
-        await save({ shortlist: list });
+        const names = [];
+        for (const id of picked) {
+          const p = await db.prepare('SELECT name FROM showcase_products WHERE id = ?1 AND client_id = ?2').bind(id, clientId).first();
+          names.push(p?.name || 'Product');
+        }
+        await syncLegacyStage(db, projectNo).catch(() => {});
         await logActivity(db, projectNo, uname(user), 'shortlist_item_added',
-          `${picked.length} product${picked.length === 1 ? '' : 's'} added from your showcase: ${picked.join(', ')}`, 'client');
+          `${picked.length} product${picked.length === 1 ? '' : 's'} added from your showcase: ${names.join(', ')}`, 'client');
       }
       return { ok: true, added: picked.length, message: picked.length ? `${picked.length} product(s) added to the shortlist` : 'Already in the shortlist' };
     }
     case 'removeShortlist': {
-      const list = arrayOf(parseJson(row.shortlist_json, []));
+      const clientId = scope ? Number(scope.clientId) : (row.client_id == null ? null : Number(row.client_id));
+      await ensureSelectionSchema(db);
+      const sheet = clientId == null ? null : await db.prepare('SELECT status FROM selection_sheets WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+      if (!sheet || sheet.status !== 'draft') {
+        throw Object.assign(new Error(sheet ? 'The selection is confirmed; reopen it in the Shortlist tab to change it' : 'There is no draft selection yet; use the Shortlist tab'),
+          { status: 409, code: 'NOT_DRAFT' });
+      }
+      // The old index points into the list of products (one entry per product, order of the first line); all lines of that product go.
+      const products = (await db.prepare(`SELECT product_id, MIN(line_no) AS first_line FROM selection_sheet_lines WHERE project_no = ?1
+        GROUP BY product_id ORDER BY first_line ASC`).bind(projectNo).all()).results || [];
       const i = int(body?.index, -1);
-      if (i < 0 || i >= list.length) throw Object.assign(new Error('Invalid index'), { status: 400 });
-      list.splice(i, 1);
-      await save({ shortlist: list });
+      if (i < 0 || i >= products.length) throw Object.assign(new Error('Invalid index'), { status: 400 });
+      const lineNos = ((await db.prepare('SELECT line_no FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no ASC')
+        .bind(projectNo, products[i].product_id).all()).results || []).map((r) => Number(r.line_no));
+      try {
+        for (const lineNo of lineNos) await removeLine(db, { clientId, projectNo, actor: { kind: 'client_user', id: user.id }, lineNo });
+      } catch (e) { throw selectionToHttp(e); }
       return { ok: true, message: 'Product removed from shortlist' };
     }
     case 'confirmShortlist': {
-      const list = arrayOf(parseJson(row.shortlist_json, []));
-      if (!list.length) throw Object.assign(new Error('Add at least one product'), { status: 400 });
-      await save({ stage: 2 });
-      await logActivity(db, projectNo, uname(user), 'shortlist_confirmed', 'Client confirmed the shortlist · mockups in progress', 'client');
-      return { ok: true, message: 'Shortlist confirmed · Cyndi is preparing mockups' };
+      throw Object.assign(new Error('Confirm your selection in the Shortlist tab'), { status: 410, code: 'USE_SELECTION_CONFIRM' });
     }
     case 'removeMockup': {
       const list = arrayOf(parseJson(row.mockups_json, []));
@@ -657,6 +717,8 @@ export async function listAdminProjects(db) {
     if (!byProject.has(a.project)) byProject.set(a.project, []);
     byProject.get(a.project).push(a);
   }
+  // S3a: the shortlist of a project that has a selection sheet comes from the sheet (the old shortlist_json is history).
+  const sheetLists = await shortlistsFromSheets(db, rows.map((r) => r.project_no));
   return rows.map((r) => ({
     id: r.project_no,
     title: r.title,
@@ -671,7 +733,7 @@ export async function listAdminProjects(db) {
     stage: int(r.stage, 1),
     status: r.status || 'active',
     done: r.status === 'completed',
-    shortlist: arrayOf(parseJson(r.shortlist_json, [])),
+    shortlist: sheetLists.has(r.project_no) ? sheetLists.get(r.project_no) : arrayOf(parseJson(r.shortlist_json, [])),
     mockups: arrayOf(parseJson(r.mockups_json, [])),
     orders: ordersByProject.get(r.project_no) || [],
     orderCount: (ordersByProject.get(r.project_no) || []).length,
@@ -699,54 +761,6 @@ export async function adminCreateProject(db, customer, data, adminName) {
   return { ok: true, projectNo };
 }
 
-/** Admin curates the project shortlist from the product showcase, then publishes it. */
-export async function adminPublishShortlist(db, projectNo, products, adminName, confirm = false) {
-  await ensureDashboardSchema(db);
-  const current = await db.prepare('SELECT stage, status, user_id, mockups_json, brief FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-  if (!current) throw Object.assign(new Error('Project not found'), { status: 404 });
-
-  // Admin picks must follow the same customer showcase pool rule as client picks.
-  const allowed = new Map();
-  let hasPool = false;
-  try {
-    const pool = await getCustomerPool(db, current.user_id);
-    hasPool = pool !== null;
-    const poolIds = new Set((pool || []).map(String));
-    const rows = await db.prepare('SELECT id, sku, name, image, pricing_json FROM showcase_products').all();
-    for (const p of rows.results || []) {
-      if (hasPool && !poolIds.has(String(p.id))) continue;
-      allowed.set(String(p.sku || p.id), p);
-    }
-  } catch {}
-  const incoming = (Array.isArray(products) ? products : []).slice(0, 200);
-  const list = incoming.map((p) => {
-    const sku = text(p?.sku, 60) || 'ITEM';
-    const source = allowed.get(sku);
-    if (hasPool && !source) {
-      throw Object.assign(new Error(`${sku} is not in this customer's showcase`), { status: 403 });
-    }
-    let price = Number(p?.price) || 0;
-    try {
-      const tiers = arrayOf(parseJson(source?.pricing_json, []));
-      if (tiers.length) price = Number(tiers[0].price) || price;
-    } catch {}
-    const name = text(source?.name || p?.name, 160) || 'Product';
-    const image = text(source?.image || p?.image, 500);
-    return image ? [name, sku, price, image] : [name, sku, price];
-  });
-  const patch = { shortlist: list };
-  if (confirm) patch.stage = 2;
-  const shortlist = patch.shortlist;
-  const stage = patch.stage;
-  const ts = now();
-  await db.prepare(`UPDATE client_projects SET shortlist_json=?1, stage=?2, updated_at=?3 WHERE project_no=?4`).bind(
-    JSON.stringify(shortlist), stage ?? int(current.stage, 1), ts, projectNo
-  ).run();
-  await logActivity(db, projectNo, adminName, confirm ? 'shortlist_confirmed' : 'shortlist_published',
-    `${confirm ? 'Shortlist confirmed — mockups in progress' : `Cyndi published ${list.length} curated product${list.length === 1 ? '' : 's'}`}`, 'admin');
-  return { ok: true, count: list.length };
-}
-
 /** Admin uploads design mockups (label + optional image URL) for the client to review. */
 export async function adminPublishMockups(db, projectNo, mockups, adminName, confirm = false) {
   await ensureDashboardSchema(db);
@@ -771,21 +785,6 @@ export async function adminPublishMockups(db, projectNo, mockups, adminName, con
   await logActivity(db, projectNo, adminName, confirm ? 'mockup_confirmed' : 'mockups_published',
     confirm ? 'Cyndi confirmed the mockups — ready for order' : `Cyndi uploaded ${list.length} design mockup${list.length === 1 ? '' : 's'} for review`, 'admin');
   return { ok: true, count: list.length };
-}
-
-/** Admin advances a project stage (1 shortlist, 2 mockup, 3 order) or completes it. */
-export async function adminSetStage(db, projectNo, stage, status, adminName, note = '') {
-  await ensureDashboardSchema(db);
-  const current = await db.prepare('SELECT stage, status FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-  if (!current) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const nextStage = stage === undefined ? int(current.stage, 1) : Math.max(1, Math.min(3, int(stage, 1)));
-  const nextStatus = status === undefined ? (current.status || 'active') : (status === 'completed' ? 'completed' : 'active');
-  await db.prepare('UPDATE client_projects SET stage=?1, status=?2, updated_at=?3 WHERE project_no=?4').bind(
-    nextStage, nextStatus, now(), projectNo
-  ).run();
-  await logActivity(db, projectNo, adminName, 'stage_updated',
-    text(note, 300) || `Cyndi set stage to ${['Shortlist', 'Mockup', 'Order'][nextStage - 1]}${nextStatus === 'completed' ? ' · completed' : ''}`, 'admin');
-  return { ok: true };
 }
 
 export async function adminUpdateProject(db, projectNo, data, adminName) {

@@ -1,3 +1,7 @@
+// RETIRED (D30, S3a wiring, 2026-11-27): nothing in functions/ imports this file any more. The per-account pool is replaced by the
+// project's Showcase list (selection.js, table project_showcase_items). The table client_showcase_pools and its rows stay as they are
+// (no migration, no DROP) until the clean-up slice S6a deletes this file together with the table.
+//
 // Customer-specific Showcase pools.
 //
 // The global showcase_products table is Cyndi's catalogue. Each customer sees a

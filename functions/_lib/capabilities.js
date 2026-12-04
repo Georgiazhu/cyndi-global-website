@@ -92,6 +92,9 @@ export const PLANNED_ENDPOINT_CAPABILITIES = Object.freeze({
   'PUT /api/client/projects/:no/selection': 'selection.edit',
   'POST /api/client/projects/:no/selection/confirm': 'selection.confirm',
   'POST /api/client/projects/:no/selection/reopen': 'selection.edit',
+  // S3a wiring: the project Showcase read also needs shortlist.view (checked in the handler); project creation is step 1.
+  'GET /api/client/projects/:no/showcase': 'catalog.view',
+  'POST /api/client/projects': 'project.create',
   'GET /api/client/mockups': 'mockup.view',
   'GET /api/client/mockup-files/:id': 'mockup.view',
   'POST /api/client/mockups/:id/comments': 'mockup.comment',

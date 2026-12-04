@@ -113,6 +113,7 @@ export const b64urlDecode = (s) => JSON.parse(Buffer.from(s.replace(/-/g, '+').r
 import { capsForRole } from '../../functions/_lib/capabilities.js';
 import { createPortal, ensureRedemptionSchema, setPortalItems } from '../../functions/_lib/redemption.js';
 import { ensureDashboardSchema } from '../../functions/_lib/dashboard.js';
+import { ensureSelectionSchema } from '../../functions/_lib/selection-schema.js';
 const PRODUCTS_DDL = `CREATE TABLE showcase_products (id TEXT PRIMARY KEY, category_id TEXT NOT NULL, sku TEXT, name TEXT NOT NULL,
   description TEXT, features_json TEXT, materials TEXT, image TEXT, gallery_json TEXT, colors_json TEXT, sizes_json TEXT, pricing_json TEXT,
   price_includes TEXT, price_notes_json TEXT, charges_json TEXT, currency TEXT NOT NULL DEFAULT '$', spec TEXT, moq INTEGER, lead_time INTEGER,
@@ -159,6 +160,8 @@ export async function p2World(opts = {}) {
       ('33333333-3333-4333-8333-333333333333', 'cat-a', 'c.png', 'image/png', 'iVBORw0KGgo=', '${T}');`);
   // Projects, orders (the dashboard and the order endpoints read these).
   await ensureDashboardSchema(db);
+  // The S3a tables and columns (migration 0021) exist before the first read, as in production after the migration; a read never changes the schema.
+  await ensureSelectionSchema(db);
   const proj = sqlite.prepare(`INSERT INTO client_projects (project_no, user_id, title, created_by, created_at, stage, status, shortlist_json, mockups_json, updated_at, client_id)
     VALUES (?1,?2,?3,'x','${T}',?4,'active',?5,?6,'${T}',?7)`);
   proj.run('PRJ-26-001', '6', 'HRT project', 1, JSON.stringify([['Hoodie', 'HD-01', 38, '']]), JSON.stringify([{ label: 'Mock 1', image: '/api/media?key=warehouse%2Fa.png' }]), 7);

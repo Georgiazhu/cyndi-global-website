@@ -2,22 +2,21 @@
 //  GET  -> { projects, customers, showcase:{categories,products} }
 //  POST -> { action, ... } actions:
 //     createProject         { customerId, title, brief }
-//     saveCustomerShowcase  { customerId, productIds:[id,...] }
-//     publishShortlist      { projectNo, products:[{name,sku,price,image}], confirm? }
 //     publishMockups        { projectNo, mockups:[{label,image}], confirm? }
-//     setStage              { projectNo, stage, status?, note? }
 //     createOrder           { projectNo, items:[{productIndex,color,size,qty,setupFee,printFee,decoration}] }
 //     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}] }
 //     deleteProject         { projectNo }
 // Everything published here is written to the same rows the client portal reads.
+// S3a wiring (D30, D26): the old per-account showcase pool is retired, so the actions saveCustomerShowcase and resetCustomerShowcase are
+// gone (400 Unknown action), as are publishShortlist and setStage (the project Showcase and the client's selection sheet replace them:
+// /api/admin/projects/:no/showcase, /selection). `showcase` / `catalog` in GET list only the products of the selected customer's OWN
+// company (never another company's); `pool` is always null. The table client_showcase_pools and its rows are not touched.
 import { getAdminSecret, isAuthenticated, json, readSession } from '../../_lib/auth.js';
 import {
-  listAdminProjects, adminCreateProject, adminPublishShortlist, adminPublishMockups,
-  adminSetStage, adminCreateOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
+  listAdminProjects, adminCreateProject, adminPublishMockups,
+  adminCreateOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
 } from '../../_lib/dashboard.js';
-import {
-  getCustomerPool, setCustomerPool, filterByPool, ensureClientShowcaseSchema,
-} from '../../_lib/client-showcase.js';
+import { clientIdOfMember } from '../../_lib/client-scope.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const reply = (data, status = 200) => json(data, status, NO_STORE);
@@ -31,26 +30,32 @@ async function gate(request, env) {
 
 async function customers(db) {
   const res = await db.prepare(
-    `SELECT c.id, c.email, c.display_name, c.username, c.status, cl.name AS client_name
+    `SELECT c.id, c.email, c.display_name, c.username, c.status, c.client_id, cl.name AS client_name
        FROM customers c LEFT JOIN clients cl ON c.client_id = cl.id
       ORDER BY c.id DESC LIMIT 500`
   ).all();
   return (res.results || []).map((c) => ({
     id: c.id, email: c.email, name: c.display_name || c.username || c.email,
-    status: c.status, client: c.client_name || '',
+    status: c.status, client: c.client_name || '', clientId: c.client_id == null ? null : Number(c.client_id), // clientId: the project page's "all projects of this client"
   }));
 }
 
-/** The catalogue, narrowed to the products assigned to one customer's showcase. */
+/**
+ * The catalogue of ONE company: the company of the given customer account (membership row). Without a customer, or for an account
+ * that has no company, the lists are empty: this endpoint no longer lists products of every company (D30). The product picker of a
+ * project is its Showcase list (GET /api/admin/projects/:no/showcase).
+ */
 async function showcase(db, customerId) {
   let categories = [], products = [];
+  const clientId = customerId ? await clientIdOfMember(db, customerId) : null;
+  if (clientId == null) return { categories, products };
   try {
-    const c = await db.prepare('SELECT id, name, sort FROM showcase_categories ORDER BY sort ASC, name ASC').all();
+    const c = await db.prepare('SELECT id, name, sort FROM showcase_categories WHERE client_id = ?1 ORDER BY sort ASC, name ASC').bind(clientId).all();
     categories = (c.results || []).map((x) => ({ id: x.id, name: x.name }));
   } catch {}
   try {
     const p = await db.prepare(`SELECT id, category_id, sku, name, image, colors_json, sizes_json, pricing_json, sort
-      FROM showcase_products ORDER BY sort ASC, name ASC`).all();
+      FROM showcase_products WHERE client_id = ?1 ORDER BY sort ASC, name ASC`).bind(clientId).all();
     products = (p.results || []).map((x) => {
       let price = 0;
       let pricing = [];
@@ -71,8 +76,6 @@ async function showcase(db, customerId) {
         sizes: Array.isArray(sizes) ? sizes : [],
       };
     });
-    const pool = customerId ? await getCustomerPool(db, customerId) : null;
-    products = filterByPool(products, pool);
   } catch {}
   return { categories, products };
 }
@@ -82,11 +85,10 @@ export async function onRequestGet({ request, env }) {
   if (g.error) return g.error;
   try {
     const customerId = new URL(request.url).searchParams.get('customerId') || '';
-    const [projects, cust, sc, catalog, pool] = await Promise.all([
+    const [projects, cust, sc] = await Promise.all([
       listAdminProjects(env.DB), customers(env.DB), showcase(env.DB, customerId),
-      showcase(env.DB), customerId ? getCustomerPool(env.DB, customerId) : Promise.resolve(null),
     ]);
-    return reply({ projects, customers: cust, showcase: sc, catalog, pool, poolCustomerId: customerId });
+    return reply({ projects, customers: cust, showcase: sc, catalog: sc, pool: null, poolCustomerId: customerId });
   } catch (e) {
     console.error('admin projects GET:', e?.message);
     return reply({ error: 'Could not load projects' }, 500);
@@ -111,35 +113,9 @@ export async function onRequestPost({ request, env }) {
         out = await adminCreateProject(env.DB, cust, body, who);
         break;
       }
-      case 'saveCustomerShowcase': {
-        const customerId = Number(body.customerId) || 0;
-        if (!customerId) return reply({ error: 'customerId is required' }, 400);
-        const cust = await env.DB.prepare('SELECT id, email FROM customers WHERE id = ?1').bind(customerId).first();
-        if (!cust) return reply({ error: 'Customer not found' }, 404);
-        out = await setCustomerPool(env.DB, cust.id, body.productIds);
-        break;
-      }
-      case 'resetCustomerShowcase': {
-        const customerId = Number(body.customerId) || 0;
-        if (!customerId) return reply({ error: 'customerId is required' }, 400);
-        await ensureClientShowcaseSchema(env.DB);
-        await env.DB.prepare('DELETE FROM client_showcase_pools WHERE customer_id = ?1').bind(String(customerId)).run();
-        out = { ok: true, customerId: String(customerId) };
-        break;
-      }
-      case 'publishShortlist': {
-        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
-        out = await adminPublishShortlist(env.DB, body.projectNo, body.products, who, !!body.confirm);
-        break;
-      }
       case 'publishMockups': {
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
         out = await adminPublishMockups(env.DB, body.projectNo, body.mockups, who, !!body.confirm);
-        break;
-      }
-      case 'setStage': {
-        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
-        out = await adminSetStage(env.DB, body.projectNo, body.stage, body.status, who, body.note);
         break;
       }
       case 'updateProject': {

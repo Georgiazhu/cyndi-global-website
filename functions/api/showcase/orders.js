@@ -2,7 +2,7 @@ import { json } from '../../_lib/auth.js';
 import { SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, sgonNextShowcaseOrderNo, insertOrder, prepareInsertOrder, customerItem } from '../../_lib/orders.js';
 import { ensureSchema } from '../showcase.js';
 import { authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
-import { getClientPool, hasPrice, loadClientProductsById, withoutLinePrices } from '../../_lib/client-scope.js';
+import { hasPrice, loadClientProductsById, withoutLinePrices } from '../../_lib/client-scope.js';
 import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
 import { shpLoadForOrderSafe } from '../../_lib/shipments.js';
 import { CUSTOMER_CANCELLABLE_STATUSES, DISPATCHED_STATUSES } from '../../_lib/order-status.js';
@@ -304,11 +304,9 @@ export async function onRequestPost({ request, env }) {
       `id, category_id, sku, name, image, gallery_json, colors_json, sizes_json, pricing_json, currency, moq, lead_time`);
     const cats = await env.DB.prepare('SELECT id FROM showcase_categories WHERE client_id = ?1').bind(ctx.clientId).all();
     const catIds = new Set((cats.results || []).map((c) => String(c.id)));
-    // ...that are in an existing category of that client and inside its showcase pool (null = not curated).
-    const pool = await getClientPool(env.DB, ctx.clientId, customer.id);
-    const poolSet = pool ? new Set(pool) : null;
+    // ...that are in an existing category of that client. The old per-account showcase pool is retired (D30): it is not read.
     for (const [id, r] of found) {
-      if (catIds.has(String(r.category_id)) && (!poolSet || poolSet.has(id))) products[id] = r;
+      if (catIds.has(String(r.category_id))) products[id] = r;
     }
   } catch (e) {
     console.error('showcase orders: product lookup', e?.message);

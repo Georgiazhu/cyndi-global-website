@@ -52,7 +52,8 @@ import { onRequestPost as setPasswordPost } from '../functions/api/set-initial-p
 import { onRequestPost as resetRequestPost } from '../functions/api/password-reset/request.js';
 import { onRequestGet as adminProjectsGet } from '../functions/api/admin/projects.js';
 import { authThrottle, AUTH_LIMITS } from '../functions/_lib/auth-throttle.js';
-import { PRICE_KEY_RE, STOCK_KEY_RE, catalogClientId, getClientPool, tagClient } from '../functions/_lib/client-scope.js';
+import { publishShowcase, setShowcaseItems } from '../functions/_lib/selection.js';
+import { PRICE_KEY_RE, STOCK_KEY_RE, catalogClientId, tagClient } from '../functions/_lib/client-scope.js';
 import { adminCreateProject, mutateDashboard, DASHBOARD_ACTION_CAPS } from '../functions/_lib/dashboard.js';
 import { ensureTenancyColumns } from '../functions/_lib/tenancy-schema.js';
 import { hashPassword } from '../functions/_lib/customer-auth.js';
@@ -1154,10 +1155,10 @@ test('T17: cart orders: viewer and designer 403, buyer / admin / shared place; c
     if (name !== 'adminB') assert.equal(row.total, 100 * 30 + 2 * 14, 'tier price 30 at 100 pieces + 2 caps, server side');
     assert.equal(json.order.total, row.total, 'a role with price.view sees the amount');
   }
-  // Another client's product, and a product outside the client's showcase pool.
+  // Another client's product. The old per-account showcase pool is retired (D30): a leftover pool row changes nothing.
   assert.equal((await place('admin', { contact: CONTACT, items: [{ productId: 'pb1', quantity: 1 }] })).status, 400);
   w.sqlite.prepare("INSERT INTO client_showcase_pools (customer_id, product_ids_json, updated_at, client_id) VALUES ('6', '[\"pa1\",\"pb1\"]', 't', 7)").run();
-  assert.equal((await place('admin', { contact: CONTACT, items: [{ productId: 'pa2', quantity: 1 }] })).status, 400, 'pa2 is not in the pool');
+  assert.equal((await place('admin', { contact: CONTACT, items: [{ productId: 'pa2', size: 'OS', quantity: 1 }] })).status, 200, 'pa2 is outside the old pool, which is no longer read');
   assert.equal((await place('admin', { contact: CONTACT, items: [{ productId: 'pb1', quantity: 1 }] })).status, 400, 'pb1 is in the pool list but belongs to client 8');
   assert.equal((await place('admin', { contact: CONTACT, items: [{ productId: 'pa1', size: 'S', colorIndex: 0, quantity: 1 }] })).status, 200);
   // The caller's own list: only own orders, only inside the client.
@@ -1354,25 +1355,23 @@ test('T13 (P2): every route of PLANNED_ENDPOINT_CAPABILITIES under /api/client t
     assert.ok(src.includes(cap === ANY_MEMBER ? 'ANY_MEMBER' : `'${cap}'`), route);
   }
 });
-test('showcase pool: a new named account inherits the client\'s pool, foreign ids in a pool never leak, the pool also bounds the product list of channels and dashboard', async () => {
+test('showcase pool is retired (D30): pool rows change nothing in the catalogue, the dashboard or the channel product list, and are never modified', async () => {
   const w = await p2World();
-  assert.equal(await getClientPool(w.db, 7, 9), null, 'not curated yet');
-  w.sqlite.exec(`INSERT INTO client_showcase_pools (customer_id, product_ids_json, updated_at, client_id) VALUES ('6', '["pa1","pb1"]', '2026-01-02', 7)`);
-  assert.deepEqual(await getClientPool(w.db, 7, 9), ['pa1', 'pb1'], 'the buyer has no row of their own: the client\'s pool applies');
-  assert.equal(await getClientPool(w.db, 8, 10), null, 'client 8 is not curated');
   const ids = async (name) => (await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies[name] }))).categories.flatMap((c) => c.products.map((p) => p.id));
-  assert.deepEqual(await ids('buyer'), ['pa1']);
-  assert.deepEqual(await ids('admin'), ['pa1']);
+  const before = await ids('buyer');
+  w.sqlite.exec(`INSERT INTO client_showcase_pools (customer_id, product_ids_json, updated_at, client_id) VALUES ('6', '["pa1","pb1"]', '2026-01-02', 7)`);
+  w.sqlite.exec(`INSERT INTO client_showcase_pools (customer_id, product_ids_json, updated_at, client_id) VALUES ('9', '["pa2"]', '2026-01-01', 7)`);
+  const rowsBefore = JSON.stringify(w.sqlite.prepare('SELECT * FROM client_showcase_pools ORDER BY customer_id').all());
+  assert.deepEqual(before, ['pa1', 'pa2'], 'the whole catalogue of the company');
+  for (const name of ['buyer', 'admin']) assert.deepEqual(await ids(name), ['pa1', 'pa2'], `${name}: the pool rows are ignored`);
   assert.deepEqual(await ids('adminB'), ['pb1']);
   const dash = await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies.admin }));
-  assert.deepEqual(dash.showcase.map((p) => p.id), ['pa1']);
+  assert.deepEqual(dash.showcase.map((p) => p.id).sort(), ['pa1', 'pa2']);
   const portals = await jsonOf(await callOf(portalsGet, w.env)('/api/portal/portals/', { cookie: w.cookies.admin }));
-  assert.deepEqual(portals.products.map((p) => p.id), ['pa1']);
-  assert.equal((await callOf(portalsPost, w.env)('/api/portal/portals/', { cookie: w.cookies.admin, method: 'POST', body: { action: 'setItems', portalId: w.portalA, items: [{ productId: 'pa2' }] } })).status, 400, 'pa2 is outside the pool');
-  assert.equal((await callOf(portalsPost, w.env)('/api/portal/portals/', { cookie: w.cookies.admin, method: 'POST', body: { action: 'setItems', portalId: w.portalA, items: [{ productId: 'pa1' }] } })).status, 200);
-  // A row of its own wins over the client's.
-  w.sqlite.exec(`INSERT INTO client_showcase_pools (customer_id, product_ids_json, updated_at, client_id) VALUES ('9', '["pa2"]', '2026-01-01', 7)`);
-  assert.deepEqual(await ids('buyer'), ['pa2']);
+  assert.deepEqual(portals.products.map((p) => p.id).sort(), ['pa1', 'pa2']);
+  assert.equal((await callOf(portalsPost, w.env)('/api/portal/portals/', { cookie: w.cookies.admin, method: 'POST', body: { action: 'setItems', portalId: w.portalA, items: [{ productId: 'pa2' }] } })).status, 200, 'pa2 is outside the old pool, which is no longer read');
+  assert.equal((await callOf(portalsPost, w.env)('/api/portal/portals/', { cookie: w.cookies.admin, method: 'POST', body: { action: 'setItems', portalId: w.portalA, items: [{ productId: 'pb1' }] } })).status, 400, 'another company\'s product');
+  assert.equal(JSON.stringify(w.sqlite.prepare('SELECT * FROM client_showcase_pools ORDER BY customer_id').all()), rowsBefore, 'the rows are untouched');
 });
 test('channels: every member with redemption.manage works on the whole client\'s channels; approvals need redemption.approve; a designer reaches nothing', async () => {
   const w = await p2World();
@@ -1404,15 +1403,25 @@ test('dashboard: every member of the client sees the same projects; actions need
   assert.equal((await post('designer', { action: 'confirmShortlist', projectNo: 'PRJ-26-001' })).status, 403);
   assert.equal((await post('designer', { action: 'createProject', title: 'x' })).status, 403);
   // admin: acts on a project a colleague started; the client_id of a new project comes from the membership
-  assert.equal((await post('admin', { action: 'confirmShortlist', projectNo: 'PRJ-26-003' })).status, 400, 'empty shortlist is refused by the business rule, not by scoping');
-  assert.equal((await post('admin', { action: 'confirmShortlist', projectNo: 'PRJ-26-001' })).status, 200);
-  assert.equal(w.sqlite.prepare("SELECT stage FROM client_projects WHERE project_no = 'PRJ-26-001'").get().stage, 2);
+  // S3a: confirmShortlist is retired for everybody (the Shortlist tab confirms with revision + hash): 410 and the stage does not move.
+  assert.equal((await post('admin', { action: 'confirmShortlist', projectNo: 'PRJ-26-003' })).status, 410);
+  const retired = await post('admin', { action: 'confirmShortlist', projectNo: 'PRJ-26-001' });
+  assert.equal(retired.status, 410);
+  assert.equal((await jsonOf(retired)).code, 'USE_SELECTION_CONFIRM');
+  assert.equal(w.sqlite.prepare("SELECT stage FROM client_projects WHERE project_no = 'PRJ-26-001'").get().stage, 1);
   const created = await jsonOf(await post('admin', { action: 'createProject', title: 'Fresh', clientId: 8 }));
   assert.equal(w.sqlite.prepare('SELECT client_id, user_id FROM client_projects WHERE project_no = ?').get(created.projectNo).client_id, 7);
+  // addShortlist writes the draft selection sheet and needs a published Showcase of the project (S3a): without one it is a 409.
+  assert.equal((await post('adminB', { action: 'addShortlist', projectNo: 'PRJ-26-002', productId: 'pb1' })).status, 409);
+  const cyndi = { kind: 'cyndi_admin', id: 'ops-a' };
+  await setShowcaseItems(w.db, { projectNo: 'PRJ-26-002', actor: cyndi, items: [{ productId: 'pb1' }] });
+  await publishShowcase(w.db, { projectNo: 'PRJ-26-002', actor: cyndi });
   assert.equal((await post('adminB', { action: 'addShortlist', projectNo: 'PRJ-26-002', productId: 'pb1' })).status, 200);
-  assert.equal((await post('adminB', { action: 'addShortlist', projectNo: 'PRJ-26-002', productId: 'pa1' })).status, 404, 'another client\'s product');
-  const shortlist = JSON.parse(w.sqlite.prepare("SELECT shortlist_json FROM client_projects WHERE project_no = 'PRJ-26-002'").get().shortlist_json);
-  assert.deepEqual(shortlist.map((s) => s[1]), ['OT-01'], 'the first add was a duplicate of the seed row, the foreign one never landed');
+  const foreign = await post('adminB', { action: 'addShortlist', projectNo: 'PRJ-26-002', productId: 'pa1' });
+  assert.equal(foreign.status, 409, 'another client\'s product is simply not on the Showcase list');
+  assert.equal((await jsonOf(foreign)).code, 'NOT_IN_SHOWCASE');
+  assert.deepEqual(w.sqlite.prepare("SELECT product_id FROM selection_sheet_lines WHERE project_no = 'PRJ-26-002'").all().map((r) => r.product_id), ['pb1'], 'the foreign one never landed');
+  assert.equal(JSON.parse(w.sqlite.prepare("SELECT shortlist_json FROM client_projects WHERE project_no = 'PRJ-26-002'").get().shortlist_json).length, 1, 'the old column is not written any more');
   // confirmOrder writes the order with the client of the membership
   w.sqlite.exec("UPDATE client_projects SET stage = 3 WHERE project_no = 'PRJ-26-001'");
   const order = await jsonOf(await post('admin', { action: 'confirmOrder', projectNo: 'PRJ-26-001', items: [{ productIndex: 0, qty: 5, color: 'Black', size: 'S' }] }));

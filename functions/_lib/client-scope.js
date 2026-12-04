@@ -1,13 +1,12 @@
 // Shared helpers for the customer-facing endpoints that P2 switched to the capability model
 // (user-permission-design.md §5.1, §5.2, §5.4).
 //
-//   * catalogue and pool reads scoped by client_id (clientId always comes from requireClientCapability,
+//   * catalogue reads scoped by client_id (clientId always comes from requireClientCapability,
 //     never from the request);
 //   * whitelist serialisation: price keys exist only with price.view, stock keys only with
 //     inventory.view. The helpers return the extra keys; callers spread them into a fixed base object,
 //     so a field added to the table later is absent from the response until someone lists it here;
 //   * tagging rows that Cyndi creates from the admin side with the client they belong to.
-import { filterByPool } from './client-showcase.js';
 
 /** Key names that must never appear in a response for a role without the capability (spec T4). */
 export const PRICE_KEY_RE = /price|amount|total|subtotal|charge|fee|cost|currency/i;
@@ -28,29 +27,12 @@ export function withoutLinePrices(item) {
   return out;
 }
 
-const parseJson = (raw, fallback) => {
-  try { const v = JSON.parse(raw); return v == null ? fallback : v; } catch { return fallback; }
-};
+// The old per-account showcase pool (client_showcase_pools) is retired (D30, 2026-11-27): nothing reads it any more. The table and
+// its rows stay untouched until the clean-up slice. The catalogue boundary is the product's client_id; which products a project
+// offers is the project's Showcase list (project_showcase_items, D28), checked by the selection endpoints.
 
 /**
- * Product ids of the client's curated showcase pool: the caller's own pool row first, else the newest
- * pool row of the same client (a new named account inherits what Cyndi curated for the client).
- * null = not curated (every product of the client), [] = intentionally empty.
- */
-export async function getClientPool(db, clientId, customerId) {
-  let row = await db.prepare('SELECT product_ids_json FROM client_showcase_pools WHERE customer_id = ?1')
-    .bind(String(customerId ?? '')).first();
-  if (!row) {
-    row = await db.prepare('SELECT product_ids_json FROM client_showcase_pools WHERE client_id = ?1 ORDER BY updated_at DESC LIMIT 1')
-      .bind(Number(clientId)).first();
-  }
-  if (!row) return null;
-  const arr = parseJson(row.product_ids_json, []);
-  return (Array.isArray(arr) ? arr : []).map(String);
-}
-
-/**
- * The client's categories and products (pool applied). `productColumns` is a fixed column list written in
+ * The client's whole catalogue: its categories and products. `productColumns` is a fixed column list written in
  * code by the caller, never request data. Rows of other clients and rows without a client are never read.
  * Hidden products (hidden = 1) are never offered to a client, so they are left out here and in loadClientProductsById.
  */
@@ -60,11 +42,10 @@ export async function loadClientCatalog(db, ctx, productColumns) {
     .bind(clientId).all();
   const prods = await db.prepare(`SELECT ${productColumns} FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0 ORDER BY sort ASC, name ASC`)
     .bind(clientId).all();
-  const pool = await getClientPool(db, clientId, ctx.customer.id);
-  return { categories: cats.results || [], products: filterByPool(prods.results || [], pool), pool };
+  return { categories: cats.results || [], products: prods.results || [] };
 }
 
-/** Products of this client by id (no pool), as a Map. Ids of other clients are simply not found. */
+/** Products of this client by id, as a Map. Ids of other clients are simply not found. */
 export async function loadClientProductsById(db, clientId, ids, columns) {
   const list = [...new Set((ids || []).map(String))];
   if (!list.length) return new Map();
@@ -81,7 +62,6 @@ const TAGGABLE = Object.freeze({
   orders: 'order_no',
   showcase_products: 'id',
   showcase_categories: 'id',
-  client_showcase_pools: 'customer_id',
 });
 
 /** The client a customer account belongs to (membership row), or null. */

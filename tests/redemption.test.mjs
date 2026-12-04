@@ -151,11 +151,21 @@ test('M4 approve does not double-deduct stock; paused portals reject submissions
   assert.ok(shippingCountries().some((c) => c.code === 'US'));
 });
 
+// S3a: addShortlist now writes the selection sheet (and needs a published Showcase of the project's company), while the old
+// confirmOrder still reads shortlist_json until the later order slice. These order tests only need an old-style shortlist on the project.
+async function legacyShortlist(db, projectNo, productIds) {
+  const rows = [];
+  for (const id of productIds) {
+    const p = await db.prepare('SELECT name, sku, image FROM showcase_products WHERE id = ?1').bind(id).first();
+    rows.push([p.name, p.sku || id, 0, p.image || '']);
+  }
+  await db.prepare('UPDATE client_projects SET shortlist_json = ?1 WHERE project_no = ?2').bind(JSON.stringify(rows), projectNo).run();
+}
 test('company orders are M1/M2: pre-approved, no recipient approval', async () => {
   const { db, customer } = await fixture();
   const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Channels' });
   const projectNo = created.projectNo;
-  await mutateDashboard(db, customer, { action: 'addShortlist', projectNo, productIds: ['p1'] });
+  await legacyShortlist(db, projectNo, ['p1']);
   await adminPublishMockups(db, projectNo, [{ label: 'mockup' }], 'admin', true);
   const first = await mutateDashboard(db, customer, {
     action: 'confirmOrder', projectNo, channel: 'M1',
@@ -265,7 +275,7 @@ test('dashboard inventory nets purchase orders in and requisitions out', async (
   const { db, customer } = await fixture();
   const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Stock flow' });
   const projectNo = created.projectNo;
-  await mutateDashboard(db, customer, { action: 'addShortlist', projectNo, productIds: ['p1'] });
+  await legacyShortlist(db, projectNo, ['p1']);
   await adminPublishMockups(db, projectNo, [{ label: 'mockup' }], 'admin', true);
   await mutateDashboard(db, customer, {
     action: 'confirmOrder', projectNo, channel: 'M1',

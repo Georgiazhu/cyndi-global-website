@@ -26,7 +26,6 @@ import {
 import { ensureRedemptionHardeningSchema } from './redemption-schema.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { auditClientIdForCustomer, auditStatement, auditWrite } from './audit.js';
-import { getClientPool } from './client-scope.js';
 import {
   INVITE_TOKEN_RE, OPEN_TOKEN_RE, THROTTLE_LIMITS, TRACK_TOKEN_RE, IDEM_KEY_RE,
   throttleHit, turnstileConfigured, verifyTurnstile,
@@ -522,7 +521,7 @@ export async function setPortalItems(db, customer, portalId, items, actor) {
   await ensureRedemptionSchema(db);
   await ownedPortal(db, customer, portalId);
   const allowed = new Set();
-  // Client tier: only products of the caller's own client that sit in its showcase pool (pool null = not curated).
+  // Client tier: only products of the caller's own client. The old per-account showcase pool is retired (D30): it is not read.
   // Hidden products are never offered to a client; a database without the `hidden` column has nothing hidden.
   let rows;
   if (customer?.clientId != null) {
@@ -536,10 +535,6 @@ export async function setPortalItems(db, customer, portalId, items, actor) {
     rows = await db.prepare('SELECT id FROM showcase_products').all();
   }
   for (const r of rows.results || []) allowed.add(String(r.id));
-  if (customer?.clientId != null) {
-    const pool = await getClientPool(db, customer.clientId, customer.id);
-    if (pool) for (const id of [...allowed]) if (!pool.includes(id)) allowed.delete(id);
-  }
   const list = items.slice(0, 200).map((it, i) => {
     const productId = String(it?.productId || it?.id || '').trim().slice(0, 80);
     if (!productId || !allowed.has(productId)) {
