@@ -118,7 +118,7 @@ test('components: bar, menu, picker, Shortlist drawer and the Add / Added button
   assert.match(btn, /Add to shortlist/); assert.match(btn, /✓ Added/); assert.match(btn, /CONFIRMED_TEXT/);
   for (const f of ['src/components/ProductCard.jsx', 'src/components/CompactProductCard.jsx']) assert.match(read(f), /<PickButton pick=\{pick\}/, f);
   assert.ok(!existsSync(new URL('src/components/AddToShortlistDialog.jsx', SHOWCASE)));
-  for (const f of ['ProjectBar', 'ProjectPickerDialog', 'ShortlistDrawer', 'VariantFields', 'PickButton', 'ConfirmRemoveDialog']) assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(read(`src/components/${f}.jsx`)), f);
+  for (const f of ['ProjectBar', 'ProjectPickerDialog', 'ShortlistDrawer', 'ProductPickDrawer', 'ProjectProductCard', 'PickButton', 'ConfirmRemoveDialog']) assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(read(`src/components/${f}.jsx`)), f);
 });
 test('App: editors only (selection.edit), project from ?project= or the remembered one, hidden products never sent', { skip }, () => {
   const app = read('src/App.jsx');
@@ -128,7 +128,7 @@ test('App: editors only (selection.edit), project from ?project= or the remember
   assert.match(app, /resolveStoredProject\(stored, list\)/);
   assert.match(app, /if \(editor\) \{\s*const list = await refreshPickable\(\)/, 'the picking list is only asked for by editors');
   assert.match(app, /hidden: product\.hidden/);
-  assert.match(app, /drawerOpen && projectNo/);
+  assert.match(app, /panel\?\.type === 'shortlist' && projectNo/);
   assert.match(app, /window\.history\.replaceState/);
   assert.ok(!/localStorage\./.test(read('src/App.jsx')), 'storage only through picking.js');
 });

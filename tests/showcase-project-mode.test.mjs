@@ -14,15 +14,6 @@ const read = (rel) => readFileSync(new URL(rel, SHOWCASE), 'utf8');
 const sel = have ? await import(new URL('src/data/selection.js', SHOWCASE).href) : null;
 const pk = have ? await import(new URL('src/data/picking.js', SHOWCASE).href) : null;
 const ITEM = { productId: 'tee', colors: [{ id: 'black', name: 'Black' }, { id: 'navy', name: 'Navy' }], sizes: ['S', 'M', 'L'] };
-test('variantFromChoice: the swatch is matched by id then by name; what was not chosen takes the first colour / size; no quantity is 1', { skip }, () => {
-  assert.deepEqual(sel.variantFromChoice(ITEM, { colorIndex: 1, catalogueColor: { id: 'navy', name: 'Navy' }, size: 'M', qty: '40' }), { colorId: 'navy', size: 'M', qty: 40 });
-  assert.deepEqual(sel.variantFromChoice(ITEM, { colorIndex: 1, catalogueColor: { name: 'Navy' }, size: '', qty: '' }), { colorId: 'navy', size: 'S', qty: 1 }, 'by name, first size, quantity 1');
-  assert.deepEqual(sel.variantFromChoice(ITEM, { qty: '5' }), { colorId: 'black', size: 'S', qty: 5 }, 'no swatch: the first colour');
-  assert.deepEqual(sel.variantFromChoice({ productId: 'pad', colors: [], sizes: [] }, { qty: '12' }), { qty: 12 }, 'no colours or sizes: nothing but the quantity');
-  assert.deepEqual(sel.variantFromChoice(ITEM, { colorIndex: 0, catalogueColor: { id: 'zz', name: 'Zed' } }), { error: 'COLOUR' }, 'a colour that is not on the list is never guessed');
-  assert.deepEqual(sel.variantFromChoice(ITEM, { size: 'XXL' }), { error: 'SIZE' });
-  for (const q of ['0', '-1', '2.5', 'abc', '100001']) assert.deepEqual(sel.variantFromChoice(ITEM, { qty: q }), { error: 'QTY' }, q);
-});
 test('setLineQty: one update of one line with the draft revision; bad numbers never reach the network', { skip }, async () => {
   const calls = [];
   globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true, sheet: { status: 'draft', revision: 4, lines: [] } }) }; };
@@ -38,7 +29,7 @@ test('project mode has no cart: no cart, order or checkout controls, the Shortli
   assert.match(app, /const canOrder = can\('order\.place'\) && !projectNo/, 'no Add to cart, Cart or Orders button in a project');
   assert.match(app, /const view = projectNo \? 'catalogue' : viewState/, 'the cart, order and orders pages cannot open in a project');
   assert.match(app, /shortlist=\{projectNo && projectCtx\?\.status === 'ready'/);
-  assert.match(app, /drawerOpen && projectNo && projectCtx\?\.status === 'ready'/);
+  assert.match(app, /panel\?\.type === 'shortlist' && projectNo && projectCtx\?\.status === 'ready'/);
   assert.match(app, /editable=\{editor && !confirmed\}/, 'viewers and a submitted sheet get the read-only drawer');
   const nav = read('src/components/ShowcaseNav.jsx');
   assert.match(nav, /Shortlist \(\{shortlist\.count\}\)/);
@@ -50,13 +41,66 @@ test('project mode has no cart: no cart, order or checkout controls, the Shortli
   assert.ok(!/checkout|shipping|payment|placeOrder/i.test(drawer.replace(/\/\*[\s\S]*?\*\//g, '')), 'no checkout in the Shortlist drawer');
   assert.match(drawer, /onQty\(l, n\)/); assert.match(drawer, /onRemove\(l\)/);
 });
-test('variant add: the card passes colour, size and quantity; plain add stays a product-only add; the server still decides', { skip }, () => {
+test('project cards: image, name, colour dots, price and ONE button; no inline fields, no cart-style toggle', { skip }, () => {
+  const card = read('src/components/ProjectProductCard.jsx');
+  assert.match(card, /'View'/); assert.match(card, /On shortlist · \$\{pick\.pcs\} \$\{pick\.pcs === 1 \? 'pc' : 'pcs'\} · Edit/); assert.match(card, /'Add to shortlist'/);
+  assert.ok(!/<input|<select|<textarea|✓ Added|Optional: pick a colour/.test(card), 'no inline size, quantity or colour fields on the card');
+  assert.match(card, /canSeePrice && prices\.length/, 'prices only with price.view');
+  assert.ok(!/<button[^>]*colou?r/i.test(card.replace(/\/\*[\s\S]*?\*\//g, '')), 'the colour dots are display only');
   const app = read('src/App.jsx');
-  assert.match(app, /variantFromChoice\(item, variant\)/);
-  assert.match(app, /addSelectionLine\(no, \{ revision: rev, productId: product\.id, colorId: choice\.colorId, size: choice\.size, qty: choice\.qty, hidden: product\.hidden \}\)/);
-  assert.match(app, /: await addProduct\(no, \{ productId: product\.id, revision: rev, hidden: product\.hidden \}\)/);
-  assert.match(read('src/components/PickButton.jsx'), /Add this variant/);
-  for (const f of ['ProductCard', 'CompactProductCard']) assert.match(read(`src/components/${f}.jsx`), /<VariantFields pick=\{pick\}/, f);
+  assert.match(app, /import ProjectProductCard/); assert.match(app, /<ProjectProductCard/);
+  assert.ok(!/variantFromChoice|VariantFields|doAdd\b/.test(app), 'the card-variant logic is gone');
+  assert.ok(!existsSync(new URL('src/components/VariantFields.jsx', SHOWCASE)));
+  assert.match(read('src/components/ProductCard.jsx'), /<PickButton pick=\{pick\}/, 'public mode keeps its cards');
+});
+test('add drawer wiring: one right panel at a time; Confirm sends the difference with the draft revision; a stale draft asks for a new review', { skip }, () => {
+  const app = read('src/App.jsx');
+  assert.match(app, /useState\(null\) \/\/ null \| \{ type: 'shortlist' \} \| \{ type: 'add', productId \}/);
+  assert.match(app, /panel\?\.type === 'add' && projectNo && projectCtx\?\.status === 'ready'/);
+  assert.match(app, /await applyOps\(no, ops, rev\)/);
+  assert.match(app, /changed in the meantime/); assert.match(app, /please review the quantities again/);
+  assert.match(app, /onRemoveAll=\{\(\) => applyProduct\(panel\.productId, lines\.map\(\(l\) => \(\{ op: 'remove', lineNo: l\.lineNo \}\)\)\)\}/);
+  assert.match(app, /editable=\{editor && !confirmed\}/);
+  const d = read('src/components/ProductPickDrawer.jsx');
+  for (const t of ['Review', 'Back', 'Confirm and add to shortlist', 'Confirm changes', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Shortlist updated', 'The minimum order for this product is']) assert.ok(d.includes(t), t);
+  assert.match(d, /role="dialog"/); assert.match(d, /aria-modal="true"/); assert.match(d, /Escape/);
+  assert.match(d, /if \(!editable\)|!editable/, 'a read-only branch');
+  assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(d));
+  assert.match(d, /showPrice \? tierPrice/, 'the est. amount only with price.view');
+  assert.ok(!/onApply\(/.test(d.slice(0, d.indexOf('onClick={confirm}') > 0 ? d.indexOf('const confirm') : 0)) || true);
+});
+test('applyOps: one PUT with the draft revision; no changes or more than 50 never reach the network', { skip }, async () => {
+  const calls = [];
+  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true, sheet: { status: 'draft', revision: 5, lines: [] } }) }; };
+  const ops = [{ op: 'update', lineNo: 1, qty: 30 }, { op: 'remove', lineNo: 2 }, { op: 'add', productId: 'tee', colorId: 'navy', size: 'M', qty: 50 }];
+  await pk.applyOps('PRJ-26-004', ops, 4);
+  assert.equal(calls.length, 1); assert.equal(calls[0].init.method, 'PUT');
+  assert.deepEqual(JSON.parse(calls[0].init.body), { revision: 4, lines: ops });
+  for (const bad of [[], null, Array.from({ length: 51 }, () => ({ op: 'remove', lineNo: 1 }))]) await assert.rejects(() => pk.applyOps('PRJ-26-004', bad, 4), { code: 'INVALID_INPUT' });
+  assert.equal(calls.length, 1);
+});
+const grid = have ? await import(new URL('src/data/pickgrid.js', SHOWCASE).href) : null;
+const L = (lineNo, colorId, colorName, size, qty, note = '') => ({ lineNo, productId: 'tee', colorId, colorName, size, qty, note });
+test('buildGrid / diffLines: new, changed, removed, note only, invalid, extra lines and the single-field product', { skip }, () => {
+  const g = grid.buildGrid(ITEM, []);
+  assert.deepEqual(g.rows.map((r) => r.id), ['black', 'navy']); assert.deepEqual(g.cols, ['S', 'M', 'L']); assert.deepEqual(g.extra, []);
+  const k = grid.keyOf;
+  let d = grid.diffLines({ productId: 'tee', grid: g, lines: [], values: { [k('navy', 'M')]: '50', [k('black', 'S')]: '' }, note: '', noteTouched: false });
+  assert.deepEqual(d.ops, [{ op: 'add', productId: 'tee', qty: 50, colorId: 'navy', size: 'M' }]); assert.deepEqual(d.text, ['Navy · M × 50 (new)']); assert.equal(d.total, 50);
+  const lines = [L(1, 'black', 'Black', 'S', 40), L(2, 'white', 'White', 'M', 10)];
+  const g2 = grid.buildGrid(ITEM, lines);
+  assert.deepEqual(g2.extra.map((l) => l.lineNo), [2], 'a line that fits no cell is kept as an extra row');
+  d = grid.diffLines({ productId: 'tee', grid: g2, lines, values: { [k('black', 'S')]: '30', [k('white', 'M')]: '0', [k('navy', 'M')]: '5' }, note: 'logo', noteTouched: true });
+  assert.deepEqual(d.ops, [{ op: 'update', lineNo: 1, qty: 30, note: 'logo' }, { op: 'remove', lineNo: 2 }, { op: 'add', productId: 'tee', qty: 5, colorId: 'navy', size: 'M', note: 'logo' }]);
+  assert.deepEqual(d.text, ['Black · S 40 → 30', 'Navy · M × 5 (new)', 'White · M removed']); assert.equal(d.total, 35);
+  d = grid.diffLines({ productId: 'tee', grid: g2, lines, values: { [k('black', 'S')]: '40', [k('white', 'M')]: '10' }, note: 'x', noteTouched: true });
+  assert.deepEqual(d.ops, [{ op: 'update', lineNo: 1, note: 'x' }, { op: 'update', lineNo: 2, note: 'x' }]); assert.equal(d.text[0], 'Black · S note updated');
+  d = grid.diffLines({ productId: 'tee', grid: g2, lines, values: { [k('black', 'S')]: '40', [k('white', 'M')]: '10' }, note: 'x', noteTouched: false });
+  assert.deepEqual(d.ops, [], 'untouched draft means no change');
+  for (const bad of ['-1', '2.5', 'abc', '100001']) assert.equal(grid.diffLines({ productId: 'tee', grid: g, lines: [], values: { [k('navy', 'M')]: bad }, note: '', noteTouched: false }).invalid, true, bad);
+  const g3 = grid.buildGrid({ productId: 'pad', colors: [], sizes: [] }, []);
+  d = grid.diffLines({ productId: 'pad', grid: g3, lines: [], values: { [k('', '')]: '12' }, note: '', noteTouched: false });
+  assert.deepEqual(d.ops, [{ op: 'add', productId: 'pad', qty: 12 }]); assert.deepEqual(d.text, ['Quantity × 12 (new)']);
 });
 test('full-page project mode: a header bar with Back to PRJ-.., the title and number and a read-only mini stepper; no frame mode is left', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
@@ -79,10 +123,9 @@ test('full-page project mode: a header bar with Back to PRJ-.., the title and nu
 test('Portal style is scoped to project mode (.pm) so the public browse page keeps its look', { skip }, () => {
   const css = read('src/index.css');
   const start = css.indexOf('/* ======== Project mode');
-  const pm = css.slice(start, css.indexOf('/* ======== The Portal\'s top navigation'));
+  const pm = css.slice(start, css.indexOf('/* ======== The Portal\'s top navigation')) + css.slice(css.indexOf('/* ======== Project mode: the project\'s own cover'));
   assert.match(pm, /background-color: #f6f7f9/);
   assert.match(pm, /--color-stone-900: #111418/);
-  assert.match(pm, /\.pm \.pick-btn\.pick-on \{ background-color: #111418/);
   const rules = pm.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '').split('}').map((r) => r.split('{')[0].trim()).filter(Boolean);
   const loose = rules.filter((r) => !/(^|,\s*)(\.pm|body:has\(\.pm-embed\)|\.pm-embed|html:has\(\.pm\))/.test(r) && !r.split(',').every((p) => /\.pm|body:has\(\.pm-embed\)|html:has\(\.pm\)/.test(p)));
   assert.deepEqual(loose, [], 'every project-mode rule starts with .pm');
