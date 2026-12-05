@@ -100,7 +100,7 @@ test('Portal page: the project pages draw the waiting state with the shared grey
   assert.match(page, /tabs\.css\?v=\w+/);
   const css = readFileSync(new URL('portal/dashboard/tabs.css', PUBLIC), 'utf8');
   assert.match(css, /\.tb-waiting\{opacity/);
-  assert.match(css, /\.ps-waiting,\.ps-locked,\.ps-unavailable\{opacity/);
+  assert.match(css, /\.ps-waiting,\.ps-locked,\.ps-unavailable\{cursor:default/);
   assert.match(readFileSync(new URL('portal/dashboard/project-views.js', PUBLIC), 'utf8'), /class: 'tb-waiting ps-wait'/);
 });
 // ---------------------------------------------------------------- Shortlist tab

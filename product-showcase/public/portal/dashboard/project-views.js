@@ -33,6 +33,7 @@
   function nodeOf(id) { return doc.getElementById(id); }
   function dateOf(iso) { return iso ? String(iso).slice(0, 10) : ''; }
   function stepUrl(no, step) { return (loc.pathname || '/portal/dashboard/') + '?project=' + enc(no) + (step && step !== 'overview' ? '&step=' + enc(step) : ''); }
+  function listUrl() { return loc.pathname || '/portal/dashboard/'; }
   function stepLabel(p, key) { var s = (p.steps || []).filter(function (x) { return x.key === key; })[0]; return s ? s.label : 'Overview'; }
   function stepOf(p, key) { return (p.steps || []).filter(function (x) { return x.key === key; })[0] || null; }
 
@@ -46,15 +47,33 @@
     var b = p.badge || { text: '', tone: '' };
     return h('span', { class: 'pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : 'tb-muted'), text: b.text });
   }
-  // The six steps as small labelled boxes: done = check + green, current = highlighted, waiting / locked / unavailable = grey.
-  // Every box also carries its state as text (hidden visually), so the state never depends on colour only.
-  function stepPills(p) {
-    var box = h('span', { class: 'ps-pills' });
-    (p.steps || []).forEach(function (s) {
-      var label = (s.state === 'done' ? '\u2713 ' : '') + s.label;
-      box.appendChild(h('span', { class: 'ps-pill ps-pill-' + s.state, title: s.label + ': ' + (STEP_STATE_TEXT[s.state] || '') }, [label, h('span', { class: 'ps-vh', text: ' (' + (STEP_STATE_TEXT[s.state] || '') + ')' })]));
+  // Index of the step the line is filled up to: the first step that is not done (not counting Invoice, which is never open yet), else the last done one.
+  function reachedIndex(steps) {
+    var last = -1;
+    for (var i = 0; i < steps.length; i++) {
+      if (steps[i].state === 'done') last = i;
+      else if (steps[i].state !== 'unavailable') return i;
+    }
+    return last;
+  }
+  // Short text under the stage name in the table: the next action, or what Cyndi is doing.
+  function nextText(p) {
+    if (p.nextAction) return p.nextAction.label;
+    var w = String(p.waitingText || '');
+    if (w) return w.replace(/^Waiting for Cyndi:\s*/, 'Cyndi ');
+    return p.waitingOn === 'completed' ? 'All steps done' : p.waitingOn === 'closed' ? 'Project closed' : '';
+  }
+  // Compact stepper for a table row: six small dots joined by a line (done = check colour, current = accent, rest = grey outline),
+  // then the stage name and, under it, the next action or waiting text. State also as hidden text and a tooltip.
+  function miniProgress(p) {
+    var steps = p.steps || [], reach = reachedIndex(steps);
+    var dots = h('span', { class: 'ps-mini', role: 'img', 'aria-label': 'Progress: ' + (p.stage || '') });
+    steps.forEach(function (s, i) {
+      var txt = STEP_STATE_TEXT[s.state] || '';
+      dots.appendChild(h('span', { class: 'ps-mdot ps-mdot-' + s.state + (i > 0 && i <= reach ? ' ps-mon' : ''), title: s.label + ': ' + txt }, h('span', { class: 'ps-vh', text: s.label + ' (' + txt + ')' })));
     });
-    return box;
+    var nt = nextText(p);
+    return h('div', { class: 'ps-prog' }, [dots, h('div', { class: 'ps-prog-txt' }, [h('b', { class: 'ps-prog-stage', text: p.stage || '' }), nt ? h('span', { class: 'ps-prog-next', text: nt }) : null])]);
   }
   function openBtn(no, step, text, cls, enabled, reason) {
     if (!enabled) return h('button', { type: 'button', class: 'btn ' + (cls || '') + ' ps-greyed', disabled: true, title: reason || '', text: text });
@@ -71,31 +90,32 @@
     var box = nodeOf('projectHeader');
     if (!box) return;
     T.clear(box);
-    var crumbs = [h('a', { href: (loc.pathname || '/portal/dashboard/'), class: 'ps-crumb', text: 'Projects', onclick: function (e) { e.preventDefault(); leaveToProjects(); } }), ' / '];
-    if (step && step !== 'overview') {
-      crumbs.push(h('a', { href: stepUrl(p.projectNo), class: 'ps-crumb', text: p.projectNo, onclick: function (e) { e.preventDefault(); go(p.projectNo, 'overview'); } }), ' / ', h('span', { class: 'ps-crumb-now', text: stepLabel(p, step) }));
-    } else crumbs.push(h('span', { class: 'ps-crumb-now', text: p.projectNo }));
-    var meta = [p.company, p.neededBy ? 'Needed by ' + p.neededBy : ''].filter(Boolean).join(' · ');
-    box.appendChild(h('nav', { class: 'ps-crumbs', 'aria-label': 'Breadcrumb' }, crumbs));
-    box.appendChild(h('div', { class: 'ps-head' }, [
-      h('div', null, [h('h1', { text: p.title }), h('div', { class: 'meta', text: p.projectNo + (meta ? ' · ' + meta : '') })]),
-      statusBadge(p)
-    ]));
+    var toList = function (e) { e.preventDefault(); leaveToProjects(); };
+    box.appendChild(h('div', { class: 'ps-topbar' }, [
+      h('a', { href: listUrl(), class: 'ps-back', text: '\u2190 Back to projects', onclick: toList }),
+      h('nav', { class: 'ps-crumbs', 'aria-label': 'Breadcrumb' }, (function () {
+        var c = [h('a', { href: listUrl(), class: 'ps-crumb', text: 'Projects', onclick: toList }), ' / '];
+        if (step && step !== 'overview') c.push(h('a', { href: stepUrl(p.projectNo), class: 'ps-crumb', text: p.projectNo, onclick: function (e) { e.preventDefault(); go(p.projectNo, 'overview'); } }), ' / ', h('span', { class: 'ps-crumb-now', text: stepLabel(p, step) }));
+        else c.push(h('span', { class: 'ps-crumb-now', text: p.projectNo }));
+        return c;
+      })())]));
+    var meta = [p.projectNo, p.company, p.neededBy ? 'Delivery target ' + p.neededBy : ''].filter(Boolean).join(' \u00b7 ');
+    box.appendChild(h('div', { class: 'ps-head' }, [h('div', null, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta })]), statusBadge(p)]));
+    var steps = p.steps || [], reach = reachedIndex(steps);
     var list = h('ol', { class: 'ps-stepper' });
-    (p.steps || []).forEach(function (s, i) {
+    steps.forEach(function (s, i) {
       var live = s.state === 'done' || s.state === 'current';
-      var kids = [h('span', { class: 'ps-dot', text: s.state === 'done' ? '✓' : String(i + 1) }), h('span', { class: 'ps-label', text: s.label }),
-        h('span', { class: 'ps-sub', text: s.state === 'current' && !s.canAct ? 'In progress' : STEP_SUB[s.state] || '' })];
+      var kids = [h('span', { class: 'ps-dot', text: s.state === 'done' ? '\u2713' : String(i + 1) }), h('span', { class: 'ps-label', text: s.label }),
+        h('span', { class: 'ps-vh', text: ' (' + (s.state === 'current' && !s.canAct ? 'in progress' : STEP_STATE_TEXT[s.state] || '') + ')' })];
       var cls = 'ps-step ps-' + s.state + (step === s.key ? ' ps-viewing' : '');
       var item = live
-        ? h('a', { class: cls, href: stepUrl(p.projectNo, s.key), 'aria-current': s.state === 'current' ? 'step' : null, onclick: function (e) { e.preventDefault(); go(p.projectNo, s.key); } }, kids)
+        ? h('a', { class: cls, href: stepUrl(p.projectNo, s.key), title: s.label, 'aria-current': s.state === 'current' ? 'step' : null, onclick: function (e) { e.preventDefault(); go(p.projectNo, s.key); } }, kids)
         : h('span', { class: cls, 'aria-disabled': 'true', title: s.reason || '' }, kids);
-      list.appendChild(h('li', null, item));
+      list.appendChild(h('li', { class: i > 0 && i <= reach ? 'ps-on' : '' }, item));
     });
     box.appendChild(list);
     T.show(box, true);
   }
-
   // ---------- project page panels (the view-project section) ----------
   function panel(title, body) { return h('div', { class: 'section' }, [h('h2', { text: title }), h('div', { class: 'body' }, body)]); }
   function overviewPanels(d) {
@@ -292,7 +312,7 @@
     var trs = list.map(function (p) {
       var open = function () { go(p.projectNo, 'overview'); };
       var tr = h('tr', { class: 'ps-tr' + (p.waitingOn === 'you' ? '' : ' ps-tr-wait'), tabindex: '0', role: 'link', 'aria-label': 'Open ' + p.title }, [
-        h('td', null, [h('b', { text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo })]), h('td', null, stepPills(p)),
+        h('td', null, [h('b', { text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo })]), h('td', null, miniProgress(p)),
         h('td', null, statusPill(p)), h('td', { text: dateOf(p.updatedAt) })]);
       tr.addEventListener('click', open);
       tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
