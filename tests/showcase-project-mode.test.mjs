@@ -187,3 +187,19 @@ test('Portal tokens in project mode: soft Out of stock pill with a dot, cool Ima
     .filter((r) => !r.split(',').every((p) => /\.pm|body:has\(\.pm\)|html:has\(\.pm\)|\.pn-/.test(p.trim())));
   assert.deepEqual(loose, [], 'every project-mode rule is scoped');
 });
+test('a product without photographs: the image area is only the "Image pending" tile (no button, role, tabindex, zoom cursor or lightbox); one photo opens without prev / next', { skip }, () => {
+  const img = read('src/components/CardImage.jsx');
+  assert.match(img, /if \(!gallery\.length \|\| !src \|\| failedSrc === src\) return <div[^>]*><ProductImage src=\{src\} alt=\{alt\} \/><\/div>/, 'no photographs, or the shown one cannot load: a plain tile');
+  const plain = img.slice(img.indexOf('if (!gallery.length'), img.indexOf('\n', img.indexOf('if (!gallery.length')));
+  assert.ok(!/button|role=|tabIndex|zoom|onClick/.test(plain), 'the tile has no interaction');
+  assert.match(img, /<button type="button" onClick=\{\(\) => onOpen\?\.\(gallery, 0\)\}[^>]*cursor-zoom-in/, 'with photographs: one button to the lightbox');
+  const tile = read('src/components/ProductImage.jsx');
+  assert.ok(!/role=|tabIndex|onClick|onKeyDown/.test(tile), 'the Image pending tile never has button semantics');
+  for (const f of ['ProductCard', 'CompactProductCard', 'ProjectProductCard']) {
+    const c = read(`src/components/${f}.jsx`);
+    assert.match(c, /<CardImage gallery=\{gallery\}/, f);
+    assert.ok(!/cursor-zoom-in/.test(c), `${f}: the zoom cursor lives only in CardImage`);
+  }
+  const gm = read('src/components/GalleryModal.jsx');
+  assert.match(gm, /\{images\.length > 1 && \(/, 'prev / next only with several photographs');
+});
