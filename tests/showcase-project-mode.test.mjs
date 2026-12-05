@@ -64,7 +64,7 @@ test('add drawer wiring: one right panel at a time; Confirm sends the difference
   assert.match(app, /onRemoveAll=\{\(\) => applyProduct\(panel\.productId, lines\.map\(\(l\) => \(\{ op: 'remove', lineNo: l\.lineNo \}\)\)\)\}/);
   assert.match(app, /editable=\{editor && !confirmed\}/);
   const d = read('src/components/ProductPickDrawer.jsx');
-  for (const t of ['Review', 'Back', 'Quantity prices', 'Confirm and add to shortlist', 'Confirm changes', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Shortlist updated', 'The minimum order for this product is']) assert.ok(d.includes(t), t);
+  for (const t of ['Back', 'Quantity prices', 'Enter a quantity to add', 'No changes', 'Below the minimum order of', 'Confirm and add to shortlist', 'Confirm changes', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Shortlist updated', ]) assert.ok(d.includes(t), t);
   assert.match(d, /role="dialog"/); assert.match(d, /aria-modal="true"/); assert.match(d, /Escape/);
   assert.match(d, /if \(!editable\)|!editable/, 'a read-only branch');
   assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(d));
@@ -73,8 +73,13 @@ test('add drawer wiring: one right panel at a time; Confirm sends the difference
   assert.match(d, /aria-current=\{i === activeTier/, 'the tier that applies is marked');
   assert.match(d, /\$\{diff\.total\} \$\{diff\.total === 1 \? 'pc' : 'pcs'\} × \$\{formatMoney\(unit\)\} = est\. /, 'pcs × unit = est. total');
   assert.ok(!/view === 'confirm'|setView\('confirm'\)/.test(d), 'no separate confirmation view: the list sits below the inputs');
-  assert.match(d, /\{reviewed && canReview && \(/); assert.match(d, /setReviewed\(false\); setTouched/, 'editing an input hides the list');
-  assert.match(d, /setReviewed\(false\); setNoteText/); assert.match(d, /scrollIntoView/); assert.match(d, /review-note|Note:/);
+  assert.ok(!/setReviewed|reviewed|>Review</.test(d), 'no Review button: the list is live');
+  assert.match(d, /setTimeout\(\(\) => setSettled\(sig\), 200\)/, 'debounced about 200 ms'); assert.match(d, /const showList = canReview && live/);
+  assert.match(d, /\{showList && \(/); assert.match(d, /disabled=\{!showList \|\| busy\}/, 'one primary button, disabled when nothing would change');
+  assert.match(d, /Note:/, 'the note is listed');
+  assert.match(d, /Math\.max\(Number\(product\.moq\) \|\| 0, tierMins\.length \? Math\.min\(\.\.\.tierMins\) : 0\)/, 'minimum = MOQ or the lowest tier, whichever is higher');
+  assert.match(d, /Below the minimum order of \{minOrder\} pcs; Cyndi will confirm the price\./); assert.ok(!/belowMin[^\n]*disabled/.test(d), 'a warning, never a block');
+  assert.match(d, /function Thumb/); assert.match(d, /onError=\{\(\) => setFailed\(true\)\}/, 'a broken header image becomes the neutral tile');
   assert.ok(!/onApply\(/.test(d.slice(0, d.indexOf('onClick={confirm}') > 0 ? d.indexOf('const confirm') : 0)) || true);
 });
 test('applyOps: one PUT with the draft revision; no changes or more than 50 never reach the network', { skip }, async () => {
