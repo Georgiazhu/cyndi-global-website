@@ -224,11 +224,13 @@ test('the Purchase order step payload: ordering says what may happen next, lines
   assert.equal(d.ordering.phase, 'ORDER_CONFIRMED'); assert.equal(d.ordering.canOrder, true); assert.equal(d.ordering.canComplete, true);
   assert.deepEqual(d.ordering.lines.map((x) => [x.ordered, x.remaining]), [[4, 6], [5, 0], [0, 3], [0, 2]]);
   assert.deepEqual(d.ordering.lines[0].orders, [{ orderNo: d.orders[0].orderNo, qty: 4 }]);
+  assert.deepEqual(d.ordering.pieces, { confirmed: 20, ordered: 9, left: 11 });
   // a role without order.view: no lines; without order.confirm: nothing to act on
   const designer = capsForRole('client_designer');
   d = await get(designer);
   assert.equal(d.ordering.lines, undefined); assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.canComplete, false);
   assert.equal(d.ordering.phase, 'ORDER_CONFIRMED');
+  assert.deepEqual(d.ordering.pieces, { confirmed: 20, ordered: 9, left: 11 }, 'piece counts (no amounts) for every member');
   await w.order();
   d = await get(ADMIN);
   assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.allOrdered, true); assert.equal(d.ordering.canComplete, true, 'closing stays manual even when everything is ordered');

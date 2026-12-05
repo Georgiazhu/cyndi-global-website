@@ -1,7 +1,7 @@
 // Purchase orders of one project, as the Portal's "Purchase order" step shows them (read only).
 //
 //   getProjectOrders(db, { clientId, caps, projectNo }) -> { project, access: { lines, money }, ordering, orders[], progress } | null (not this company's project)
-//     ordering: { phase, completed, canOrder, canComplete, lines? }  what may happen next; lines (order.view): per confirmed Shortlist line the confirmed,
+//     ordering: { phase, completed, canOrder, canComplete, allOrdered, pieces: { confirmed, ordered, left }, lines? }  what may happen next; lines (order.view): per confirmed Shortlist line the confirmed,
 //     ordered and remaining pieces (see order-allocation.js). canOrder / canComplete also need order.confirm; the server checks every action again.
 //   orderProgress(statusCounts)                         -> see order-progress.js (pure; also used by the project list)
 //
@@ -52,13 +52,20 @@ function shapeLine(l, amounts) {
   return out;
 }
 
-function shapeOrder(r, behalf, detail, amounts, shipments) {
+// Newest shipment of an order as carrier + status only (every member sees it; tracking details stay with order.view).
+function shipmentBrief(list) {
+  if (!list || !list.length) return null;
+  const s = list[list.length - 1];
+  return { count: list.length, carrier: String(s.carrier || ''), status: s.status, statusLabel: s.statusLabel || s.status };
+}
+function shapeOrder(r, behalf, detail, amounts, shipments, brief) {
   const lines = parseLines(r.items_json);
   const pieces = lines.reduce((n, l) => n + l.qty, 0) || Number(r.item_count) || 0;
   const status = lower(r.status) || 'confirmed';
   const order = {
     orderNo: r.order_no, status, statusLabel: STATUS_LABEL[status] || 'Confirmed', createdAt: day(r.created_at), updatedAt: day(r.status_updated_at),
     pieces, placedBy: behalf.has(r.order_no) ? { by: 'cyndi', name: 'Cyndi Global' } : { by: 'client', name: String(r.customer_name || '') },
+    shipment: brief, // null, or { count, carrier, status, statusLabel } of the newest shipment (all members)
     shipments, // factory to warehouse shipments with carrier tracking; [] without order.view
   };
   if (detail) {
@@ -95,6 +102,8 @@ async function orderingOf(db, p, caps, detail, orders) {
   out.canOrder = open && mayAct && left > 0;
   out.canComplete = phase === 'ORDER_CONFIRMED' && mayAct && live;
   out.allOrdered = alloc.length > 0 && left === 0;
+  // piece counts only (no amounts, no lines): every member sees the progress line "Ordered x / y pcs"
+  out.pieces = { confirmed: alloc.reduce((n, a) => n + a.confirmed, 0), ordered: alloc.reduce((n, a) => n + a.ordered, 0), left };
   if (detail) {
     const info = new Map((((await db.prepare(LINE_INFO_SQL).bind(p.project_no, p.client_id).all()).results) || []).map((r) => [Number(r.line_no), r]));
     out.lines = alloc.map((a) => {
@@ -124,8 +133,8 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
     if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: the project has none
   }
   const behalf = rows.length ? await onBehalfMarkers(db, cid) : new Map();
-  const ships = detail ? await Promise.all(rows.map((r) => shpLoadForOrderSafe(db, r.order_no))) : rows.map(() => []);
-  const orders = rows.map((r, i) => shapeOrder(r, behalf, detail, amounts, ships[i]));
+  const ships = await Promise.all(rows.map((r) => shpLoadForOrderSafe(db, r.order_no)));
+  const orders = rows.map((r, i) => shapeOrder(r, behalf, detail, amounts, detail ? ships[i] : [], shipmentBrief(ships[i])));
   const byStatus = {};
   for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
   return {

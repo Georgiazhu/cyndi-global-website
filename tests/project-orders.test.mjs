@@ -149,7 +149,11 @@ test('shipments of a project order: carrier tracking and photos for order.view, 
   assert.equal(sh.photos[0].url, '/api/orders/shipment-photo?orderNo=ORD-26-001-02&id=1');
   assert.ok(!JSON.stringify(body).includes('shipments/x.jpg') && !('internalNote' in sh), 'no storage key, no admin field');
   for (const who of ['designer', 'viewer', 'shared']) {
-    assert.deepEqual((await jsonOf(await get(w, who, w.projectNo))).orders[1].shipments, [], who);
+    const o = (await jsonOf(await get(w, who, w.projectNo))).orders;
+    assert.deepEqual(o[1].shipments, [], who);
+    assert.deepEqual(o[1].shipment, { count: 1, carrier: 'DHL', status: 'in_transit', statusLabel: 'In transit' }, who + ': carrier and status only');
+    assert.equal(o[0].shipment, null, who);
+    assert.ok(!JSON.stringify(o).includes('TRK123'), who + ': no tracking number');
   }
   const env = { MEDIA: { async get() { return { body: 'jpegbytes' }; } } };
   const photo = (cookie) => w.call(photoGet, '/api/orders/shipment-photo?orderNo=ORD-26-001-02&id=1', { cookie, envOver: env });

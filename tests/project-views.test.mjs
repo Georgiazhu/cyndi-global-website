@@ -736,7 +736,7 @@ const ORDERS = (over = {}) => ({
       shipTo: { name: 'HRT Austin', address1: '1 Main St', address2: '', city: 'Austin', state: 'TX', postalCode: '78701', countryCode: 'US' },
       lines: [{ name: 'Hoodie <b>x</b>', sku: 'HD-1', color: 'Black', size: 'M', qty: 30, decoration: 'Embroidery', unitPrice: 20, setupFee: 50, printFee: 1.5, additionalFee: 5, lineTotal: 700 }],
       totals: { goods: 600, setupFees: 50, printFees: 45, additionalFees: 5, total: 700 } },
-    { orderNo: 'ORD-26-004-02', status: 'shipped', statusLabel: 'Shipped', createdAt: '2026-03-05', updatedAt: '2026-03-21', pieces: 10, placedBy: { by: 'cyndi', name: 'Cyndi Global' }, shipments: [], shipTo: null,
+    { orderNo: 'ORD-26-004-02', status: 'shipped', statusLabel: 'Shipped', createdAt: '2026-03-05', updatedAt: '2026-03-21', pieces: 10, placedBy: { by: 'cyndi', name: 'Cyndi Global' }, shipments: [], shipment: { count: 1, carrier: 'DHL', status: 'in_transit', statusLabel: 'In transit' }, shipTo: null,
       lines: [{ name: 'Tote', sku: 'TB-2', color: 'Natural', size: 'OS', qty: 10, decoration: '', unitPrice: 5, setupFee: 0, printFee: 0, additionalFee: 0, lineTotal: 50 }],
       totals: { goods: 50, setupFees: 0, printFees: 0, additionalFees: 0, total: 50 } },
   ], ...over,
@@ -746,28 +746,38 @@ const orderPage = (caps, orders, search = '?project=PRJ-26-004&step=order') => p
   if (url === '/api/client/projects/PRJ-26-004/orders') return J(orders);
   return undefined;
 } });
-test('Purchase order step with orders: the order list and the newest order\'s detail (lines, setup / print / additional fee per line, totals, who placed it); no confirm screen', async () => {
+const cards = (ctx) => allNodes(ctx.project).filter((n) => n.hasClass('ps-ocard'));
+test('Purchase order step with orders: one progress line, one card per order (newest first, cancelled greyed at the end); a card expands to lines, per-line fees, totals and shipments', async () => {
   const calls = [];
-  const ctx = await orderPage(ADMIN, ORDERS());
+  const data = ORDERS();
+  data.orders.push({ ...data.orders[1], orderNo: 'ORD-26-004-03', status: 'cancelled', statusLabel: 'Cancelled', createdAt: '2026-03-09', shipment: null });
+  const ctx = await orderPage(ADMIN, data);
   ctx.sandbox.openOrderForm = (no) => calls.push(no);
   ctx.P.go('PRJ-26-004', 'order'); await flush();
   assert.deepEqual(calls, [], 'the confirm screen is not mounted when the project has orders');
   const t = texts(ctx.project);
-  assert.match(t, /Purchase orders/);
-  assert.match(t, /ORD-26-004-01.*Delivered.*2026-03-02.*Mia Chen.*30.*\$700\.00/);
-  assert.match(t, /ORD-26-004-02.*Shipped.*Cyndi Global, on your behalf.*10.*\$50\.00/);
-  const heads = allNodes(ctx.project).filter((n) => n.tag === 'th').map((n) => n.textContent);
-  assert.deepEqual(heads.slice(0, 6), ['Order', 'Status', 'Placed', 'Placed by', 'Pieces', 'Amount']);
-  assert.deepEqual(heads.slice(6), ['Product', 'Colour', 'Size', 'Qty', 'Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'], 'the newest order is selected');
-  assert.match(t, /Tote.*TB-2.*Natural.*OS.*10.*\$5\.00/);
-  const rows = allNodes(ctx.project).filter((n) => n.hasClass('ps-order-row'));
-  click(rows[0]); await flush();
-  const t2 = texts(ctx.project);
+  assert.match(t, /40 pcs ordered \u00b7 2 orders \u00b7 1 shipped \u00b7 1 delivered/, 'cancelled orders do not count; no confirmed total without the Shortlist lines');
+  assert.deepEqual(cards(ctx).map((c) => c.attrs['data-order']), ['ORD-26-004-02', 'ORD-26-004-01', 'ORD-26-004-03']);
+  assert.ok(cards(ctx)[2].hasClass('ps-ocard-off'), 'cancelled is greyed');
+  assert.match(texts(cards(ctx)[0]), /ORD-26-004-02.*Shipped.*10 pcs.*\$50\.00.*Placed 2026-03-05.*Cyndi Global, on your behalf.*DHL \u00b7 In transit/);
+  assert.match(texts(cards(ctx)[1]), /ORD-26-004-01.*Delivered.*30 pcs.*\$700\.00.*Placed 2026-03-02.*Mia Chen/);
+  assert.doesNotMatch(texts(cards(ctx)[1]), /DHL/, 'no shipment, no shipment text');
+  assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'table').length, 0, 'collapsed: no table on the page');
+  assert.doesNotMatch(t, /Hoodie/);
+  const head = (i) => allNodes(cards(ctx)[i]).filter((n) => n.hasClass('ps-ocard-head'))[0];
+  assert.equal(head(1).getAttribute('aria-expanded'), 'false');
+  click(head(1)); await flush();
+  assert.equal(head(1).getAttribute('aria-expanded'), 'true');
+  const t2 = texts(cards(ctx)[1]);
   assert.match(t2, /Hoodie <b>x<\/b>/, 'hostile text is text, never markup');
   assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'b' && n.textContent === 'x').length, 0);
+  assert.deepEqual(allNodes(cards(ctx)[1]).filter((n) => n.tag === 'th').map((n) => n.textContent), ['Product', 'Colour', 'Size', 'Pcs', 'Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total']);
   assert.match(t2, /\$20\.00.*\$50\.00.*\$1\.50.*\$5\.00.*\$700\.00/, 'unit price and the three fees are separate columns');
   assert.match(t2, /Products\$600\.00.*Setup fees\$50\.00.*Print fees\$45\.00.*Additional fees\$5\.00.*Order total\$700\.00/);
   assert.match(t2, /Deliver toHRT Austin, 1 Main St, Austin, TX, 78701, US/);
+  assert.match(t2, /Shipments.*No shipment has been recorded/);
+  click(head(1)); await flush();
+  assert.equal(head(1).getAttribute('aria-expanded'), 'false', 'a second click collapses it');
   assert.ok(ctx.fetches().includes('/api/client/projects/PRJ-26-004/orders'));
 });
 const BATCHES = (over = {}) => ORDERS({
@@ -776,22 +786,45 @@ const BATCHES = (over = {}) => ORDERS({
     { lineNo: 2, name: 'Tote', sku: 'TB-2', color: 'Natural', size: 'OS', confirmed: 10, ordered: 10, remaining: 0, orders: [{ orderNo: 'ORD-26-004-02', qty: 10 }] }] }, ...over,
 });
 const posts = (ctx) => ctx.calls.filter((c) => c.method === 'POST' && c.url === '/api/portal/dashboard/');
-test('Purchase order step with batches: confirmed / ordered / left per Shortlist line, a quantity per line (default = left), Place another order with a confirm dialog, Mark project as completed with a confirm dialog', async () => {
+const drawerOf = (ctx) => allNodes(ctx.doc.body).filter((n) => n.hasClass('ps-drawer'))[0];
+const keyDoc = (ctx, key, extra = {}) => ctx.doc.listeners.filter((l) => l.type === 'keydown').forEach((l) => l.fn({ key, preventDefault() {}, ...extra }));
+test('Purchase order step with batches: progress "Ordered 40 / 50 pcs", the quantity table lives only in the New order drawer (default = left, capped at left, 0 left greyed), Review below it, Confirm order posts; Mark project as completed asks first', async () => {
   const ctx = await orderPage(ADMIN, BATCHES());
   const t = texts(ctx.project);
-  assert.match(t, /Shortlist by order/);
-  assert.match(allNodes(ctx.project).filter((n) => n.tag === 'th').map((n) => n.textContent).join('|'), /Product\|Colour\|Size\|Confirmed\|Ordered\|Left\|This order/);
-  assert.match(t, /Hoodie.*Black.*M.*40.*30 \(#01: 30\).*10/);
-  const inputs = allNodes(ctx.project).filter((n) => n.tag === 'input');
+  assert.match(t, /Ordered 40 \/ 50 pcs \u00b7 2 orders \u00b7 1 shipped \u00b7 1 delivered/);
+  assert.match(t, /Orders in progress/);
+  const bar = allNodes(ctx.project).filter((n) => n.hasClass('ps-bar'))[0];
+  assert.deepEqual([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax')], ['40', '50']);
+  assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'input' || n.tag === 'table').length, 0, 'no quantity table or input on the page');
+  assert.doesNotMatch(t, /Shortlist by order|Place another order/);
+  assert.ok(!drawerOf(ctx), 'the drawer is closed until New order is pressed');
+  const nb = buttonsWithText(ctx.project, /^New order$/);
+  assert.equal(nb.length, 1); assert.ok(!nb[0].disabled);
+  click(nb[0]); await flush();
+  const dr = drawerOf(ctx);
+  assert.ok(dr && dr.getAttribute('role') === 'dialog' && dr.getAttribute('aria-modal') === 'true' && dr.getAttribute('aria-labelledby'));
+  assert.deepEqual(allNodes(dr).filter((n) => n.tag === 'th').map((n) => n.textContent), ['Product', 'Colour', 'Size', 'Confirmed', 'Already ordered', 'Left', 'Quantity']);
+  const dt = texts(dr);
+  assert.match(dt, /Hoodie.*Black.*M.*40.*30.*10/);
+  const inputs = allNodes(dr).filter((n) => n.tag === 'input');
   assert.deepEqual(inputs.map((n) => [n.attrs.max, String(n.value), !!n.disabled]), [['10', '10', false], ['0', '0', true]]);
-  assert.deepEqual(buttonsWithText(ctx.project, /Place another order/).length, 1);
-  assert.match(t, /This order: 10 pieces/);
-  click(buttonsWithText(ctx.project, /Place another order/)[0]); await flush();
-  assert.equal(posts(ctx).length, 0, 'the dialog asks first');
-  const ok = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Place order');
-  assert.equal(ok.length, 1);
-  click(ok[0]); await flush();
-  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [{ lineNo: 1, qty: 10 }] }]);
+  assert.ok(allNodes(dr).filter((n) => n.tag === 'tr' && n.hasClass('ps-line-off')).length === 1, 'the line with 0 left is greyed');
+  assert.match(dt, /This order: 10 pieces on 1 line/);
+  assert.match(dt, /ReviewHoodie \u00b7 Black \u00b7 M \u00d7 10/);
+  assert.ok(dt.indexOf('Review') > dt.indexOf('Quantity') && dt.indexOf('Confirm order') > dt.indexOf('Review'), 'Review sits under the inputs, Confirm order after it');
+  // typing more than left is capped
+  inputs[0].value = '99'; fire(inputs[0], 'input'); fire(inputs[0], 'change');
+  assert.equal(String(inputs[0].value), '10'); assert.match(texts(dr), /This order: 10 pieces/);
+  inputs[0].value = '4'; fire(inputs[0], 'input');
+  assert.match(texts(dr), /This order: 4 pieces on 1 line.*Hoodie \u00b7 Black \u00b7 M \u00d7 4.*6 pieces stay available/);
+  inputs[0].value = '0'; fire(inputs[0], 'input');
+  const confirmBtn = buttonsWithText(dr, /^Confirm order$/)[0];
+  assert.ok(confirmBtn.disabled, 'nothing picked: no order');
+  inputs[0].value = '4'; fire(inputs[0], 'input');
+  assert.equal(posts(ctx).length, 0);
+  click(confirmBtn); await flush();
+  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [{ lineNo: 1, qty: 4 }] }]);
+  assert.ok(!drawerOf(ctx), 'the drawer closes after the order is placed');
   // close the project: dialog first, then the action
   assert.equal(buttonsWithText(ctx.project, /Mark project as completed/).length, 1);
   click(buttonsWithText(ctx.project, /Mark project as completed/)[0]); await flush();
@@ -801,26 +834,63 @@ test('Purchase order step with batches: confirmed / ordered / left per Shortlist
   click(done[0]); await flush();
   assert.deepEqual(posts(ctx).map((c) => c.body.action), ['confirmOrder', 'completeProject']);
 });
-test('Purchase order step: nothing left shows no order form; a completed project shows the banner and no buttons; a role that cannot order sees the reason', async () => {
+test('New order drawer: Esc closes it and gives focus back to the New order button; Tab stays inside; the close button and the overlay close it', async () => {
+  const ctx = await orderPage(ADMIN, BATCHES());
+  const nb = buttonsWithText(ctx.project, /^New order$/)[0];
+  click(nb); await flush();
+  let dr = drawerOf(ctx);
+  const focusable = allNodes(dr).filter((n) => ['button', 'input'].includes(n.tag) && !n.disabled);
+  assert.ok(ctx.doc.activeElement === focusable[0], 'focus moves into the drawer');
+  focusable[focusable.length - 1].focus(); keyDoc(ctx, 'Tab');
+  assert.ok(ctx.doc.activeElement === focusable[0], 'Tab from the last control wraps to the first');
+  keyDoc(ctx, 'Tab', { shiftKey: true });
+  assert.ok(ctx.doc.activeElement === focusable[focusable.length - 1], 'Shift+Tab from the first wraps to the last');
+  keyDoc(ctx, 'Escape');
+  assert.ok(!drawerOf(ctx)); assert.ok(ctx.doc.activeElement === nb, 'focus back on New order');
+  click(nb); await flush(); click(buttonsWithText(drawerOf(ctx), /^\u00d7$/)[0]);
+  assert.ok(!drawerOf(ctx), 'close button');
+  click(nb); await flush(); dr = drawerOf(ctx); click(dr.parentNode);
+  assert.ok(!drawerOf(ctx), 'click on the overlay');
+});
+test('Purchase order step: nothing left disables New order with the reason; a completed project shows the banner, "Completed" and no buttons; roles without order.confirm see no buttons; an empty project reads "No orders yet \u00b7 N pcs to order"', async () => {
   const all = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: true, allOrdered: true, lines: BATCHES().ordering.lines.map((l) => ({ ...l, ordered: l.confirmed, remaining: 0 })) } }));
-  assert.equal(buttonsWithText(all.project, /Place another order/).length, 0);
-  assert.match(texts(all.project), /Every piece of your Shortlist is on an order/);
+  const nb = buttonsWithText(all.project, /^New order$/);
+  assert.equal(nb.length, 1); assert.ok(nb[0].disabled);
+  assert.match(texts(all.project), /Everything on the Shortlist is ordered/);
+  assert.equal(nb[0].getAttribute('aria-describedby'), allNodes(all.project).filter((n) => n.hasClass('ps-why'))[0].attrs.id);
+  click(nb[0]); await flush();
+  assert.ok(!drawerOf(all), 'a disabled button opens nothing');
   assert.equal(buttonsWithText(all.project, /Mark project as completed/).length, 1);
   const closed = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, lines: BATCHES().ordering.lines } }));
   assert.match(texts(closed.project), /This project is completed\. No further orders can be placed/);
-  assert.equal(buttonsWithText(closed.project, /Place another order|Mark project as completed/).length, 0);
+  assert.match(texts(closed.project), /Completed/);
+  assert.equal(buttonsWithText(closed.project, /New order|Mark project as completed/).length, 0);
   const viewer = await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } }));
-  assert.doesNotMatch(texts(viewer.project), /Shortlist by order|Mark project as completed/);
+  assert.equal(buttonsWithText(viewer.project, /New order|Mark project as completed/).length, 0);
+  const empty = await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, lines: BATCHES().ordering.lines.map((l) => ({ ...l, ordered: 0, remaining: l.confirmed, orders: [] })) } }));
+  assert.match(texts(empty.project), /No orders yet \u00b7 50 pcs to order/);
+  const emptyViewer = await orderPage(VIEWER, ORDERS({ orders: [], access: { lines: false, money: false }, ordering: { phase: 'MOCKUP_APPROVED', completed: false, canOrder: false, canComplete: false, pieces: { confirmed: 150, ordered: 0, left: 150 } } }));
+  assert.match(texts(emptyViewer.project), /No orders yet \u00b7 150 pcs to order/);
+  assert.equal(buttonsWithText(emptyViewer.project, /New order/).length, 0);
+  assert.equal(allNodes(empty.project).filter((n) => n.hasClass('ps-ocard')).length, 0);
+  const nb2 = buttonsWithText(empty.project, /^New order$/);
+  assert.equal(nb2.length, 1); assert.ok(!nb2[0].disabled, 'the main call to action');
+  click(nb2[0]); await flush();
+  assert.deepEqual(allNodes(drawerOf(empty)).filter((n) => n.tag === 'input').map((n) => String(n.value)), ['40', '10'], 'the quantities default to what is left');
 });
 test('Purchase order step for a role without order.view: status only, no lines and no amounts in the DOM', async () => {
-  const slim = ORDERS({ access: { lines: false, money: false } });
+  const slim = ORDERS({ access: { lines: false, money: false }, ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false, allOrdered: false, pieces: { confirmed: 50, ordered: 40, left: 10 } } });
   for (const o of slim.orders) { delete o.lines; delete o.totals; delete o.shipTo; }
   const ctx = await orderPage(VIEWER, slim);
   const t = texts(ctx.project);
-  assert.match(t, /ORD-26-004-01.*Delivered/);
-  assert.match(t, /ORD-26-004-02.*Shipped/);
+  assert.match(t, /ORD-26-004-01.*Delivered.*30 pcs.*Placed 2026-03-02.*Mia Chen/);
+  assert.match(t, /ORD-26-004-02.*Shipped.*10 pcs.*DHL \u00b7 In transit/, 'shipment status without tracking');
+  assert.match(t, /Ordered 40 \/ 50 pcs \u00b7 2 orders \u00b7 1 shipped \u00b7 1 delivered/, 'the same progress line as the admin');
+  assert.match(t, /Orders in progress/);
   assert.doesNotMatch(t, /\$\d/, 'no amount');
   assert.doesNotMatch(t, /Hoodie|Unit price|Setup fee|Amount/);
+  assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'button' || n.tag === 'table' || n.tag === 'input').length, 0, 'no buttons, lines or inputs');
+  assert.equal(allNodes(ctx.project).filter((n) => n.hasClass('ps-ocard-head') && n.tag === 'button').length, 0, 'cards do not expand');
   assert.match(t, /visible to your company admin/);
 });
 test('Purchase order step: a failed orders request shows Retry; a project with no order shows the confirm screen', async () => {
@@ -879,6 +949,8 @@ test('Purchase order step: shipment cards with status, carrier, tracking link, t
     photos: [{ id: 9, url: '/api/orders/shipment-photo?orderNo=ORD-26-004-02&id=9', caption: 'Pallet' }] }];
   const ctx = await orderPage(ADMIN, o);
   ctx.P.go('PRJ-26-004', 'order'); await flush();
+  const open = (no) => click(allNodes(ctx.project).filter((n) => n.hasClass('ps-ocard') && n.attrs['data-order'] === no)[0].querySelector('.ps-ocard-head')); 
+  open('ORD-26-004-02'); await flush();
   const t = texts(ctx.project);
   assert.match(t, /ShipmentsShipment 1In transit/);
   assert.match(t, /CarrierDHL <i>x<\/i>.*Tracking numberTRK123.*Shipped2026-03-06.*Expected2026-03-12.*RouteFactory \u2192 Warehouse/);
@@ -887,6 +959,6 @@ test('Purchase order step: shipment cards with status, carrier, tracking link, t
   assert.equal(a.getAttribute('href'), 'https://track.example.test/TRK123');
   assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'img' && /shipment-photo/.test(n.getAttribute('src') || '')).length, 1);
   assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'i').length, 0);
-  click(allNodes(ctx.project).filter((n) => n.hasClass('ps-order-row'))[0]); await flush();
+  open('ORD-26-004-02'); await flush(); open('ORD-26-004-01'); await flush();
   assert.match(texts(ctx.project), /No shipment has been recorded for this order yet/);
 });

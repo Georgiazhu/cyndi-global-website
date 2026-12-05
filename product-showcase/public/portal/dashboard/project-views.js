@@ -5,7 +5,7 @@
  *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
  *                                     tasks:[{ type, label, step, projectNo, title }], truncated }
  *   GET /api/client/projects/:no    { project (same fields + brief, deliveryCity), summary, activity[] }
- *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, lines?, totals? }], progress }
+ *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, pieces?:{confirmed,ordered,left}, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, shipment: null|{count,carrier,statusLabel}, lines?, totals?, shipments? }], progress }
  *   POST /api/portal/dashboard/           { action:'confirmOrder', projectNo, items:[{ lineNo, qty }] } places one batch of the confirmed Shortlist;
  *                                         { action:'completeProject', projectNo } closes the project by hand (both order.confirm; the server checks again)
  * Project payloads may carry orderProgress { label, orders } (status only, no amounts): shown in the list and the project header.
@@ -191,7 +191,7 @@
       h('p', { class: 'hint', text: m ? m.submitted + ' to review · ' + m.withCyndi + ' pending Cyndi · ' + m.approved + ' approved' : 'Designs are visible to members with mockup access.' })])];
   }
 
-  // ---------- Purchase order step: the project's orders (list + detail), or the confirm screen when there is none ----------
+  // ---------- Purchase order step: one progress card, an order card per order (expands to lines and shipments), New order in a drawer ----------
   var ORDER_PILL = { delivered: 'pill green', cancelled: 'pill tb-muted' };
   function orderPill(o) { return h('span', { class: 'ps-st ' + (ORDER_PILL[o.status] || 'pill ps-pill-cyndi'), text: o.statusLabel || o.status }); }
   function usd(n) { return '$' + (Number(n) || 0).toFixed(2); }
@@ -207,108 +207,182 @@
       if (S.cur && S.cur.no === no && S.detail[no]) draw(S.detail[no]);
     });
   }
-  function selectedOrder(no, orders) {
-    var want = S.ui.order && S.ui.order.no === no ? S.ui.order.orderNo : '';
-    return orders.filter(function (o) { return o.orderNo === want; })[0] || orders[orders.length - 1];
+  function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
+  // Progress numbers: pieces on non-cancelled orders against the confirmed Shortlist total (ordering.pieces: counts only, every member).
+  function progressOf(data) {
+    var live = data.orders.filter(function (o) { return o.status !== 'cancelled'; });
+    var ord = data.ordering || {}, lines = ord.lines;
+    return {
+      orders: live.length,
+      ordered: live.reduce(function (n, o) { return n + (Number(o.pieces) || 0); }, 0),
+      total: ord.pieces ? ord.pieces.confirmed : lines ? lines.reduce(function (n, l) { return n + l.confirmed; }, 0) : null,
+      shipped: live.filter(function (o) { return o.status === 'shipped'; }).length,
+      delivered: live.filter(function (o) { return o.status === 'delivered'; }).length
+    };
+  }
+  function progressText(g) {
+    if (!g.orders) return 'No orders yet' + (g.total ? ' \u00b7 ' + g.total + ' pcs to order' : '');
+    var parts = [g.total != null ? 'Ordered ' + g.ordered + ' / ' + g.total + ' pcs' : plural(g.ordered, 'pc', 'pcs') + ' ordered', plural(g.orders, 'order', 'orders')];
+    if (g.shipped) parts.push(g.shipped + ' shipped');
+    if (g.delivered) parts.push(g.delivered + ' delivered');
+    return parts.join(' \u00b7 ');
+  }
+  function newOrderState(data) {
+    var ord = data.ordering || {};
+    if (!ord.lines || !can('order.confirm') || ord.completed) return null;
+    if (ord.canOrder) return { disabled: false, reason: '' };
+    if (ord.allOrdered) return { disabled: true, reason: 'Everything on the Shortlist is ordered' };
+    return null;
+  }
+  function progressCard(p, data) {
+    var g = progressOf(data), ord = data.ordering || {}, st = newOrderState(data);
+    var stateText = ord.completed ? 'Completed' : g.orders ? 'Orders in progress' : '';
+    var pct = g.total ? Math.min(100, Math.round(g.ordered * 100 / g.total)) : 0;
+    var text = progressText(g);
+    var head = [h('div', { class: 'ps-prog-text', text: text })];
+    if (stateText) head.push(h('span', { class: 'ps-st pill ' + (ord.completed ? 'green' : 'ps-pill-cyndi'), text: stateText }));
+    var kids = [h('div', { class: 'ps-prog-head' }, head)];
+    if (g.total) {
+      kids.push(h('div', { class: 'ps-bar', role: 'progressbar', 'aria-label': text, 'aria-valuemin': '0', 'aria-valuemax': String(g.total), 'aria-valuenow': String(Math.min(g.ordered, g.total)) },
+        h('span', { class: 'ps-bar-fill', style: 'width:' + pct + '%' })));
+    }
+    var acts = [];
+    if (st) {
+      var reasonId = 'psNoOrderWhy';
+      var btn = h('button', { type: 'button', class: 'btn small ps-neworder', text: 'New order', disabled: st.disabled, 'aria-describedby': st.disabled ? reasonId : null, title: st.reason || null,
+        onclick: function () { if (!btn.disabled) newOrderDrawer(p, data, btn); } });
+      acts.push(btn);
+      if (st.disabled) acts.push(h('span', { class: 'hint ps-why', id: reasonId, text: st.reason }));
+    }
+    if (ord.canComplete) acts.push(h('button', { type: 'button', class: 'btn gray small', text: 'Mark project as completed', onclick: function () { completeDialog(p, data); } }));
+    if (acts.length) kids.push(h('div', { class: 'ps-prog-actions' }, acts));
+    return h('div', { class: 'ps-progress' }, kids);
+  }
+  function shipmentLine(o) { var s = o.shipment; return s ? [s.carrier, s.statusLabel || s.status].filter(Boolean).join(' \u00b7 ') : ''; }
+  function orderCard(p, o, money, canOpen) {
+    var open = canOpen && S.ui.order && S.ui.order.no === p.projectNo && S.ui.order.orderNo === o.orderNo;
+    var meta = [h('span', { text: 'Placed ' + o.createdAt }), h('span', { text: placedText(o) })];
+    var ship = shipmentLine(o);
+    if (ship) meta.push(h('span', { class: 'ps-ocard-ship', text: ship }));
+    var top = [h('b', { class: 'ps-ocard-no', text: o.orderNo }), orderPill(o), h('span', { class: 'ps-ocard-pcs', text: plural(Number(o.pieces) || 0, 'pc', 'pcs') })];
+    if (money && o.totals) top.push(h('span', { class: 'ps-ocard-amt', text: usd(o.totals.total) }));
+    var inner = [h('div', { class: 'ps-ocard-top' }, top), h('div', { class: 'ps-ocard-meta' }, meta)];
+    var head;
+    if (canOpen) {
+      head = h('button', { type: 'button', class: 'ps-ocard-head', 'aria-expanded': open ? 'true' : 'false', 'aria-label': (open ? 'Hide ' : 'Show ') + o.orderNo + ' details',
+        onclick: function () { S.ui.order = open ? null : { no: p.projectNo, orderNo: o.orderNo }; draw(S.detail[p.projectNo]); } }, inner);
+    } else head = h('div', { class: 'ps-ocard-head' }, inner);
+    var kids = [head];
+    if (open) kids.push(h('div', { class: 'ps-ocard-body' }, orderDetailBody(o, money)));
+    return h('div', { class: 'ps-ocard' + (o.status === 'cancelled' ? ' ps-ocard-off' : '') + (open ? ' ps-ocard-on' : ''), 'data-order': o.orderNo }, kids);
   }
   function orderListPanel(p, data) {
-    var money = !!(data.access && data.access.money), sel = selectedOrder(p.projectNo, data.orders);
-    var head = ['Order', 'Status', 'Placed', 'Placed by', 'Pieces'].concat(money ? ['Amount'] : []);
-    var rows = data.orders.map(function (o) {
-      var tr = h('tr', { class: 'ps-tr ps-order-row' + (o === sel ? ' ps-order-on' : ''), tabindex: '0', role: 'button', 'aria-pressed': o === sel ? 'true' : 'false', 'aria-label': 'Show ' + o.orderNo }, [
-        h('td', null, h('b', { text: o.orderNo })), h('td', null, orderPill(o)), h('td', { text: o.createdAt }), h('td', { text: placedText(o) }), h('td', { text: String(o.pieces) })]
-        .concat(money ? [h('td', { text: o.totals ? usd(o.totals.total) : '' })] : []));
-      var pick = function () { S.ui.order = { no: p.projectNo, orderNo: o.orderNo }; draw(S.detail[p.projectNo]); };
-      tr.addEventListener('click', pick);
-      tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
-      return tr;
-    });
+    var money = !!(data.access && data.access.money), canOpen = !!(data.access && data.access.lines), ord = data.ordering || {};
     var nodes = [];
-    var ord = data.ordering || {};
     if (ord.completed) nodes.push(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'This project is completed. No further orders can be placed.' }));
-    nodes.push(panel('Purchase orders', [
-      h('p', { class: 'hint', text: 'Orders Cyndi produces for this project. Your Shortlist can be produced and shipped in batches, so a project can have several orders.' }),
-      data.orders.length ? h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])
-        : h('p', { class: 'hint', text: 'No purchase order has been placed for this project yet.' })]));
-    if (ord.lines) nodes.push(batchPanel(p, data));
-    if (ord.canComplete) nodes.push(completePanel(p, data));
-    if (!(data.access && data.access.lines)) nodes.push(h('p', { class: 'hint', text: 'Products and amounts are visible to your company admin.' }));
-    else if (sel) { nodes.push(orderDetailPanel(sel, money)); nodes.push(shipmentsPanel(sel)); }
+    nodes.push(progressCard(p, data));
+    // newest first, cancelled orders greyed at the end
+    var list = data.orders.slice().reverse();
+    list = list.filter(function (o) { return o.status !== 'cancelled'; }).concat(list.filter(function (o) { return o.status === 'cancelled'; }));
+    nodes.push(panel('Purchase orders', list.length
+      ? [h('div', { class: 'ps-ocards' }, list.map(function (o) { return orderCard(p, o, money, canOpen); }))]
+      : [h('p', { class: 'hint', text: 'No purchase order has been placed for this project yet.' })]));
+    if (!canOpen) nodes.push(h('p', { class: 'hint', text: 'Products and amounts are visible to your company admin.' }));
     return nodes;
   }
-  // ---- batches: what of the confirmed Shortlist is ordered, and the form for the next order ----
-  function batchState(no, lines) {
-    if (!S.ui.batch || S.ui.batch.no !== no) {
-      var q = {};
-      lines.forEach(function (l) { q[l.lineNo] = l.remaining; });
-      S.ui.batch = { no: no, qty: q };
-    }
-    return S.ui.batch;
-  }
-  function batchPanel(p, data) {
-    var ord = data.ordering, lines = ord.lines, st = batchState(p.projectNo, lines), can1 = !!ord.canOrder;
-    var head = ['Product', 'Colour', 'Size', 'Confirmed', 'Ordered', 'Left'].concat(can1 ? ['This order'] : []);
-    var total = h('b', { text: '' }), btn = null;
-    function pieces() { return lines.reduce(function (n, l) { return n + (st.qty[l.lineNo] > 0 ? st.qty[l.lineNo] : 0); }, 0); }
-    function sync() { var n = pieces(); total.textContent = n + (n === 1 ? ' piece' : ' pieces'); if (btn) btn.disabled = n < 1; }
-    var rows = lines.map(function (l) {
-      var ordered = l.orders && l.orders.length ? l.ordered + ' (' + l.orders.map(function (o) { return o.orderNo.replace(/^ORD-\d+-\d+-/, '#') + ': ' + o.qty; }).join(', ') + ')' : String(l.ordered);
-      var cells = [h('td', null, [h('b', { text: l.name }), h('div', { class: 'ps-row-sub', text: l.sku })]), h('td', { text: l.color || '\u2014' }), h('td', { text: l.size || '\u2014' }),
-        h('td', { text: String(l.confirmed) }), h('td', { text: ordered }), h('td', { text: String(l.remaining) })];
-      if (can1) {
-        var inp = h('input', { type: 'number', min: '0', max: String(l.remaining), step: '1', value: String(st.qty[l.lineNo] || 0), disabled: l.remaining < 1, 'aria-label': 'Pieces of ' + l.name + ' in this order' });
-        inp.addEventListener('input', function () {
-          var v = Math.floor(Number(inp.value));
-          st.qty[l.lineNo] = isFinite(v) && v > 0 ? Math.min(v, l.remaining) : 0;
-          sync();
-        });
-        cells.push(h('td', null, inp));
-      }
-      return h('tr', null, cells);
-    });
-    var body = [h('p', { class: 'hint', text: 'Pieces of your confirmed Shortlist, per line. Cancelled orders give their pieces back.' }),
-      h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])];
-    if (can1) {
-      btn = h('button', { type: 'button', class: 'btn small', text: data.orders.length ? 'Place another order' : 'Place purchase order', onclick: function () { placeOrderDialog(p, data, st); } });
-      body.push(h('div', { class: 'sl-footer' }, [h('span', null, ['This order: ', total]), btn]));
-      body.push(h('p', { class: 'hint', text: 'Quantities and prices come from your confirmed Shortlist. Cyndi adds setup and per-piece decoration fees afterwards.' }));
-    } else if (ord.allOrdered && !ord.completed) {
-      body.push(h('p', { class: 'hint', text: 'Every piece of your Shortlist is on an order. The project stays open until it is marked as completed.' }));
-    } else if (!ord.completed && !can('order.confirm')) {
-      body.push(h('p', { class: 'hint', text: 'Only your company admin can place orders.' }));
-    }
-    sync();
-    return panel('Shortlist by order', body);
-  }
   function afterOrderChange(no) {
-    S.ui.batch = null;
     delete S.orders[no];
     loadOrders(no);
     var my = ++S.seq;
     return fetchDetail(no).then(function (r) { if (my === S.seq && r.kind === 'ok' && S.cur && S.cur.no === no) draw(S.detail[no]); });
   }
-  function placeOrderDialog(p, data, st) {
-    var items = data.ordering.lines.filter(function (l) { return st.qty[l.lineNo] > 0; }).map(function (l) { return { lineNo: l.lineNo, qty: st.qty[l.lineNo] }; });
-    var n = items.reduce(function (a, e) { return a + e.qty; }, 0);
-    if (!items.length) return;
-    T.openModal({
-      title: 'Place purchase order', confirmLabel: 'Place order',
-      body: h('div', null, [h('p', { text: 'Place a purchase order for ' + n + (n === 1 ? ' piece' : ' pieces') + ' of ' + (p.title || p.projectNo) + '? Cyndi starts producing it right away.' }),
-        h('p', { class: 'tb-hint', text: 'The pieces you leave out stay available for a later order.' })]),
-      onConfirm: function () {
-        return T.request('POST', '/api/portal/dashboard/', { action: 'confirmOrder', projectNo: p.projectNo, items: items }).then(function (r) {
-          if (r.kind === 'ok') { afterOrderChange(p.projectNo); return { ok: true }; }
-          if (r.kind === 'auth') { T.goLogin(); return { ok: true }; }
-          if (r.kind === 'conflict') afterOrderChange(p.projectNo); // the numbers on screen are old: show the current ones behind the dialog
-          return { ok: false, message: T.actionMessage(r, 'place this order') };
-        });
-      }
-    });
+  // ---- New order: a side drawer (focus stays inside, Esc and the overlay close it) with the per-line quantities and the review under them ----
+  var drawerSeq = 0;
+  function openDrawer(title, opener, build) {
+    var titleId = 'psdr' + (++drawerSeq);
+    var closeBtn = h('button', { type: 'button', class: 'ps-drawer-x', 'aria-label': 'Close', text: '\u00d7' });
+    var body = h('div', { class: 'ps-drawer-body' });
+    var aside = h('aside', { class: 'ps-drawer', role: 'dialog', 'aria-modal': 'true', 'aria-labelledby': titleId }, [
+      h('div', { class: 'ps-drawer-head' }, [h('h2', { id: titleId, text: title }), closeBtn]), body]);
+    var overlay = h('div', { class: 'ps-drawer-ov' }, aside);
+    var busy = false;
+    function close() {
+      doc.removeEventListener('keydown', onKey, true);
+      if (overlay.parentNode) overlay.parentNode.removeChild(overlay);
+      if (opener && opener.focus) opener.focus();
+    }
+    function onKey(e) {
+      if (e.key === 'Escape' && !busy) { e.preventDefault(); close(); return; }
+      if (e.key !== 'Tab') return;
+      var items = aside.querySelectorAll('button,input,select,textarea'), list = [];
+      for (var i = 0; i < items.length; i++) if (!items[i].disabled) list.push(items[i]);
+      if (!list.length) return;
+      var first = list[0], last = list[list.length - 1];
+      if (e.shiftKey && doc.activeElement === first) { e.preventDefault(); last.focus(); }
+      else if (!e.shiftKey && doc.activeElement === last) { e.preventDefault(); first.focus(); }
+    }
+    closeBtn.addEventListener('click', function () { if (!busy) close(); });
+    overlay.addEventListener('click', function (e) { if (e.target === overlay && !busy) close(); });
+    doc.addEventListener('keydown', onKey, true);
+    doc.body.appendChild(overlay);
+    build(body, { close: close, busy: function (v) { busy = !!v; } });
+    closeBtn.focus();
+    return { close: close };
   }
-  function completePanel(p, data) {
-    return panel('Close the project', [
-      h('p', { class: 'hint', text: 'When every batch is produced and delivered, mark the project as completed. No further orders can be placed afterwards.' }),
-      h('button', { type: 'button', class: 'btn gray small', text: 'Mark project as completed', onclick: function () { completeDialog(p, data); } })]);
+  function newOrderDrawer(p, data, opener) {
+    var lines = data.ordering.lines, qty = {};
+    lines.forEach(function (l) { qty[l.lineNo] = l.remaining; });
+    openDrawer('New order', opener, function (body, ctl) {
+      var totals = h('div', { class: 'ps-drawer-totals', role: 'status', 'aria-live': 'polite' });
+      var reviewList = h('ul', { class: 'ps-review-list' });
+      var left = h('p', { class: 'hint' });
+      var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
+      var okBtn = h('button', { type: 'button', class: 'btn small', text: 'Confirm order' });
+      var cancelBtn = h('button', { type: 'button', class: 'btn gray small', text: 'Cancel', onclick: function () { ctl.close(); } });
+      function picked() { return lines.filter(function (l) { return qty[l.lineNo] > 0; }); }
+      function sync() {
+        var sel = picked(), n = sel.reduce(function (a, l) { return a + qty[l.lineNo]; }, 0);
+        var rest = lines.reduce(function (a, l) { return a + l.remaining - (qty[l.lineNo] > 0 ? qty[l.lineNo] : 0); }, 0);
+        totals.textContent = 'This order: ' + plural(n, 'piece', 'pieces') + ' on ' + plural(sel.length, 'line', 'lines');
+        while (reviewList.firstChild) reviewList.removeChild(reviewList.firstChild);
+        if (!sel.length) reviewList.appendChild(h('li', { class: 'hint', text: 'Nothing selected yet.' }));
+        sel.forEach(function (l) { reviewList.appendChild(h('li', { text: [l.name, l.color, l.size].filter(Boolean).join(' \u00b7 ') + ' \u00d7 ' + qty[l.lineNo] })); });
+        left.textContent = rest > 0 ? plural(rest, 'piece', 'pieces') + ' stay available for a later order.' : 'This order completes the Shortlist.';
+        okBtn.disabled = n < 1;
+      }
+      var rows = lines.map(function (l) {
+        var none = l.remaining < 1;
+        var inp = h('input', { type: 'number', min: '0', max: String(l.remaining), step: '1', value: String(qty[l.lineNo]), disabled: none,
+          'aria-label': 'Pieces of ' + [l.name, l.color, l.size].filter(Boolean).join(', ') + ' in this order (up to ' + l.remaining + ')' });
+        function clamp() { var v = Math.floor(Number(inp.value)); qty[l.lineNo] = isFinite(v) && v > 0 ? Math.min(v, l.remaining) : 0; }
+        inp.addEventListener('input', function () { clamp(); sync(); });
+        inp.addEventListener('change', function () { clamp(); inp.value = String(qty[l.lineNo]); sync(); });
+        return h('tr', { class: none ? 'ps-line-off' : null }, [h('td', null, [h('b', { text: l.name }), h('div', { class: 'ps-row-sub', text: l.sku })]), h('td', { text: l.color || '\u2014' }), h('td', { text: l.size || '\u2014' }),
+          h('td', { text: String(l.confirmed) }), h('td', { text: String(l.ordered) }), h('td', { text: String(l.remaining) }), h('td', null, inp)]);
+      });
+      var head = ['Product', 'Colour', 'Size', 'Confirmed', 'Already ordered', 'Left', 'Quantity'];
+      okBtn.addEventListener('click', function () {
+        var items = picked().map(function (l) { return { lineNo: l.lineNo, qty: qty[l.lineNo] }; });
+        if (!items.length) return;
+        err.textContent = ''; err.classList.add('hidden');
+        ctl.busy(true); okBtn.disabled = true; cancelBtn.disabled = true; okBtn.textContent = 'Working\u2026';
+        T.request('POST', '/api/portal/dashboard/', { action: 'confirmOrder', projectNo: p.projectNo, items: items }).then(function (r) {
+          ctl.busy(false); cancelBtn.disabled = false; okBtn.textContent = 'Confirm order';
+          if (r.kind === 'ok') { ctl.close(); afterOrderChange(p.projectNo); return; }
+          if (r.kind === 'auth') { T.goLogin(); return; }
+          if (r.kind === 'conflict') afterOrderChange(p.projectNo); // the numbers on screen are old: refresh them behind the drawer
+          err.textContent = T.actionMessage(r, 'place this order') + (r.kind === 'conflict' ? ' Close this panel and open New order again.' : '');
+          err.classList.remove('hidden'); sync();
+        }, function () { ctl.busy(false); cancelBtn.disabled = false; okBtn.textContent = 'Confirm order'; err.textContent = 'Could not place this order.'; err.classList.remove('hidden'); sync(); });
+      });
+      body.appendChild(h('p', { class: 'hint', text: 'Pick pieces of your confirmed Shortlist for this order. Cyndi starts producing it right away, and adds setup and decoration fees afterwards.' }));
+      body.appendChild(h('div', { class: 'ps-drawer-tbl' }, h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])));
+      body.appendChild(totals);
+      body.appendChild(h('div', { class: 'ps-review' }, [h('h3', { text: 'Review' }), reviewList, left]));
+      body.appendChild(err);
+      body.appendChild(h('div', { class: 'ps-drawer-actions' }, [cancelBtn, okBtn]));
+      sync();
+    });
   }
   function completeDialog(p, data) {
     var left = ((data.ordering && data.ordering.lines) || []).reduce(function (n, l) { return n + l.remaining; }, 0);
@@ -353,29 +427,29 @@
     }
     return h('div', { class: 'ps-ship' }, kids);
   }
-  function shipmentsPanel(o) {
+  function shipmentsBlock(o) {
     var list = o.shipments || [];
-    return panel('Shipments', list.length ? list.map(shipmentCard) : [h('p', { class: 'hint', text: 'No shipment has been recorded for this order yet.' })]);
+    return h('div', { class: 'ps-ship-block' }, [h('h3', { class: 'ps-sub', text: 'Shipments' })].concat(list.length ? list.map(shipmentCard) : [h('p', { class: 'hint', text: 'No shipment has been recorded for this order yet.' })]));
   }
-  function orderDetailPanel(o, money) {
-    var cols = ['Product', 'Colour', 'Size', 'Qty'].concat(money ? ['Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'] : []);
+  function orderDetailBody(o, money) {
+    var cols = ['Product', 'Colour', 'Size', 'Pcs'].concat(money ? ['Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'] : []);
     var rows = (o.lines || []).map(function (l) {
       return h('tr', null, [h('td', null, [h('b', { text: l.name }), h('div', { class: 'ps-row-sub', text: [l.sku, l.decoration].filter(Boolean).join(' \u00b7 ') })]), h('td', { text: l.color || '\u2014' }), h('td', { text: l.size || '\u2014' }), h('td', { text: String(l.qty) })]
         .concat(money ? [h('td', { text: usd(l.unitPrice) }), h('td', { text: usd(l.setupFee) }), h('td', { text: usd(l.printFee) }), h('td', { text: usd(l.additionalFee) }), h('td', { text: usd(l.lineTotal) })] : []));
     });
     var kv = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), h('b', { text: v })]); };
-    var info = [kv('Status', o.statusLabel || o.status), kv('Placed', o.createdAt + ' \u00b7 ' + placedText(o)), kv('Pieces', String(o.pieces))];
-    var sh = o.shipTo;
+    var sh = o.shipTo, info = [];
     if (sh) info.push(kv('Deliver to', [sh.name, sh.address1, sh.address2, sh.city, sh.state, sh.postalCode, sh.countryCode].filter(Boolean).join(', ')));
-    var body = [h('div', { class: 'ps-kvs' }, info),
-      h('table', null, [h('thead', null, h('tr', null, cols.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(cols.length), class: 'hint', text: 'No lines.' })))])];
+    var body = [];
+    if (info.length) body.push(h('div', { class: 'ps-kvs' }, info));
+    body.push(h('div', { class: 'ps-drawer-tbl' }, h('table', null, [h('thead', null, h('tr', null, cols.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(cols.length), class: 'hint', text: 'No lines.' })))])));
     if (money && o.totals) {
       var t = o.totals;
       body.push(h('div', { class: 'ps-kvs ps-order-totals' }, [kv('Products', usd(t.goods)), kv('Setup fees', usd(t.setupFees)), kv('Print fees', usd(t.printFees)), kv('Additional fees', usd(t.additionalFees)), kv('Order total', usd(t.total))]));
     }
-    return panel(o.orderNo, body);
+    body.push(shipmentsBlock(o));
+    return body;
   }
-
   function fillProjectView(nodes) {
     var sec = nodeOf('view-project');
     if (!sec) return;
