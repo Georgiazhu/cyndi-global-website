@@ -43,7 +43,7 @@ const detailOf = (no, caps, over = {}) => {
 };
 
 // Builds the portal skeleton the page has (header, Dashboard, Projects, project sections), runs the real scripts and starts the project pages.
-async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}, open = true } = {}) {
+async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}, open = true, extraFiles = [] } = {}) {
   const pushed = [], views = [], observers = [], store = { ...storage };
   const route = (url, method, body) => {
     const path = url.split('?')[0];
@@ -57,7 +57,7 @@ async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}
     return undefined;
   };
   const ctx = boot({
-    search, hash, routes: route, files: ['portal/dashboard/tabs-common.js', 'portal/dashboard/project-views.js'],
+    search, hash, routes: route, files: ['portal/dashboard/tabs-common.js', 'portal/dashboard/project-views.js', ...extraFiles],
     globals: {
       history: { pushState(_a, _b, u) { pushed.push(u); } },
       MutationObserver: class { constructor(cb) { observers.push(cb); } observe() {} },
@@ -640,4 +640,23 @@ test('a search that hides everything says what it searched for and offers Clear 
     assert.equal(input().value, '', mode + ': the search box is cleared');
     assert.ok(allNodes(c.projects).some((n) => n.hasClass(mode === 'board' ? 'ps-card' : 'ps-tr')), mode + ': the projects are back');
   }
+});
+
+test('Showcase step mounts the in-portal Showcase (once) when the script is loaded, and falls back to the link page otherwise', async () => {
+  const items = [{ productId: 'tee', sku: 'T-1', name: 'Tee', image: '', note: '', sort: 0, colors: [], sizes: [] }];
+  const routes = (url) => {
+    if (url === '/api/client/projects/PRJ-26-001/showcase') return J({ project: { projectNo: 'PRJ-26-001' }, showcase: { status: 'published' }, items, sheet: null });
+    if (url.startsWith('/api/client/shortlist')) return J({ projects: [] });
+    return undefined;
+  };
+  const ctx = await page({ search: '?project=PRJ-26-001&step=showcase', extraFiles: ['portal/dashboard/showcase-step.js'], routes });
+  await flush();
+  assert.equal(ctx.views.at(-1)[0], 'project');
+  assert.match(texts(ctx.project), /Your draft/);
+  assert.ok(allNodes(ctx.project).some((n) => n.hasClass('sc-card')));
+  const before = ctx.fetches().filter((u) => u.includes('/showcase')).length;
+  await ctx.T.request('PUT', '/api/client/projects/PRJ-26-001/selection', { lines: [] }); await flush();
+  assert.equal(ctx.fetches().filter((u) => u.includes('/showcase')).length, before, 'a refresh of the project does not mount the Showcase again');
+  const plain = await page({ search: '?project=PRJ-26-001&step=showcase' });
+  assert.ok(allNodes(plain.project).some((n) => n.tag === 'a' && /\/showcase\/\?project=PRJ-26-001/.test(n.attrs.href || '')), 'without the script the link page stays');
 });

@@ -245,14 +245,19 @@
       h('span', { class: 'tb-sub', text: count + (count === 1 ? ' line · ' : ' lines · ') + lineQty({ lines: lines }) + ' pcs' }),
       sheet.confirmedAt ? h('span', { class: 'tb-sub', text: 'Confirmed ' + T.when(sheet.confirmedAt) + (sheet.confirmedByName ? ' by ' + sheet.confirmedByName : '') }) : null
     ]));
+    var distinct = {}; lines.forEach(function (l) { distinct[l.productId] = true; });
+    var tiles = [['Products', String(Object.keys(distinct).length)], ['Pieces', String(lineQty({ lines: lines }))], ['Variants', String(count)]];
+    var tileTotal = can('price.view') ? (T.money(sheet.priceSubtotal) !== null ? sheet.priceSubtotal : sheet.total) : null;
+    if (can('price.view') && T.money(tileTotal) !== null) tiles.push(['Indicative total', T.money(tileTotal)]);
+    box.appendChild(h('div', { class: 'ps-kvs sc-stats' }, tiles.map(function (t) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: t[0] }), h('b', { text: t[1] })]); })));
     if (status === 'draft') {
-      box.appendChild(h('div', { class: 'tb-banner tb-banner-draft', text: can('selection.edit') ? 'Draft. Not confirmed yet. Cyndi cannot start the mockups until you confirm.' : 'Draft. Waiting for your company admin to confirm.' }));
+      box.appendChild(h('div', { class: 'tb-banner tb-banner-draft', text: can('selection.confirm') ? 'Draft. Not submitted yet. Cyndi cannot start the mockups until you submit it to Cyndi.' : can('selection.edit') ? 'Draft. You can edit it. Your company admin submits it to Cyndi.' : 'Draft. Waiting for your company admin to submit it to Cyndi.' }));
     } else if (status === 'confirmed') {
-      box.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Confirmed' + (sheet.confirmedAt ? ' on ' + T.when(sheet.confirmedAt) : '') + '. Cyndi can start the mockups. This selection is read-only until you reopen it.' }));
+      box.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Submitted to Cyndi' + (sheet.confirmedAt ? ' on ' + T.when(sheet.confirmedAt) : '') + '. Cyndi can start the mockups. This selection is read-only until you reopen it.' }));
     }
     var offered = status === 'draft' ? lines.filter(function (l) { return l.notOffered === true; }).length : 0;
     if (offered) {
-      box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', role: 'status', text: offered + (offered === 1 ? ' line is' : ' lines are') + ' no longer in the Showcase (marked "No longer offered"). ' + (can('selection.edit') ? 'Remove ' + (offered === 1 ? 'it' : 'them') + ', then save, before you confirm.' : 'Your company admin has to remove ' + (offered === 1 ? 'it' : 'them') + ' before confirming.') }));
+      box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', role: 'status', text: offered + (offered === 1 ? ' line is' : ' lines are') + ' no longer in the Showcase (marked "No longer offered"). ' + (can('selection.edit') ? 'Remove ' + (offered === 1 ? 'it' : 'them') + ', then save, before you submit.' : 'Your company admin has to remove ' + (offered === 1 ? 'it' : 'them') + ' before submitting.') }));
     }
     var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
     box.appendChild(msg);
@@ -285,8 +290,12 @@
       row.appendChild(saveBtn);
     }
     if (status === 'draft' && can('selection.confirm')) {
-      confirmBtn = h('button', { type: 'button', class: 'btn small', text: 'Confirm selection', onclick: function () { confirmSheet(p, sheet, buttons(), showMsg); } });
+      confirmBtn = h('button', { type: 'button', class: 'btn small', text: 'Submit to Cyndi', onclick: function () { confirmSheet(p, sheet, buttons(), showMsg); } });
       row.appendChild(confirmBtn);
+    } else if (status === 'draft' && can('selection.edit')) {
+      // Designers edit the draft; only client_admin submits it. Greyed with the reason, never a dead end.
+      row.appendChild(h('button', { type: 'button', class: 'btn small ps-greyed', text: 'Submit to Cyndi', disabled: true, title: 'Only your company admin can submit the Shortlist to Cyndi' }));
+      row.appendChild(h('span', { class: 'tb-hint', text: 'Only your company admin can submit it.' }));
     }
     if (status === 'confirmed' && can('selection.edit') && sheet.canReopen !== false) {
       reopenBtn = h('button', { type: 'button', class: 'btn gray small', text: 'Reopen to edit', onclick: function () { reopenSheet(p, sheet, buttons(), showMsg); } });
@@ -313,7 +322,13 @@
   // Rows come from item-views.js shortlistRow(): the same cells and classes as the Portal's Shortlist / order-form rows.
   function renderTable(sheet, lines, editable, wc, onChange) {
     var showPrice = can('price.view') && lines.some(function (l) { return T.money(l.unitPrice) !== null; });
-    var rows = lines.map(function (l) {
+    // One group per product: the product is shown on its first row only, its other rows are variants (colour, size).
+    var order = [], byProduct = {};
+    lines.forEach(function (l) { var k = String(l.productId); if (!byProduct[k]) { byProduct[k] = []; order.push(k); } byProduct[k].push(l); });
+    var shown = [];
+    order.forEach(function (k) { byProduct[k].forEach(function (l, i) { shown.push({ l: l, first: i === 0, group: byProduct[k] }); }); });
+    var rows = shown.map(function (entry) {
+      var l = entry.l;
       var tr = I.shortlistRow(l, {
         editable: editable, showPrice: showPrice, validate: validateLine, maxQty: MAX_QTY, maxNote: MAX_NOTE,
         onEdit: function () { wc.dirty = true; onChange(); },
@@ -321,6 +336,8 @@
       });
       // A draft line whose product left the Showcase: marked in the Product cell, the client has to remove it (D26).
       if (l.notOffered === true && tr.children[1]) { tr.setAttribute('data-not-offered', 'true'); tr.children[1].appendChild(h('div', { class: 'tb-subline tb-notoffered', text: 'No longer offered' })); }
+      tr.className = (tr.className ? tr.className + ' ' : '') + (entry.first ? 'sl-first' : 'sl-more');
+      if (entry.first && entry.group.length > 1 && tr.children[1]) tr.children[1].appendChild(h('div', { class: 'tb-subline', text: lineQty({ lines: entry.group }) + ' pcs in ' + entry.group.length + ' variants' }));
       return tr;
     });
     var wrap = h('div', null, I.table({ title: 'Selected products', head: I.shortlistHead(showPrice, editable), rows: rows, caption: 'Selection sheet, revision ' + sheet.revision }));
@@ -339,8 +356,8 @@
   function actionText(r, what) {
     var code = r.code;
     if (r.status === 429) return r.message || 'Too many changes in a short time. Wait a moment and try again.';
-    if (code === 'LINE_NOT_OFFERED') return 'Some products are no longer in the Showcase' + lineList(r) + '. Remove them, save, then confirm again.';
-    if (code === 'EMPTY_SHEET') return 'Add at least one product before you confirm.';
+    if (code === 'LINE_NOT_OFFERED') return 'Some products are no longer in the Showcase' + lineList(r) + '. Remove them, save, then submit again.';
+    if (code === 'EMPTY_SHEET') return 'Add at least one product before you submit.';
     if (code === 'NOT_DRAFT') return 'This selection is not an open draft any more. Refresh to see its current state.';
     if (code === 'DRAFT_EXISTS') return 'The selection is already open for editing. Refresh.';
     if (code === 'ORDER_EXISTS') return 'A purchase order already exists for this project, so the selection cannot be reopened.';
@@ -369,14 +386,14 @@
   }
 
   function confirmSheet(p, sheet, btns, showMsg) {
-    var body = h('div', null, [h('p', { text: 'Confirm the selection of ' + (p.title || p.projectNo) + '? Cyndi will start the mockups from exactly these lines and quantities.' }), h('p', { class: 'tb-hint', text: 'Check colour, size and quantity on every line. Products picked in the Showcase start with the first colour and size and a quantity of 1.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
+    var body = h('div', null, [h('p', { text: 'Submit the Shortlist of ' + (p.title || p.projectNo) + ' to Cyndi? Cyndi will start the mockups from exactly these lines and quantities.' }), h('p', { class: 'tb-hint', text: 'Check colour, size and quantity on every line before you submit.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
     T.openModal({
-      title: 'Confirm selection', body: body, confirmLabel: 'Confirm selection',
+      title: 'Submit to Cyndi', body: body, confirmLabel: 'Submit to Cyndi',
       onConfirm: function () {
         return T.runAction(btns, function () { return T.request('POST', selUrl(p, '/confirm'), { revision: sheet.revision, contentHash: sheet.contentHash }); }).then(function (r) {
-          if (r.kind === 'ok') { delete S.edits[p.projectNo]; S.ui.live.say('Selection confirmed.', 'ok'); load(); return { ok: true }; }
-          if (needsRefresh(r)) { showMsg(actionText(r, 'confirm this selection'), 'err', true); return { ok: true }; }
-          return { ok: false, message: actionText(r, 'confirm this selection') };
+          if (r.kind === 'ok') { delete S.edits[p.projectNo]; S.ui.live.say('Submitted to Cyndi.', 'ok'); load(); return { ok: true }; }
+          if (needsRefresh(r)) { showMsg(actionText(r, 'submit this Shortlist'), 'err', true); return { ok: true }; }
+          return { ok: false, message: actionText(r, 'submit this Shortlist') };
         });
       }
     });
@@ -404,13 +421,15 @@
     if (!PROJECT_NO.test(no)) return null;
     var url = T.showcaseUrl(no);
     var label = String(p.title || no);
+    var inPortal = !!(global.CyndiPortal && typeof global.CyndiPortal.go === 'function');
+    var open = function () { if (inPortal) global.CyndiPortal.go(no, 'showcase'); else T.navigate(url); };
     var btn = h('button', { type: 'button', class: prominent ? 'btn' : 'btn line small', text: prominent ? 'Pick products in Showcase' : 'Pick more products', 'data-href': url, onclick: function () {
       if (T.preview) { var t = 'Preview: this opens the Showcase for project ' + label + ' (' + no + '). The Showcase is not opened from the preview.'; if (showMsg) showMsg(t, 'ok'); else S.ui.live.say(t, 'ok'); return; }
-      if (!wc || !wc.dirty) { T.navigate(url); return; }
+      if (!wc || !wc.dirty) { open(); return; }
       T.openModal({
         title: 'Leave without saving?', confirmLabel: 'Open the Showcase',
         body: h('p', { text: 'You have unsaved changes on this sheet. They are lost if you open the Showcase now. Cancel and use Save draft to keep them.' }),
-        onConfirm: function () { T.navigate(url); return { ok: true }; }
+        onConfirm: function () { open(); return { ok: true }; }
       });
     } });
     if (!showcasePublished(p)) { btn.disabled = true; btn.title = 'Cyndi has not published a Showcase for this project yet.'; }

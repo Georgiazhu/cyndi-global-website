@@ -229,6 +229,7 @@
     var mount = null;
     if (step === 'shortlist' && live && can('shortlist.view')) mount = 'shortlist';
     else if (step === 'mockups' && live && can('mockup.view')) mount = 'mockups';
+    else if (step === 'showcase' && live && can('shortlist.view') && global.CyndiShowcaseStep) mount = 'showcase';
     else if (step === 'order' && live) mount = 'order';
     if (mount) {
       if (S.mounted !== key) { S.mounted = key; mountLegacy(mount, p.projectNo); }
@@ -245,6 +246,13 @@
     fillProjectView(nodes);
   }
   function mountLegacy(which, no) {
+    if (which === 'showcase') {
+      setView('project', { project: no, step: 'showcase' });
+      var box = h('div', { class: 'sc-host' });
+      fillProjectView([box]);
+      global.CyndiShowcaseStep.mount(box, { projectNo: no, can: can, goStep: function (st) { go(no, st); } });
+      return;
+    }
     if (which === 'order') { if (typeof global.openOrderForm === 'function') global.openOrderForm(no); return; }
     var mod = T.modules[which];
     if (mod && mod.select) mod.select(no);

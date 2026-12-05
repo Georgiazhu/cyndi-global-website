@@ -482,6 +482,29 @@ async function showcaseView(db, projectNo, clientId, { clientMode, canViewPrice 
       ...(p && Number(p.hidden) === 1 ? { hidden: true } : {}),
     });
   }
+  // Display extras for the client's Showcase page (category filter, MOQ, lead time, one image per colour). Read in a separate, optional
+  // query: a database without these columns still answers the page, only without the extras.
+  if (clientMode && out.length) {
+    try {
+      const extra = new Map();
+      for (const part of chunks(out.map((i) => i.productId))) {
+        const res = await db.prepare(`SELECT p.id, p.category_id, c.name AS category_name, p.moq, p.lead_time, p.colors_json
+          FROM showcase_products p LEFT JOIN showcase_categories c ON c.id = p.category_id AND c.client_id = p.client_id
+          WHERE p.client_id = ?1 AND p.id IN (${marks(part.length, 2)})`).bind(clientId, ...part).all();
+        for (const r of res.results || []) extra.set(String(r.id), r);
+      }
+      for (const it of out) {
+        const r = extra.get(it.productId);
+        if (!r) continue;
+        if (r.category_id) { it.categoryId = String(r.category_id); it.category = String(r.category_name || r.category_id); }
+        if (Number(r.moq) > 0) it.moq = Number(r.moq);
+        if (Number(r.lead_time) > 0) it.leadTime = Number(r.lead_time);
+        const images = {};
+        for (const c of parseArray(r.colors_json)) if (isObj(c) && typeof c.id === 'string' && typeof c.image === 'string' && c.image) images[c.id] = c.image;
+        if (Object.keys(images).length) it.colorImages = images;
+      }
+    } catch { /* the extras are optional */ }
+  }
   return { showcase: showcaseOut(row, projectNo), items: out };
 }
 /**
@@ -489,6 +512,7 @@ async function showcaseView(db, projectNo, clientId, { clientMode, canViewPrice 
  * left the catalogue show name null so Cyndi can remove them. clientId is optional: when given the project must belong
  * to that client. Price tiers only with canViewPrice === true.
  * Item: { productId, sku, name, image, note, sort, colors, sizes, priceTiers? }. errors: NOT_FOUND, PROJECT_NO_CLIENT
+ * The client's view adds, when known: categoryId, category (name), moq, leadTime, colorImages {colourId: url}.
  */
 export async function getShowcase(db, args) {
   await prep(db);

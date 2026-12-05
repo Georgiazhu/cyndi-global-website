@@ -249,20 +249,20 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   const confirmed = J({ projects: [project([sheet({ status: 'confirmed', confirmedAt: '2026-11-18T14:30', confirmedBy: 'Fei', canReopen: true })])] });
   const admin = await portal({ shortlist: draft });
   assert.ok(allNodes(admin.section).some((n) => n.tag === 'input' && n.attrs.type === 'number'), 'quantity input for client_admin');
-  assert.ok(admin.btn(/^Confirm selection$/) && admin.btn(/^Save draft$/) && admin.btn(/^Pick (more products|products in Showcase)$/));
+  assert.ok(admin.btn(/^Submit to Cyndi$/) && admin.btn(/^Save draft$/) && admin.btn(/^Pick (more products|products in Showcase)$/));
   assert.ok(!admin.btn(/Reopen/));
-  assert.match(admin.text(), /Draft/); assert.match(admin.text(), /Not confirmed yet/);
+  assert.match(admin.text(), /Draft/); assert.match(admin.text(), /Not submitted yet/);
   for (const caps of [CAPS.designer, CAPS.viewer]) {
     const c = await portal({ caps, shortlist: draft });
     assert.ok(!c.section.querySelectorAll('.tb-sheet').some((sh) => allNodes(sh).some((n) => n.tag === 'input' || n.tag === 'textarea' || n.tag === 'select')), 'read-only: no inputs in the sheet');
     assert.ok(!c.btn(/Confirm|Save|Reopen|Pick (more products|products in Showcase)|Remove/), 'read-only: no write buttons');
-    assert.match(c.text(), /Waiting for your company admin to confirm/);
+    assert.match(c.text(), /Waiting for your company admin to submit it to Cyndi/);
     assert.match(c.text(), /Left chest/, 'note is shown read-only');
   }
   assert.ok(!allNodes(admin.section).some((n) => n.tag === 'textarea'), 'no comment box in Shortlist (D22)');
   const conf = await portal({ shortlist: confirmed });
-  assert.ok(conf.btn(/^Reopen to edit$/)); assert.ok(!conf.btn(/Confirm selection|Save draft/));
-  assert.match(conf.text(), /Confirmed on 2026-11-18 14:30/);
+  assert.ok(conf.btn(/^Reopen to edit$/)); assert.ok(!conf.btn(/Submit to Cyndi|Save draft/));
+  assert.match(conf.text(), /Submitted to Cyndi on 2026-11-18 14:30/);
   assert.ok(!conf.section.querySelectorAll('.tb-sheet').some((sh) => allNodes(sh).some((n) => n.tag === 'input')), 'confirmed sheet is read-only');
   const noReopen = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: false })])] }) });
   assert.ok(!noReopen.btn(/Reopen/), 'no Reopen when a confirmed quote exists');
@@ -289,10 +289,10 @@ test('Shortlist: quantity validation shows a message and blocks Save and Confirm
   assert.match(c.text(), /Quantity must be a whole number from 1 to 100000\./);
   assert.equal(qty.attrs['aria-invalid'], 'true');
   assert.equal(c.btn(/^Save draft$/).disabled, true);
-  assert.equal(c.btn(/^Confirm selection$/).disabled, true);
+  assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true);
   qty.value = '75'; fire(qty, 'input');
   assert.equal(c.btn(/^Save draft$/).disabled, false);
-  assert.equal(c.btn(/^Confirm selection$/).disabled, true, 'dirty draft must be saved before confirming');
+  assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true, 'dirty draft must be saved before confirming');
 });
 
 test('Shortlist: save sends only the changed lines as update / remove operations with the revision; 409 STALE_VERSION says "Content changed, refresh"', async () => {
@@ -328,14 +328,14 @@ test('Shortlist: notOffered lines are marked, block Confirm and the server answe
   const c = await portal({ shortlist: J({ projects: [project([withOff])] }) });
   assert.match(c.text(), /No longer offered/);
   assert.match(c.text(), /1 line is no longer in the Showcase/);
-  assert.equal(c.btn(/^Confirm selection$/).disabled, true);
+  assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true);
   assert.equal(c.section.querySelectorAll('tr').filter((r) => r.attrs['data-not-offered'] === 'true').length, 1);
   // a viewer sees the mark too (read-only)
   const v = await portal({ caps: CAPS.viewer, shortlist: J({ projects: [project([withOff])] }) });
   assert.match(v.text(), /No longer offered/);
   // the server refuses a confirm that raced with a Showcase change
   const ok = await portal({ shortlist: J({ projects: [project([sheet()])] }), extra: (u, m) => (m === 'POST' ? J({ error: 'x', code: 'LINE_NOT_OFFERED', lineNos: [2, 3], productIds: ['p9'] }, 409) : undefined) });
-  click(ok.btn(/^Confirm selection$/)); click(ok.btn(/^Confirm selection$/, overlay(ok))); await flush();
+  click(ok.btn(/^Submit to Cyndi$/)); click(ok.btn(/^Submit to Cyndi$/, overlay(ok))); await flush();
   assert.match(ok.text(), /no longer in the Showcase \(lines 2, 3\)/);
   assert.ok(overlay(ok) === null);
 });
@@ -350,13 +350,13 @@ test('Shortlist: reopen sends the revision; ORDER_EXISTS and DRAFT_EXISTS have t
 test('Shortlist: confirm asks first, sends revision + hash, disables buttons while running, shows 409 conflict', async () => {
   let release; const gate = new Promise((r) => { release = () => r(J({ error: 'x', code: 'STALE_VERSION' }, 409)); });
   const c = await portal({ shortlist: J({ projects: [project([sheet()])] }), extra: (url, method) => (method === 'POST' ? gate : undefined) });
-  const pageConfirm = c.btn(/^Confirm selection$/);
+  const pageConfirm = c.btn(/^Submit to Cyndi$/);
   click(pageConfirm);
   const dlg = overlay(c);
   assert.ok(dlg, 'a confirmation dialog opens first');
   assert.equal(dlg.querySelector('[role="dialog"]').getAttribute('aria-modal'), 'true');
   assert.equal(c.posts().length, 0, 'nothing sent before the user confirms');
-  click(c.btn(/^Confirm selection$/, dlg)); await flush();
+  click(c.btn(/^Submit to Cyndi$/, dlg)); await flush();
   assert.equal(pageConfirm.disabled, true, 'disabled while the request runs');
   assert.equal(c.btn(/^Working…$/, dlg).disabled, true);
   release(); await flush();
@@ -369,7 +369,7 @@ test('Shortlist: confirm asks first, sends revision + hash, disables buttons whi
 test('Shortlist: unavailable or forbidden actions show a message, never a fake success', async () => {
   for (const [resp, re] of [[J({}, 404), /Not available yet/], [J({ error: 'x', code: 'NO_CAPABILITY' }, 403), /do not have permission/], [{ network: true }, /Could not reach the server/]]) {
     const c = await portal({ shortlist: J({ projects: [project([sheet()])] }), extra: (u, m) => (m === 'POST' ? resp : undefined) });
-    click(c.btn(/^Confirm selection$/)); click(c.btn(/^Confirm selection$/, overlay(c))); await flush();
+    click(c.btn(/^Submit to Cyndi$/)); click(c.btn(/^Submit to Cyndi$/, overlay(c))); await flush();
     assert.match(c.text() + overlay(c)?.textContent, re);
   }
 });
@@ -471,7 +471,7 @@ test('preview mode: off by default; on with ?preview=1 it makes no network call 
   assert.equal(c.calls.length, 0, 'no fetch at all');
   assert.match(html(c.doc.body), /PREVIEW – sample data, not saved/);
   assert.match(c.nodes.secShort.textContent, /Q4 Onboarding Kit/); assert.match(c.nodes.secShort.textContent, /\$38\.00/);
-  assert.ok(buttonsWithText(c.nodes.secShort, /Confirm selection/).length);
+  assert.ok(buttonsWithText(c.nodes.secShort, /Submit to Cyndi/).length);
   assert.match(c.nodes.secMock.textContent, /Summit|Global Sales Summit/); assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
   c = await run('?preview=1&role=designer');
   assert.ok(!/\$/.test(c.nodes.secShort.textContent)); assert.ok(!buttonsWithText(c.nodes.secShort, /Confirm|Save|Reopen/).length);
@@ -486,11 +486,11 @@ test('preview mode: off by default; on with ?preview=1 it makes no network call 
   }
   // in-memory action: confirm changes the sample but nothing is persisted (a reload starts clean)
   c = await run('?preview=1&role=admin');
-  click(buttonsWithText(c.nodes.secShort, /^Confirm selection$/)[0]); click(buttonsWithText(c.doc.body.querySelector('.tb-overlay'), /^Confirm selection$/)[0]); await flush(); await flush();
+  click(buttonsWithText(c.nodes.secShort, /^Submit to Cyndi$/)[0]); click(buttonsWithText(c.doc.body.querySelector('.tb-overlay'), /^Submit to Cyndi$/)[0]); await flush(); await flush();
   assert.equal(c.calls.length, 0);
   assert.match(c.nodes.secShort.textContent, /Confirmed/);
   c = await run('?preview=1&role=admin');
-  assert.ok(buttonsWithText(c.nodes.secShort, /^Confirm selection$/).length, 'a fresh load shows the sample unchanged');
+  assert.ok(buttonsWithText(c.nodes.secShort, /^Submit to Cyndi$/).length, 'a fresh load shows the sample unchanged');
 });
 
 // ---------------------------------------------------------------- admin project tabs
@@ -876,4 +876,24 @@ test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.
   assert.equal(body.querySelector('.tb-vcard .tb-latestimg').attrs.src, '/api/admin/mockup-files/1');
   assert.ok(!body.querySelector('.btn') && !body.querySelector('.info'));
   assert.match(body.querySelector('.tb-assets').textContent, /logo\.png/); assert.match(body.querySelector('.tb-assets').textContent, /by Megan/);
+});
+test('Shortlist review: lines are grouped by product with stat tiles; a designer edits the draft but Submit to Cyndi is greyed with the reason; the admin submits', async () => {
+  const lines = [
+    line({ lineNo: 1, productId: 'p1', name: 'Hoodie', colorName: 'Black', size: 'S', qty: 10 }),
+    line({ lineNo: 2, productId: 'p2', name: 'Cap', colorName: 'Navy', size: 'OS', qty: 5 }),
+    line({ lineNo: 3, productId: 'p1', name: 'Hoodie', colorName: 'Navy', size: 'M', qty: 20 }),
+  ];
+  const draft = J({ projects: [project([sheet({ lines })])] });
+  const admin = await portal({ shortlist: draft });
+  const rows = allNodes(admin.section).filter((n) => n.tag === 'tr' && (n.hasClass('sl-first') || n.hasClass('sl-more')));
+  assert.deepEqual(rows.map((r) => r.hasClass('sl-first') ? 'first' : 'more'), ['first', 'more', 'first'], 'Hoodie rows together (first, more), then Cap');
+  assert.match(admin.text(), /30 pcs in 2 variants/);
+  assert.match(admin.text(), /Products2Pieces35Variants3/);
+  assert.ok(admin.btn(/^Submit to Cyndi$/) && !admin.btn(/^Submit to Cyndi$/).disabled);
+  const designer = await portal({ caps: [...CAPS.designer, 'selection.edit'], shortlist: draft });
+  const submit = designer.btn(/^Submit to Cyndi$/);
+  assert.ok(submit && submit.disabled, 'greyed for a designer');
+  assert.match(submit.attrs.title, /Only your company admin can submit the Shortlist to Cyndi/);
+  assert.ok(designer.btn(/^Save draft$/), 'the designer edits the draft');
+  assert.match(designer.text(), /Draft\. You can edit it\. Your company admin submits it to Cyndi\./);
 });
