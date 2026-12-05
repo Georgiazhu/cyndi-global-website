@@ -435,13 +435,14 @@ export async function onRequestPost({ request, env }) {
 
     if (op === 'reorder') {
       // body: { products: [{id, sort}] }
+      // One batched D1 write instead of one round trip per product.
       const list = Array.isArray(body.products) ? body.products : [];
-      for (const item of list) {
-        if (!item?.id) continue;
-        await env.DB.prepare(
+      const statements = list
+        .filter((item) => !!item?.id)
+        .map((item) => env.DB.prepare(
           'UPDATE showcase_products SET sort = ?2, updated_at = ?3 WHERE id = ?1'
-        ).bind(String(item.id), Number(item.sort) || 0, ts).run();
-      }
+        ).bind(String(item.id), Number(item.sort) || 0, ts));
+      if (statements.length) await env.DB.batch(statements);
       return reply({ ok: true });
     }
 

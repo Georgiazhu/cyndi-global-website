@@ -51,7 +51,11 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
 .swatch-dot{width:14px;height:14px;border-radius:50%;border:1px solid rgba(0,0,0,.15);flex:0 0 auto}
 .preview{border:1px solid var(--line);border-radius:10px;padding:14px;background:#fbfdff;margin-bottom:12px}
 .preview-head{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--blue);font-weight:700;margin-bottom:8px}
-.list-row{display:grid;grid-template-columns:52px 1fr auto;gap:10px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}
+.list-row{display:grid;grid-template-columns:52px minmax(0,1fr) 92px auto;gap:10px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}
+.price-cell{text-align:right;font-weight:700;color:var(--navy);white-space:nowrap}
+.list-row[data-row-id]{cursor:grab}
+.list-row[data-row-id].dragging{opacity:.45;cursor:grabbing}
+.list-row[data-row-id].drag-over{background:#eef6fb;outline:2px dashed var(--blue);outline-offset:-2px}
 .list-row.cat-row{grid-template-columns:minmax(0,1fr) auto}
 .list-row.cat-row>div:first-child{min-width:0}
 .list-row:last-child{border-bottom:0}
@@ -133,8 +137,13 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
       <div class="toolbar">
         <input id="psearch" placeholder="Search by product name / SKU…">
         <select id="pcat"><option value="">All categories</option></select>
+        <select id="psort" style="max-width:180px">
+          <option value="default">Sort: Default order</option>
+          <option value="price-asc">Sort: Price low → high</option>
+          <option value="price-desc">Sort: Price high → low</option>
+        </select>
         <button id="addProd">Add product</button>
-        <span class="hint" style="margin-left:auto">↑ / ↓ change order · Hide / Compact control how each product appears on the live site.</span>
+        <span class="hint" id="orderHint" style="margin-left:auto">Drag a row to reorder, or use ↑ / ↓ · Hide / Compact control how each product appears on the live site.</span>
       </div>
       <div id="prodList"></div>
     </div>
@@ -162,6 +171,8 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s==null?'':s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;')}
 function groupAmount(v){const s=String(v==null?'':v).trim();const m=/^(\d+)((?:\.\d+)?)$/.exec(s);return m?m[1].replace(/\B(?=(\d{3})+(?!\d))/g,',')+m[2]:s}
+function priceValue(p){const v=p&&p.pricing&&p.pricing[0]?p.pricing[0].price:null;const m=String(v==null?'':v).replace(/,/g,'').match(/-?\d+(?:\.\d+)?/);return m?Number(m[0]):Infinity}
+function priceLabel(p){const v=p&&p.pricing&&p.pricing[0]?p.pricing[0].price:null;return v==null||v===''?'—':(p.currency||'$')+groupAmount(v)}
 function showMsg(text,kind){const el=$('msg');el.textContent=text;el.className='msg'+(kind?' '+kind:'');el.classList.remove('hidden');if(kind==='ok')setTimeout(()=>el.classList.add('hidden'),2500)}
 async function api(url,opts){const r=await fetch(url,opts||{});const b=await r.json().catch(()=>({}));if(!r.ok){const e=new Error(b.error||('HTTP '+r.status));e.status=r.status;e.code=b.code||null;throw e}return b}
 // POST a save/delete; when tracked stock would be unlinked, ask once and resend with confirmStockOrphan.
@@ -445,63 +456,122 @@ function fillCatSelect(){
   s.value=v;
 }
 $('pcat').addEventListener('change',renderProds);
+$('psort').addEventListener('change',renderProds);
 $('psearch').addEventListener('input',renderProds);
 
 // Products currently visible under the category/search filters.
+// Price sorting is view-only; the stored showcase order is untouched.
 function visibleProducts(){
-  const q=$('psearch').value.trim().toLowerCase(),cf=$('pcat').value;
-  return DATA.products.filter(p=>{
+  const q=$('psearch').value.trim().toLowerCase(),cf=$('pcat').value,sort=$('psort').value;
+  const list=DATA.products.filter(p=>{
     if(cf&&p.categoryId!==cf)return false;
     if(q){const hay=(p.name+' '+(p.sku||'')+' '+(p.id||'')).toLowerCase();if(!hay.includes(q))return false}
     return true;
   });
+  if(sort==='price-asc'||sort==='price-desc'){
+    list.sort((a,b)=>sort==='price-asc'?priceValue(a)-priceValue(b):priceValue(b)-priceValue(a));
+  }
+  return list;
 }
 
-// Move a product one place up/down within the current filtered list.
-// The two visible products swap positions in the full catalogue; hidden
-// products keep their relative positions. Sort values are then rewritten
-// sequentially so both the admin list and the live showcase agree.
+// Reorder visible products while leaving filtered-out products in place.
+// The list updates immediately, then one batched save persists the sort values.
 let reordering=false;
-async function moveProduct(id,delta){
-  if(reordering)return;
+let draggedId=null;
+function replaceVisibleOrder(oldIds,newIds){
+  const positions=[];
+  DATA.products.forEach((p,idx)=>{if(oldIds.includes(p.id))positions.push(idx)});
+  if(positions.length!==oldIds.length||positions.length!==newIds.length)return null;
+  const byId=new Map(DATA.products.map(p=>[p.id,p]));
+  const next=DATA.products.slice();
+  positions.forEach((pos,idx)=>{next[pos]=byId.get(newIds[idx])});
+  return next;
+}
+async function reorderVisible(id,targetIndex){
+  if($('psort').value!=='default')return showMsg('Switch to Default order to change the saved product order');
+  if(reordering)return showMsg('Saving previous order…');
   const list=visibleProducts();
-  const i=list.findIndex(p=>p.id===id),j=i+delta;
-  if(i<0||j<0||j>=list.length)return;
+  const from=list.findIndex(p=>p.id===id);
+  if(from<0||targetIndex<0||targetIndex>=list.length||from===targetIndex)return;
+  const oldIds=list.map(p=>p.id);
+  const newIds=oldIds.slice();
+  newIds.splice(from,1);
+  newIds.splice(targetIndex,0,id);
+  const ordered=replaceVisibleOrder(oldIds,newIds);
+  if(!ordered)return;
+  const previous=DATA.products.slice();
   reordering=true;
-  const ordered=DATA.products.slice();
-  const gi=ordered.findIndex(p=>p.id===id);
-  const gj=ordered.findIndex(p=>p.id===list[j].id);
-  if(gi<0||gj<0){reordering=false;return}
-  [ordered[gi],ordered[gj]]=[ordered[gj],ordered[gi]];
+  DATA.products=ordered;
+  renderProds();
   const payload=ordered.map((p,idx)=>({id:p.id,sort:(idx+1)*10}));
   try{
     await api('/api/admin/showcase',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'reorder',products:payload})});
-    await load();
     showMsg('Product order saved','ok');
-  }catch(e){showMsg('Reorder failed: '+e.message,'err')}
-  reordering=false;
+  }catch(e){
+    DATA.products=previous;
+    renderProds();
+    showMsg('Reorder failed: '+e.message,'err');
+  }finally{reordering=false}
 }
 
 function renderProds(){
   const list=visibleProducts();
   const el=$('prodList');
+  const canReorder=$('psort').value==='default';
+  $('orderHint').textContent=canReorder
+    ? 'Drag a row to reorder, or use ↑ / ↓ · Hide / Compact control how each product appears on the live site.'
+    : 'Price sorting is view-only — switch to Default order to drag rows or use ↑ / ↓.';
   if(!list.length){el.innerHTML='<p class="hint">No matching products.</p>';return}
   el.innerHTML=list.map((p,i)=>{
     const cat=DATA.categories.find(c=>c.id===p.categoryId);
-    const price=(p.pricing&&p.pricing.length)?(groupAmount(p.pricing[0].price)+(p.currency||'$')):'—';
     const img=p.image?'<img class="thumb" src="'+esc(p.image)+'" alt="">':'<div class="thumb"></div>';
     const isHidden=!!p.hidden,isCompact=!!p.compact;
-    return '<div class="list-row'+(isHidden?' row-dim':'')+'">'+img
-      +'<div><b>'+esc(p.name)+'</b>'+(isHidden?' <span class="pill warn">Hidden</span>':'')+(isCompact?' <span class="pill">Compact</span>':'')+'<br><span class="hint">'+esc(p.sku||'No SKU')+' · '+esc(cat?cat.name:'Uncategorised')+' · from '+esc(price)+' · '+((p.colors||[]).length)+' colours</span></div>'
+    return '<div class="list-row'+(isHidden?' row-dim':'')+'"'+(canReorder?' draggable="true" data-row-id="'+esc(p.id)+'" title="Drag to reorder"':'')+'>'+img
+      +'<div><b>'+esc(p.name)+'</b>'+(isHidden?' <span class="pill warn">Hidden</span>':'')+(isCompact?' <span class="pill">Compact</span>':'')+'<br><span class="hint">'+esc(p.sku||'No SKU')+' · '+esc(cat?cat.name:'Uncategorised')+' · '+((p.colors||[]).length)+' colours</span></div>'
+      +'<div class="price-cell" title="Starting price">'+esc(priceLabel(p))+'</div>'
       +'<div class="row" style="gap:6px">'
-      +'<button class="secondary small move-btn" data-move="up" data-id="'+esc(p.id)+'" title="Move up" aria-label="Move up"'+(i===0?' disabled':'')+'>↑</button>'
-      +'<button class="secondary small move-btn" data-move="down" data-id="'+esc(p.id)+'" title="Move down" aria-label="Move down"'+(i===list.length-1?' disabled':'')+'>↓</button>'
+      +'<button class="secondary small move-btn" data-move="up" data-id="'+esc(p.id)+'" title="Move up" aria-label="Move up"'+((!canReorder||i===0)?' disabled':'')+'>↑</button>'
+      +'<button class="secondary small move-btn" data-move="down" data-id="'+esc(p.id)+'" title="Move down" aria-label="Move down"'+((!canReorder||i===list.length-1)?' disabled':'')+'>↓</button>'
       +'<button class="'+(isHidden?'':'secondary ')+'small" data-hide="'+esc(p.id)+'" data-hidden="'+isHidden+'" title="'+(isHidden?'Show on':'Hide from')+' the live Showcase">'+(isHidden?'Unhide':'Hide')+'</button>'
       +'<button class="'+(isCompact?'':'secondary ')+'small" data-compact="'+esc(p.id)+'" data-value="'+isCompact+'" title="'+(isCompact?'Show full card on':'Use compact card on')+' the live Showcase">'+(isCompact?'Full':'Compact')+'</button>'
       +'<button class="small" data-edit="'+esc(p.id)+'">Edit</button>'
       +'<button class="secondary small" data-del="'+esc(p.id)+'">Delete</button></div></div>';
   }).join('');
-  el.querySelectorAll('[data-move]').forEach(b=>b.addEventListener('click',()=>moveProduct(b.dataset.id,b.dataset.move==='up'?-1:1)));
+  el.querySelectorAll('[data-move]').forEach(b=>b.addEventListener('click',()=>{
+    const list=visibleProducts(),i=list.findIndex(p=>p.id===b.dataset.id);
+    reorderVisible(b.dataset.id,i+(b.dataset.move==='up'?-1:1));
+  }));
+  el.querySelectorAll('[data-row-id]').forEach(row=>{
+    row.addEventListener('dragstart',e=>{
+      if(reordering||!canReorder){e.preventDefault();return}
+      draggedId=row.dataset.rowId;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed='move';
+      e.dataTransfer.setData('text/plain',draggedId);
+    });
+    row.addEventListener('dragend',()=>{
+      row.classList.remove('dragging');
+      el.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));
+      draggedId=null;
+    });
+    row.addEventListener('dragover',e=>{
+      if(!draggedId||!canReorder)return;
+      e.preventDefault();
+      row.classList.add('drag-over');
+      e.dataTransfer.dropEffect='move';
+    });
+    row.addEventListener('dragleave',()=>row.classList.remove('drag-over'));
+    row.addEventListener('drop',e=>{
+      e.preventDefault();
+      const id=e.dataTransfer.getData('text/plain')||draggedId,target=row.dataset.rowId;
+      draggedId=null;
+      el.querySelectorAll('.dragging,.drag-over').forEach(x=>x.classList.remove('dragging','drag-over'));
+      if(id&&id!==target){
+        const list=visibleProducts(),i=list.findIndex(p=>p.id===target);
+        reorderVisible(id,i);
+      }
+    });
+  });
   el.querySelectorAll('[data-hide]').forEach(b=>b.addEventListener('click',async()=>{
     const id=b.dataset.hide,next=b.dataset.hidden!=='true';
     try{
