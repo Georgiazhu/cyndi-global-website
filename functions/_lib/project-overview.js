@@ -8,6 +8,7 @@
 import { ensureSelectionSchema } from './selection-schema.js';
 import { listActivity } from './project-activity.js';
 import { projectSteps, projectTasks } from './project-steps.js';
+import { orderProgress } from './order-progress.js';
 
 export const MAX_PROJECTS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -25,7 +26,7 @@ async function rows(db, sql, ...binds) {
 async function loadFacts(db, clientId, projectRows) {
   const facts = new Map();
   for (const r of projectRows) {
-    facts.set(r.project_no, { phase: r.phase || 'BRIEF', status: r.status || 'active', showcase: { published: false, itemCount: 0 }, sheet: null, mockups: {}, order: false });
+    facts.set(r.project_no, { phase: r.phase || 'BRIEF', status: r.status || 'active', showcase: { published: false, itemCount: 0 }, sheet: null, mockups: {}, order: false, orderStatus: {} });
   }
   const each = (list, fn) => { for (const r of list) { const f = facts.get(r.project_no); if (f) fn(f, r); } };
   each(await rows(db, `SELECT ps.project_no, (SELECT COUNT(*) FROM project_showcase_items i WHERE i.project_no = ps.project_no AND i.client_id = ps.client_id) AS n
@@ -39,8 +40,8 @@ async function loadFacts(db, clientId, projectRows) {
   each(await rows(db, 'SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE client_id = ?1 GROUP BY project_no, status', clientId),
     (f, r) => { f.mockups[r.status] = Number(r.n) || 0; });
   try {
-    each(await rows(db, "SELECT DISTINCT project_no FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%'", clientId),
-      (f) => { f.order = true; });
+    each(await rows(db, "SELECT project_no, status, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%' GROUP BY project_no, status", clientId),
+      (f, r) => { f.order = true; f.orderStatus[String(r.status || 'confirmed').toLowerCase()] = Number(r.n) || 0; });
   } catch (e) {
     if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: no project has an order
   }
@@ -55,6 +56,9 @@ function shapeProject(r, facts, caps, companyName) {
     steps: steps.steps, waitingOn: steps.waitingOn, badge: steps.badge, nextAction: steps.nextAction, waitingText: steps.waitingText,
     progress: steps.progress, closed: steps.closed,
   };
+  // Order progress ("Order confirmed · Shipped", several orders aggregated): status and counts only, no amounts, for every member with project access.
+  const progress = orderProgress(facts.orderStatus);
+  if (progress) project.orderProgress = progress;
   // Counts of mockups are part of the payload only with mockup.view; the stepper state itself carries only the status.
   if (caps.has('mockup.view')) project.mockups = { submitted: facts.mockups.submitted || 0, withCyndi: (facts.mockups.todo || 0) + (facts.mockups.returned || 0), approved: facts.mockups.approved || 0 };
   return project;

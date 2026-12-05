@@ -1,0 +1,134 @@
+// GET /api/client/projects/:projectNo/orders (Purchase order step) and the order progress label of the project list.
+// Real handlers against the in-memory D1 stand-in with the real migrations. Run: node --test tests/project-orders.test.mjs
+// Every name, address and number is made up.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { PRICE_KEY_RE } from '../functions/_lib/client-scope.js';
+import { capsForRole } from '../functions/_lib/capabilities.js';
+import { auditWrite } from '../functions/_lib/audit.js';
+import { orderProgress } from '../functions/_lib/order-progress.js';
+import { getProjectOrders } from '../functions/_lib/project-orders.js';
+import { listClientProjects } from '../functions/_lib/project-overview.js';
+import * as cOrders from '../functions/api/client/projects/[projectNo]/orders.js';
+import { CLIENT_A, CLIENT_B, jsonOf, keysOf, selHttpWorld } from './helpers/selection-http-fixture.mjs';
+import { insertLegacyOrder } from './helpers/legacy-order-fixture.mjs';
+const get = (w, who, no) => w.call(cOrders.onRequestGet, `/api/client/projects/${no}/orders`, { cookie: w.cookies[who], params: { projectNo: no } });
+const USER = { id: 6, displayName: 'Mia Chen', email: 'mia@example.test' };
+async function world() {
+  const w = await selHttpWorld();
+  await insertLegacyOrder(w.db, { orderNo: 'ORD-26-001-01', projectNo: w.projectNo, user: USER, clientId: CLIENT_A, ts: '2026-03-02T10:00:00.000Z',
+    items: [{ name: 'Hoodie', sku: 'HD-1', size: 'M', color: 'Black', quantity: 30, unitPrice: 20 }, { name: 'Tote', sku: 'TB-2', quantity: 10, unitPrice: 5 }] });
+  // fees of the first line, as Cyndi's pricing writes them, and a delivery address
+  w.sqlite.prepare("UPDATE orders SET items_json = ?1, total = 700, shipping_name = 'HRT Austin', shipping_city = 'Austin', shipping_country_code = 'US' WHERE order_no = 'ORD-26-001-01'").run(JSON.stringify([
+    { name: 'Hoodie', sku: 'HD-1', size: 'M', color: 'Black', quantity: 30, unitPrice: 20, lineTotal: 695, setupFee: 50, printFee: 1.5, decoration: 'Embroidery' },
+    { name: 'Tote', sku: 'TB-2', size: 'OS', color: '', quantity: 10, unitPrice: 5, lineTotal: 50, setupFee: 0, printFee: 0, decoration: '' }]));
+  await insertLegacyOrder(w.db, { orderNo: 'ORD-26-001-02', projectNo: w.projectNo, user: USER, clientId: CLIENT_A, ts: '2026-03-05T10:00:00.000Z', items: [{ name: 'Cap', sku: 'CP-1', quantity: 5, unitPrice: 8 }] });
+  w.sqlite.prepare("UPDATE orders SET status = 'shipped' WHERE order_no = 'ORD-26-001-02'").run();
+  await auditWrite(w.db, { actorKind: 'cyndi_admin', actorId: 'ops-a', clientId: CLIENT_A, entity: 'order', entityId: 'ORD-26-001-02', action: 'order.create_on_behalf' });
+  // a Catalog order of the same company, a requisition-like number, and an order of another company: none of them belongs here
+  await insertLegacyOrder(w.db, { orderNo: 'SHOWCASE-20260101-001', projectNo: w.projectNo, user: USER, clientId: CLIENT_A, items: [{ name: 'Mug', sku: 'MG', quantity: 1, unitPrice: 1 }] });
+  w.other = await w.projectB();
+  await insertLegacyOrder(w.db, { orderNo: 'ORD-26-002-01', projectNo: w.other, user: { id: 10, displayName: 'Ben', email: 'ben@example.test' }, clientId: CLIENT_B, items: [{ name: 'Secret', sku: 'S', quantity: 1, unitPrice: 999 }] });
+  return w;
+}
+test('admin: every ORD- order of the project, oldest first, with lines, the three fees apart, totals, who placed it, address; nothing of other orders or companies', async () => {
+  const w = await world();
+  const res = await get(w, 'admin', w.projectNo);
+  assert.equal(res.status, 200);
+  assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+  assert.match(res.headers.get('Server-Timing') || '', /db;desc="stmts=\d+ rt=\d+"/, 'db timing header');
+  const body = await jsonOf(res);
+  assert.deepEqual(body.orders.map((o) => o.orderNo), ['ORD-26-001-01', 'ORD-26-001-02']);
+  assert.deepEqual(body.access, { lines: true, money: true });
+  const [one, two] = body.orders;
+  assert.equal(one.status, 'confirmed'); assert.equal(one.statusLabel, 'Confirmed'); assert.equal(one.pieces, 40); assert.equal(one.createdAt, '2026-03-02');
+  assert.deepEqual(one.placedBy, { by: 'client', name: 'Mia Chen' });
+  assert.deepEqual(two.placedBy, { by: 'cyndi', name: 'Cyndi Global' });
+  assert.equal(two.status, 'shipped');
+  assert.deepEqual(one.lines[0], { name: 'Hoodie', sku: 'HD-1', color: 'Black', size: 'M', qty: 30, decoration: 'Embroidery', unitPrice: 20, setupFee: 50, printFee: 1.5, additionalFee: 0, lineTotal: 695 });
+  assert.deepEqual(one.totals, { goods: 650, setupFees: 50, printFees: 45, additionalFees: 0, total: 700 });
+  assert.equal(one.shipTo.city, 'Austin');
+  assert.deepEqual(one.shipments, []);
+  assert.deepEqual(body.progress, { label: 'Confirmed \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 });
+  const text = JSON.stringify(body);
+  assert.ok(!text.includes('Mug') && !text.includes('Secret') && !text.includes('ops-a'), 'no catalog order, no other company, no admin login');
+});
+test('without order.view / price.view: status for everyone with project access, lines only with order.view, amounts only with order.view and price.view', async () => {
+  const w = await world();
+  for (const who of ['designer', 'viewer', 'shared']) {
+    const body = await jsonOf(await get(w, who, w.projectNo));
+    assert.deepEqual(body.orders.map((o) => [o.orderNo, o.status]), [['ORD-26-001-01', 'confirmed'], ['ORD-26-001-02', 'shipped']], who);
+    assert.deepEqual(body.access, { lines: false, money: false }, who);
+    assert.deepEqual([...keysOf(body)].filter((k) => PRICE_KEY_RE.test(k)), [], `${who}: no price key`);
+    assert.ok(!JSON.stringify(body).includes('Hoodie') && !JSON.stringify(body).includes('Austin'), `${who}: no lines, no address`);
+  }
+  // a role with order.view but no price.view would see the lines without amounts (capabilities made up for the check)
+  const caps = new Set(capsForRole('client_admin')); caps.delete('price.view');
+  const out = await getProjectOrders(w.db, { clientId: CLIENT_A, caps, projectNo: w.projectNo });
+  assert.equal(out.orders[0].lines[0].name, 'Hoodie');
+  assert.deepEqual([...keysOf(out)].filter((k) => PRICE_KEY_RE.test(k)), []);
+  assert.equal(out.orders[0].totals, undefined);
+});
+test('a buyer (no project access) is 403, no session 401, another company\'s or an unknown or malformed project 404; nothing is written', async () => {
+  const w = await world();
+  assert.equal((await get(w, 'buyer', w.projectNo)).status, 403);
+  assert.equal((await w.call(cOrders.onRequestGet, '/x', { params: { projectNo: w.projectNo } })).status, 401);
+  assert.equal((await get(w, 'adminB', w.projectNo)).status, 404, 'company B cannot read company A\'s project');
+  assert.equal((await get(w, 'admin', w.other)).status, 404, 'nor company A company B\'s');
+  assert.equal((await get(w, 'admin', 'PRJ-26-999')).status, 404);
+  assert.equal((await get(w, 'admin', 'nope')).status, 404);
+  const own = await jsonOf(await get(w, 'adminB', w.other));
+  assert.deepEqual(own.orders.map((o) => o.orderNo), ['ORD-26-002-01']);
+});
+test('a project with no order answers an empty list and no progress; the handler checks the capability before any database access', async () => {
+  const w = await selHttpWorld();
+  const body = await jsonOf(await get(w, 'admin', w.projectNo));
+  assert.deepEqual(body.orders, []); assert.equal(body.progress, null);
+  const src = readFileSync(new URL('../functions/api/client/projects/[projectNo]/orders.js', import.meta.url), 'utf8');
+  assert.ok(src.indexOf("requireClientCapability(request, env, 'shortlist.view')") < src.indexOf('env.DB'));
+  assert.match(src, /withDbTiming\(/);
+});
+test('order progress label: none, one order per status, several orders aggregated, cancelled ignored unless all are cancelled', () => {
+  const L = (m) => (orderProgress(m) || {}).label;
+  assert.equal(orderProgress({}), null);
+  assert.equal(L({ confirmed: 1 }), 'Order confirmed');
+  assert.equal(L({ pending: 1 }), 'Order confirmed');
+  assert.equal(L({ processing: 1 }), 'Order confirmed \u00b7 Processing');
+  assert.equal(L({ shipped: 1 }), 'Order confirmed \u00b7 Shipped');
+  assert.equal(L({ in_transit: 1 }), 'Order confirmed \u00b7 Shipped');
+  assert.equal(L({ delivered: 1 }), 'Order confirmed \u00b7 Delivered');
+  assert.equal(L({ cancelled: 2 }), 'Order cancelled');
+  assert.equal(L({ shipped: 1, cancelled: 1 }), 'Order confirmed \u00b7 Shipped', 'a cancelled order does not count');
+  assert.equal(L({ shipped: 2, delivered: 1 }), 'Shipped \u00b7 2 of 3 orders');
+  assert.equal(L({ confirmed: 1, delivered: 2 }), 'Confirmed \u00b7 1 of 3 orders', 'the least advanced order sets the stage');
+  assert.equal(L({ delivered: 2 }), 'Delivered \u00b7 2 of 2 orders');
+  assert.equal(L({ weird: 1 }), 'Order confirmed', 'an unknown status counts as confirmed');
+});
+test('project list and detail carry orderProgress (status only, no amounts) for every role with project access; a project without orders has none; same statement count', async () => {
+  const w = await world();
+  for (const who of ['admin', 'viewer', 'designer']) {
+    const caps = capsForRole({ admin: 'client_admin', viewer: 'client_viewer', designer: 'client_designer' }[who]);
+    const out = await listClientProjects(w.db, { clientId: CLIENT_A, caps, companyName: 'A' });
+    const p = out.projects.find((x) => x.projectNo === w.projectNo);
+    assert.deepEqual(p.orderProgress, { label: 'Confirmed \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 }, who);
+    assert.deepEqual([...keysOf(out)].filter((k) => PRICE_KEY_RE.test(k)), [], `${who}: no price key`);
+  }
+  const empty = await selHttpWorld();
+  const out = await listClientProjects(empty.db, { clientId: CLIENT_A, caps: capsForRole('client_admin'), companyName: 'A' });
+  assert.equal(out.projects[0].orderProgress, undefined);
+  let n = 0;
+  const counting = { prepare: (sql) => { n += 1; return w.db.prepare(sql); } };
+  await listClientProjects(counting, { clientId: CLIENT_A, caps: capsForRole('client_admin'), companyName: 'A' });
+  n = 0;
+  await listClientProjects(counting, { clientId: CLIENT_A, caps: capsForRole('client_admin'), companyName: 'A' });
+  assert.ok(n <= 8, `${n} statements for the list`);
+});
+test('the endpoint is registered with its capability and the order libs keep no in-flight work at module level', () => {
+  const caps = readFileSync(new URL('../functions/_lib/capabilities.js', import.meta.url), 'utf8');
+  assert.match(caps, /'GET \/api\/client\/projects\/:no\/orders': 'shortlist\.view'/);
+  for (const f of ['project-orders.js', 'order-progress.js']) {
+    const src = readFileSync(new URL('../functions/_lib/' + f, import.meta.url), 'utf8');
+    assert.doesNotMatch(src, /^(let|var|const)\s+\w+\s*=.*(Promise|fetch\(|\.all\(|\.first\()/m, f + ': nothing in flight is cached at module level');
+  }
+});

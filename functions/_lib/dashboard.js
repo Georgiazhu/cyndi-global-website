@@ -774,7 +774,7 @@ export async function adminPreviewClientOrder(db, projectNo) {
   }
 }
 /** Orders created by Cyndi on a client's behalf: Map(order_no -> { at, by }). Read from the audit rows; a failure only hides the marker. */
-async function onBehalfMarkers(db, clientId = null) {
+export async function onBehalfMarkers(db, clientId = null) {
   const out = new Map();
   try {
     const sql = `SELECT entity_id, actor_id, at FROM audit_log WHERE entity = 'order' AND action = ?1${clientId == null ? '' : ' AND client_id = ?2'} LIMIT 2000`;

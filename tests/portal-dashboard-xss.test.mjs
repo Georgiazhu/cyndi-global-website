@@ -144,7 +144,7 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
   assert.ok(written.length >= 12, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
   for (const id of ['ofMeta', 'ofRows',
-    'orderRows', 'idInfo', 'reqPending', 'reqRows', 'invRows', 'portalRows', 'portalPending', 'ptItems',
+    'reqPending', 'reqRows', 'invRows', 'portalRows', 'portalPending', 'ptItems',
     'ptInviteRows', 'ptDetailLinks']) {
     assert.ok(targets.has(id), `${id} was rendered`);
   }
@@ -233,7 +233,8 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // close-legacy-gates: 19 -> 16 (the old Mockup page, the editable order lines and the order-form total are gone: mkMeta, mkRows, ofRows lines).
   // portal-redesign: 16 -> 13 (the project cards and the Projects and Past Projects lists moved to project-views.js, which builds DOM nodes only;
   // the new-project form and its start-picking prompt are gone).
-  assert.equal(sites, 13, 'innerHTML assignments across the page (re-classify if this changes)');
+  // purchase-orders-in-projects: 13 -> 11 (the Purchase Orders tab, orderRows and idInfo, is gone; orders are drawn by project-views.js as DOM nodes).
+  assert.equal(sites, 11, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still

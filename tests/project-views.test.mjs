@@ -51,6 +51,8 @@ async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}
     if (method !== 'GET') return J({ ok: true });
     if (routes) { const r = routes(url, method, body); if (r) return r; }
     if (path === '/api/client/projects') return J(listOf(caps));
+    const om = path.match(/^\/api\/client\/projects\/(PRJ-\d{2}-\d{3,})\/orders$/);
+    if (om) return J({ project: { projectNo: om[1], title: 'Kit' }, access: { lines: caps.has('order.view'), money: caps.has('order.view') && caps.has('price.view') }, orders: [], progress: null }); // no order yet: the confirm screen
     const m = path.match(/^\/api\/client\/projects\/(PRJ-\d{2}-\d{3,})$/);
     if (m && KINDS.some((k) => k[0] === m[1])) return J(detailOf(m[1], caps));
     if (m) return J({ error: 'Not found', code: 'NOT_FOUND' }, 404);
@@ -722,4 +724,96 @@ test('wording: Action needed / Pending Cyndi everywhere a status is named (badge
   assert.match(steps, /text: 'Action needed', tone: 'action'/); assert.match(steps, /text: 'Pending Cyndi', tone: 'wait'/);
   assert.match(read('portal/dashboard/mockups-tab.js'), /\['review', 'Action needed', \['submitted'\], 'amber'\][\s\S]*\['cyndi', 'Pending Cyndi', \['todo', 'returned'\], 'blue'\]/);
   assert.match(read('portal/dashboard/tabs-common.js'), /WAITING_PREFIX = 'Waiting for Cyndi: '/, 'the detailed waiting texts keep their wording');
+});
+// ---------------------------------------------------------------- Purchase order step with orders, order progress, legacy links
+const ORDERS = (over = {}) => ({
+  project: { projectNo: 'PRJ-26-004', title: 'Kit four' }, access: { lines: true, money: true }, progress: { label: 'Shipped \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 1 },
+  orders: [
+    { orderNo: 'ORD-26-004-01', status: 'delivered', statusLabel: 'Delivered', createdAt: '2026-03-02', updatedAt: '2026-03-20', pieces: 30, placedBy: { by: 'client', name: 'Mia Chen' }, shipments: [],
+      shipTo: { name: 'HRT Austin', address1: '1 Main St', address2: '', city: 'Austin', state: 'TX', postalCode: '78701', countryCode: 'US' },
+      lines: [{ name: 'Hoodie <b>x</b>', sku: 'HD-1', color: 'Black', size: 'M', qty: 30, decoration: 'Embroidery', unitPrice: 20, setupFee: 50, printFee: 1.5, additionalFee: 5, lineTotal: 700 }],
+      totals: { goods: 600, setupFees: 50, printFees: 45, additionalFees: 5, total: 700 } },
+    { orderNo: 'ORD-26-004-02', status: 'shipped', statusLabel: 'Shipped', createdAt: '2026-03-05', updatedAt: '2026-03-21', pieces: 10, placedBy: { by: 'cyndi', name: 'Cyndi Global' }, shipments: [], shipTo: null,
+      lines: [{ name: 'Tote', sku: 'TB-2', color: 'Natural', size: 'OS', qty: 10, decoration: '', unitPrice: 5, setupFee: 0, printFee: 0, additionalFee: 0, lineTotal: 50 }],
+      totals: { goods: 50, setupFees: 0, printFees: 0, additionalFees: 0, total: 50 } },
+  ], ...over,
+});
+const orderPage = (caps, orders, search = '?project=PRJ-26-004&step=order') => page({ caps, search, routes: (url) => {
+  if (url === '/api/client/projects/PRJ-26-004') { const d = detailOf('PRJ-26-004', caps); d.project = proj('PRJ-26-004', 'Kit four', 'done', caps, { orderProgress: { label: 'Shipped \u00b7 1 of 2 orders', orders: 2 } }); return J(d); }
+  if (url === '/api/client/projects/PRJ-26-004/orders') return J(orders);
+  return undefined;
+} });
+test('Purchase order step with orders: the order list and the newest order\'s detail (lines, setup / print / additional fee per line, totals, who placed it); no confirm screen', async () => {
+  const calls = [];
+  const ctx = await orderPage(ADMIN, ORDERS());
+  ctx.sandbox.openOrderForm = (no) => calls.push(no);
+  ctx.P.go('PRJ-26-004', 'order'); await flush();
+  assert.deepEqual(calls, [], 'the confirm screen is not mounted when the project has orders');
+  const t = texts(ctx.project);
+  assert.match(t, /Purchase orders/);
+  assert.match(t, /ORD-26-004-01.*Delivered.*2026-03-02.*Mia Chen.*30.*\$700\.00/);
+  assert.match(t, /ORD-26-004-02.*Shipped.*Cyndi Global, on your behalf.*10.*\$50\.00/);
+  const heads = allNodes(ctx.project).filter((n) => n.tag === 'th').map((n) => n.textContent);
+  assert.deepEqual(heads.slice(0, 6), ['Order', 'Status', 'Placed', 'Placed by', 'Pieces', 'Amount']);
+  assert.deepEqual(heads.slice(6), ['Product', 'Colour', 'Size', 'Qty', 'Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'], 'the newest order is selected');
+  assert.match(t, /Tote.*TB-2.*Natural.*OS.*10.*\$5\.00/);
+  const rows = allNodes(ctx.project).filter((n) => n.hasClass('ps-order-row'));
+  click(rows[0]); await flush();
+  const t2 = texts(ctx.project);
+  assert.match(t2, /Hoodie <b>x<\/b>/, 'hostile text is text, never markup');
+  assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'b' && n.textContent === 'x').length, 0);
+  assert.match(t2, /\$20\.00.*\$50\.00.*\$1\.50.*\$5\.00.*\$700\.00/, 'unit price and the three fees are separate columns');
+  assert.match(t2, /Products\$600\.00.*Setup fees\$50\.00.*Print fees\$45\.00.*Additional fees\$5\.00.*Order total\$700\.00/);
+  assert.match(t2, /Deliver toHRT Austin, 1 Main St, Austin, TX, 78701, US/);
+  assert.ok(ctx.fetches().includes('/api/client/projects/PRJ-26-004/orders'));
+});
+test('Purchase order step for a role without order.view: status only, no lines and no amounts in the DOM', async () => {
+  const slim = ORDERS({ access: { lines: false, money: false } });
+  for (const o of slim.orders) { delete o.lines; delete o.totals; delete o.shipTo; }
+  const ctx = await orderPage(VIEWER, slim);
+  const t = texts(ctx.project);
+  assert.match(t, /ORD-26-004-01.*Delivered/);
+  assert.match(t, /ORD-26-004-02.*Shipped/);
+  assert.doesNotMatch(t, /\$\d/, 'no amount');
+  assert.doesNotMatch(t, /Hoodie|Unit price|Setup fee|Amount/);
+  assert.match(t, /visible to your company admin/);
+});
+test('Purchase order step: a failed orders request shows Retry; a project with no order shows the confirm screen', async () => {
+  const bad = await page({ search: '?project=PRJ-26-004&step=order', routes: (url) => {
+    if (url === '/api/client/projects/PRJ-26-004') { const d = detailOf('PRJ-26-004', ADMIN); d.project = proj('PRJ-26-004', 'Kit four', 'done', ADMIN); return J(d); }
+    if (url === '/api/client/projects/PRJ-26-004/orders') return J({ error: 'x' }, 500);
+    return undefined;
+  } });
+  assert.ok(buttonsWithText(bad.project, /Retry|Try again/i).length >= 1, texts(bad.project));
+});
+test('order progress: the label shows in the project list rows, the board cards and the project header; projects without orders show none', async () => {
+  const ctx = await page({ routes: (url) => {
+    if (url === '/api/client/projects') { const l = listOf(ADMIN); l.projects[3].orderProgress = { label: 'Order confirmed \u00b7 Shipped', orders: 1 }; return J(l); }
+    return undefined;
+  } });
+  const rows = allNodes(ctx.projects).filter((n) => n.hasClass('ps-tr'));
+  assert.match(rows.find((r) => r.textContent.includes('Kit four')).textContent, /Order confirmed · Shipped/);
+  assert.doesNotMatch(rows.find((r) => r.textContent.includes('Kit one')).textContent, /Order confirmed/);
+  const head = await orderPage(ADMIN, ORDERS());
+  assert.match(texts(head.header), /Shipped · 1 of 2 orders/);
+});
+test('legacy ?view=purchase-orders and ?view=orders open Projects; ?order=ORD-.. opens that order\'s project (by its number), anything else Projects', async () => {
+  for (const search of ['?view=purchase-orders', '?view=orders']) {
+    const ctx = await page({ search });
+    assert.deepEqual(ctx.views.at(-1), ['projects', null], search);
+  }
+  const hit = await page({ search: '?view=purchase-orders&order=ORD-26-004-02' });
+  assert.deepEqual(hit.views.at(-1)[1], { project: 'PRJ-26-004', step: 'order' });
+  assert.equal(hit.P.state.ui.order.orderNo, 'ORD-26-004-02', 'that order is the selected one');
+  const miss = await page({ search: '?view=purchase-orders&order=ORD-26-777-01' });
+  assert.deepEqual(miss.views.at(-1), ['projects', null], 'no such project in this company');
+  const cat = await page({ search: '?view=orders&order=SHOWCASE-20260101-001' });
+  assert.deepEqual(cat.views.at(-1), ['projects', null], 'a Catalog order has no project: Projects until Order history exists');
+});
+test('static: the order step builds DOM only, keeps no promise at module level, and the nav has no Purchase Orders item', () => {
+  const pv = read('portal/dashboard/project-views.js');
+  assert.ok(!/\.innerHTML\s*=/.test(pv));
+  assert.ok(!/^\s*(var|let|const)\s+\w+\s*=\s*(await\s+)?(fetch|T\.request)\(/m.test(pv), 'no promise kept in a module-level variable');
+  assert.doesNotMatch(read('portal/dashboard/index.html'), /data-view="purchase-orders"/);
+  assert.doesNotMatch(read('portal/dashboard/access.js'), /purchase-orders/);
 });

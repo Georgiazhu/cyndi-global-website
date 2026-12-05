@@ -612,13 +612,13 @@ test('portal dashboard: the address bar follows the tab on screen (?view=), so a
     return new URL(loc.href).search + new URL(loc.href).hash;
   };
   const base = 'http://x/portal/dashboard/';
-  assert.equal(run(base + '?view=purchase-orders', 'tab-mockups'), '?view=tab-mockups', 'the reported case: Mockups tab with a purchase-orders URL');
-  assert.equal(run(base + '?view=purchase-orders#mockups', 'orders'), '?view=purchase-orders', 'a stale tab hash is dropped when another tab opens');
+  assert.equal(run(base + '?view=requisitions', 'tab-mockups'), '?view=tab-mockups', 'the reported case: Mockups tab with a requisitions URL');
+  assert.equal(run(base + '?view=requisitions#mockups', 'portals'), '?view=requisitions', 'a stale tab hash is dropped when another tab opens');
   assert.equal(run(base + '#mockups?project=PRJ-26-005', 'tab-mockups'), '?view=tab-mockups#mockups?project=PRJ-26-005', 'its own hash stays');
   assert.equal(run(base + '?view=inventory', 'projects'), '', 'Projects is the default screen: no parameter');
   assert.equal(run(base + '?view=projects', 'project', 'PRJ-26-003', 'shortlist'), '?project=PRJ-26-003&step=shortlist', 'a project page replaces ?view=');
   assert.equal(run(base + '?project=PRJ-26-003&step=mockups', 'project', 'PRJ-26-003', 'overview'), '?project=PRJ-26-003', 'the overview has no step');
-  assert.equal(run(base + '?project=PRJ-26-003&step=mockups', 'orders'), '?view=purchase-orders', 'leaving a project drops project and step');
+  assert.equal(run(base + '?project=PRJ-26-003&step=mockups', 'portals'), '?view=requisitions', 'leaving a project drops project and step');
   assert.equal(run(base, 'portals'), '?view=requisitions');
 });
 // ---------------------------------------------------------------- multi-image designs and images in comments

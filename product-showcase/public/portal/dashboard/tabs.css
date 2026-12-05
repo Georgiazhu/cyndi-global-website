@@ -316,7 +316,6 @@ body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #
 .ico::before,.mainnav nav [data-view]::before,.mainnav nav a[href="/showcase/"]::before,.ps-crumbs>a.ps-crumb:first-child::before,.ps-search-icon::before{content:"";display:inline-block;width:15px;height:15px;margin-right:7px;background-color:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat;flex:0 0 15px}
 .mainnav nav a[href="/showcase/"]::before{--ico:var(--i-grid)}
 .mainnav nav [data-view=projects]::before{--ico:var(--i-folder)}
-.mainnav nav [data-view=purchase-orders]::before{--ico:var(--i-file)}
 .mainnav nav [data-view=requisitions]::before{--ico:var(--i-clip)}
 .mainnav nav [data-view=inventory]::before{--ico:var(--i-box)}
 .mainnav nav [data-view=team]::before{--ico:var(--i-users)}
@@ -615,3 +614,10 @@ details.mw-group>summary.mw-gh{cursor:pointer}
 #projectNote .ps-waitline{margin:0;padding:8px 12px;border:1px solid var(--line,#E7E9EE);border-radius:10px;background:#FAFAF9}
 #projectDetails{max-width:1120px;margin:0 auto;padding:8px 24px 40px}
 .ps-details>summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink2,#374151);padding:8px 0}
+
+/* Purchase order step (project-views.js): the order progress label in the list / header and the order table */
+.ps-prog-order{display:block;font-size:10.5px;color:var(--muted,#6B7280);margin-top:1px}
+.ps-order-progress{margin-top:6px}
+.ps-order-row{cursor:pointer}
+.ps-order-row.ps-order-on{background:#F3F6FA}
+.ps-order-totals{margin-top:12px}

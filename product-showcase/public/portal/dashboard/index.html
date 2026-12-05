@@ -192,7 +192,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261208d" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261209a" />
 </head>
 <body>
 
@@ -201,7 +201,6 @@ tr:last-child td{border-bottom:0}
   <nav class="nav-pending" aria-label="Portal">
     <a href="/showcase/" data-nav="catalog">Catalog</a>
     <button data-view="projects" class="active">Projects</button>
-    <button data-view="purchase-orders">Purchase Orders</button>
     <button data-view="requisitions">Requisitions</button>
     <button data-view="inventory">Inventory</button>
     <button data-view="team" id="navTabTeam" class="hidden">Team</button>
@@ -236,19 +235,11 @@ tr:last-child td{border-bottom:0}
 <!-- PROJECT DETAILS (summary and recent activity, collapsed) under the step content of a project page opened without a step -->
 <div id="projectDetails" class="hidden"></div>
 
-<!-- PURCHASE ORDERS -->
-<section class="view" id="view-orders">
-  <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
-  <div class="band"><h1>Purchase Orders</h1><div class="meta" id="ordersMeta">Company purchase orders from projects. Confirming one adds units to your stock.</div></div>
-  <div class="info" id="idInfo"></div>
-  <div class="section"><h2>Purchase order pool</h2><div class="body tight"><table><thead><tr><th>PO ID</th><th>Channel</th><th>Project</th><th>Items</th><th>Units</th><th>Total</th><th>Created</th><th>Status</th><th>Stock effect</th></tr></thead><tbody id="orderRows"></tbody></table></div></div>
-</section>
-
 <!-- REQUISITIONS -->
 <section class="view" id="view-portals">
   <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
   <h1 class="ways-head">Requisitions</h1>
-  <p class="ways-sub">Requisitions are requests to use stock: submitting one reserves / reduces units, while rejecting or cancelling it releases them back. Purchase Orders replenish stock.</p>
+  <p class="ways-sub">Requisitions are requests to use stock: submitting one reserves / reduces units, while rejecting or cancelling it releases them back. Purchase orders, which you follow in each project, replenish stock.</p>
 
   <div class="ways">
     <div class="way">
@@ -331,7 +322,7 @@ tr:last-child td{border-bottom:0}
 <!-- INVENTORY -->
 <section class="view" id="view-inventory">
   <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
-  <div class="band"><h1>Inventory</h1><div class="meta">Purchase Orders add stock; Requisitions draw it down. Rejected or cancelled requests release stock back.</div></div>
+  <div class="band"><h1>Inventory</h1><div class="meta">Purchase orders add stock; Requisitions draw it down. Rejected or cancelled requests release stock back.</div></div>
   <div class="section"><h2>Stock on hand</h2><div class="body tight"><table><thead><tr><th>SKU</th><th>Product</th><th>Color</th><th>Size</th><th>PO in</th><th>Req out</th><th>On hand</th></tr></thead><tbody id="invRows"></tbody></table></div></div>
 </section>
 
@@ -394,7 +385,6 @@ function apply(d){
   projects=d.projects||[];orders=d.orders||[];inventory=d.inventory||[];
   showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
   live=!!d.user;
-  $('ordersMeta').textContent=(live?'Live D1 data · ':'Preview data · ')+'Company purchase orders from projects. Confirming one adds units to your stock; requisitions are under Requisitions.';
   renderAll();
   if(pendingOrder&&projects.some(x=>x.id===pendingOrder))openOrderForm(pendingOrder);
 }
@@ -437,15 +427,15 @@ async function act(body,after){
 
 function navKeyOf(v,project){
   if(project)return 'projects';
-  return {orders:'purchase-orders',portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
+  return {portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
 }
 function setView(v,opts){
-  // New labels use purchase-orders / requisitions; keep old deep links working.
-  v=v==='purchase-orders'?'orders':v==='requisitions'?'portals':v==='dashboard'?'projects':v; // the old Dashboard is part of Projects
+  // New labels use requisitions; keep old deep links working. The old Purchase Orders screen is gone: orders live in their project (Purchase order step).
+  v=v==='purchase-orders'||v==='orders'?'projects':v==='requisitions'?'portals':v==='dashboard'?'projects':v; // the old Dashboard is part of Projects
   const project=opts&&opts.project||'',step=opts&&opts.step||'';
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+v));
-  // The top navigation item of the screen (navKeyOf): the nav buttons use the public names (purchase-orders, requisitions), the screens
-  // the old ones (orders, portals); a project page and its steps belong under Projects.
+  // The top navigation item of the screen (navKeyOf): the nav buttons use the public names (requisitions), the screens
+  // the old ones (portals); a project page and its steps belong under Projects.
   const navView=navKeyOf(v,project);
   document.querySelectorAll('.mainnav [data-view]').forEach(x=>{const on=x.dataset.view===navView;x.classList.toggle('active',on);if(on)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');});
   document.body.classList.toggle('in-project',!!project);
@@ -454,12 +444,12 @@ function setView(v,opts){
   window.scrollTo(0,0);
 }
 // Keep the address bar equal to the screen, so a reload or a shared link opens the same screen. ?view= uses the public names
-// (purchase-orders, requisitions); the Dashboard has no parameter; a project page is ?project=PRJ-..&step=.. (no step = overview).
+// (requisitions); the Dashboard has no parameter; a project page is ?project=PRJ-..&step=.. (no step = overview).
 // A #shortlist / #mockups hash belongs to its own tab only.
 function syncViewUrl(v,project,step){
   try{
     const u=new URL(location.href);
-    const pub=v==='orders'?'purchase-orders':v==='portals'?'requisitions':v;
+    const pub=v==='portals'?'requisitions':v;
     if(project){
       u.searchParams.delete('view');u.searchParams.set('project',project);
       if(step&&step!=='overview')u.searchParams.set('step',step);else u.searchParams.delete('step');
@@ -504,7 +494,8 @@ function openOrderForm(id){
 function confirmOrder(){
   const p=projects.find(x=>x.id===currentProject);if(!p)return;
   // Only the project number travels: the server ignores lines, prices and channel.
-  act({action:'confirmOrder',projectNo:p.id},()=>setView('purchase-orders'));
+  // then back to the project's Purchase order step, which now lists the new order
+  act({action:'confirmOrder',projectNo:p.id},()=>{if(window.CyndiPortal)window.CyndiPortal.go(p.id,'order');else setView('projects');});
 }
 const CHANNEL_NAMES={M1:'M1 · Bulk',M2:'M2 · Rewards',M3:'M3 · Personal',M4:'M4 · Open'};
 function channelPill(ch){const c=['M3','M4'].includes(ch)?'individual':'company';return '<span class="pill '+c+'">'+esc(CHANNEL_NAMES[ch]||ch||'M1')+'</span>';}
@@ -525,22 +516,6 @@ function personalRequestCard(o){
     +'<button class="btn gray small" data-review="reject" data-order="'+esc(o.orderNo)+'">Reject & release stock</button></div></div>';
 }
 function isReqOrder(o){return o?.kind==='REQUISITION'||(!o?.kind&&!!o?.portalId);}
-function renderOrders(){
-  const purchase=orders.filter(o=>!isReqOrder(o));
-  $('orderRows').innerHTML=purchase.map(o=>{
-    const items=o.items.map(i=>{
-      const fees=[i[7]?('setup '+money(i[7])):'',i[8]?('print '+money(i[8])+'/pc'):''].filter(Boolean).join(', ');
-      return esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+esc(i[3])+') · '+money(i[6]||0)+(fees?' ['+esc(fees)+']':'');
-    }).join('<br>');
-    const cancelled=String(o.status||'').toLowerCase()==='cancelled';
-    return '<tr><td><b>'+esc(o.id)+'</b>'+(o.createdOnBehalf?'<div style="font-size:11px;color:var(--muted);margin-top:3px">Created by Cyndi on behalf of '+esc(o.createdOnBehalf.for||'your team')+'</div>':'')+'</td><td>'+channelPill(o.channel||'M1')+'</td><td>'+esc(o.project||'—')+'</td><td>'+items+'</td>'
-      +'<td><b>'+esc(o.items.reduce((a,b)=>a+(Number(b[3])||0),0))+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
-      +'<td><span class="pill '+(cancelled?'orange':'green')+'">'+esc(o.status||'Confirmed')+'</span></td>'
-      +'<td>'+(cancelled?'<span style="color:var(--muted)">No change</span>':'<span class="pill ok">+ Add to stock</span>')+'</td></tr>';
-  }).join('')||'<tr><td colspan="9" style="color:var(--muted)">No purchase orders yet. Create one from a project.</td></tr>';
-  const units=purchase.filter(o=>String(o.status||'').toLowerCase()!=='cancelled').reduce((a,o)=>a+o.items.reduce((x,i)=>x+(Number(i[3])||0),0),0);
-  $('idInfo').innerHTML=esc(purchase.length)+' purchase orders · '+esc(units)+' units added to stock. Individual requests are under Requisitions, where they reduce stock.';
-}
 function renderRequisitions(){
   const reqs=orders.filter(isReqOrder);
   const pending=portalData.pending||[];
@@ -825,7 +800,7 @@ async function reviewOrder(orderNo,decision){
 }
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-function renderAll(){safeRender(renderOrders,'purchase-orders');safeRender(renderRequisitions,'requisitions');safeRender(renderInventory,'inventory');safeRender(renderPortals,'portals');loadPortals();}
+function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(renderInventory,'inventory');safeRender(renderPortals,'portals');loadPortals();}
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
@@ -840,7 +815,7 @@ document.addEventListener('click',e=>{
 // Keep admin pushes visible without a manual refresh.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 setInterval(()=>{if(!document.hidden)load()},30000);
-// Deep links: ?view=purchase-orders|requisitions|inventory|team|projects (old orders/portals still work). A project page (?project=) and the
+// Deep links: ?view=requisitions|inventory|team|projects (old portals still works; the old purchase-orders / orders links open Projects, see project-views.js). A project page (?project=) and the
 // old ?view=tab-shortlist|tab-mockups|showcase links are opened by project-views.js (route()); here the project screen only replaces the Dashboard
 // so nothing flashes.
 (function(){const q=new URLSearchParams(location.search),v=q.get('view');
@@ -861,12 +836,12 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261208d"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261208d"></script>
-<script src="/portal/dashboard/project-views.js?v=20261208d"></script>
-<script src="/portal/dashboard/item-views.js?v=20261208d"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261208d"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261208d"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261208d"></script>
+<script src="/portal/dashboard/access.js?v=20261209a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261209a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261209a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261209a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261209a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261209a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261209a"></script>
 </body>
 </html>

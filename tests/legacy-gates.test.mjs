@@ -621,6 +621,7 @@ test('create order for client: the admin page has the button (disabled with the 
   assert.match(page, /action:'previewClientOrder'/); assert.match(page, /action:'createOrderForClient'/);
   assert.match(page, /data-up=/);
   assert.match(page, /Created by Cyndi on behalf of/);
-  const portal = readFileSync(new URL('../product-showcase/public/portal/dashboard/index.html', import.meta.url), 'utf8');
-  assert.match(portal, /Created by Cyndi on behalf of '\+esc\(o\.createdOnBehalf/);
+  // the Portal marks such an order in the project's Purchase order step (project-views.js), not on a separate Purchase Orders tab
+  const portal = readFileSync(new URL('../product-showcase/public/portal/dashboard/project-views.js', import.meta.url), 'utf8');
+  assert.match(portal, /on your behalf/);
 });

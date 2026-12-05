@@ -5,7 +5,7 @@
  *
  *   401                              -> nothing here (the dashboard sends the visitor to the sign-in page)
  *   403 NO_MEMBERSHIP / MEMBER_DISABLED -> /portal/no-access/ (public sign-ups land here: no company, no data)
- *   200                              -> hide Projects / Purchase Orders / Requisitions / Inventory / Team without their capability
+ *   200                              -> hide Projects / Requisitions / Inventory / Team without their capability
  * Any other answer (network error, unexpected body) shows the nav as it is (Team stays hidden): the server decides, never this file.
  *
  * NAV_ITEMS is THE list of the Portal navigation: keys, labels, order and capabilities. The markup in index.html has the same items in
@@ -18,14 +18,12 @@
   var NAV_ITEMS = [
     { key: 'catalog', label: 'Catalog', any: [] },
     { key: 'projects', label: 'Projects', any: ['shortlist.view'] },
-    { key: 'purchase-orders', label: 'Purchase Orders', any: ['order.view'] },
     { key: 'requisitions', label: 'Requisitions', any: ['redemption.manage', 'delivery.plan'] },
     { key: 'inventory', label: 'Inventory', any: ['inventory.view'] },
     { key: 'team', label: 'Team', any: ['users.manage'] },
   ];
   var TABS = {
     projects: ['shortlist.view'],
-    'purchase-orders': ['order.view'],
     requisitions: ['redemption.manage', 'delivery.plan'],
     inventory: ['inventory.view'],
     team: ['users.manage'],

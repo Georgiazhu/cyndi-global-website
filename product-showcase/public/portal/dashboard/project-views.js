@@ -5,6 +5,8 @@
  *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
  *                                     tasks:[{ type, label, step, projectNo, title }], truncated }
  *   GET /api/client/projects/:no    { project (same fields + brief, deliveryCity), summary, activity[] }
+ *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, lines?, totals? }], progress }
+ * Project payloads may carry orderProgress { label, orders } (status only, no amounts): shown in the list and the project header.
  * The server decides every step state, who the project waits on and the next action (functions/_lib/project-steps.js); this file only draws
  * them. Steps that are not actionable or wait for Cyndi are greyed: they are <span aria-disabled> with no click handler. Every action is still
  * checked by the server (capability, company, gates).
@@ -28,7 +30,7 @@
   var CYNDI_TIP = 'Cyndi is working on this';
   var STEP_STATE_TEXT = { done: 'done', current: 'action needed', waiting: 'pending Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
   var STEP_SUB = { done: 'Done', current: 'Action needed', waiting: 'Pending Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
-  var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
+  var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, orders: {}, ordersBusy: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
 
   function can(c) { return !!S.caps && S.caps.has(c); }
   function nodeOf(id) { return doc.getElementById(id); }
@@ -74,7 +76,8 @@
       dots.appendChild(h('span', { class: 'ps-mdot ps-mdot-' + s.state + (i > 0 && i <= reach ? ' ps-mon' : ''), title: s.label + ': ' + (s.state === 'waiting' ? CYNDI_TIP : txt) }, h('span', { class: 'ps-vh', text: s.label + ' (' + txt + ')' })));
     });
     var nt = nextText(p);
-    return h('div', { class: 'ps-prog' }, [dots, h('div', { class: 'ps-prog-txt' }, [h('b', { class: 'ps-prog-stage', text: p.stage || '' }), nt ? h('span', { class: 'ps-prog-next', text: nt }) : null])]);
+    return h('div', { class: 'ps-prog' }, [dots, h('div', { class: 'ps-prog-txt' }, [h('b', { class: 'ps-prog-stage', text: p.stage || '' }), nt ? h('span', { class: 'ps-prog-next', text: nt }) : null,
+      p.orderProgress && p.orderProgress.label ? h('span', { class: 'ps-prog-order', text: p.orderProgress.label }) : null])]);
   }
   function openBtn(no, step, text, cls, enabled, reason) {
     if (!enabled) return h('button', { type: 'button', class: 'btn ' + (cls || '') + ' ps-greyed', disabled: true, title: reason || '', text: text });
@@ -100,7 +103,8 @@
         return c;
       })())]));
     var meta = [p.projectNo, p.company, p.neededBy ? 'Delivery target ' + p.neededBy : ''].filter(Boolean).join(' \u00b7 ');
-    box.appendChild(h('div', { class: 'ps-head' }, [h('span', { class: 'ps-avatar', 'aria-hidden': 'true', text: T.initials(p.title) }), h('div', { class: 'ps-head-main' }, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta })]), statusBadge(p)]));
+    box.appendChild(h('div', { class: 'ps-head' }, [h('span', { class: 'ps-avatar', 'aria-hidden': 'true', text: T.initials(p.title) }), h('div', { class: 'ps-head-main' }, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta }),
+      p.orderProgress && p.orderProgress.label ? h('div', { class: 'ps-order-progress' }, [h('span', { class: 'ps-vh', text: 'Orders: ' }), h('span', { class: 'pill ps-pill-cyndi', text: p.orderProgress.label })]) : null]), statusBadge(p)]));
     var steps = p.steps || [], reach = reachedIndex(steps);
     var list = h('ol', { class: 'ps-stepper' });
     steps.forEach(function (s, i) {
@@ -185,6 +189,64 @@
       h('p', { class: 'hint', text: m ? m.submitted + ' to review · ' + m.withCyndi + ' pending Cyndi · ' + m.approved + ' approved' : 'Designs are visible to members with mockup access.' })])];
   }
 
+  // ---------- Purchase order step: the project's orders (list + detail), or the confirm screen when there is none ----------
+  var ORDER_PILL = { delivered: 'pill green', cancelled: 'pill tb-muted' };
+  function orderPill(o) { return h('span', { class: 'ps-st ' + (ORDER_PILL[o.status] || 'pill ps-pill-cyndi'), text: o.statusLabel || o.status }); }
+  function usd(n) { return '$' + (Number(n) || 0).toFixed(2); }
+  function placedText(o) { var b = o.placedBy || {}; return b.by === 'cyndi' ? 'Cyndi Global, on your behalf' : (b.name || 'Your company'); }
+  function loadOrders(no) {
+    if (S.ordersBusy[no]) return;
+    S.ordersBusy[no] = true;
+    T.request('GET', '/api/client/projects/' + enc(no) + '/orders').then(function (r) {
+      S.ordersBusy[no] = false;
+      if (r.kind === 'auth') { T.goLogin(); return; }
+      if (r.kind === 'ok' && r.data && Array.isArray(r.data.orders)) S.orders[no] = { data: r.data };
+      else if (!S.orders[no] || !S.orders[no].data) S.orders[no] = { failed: r.kind || 'error' }; // keep the last good list on a failed refresh
+      if (S.cur && S.cur.no === no && S.detail[no]) draw(S.detail[no]);
+    });
+  }
+  function selectedOrder(no, orders) {
+    var want = S.ui.order && S.ui.order.no === no ? S.ui.order.orderNo : '';
+    return orders.filter(function (o) { return o.orderNo === want; })[0] || orders[orders.length - 1];
+  }
+  function orderListPanel(p, data) {
+    var money = !!(data.access && data.access.money), sel = selectedOrder(p.projectNo, data.orders);
+    var head = ['Order', 'Status', 'Placed', 'Placed by', 'Pieces'].concat(money ? ['Amount'] : []);
+    var rows = data.orders.map(function (o) {
+      var tr = h('tr', { class: 'ps-tr ps-order-row' + (o === sel ? ' ps-order-on' : ''), tabindex: '0', role: 'button', 'aria-pressed': o === sel ? 'true' : 'false', 'aria-label': 'Show ' + o.orderNo }, [
+        h('td', null, h('b', { text: o.orderNo })), h('td', null, orderPill(o)), h('td', { text: o.createdAt }), h('td', { text: placedText(o) }), h('td', { text: String(o.pieces) })]
+        .concat(money ? [h('td', { text: o.totals ? usd(o.totals.total) : '' })] : []));
+      var pick = function () { S.ui.order = { no: p.projectNo, orderNo: o.orderNo }; draw(S.detail[p.projectNo]); };
+      tr.addEventListener('click', pick);
+      tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
+      return tr;
+    });
+    var nodes = [panel('Purchase orders', [
+      h('p', { class: 'hint', text: 'Orders Cyndi produces for this project. Each order is made from your confirmed Shortlist.' }),
+      h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])])];
+    if (!(data.access && data.access.lines)) nodes.push(h('p', { class: 'hint', text: 'Products and amounts are visible to your company admin.' }));
+    else nodes.push(orderDetailPanel(sel, money));
+    return nodes;
+  }
+  function orderDetailPanel(o, money) {
+    var cols = ['Product', 'Colour', 'Size', 'Qty'].concat(money ? ['Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'] : []);
+    var rows = (o.lines || []).map(function (l) {
+      return h('tr', null, [h('td', null, [h('b', { text: l.name }), h('div', { class: 'ps-row-sub', text: [l.sku, l.decoration].filter(Boolean).join(' \u00b7 ') })]), h('td', { text: l.color || '\u2014' }), h('td', { text: l.size || '\u2014' }), h('td', { text: String(l.qty) })]
+        .concat(money ? [h('td', { text: usd(l.unitPrice) }), h('td', { text: usd(l.setupFee) }), h('td', { text: usd(l.printFee) }), h('td', { text: usd(l.additionalFee) }), h('td', { text: usd(l.lineTotal) })] : []));
+    });
+    var kv = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), h('b', { text: v })]); };
+    var info = [kv('Status', o.statusLabel || o.status), kv('Placed', o.createdAt + ' \u00b7 ' + placedText(o)), kv('Pieces', String(o.pieces))];
+    var sh = o.shipTo;
+    if (sh) info.push(kv('Deliver to', [sh.name, sh.address1, sh.address2, sh.city, sh.state, sh.postalCode, sh.countryCode].filter(Boolean).join(', ')));
+    var body = [h('div', { class: 'ps-kvs' }, info),
+      h('table', null, [h('thead', null, h('tr', null, cols.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(cols.length), class: 'hint', text: 'No lines.' })))])];
+    if (money && o.totals) {
+      var t = o.totals;
+      body.push(h('div', { class: 'ps-kvs ps-order-totals' }, [kv('Products', usd(t.goods)), kv('Setup fees', usd(t.setupFees)), kv('Print fees', usd(t.printFees)), kv('Additional fees', usd(t.additionalFees)), kv('Order total', usd(t.total))]));
+    }
+    return panel(o.orderNo, body);
+  }
+
   function fillProjectView(nodes) {
     var sec = nodeOf('view-project');
     if (!sec) return;
@@ -238,6 +300,7 @@
     remember(no);
     setView('project', { project: no, step: step });
     var cached = S.detail[no];
+    if (step === 'order') loadOrders(no); // always fresh when the step is opened (an order may have been placed or moved on)
     if (cached) draw(cached);
     else { fillProjectView([T.skeleton(3)]); T.show(nodeOf('projectHeader'), false); }
     var my = ++S.seq;
@@ -262,7 +325,14 @@
     var mount = null;
     if (step === 'shortlist' && live && can('shortlist.view')) mount = 'shortlist';
     else if (step === 'mockups' && (live || (s && s.state === 'waiting')) && can('mockup.view')) mount = 'mockups';
-    else if (step === 'order' && live) mount = 'order';
+    var ord = null; // the Purchase order step: the orders of the project, or the confirm screen while there is none
+    if (step === 'order' && live) {
+      var os = S.orders[p.projectNo];
+      if (!os) { loadOrders(p.projectNo); ord = [T.skeleton(3)]; }
+      else if (os.data && os.data.orders.length) ord = orderListPanel(p, os.data);
+      else if (os.data) mount = 'order';
+      else ord = [T.stateBox(os.failed, { onRetry: function () { delete S.orders[p.projectNo]; draw(S.detail[p.projectNo]); } })];
+    }
     // the grey "Waiting for Cyndi: ..." line (project-level text) above content that is read-only because Cyndi has the turn
     showNote(asked === 'overview' && p.waitingOn === 'cyndi' && p.waitingText ? p.waitingText : '');
     showDetails(asked === 'overview' ? d : null);
@@ -273,7 +343,8 @@
     S.mounted = '';
     if (activeSection() !== 'view-project') setView('project', { project: p.projectNo, step: asked }); // no scroll jump on a refresh; no step in the address stays none
     var nodes;
-    if (step === 'brief') nodes = briefPanel(d);
+    if (ord) nodes = ord;
+    else if (step === 'brief') nodes = briefPanel(d);
     else if (step === 'showcase') nodes = showcasePanel(d);
     else if (step === 'mockups' && live) nodes = mockupsStatusPanel(p, s);
     else if (s) nodes = waitingPanel(s);
@@ -417,6 +488,7 @@
     var a = activeSection();
     if (S.cur) {
       var no = S.cur.no, my = ++S.seq;
+      if (S.cur.step === 'order') loadOrders(no);
       return fetchDetail(no).then(function (r) { if (my === S.seq && r.kind === 'ok' && S.cur && S.cur.no === no) draw(S.detail[no]); });
     }
     if (a === 'view-projects') return refreshList();
@@ -434,9 +506,26 @@
       setView('projects');
       return;
     }
-    var target = v === 'purchase-orders' ? 'orders' : v === 'requisitions' ? 'portals' : v;
-    var screens = { projects: 1, orders: 1, portals: 1, inventory: 1, team: 1 };
+    if (v === 'purchase-orders' || v === 'orders') { legacyOrderLink(q.get('order') || q.get('orderNo') || ''); return; } // the Purchase Orders tab is gone
+    var target = v === 'requisitions' ? 'portals' : v;
+    var screens = { projects: 1, portals: 1, inventory: 1, team: 1 };
     setView(Object.prototype.hasOwnProperty.call(screens, target) ? target : 'projects'); // the old Dashboard address opens Projects
+  }
+  // Old ?view=purchase-orders / ?view=orders links open Projects. A link to one order (?order=ORD-26-012-01) opens that order's project when the
+  // company has it (the order number ends with the project's last digits); anything else (a Catalog order, an unknown number) opens Projects,
+  // until Order history exists.
+  function legacyOrderLink(orderNo) {
+    var m = /^ORD-\d{2}-(\d{3,})-\d{2,}$/.exec(String(orderNo || '').toUpperCase());
+    if (!m || (S.known && !can('shortlist.view'))) { setView('projects'); return; }
+    var find = function () { return ((S.list && S.list.projects) || []).filter(function (p) { return String(p.projectNo).split('-').pop() === m[1]; })[0]; };
+    var open = function () {
+      var hit = find();
+      if (!hit) { setView('projects'); return; }
+      S.ui.order = { no: hit.projectNo, orderNo: String(orderNo).toUpperCase() };
+      go(hit.projectNo, 'order');
+    };
+    if (S.list) { open(); return; }
+    loadList().then(open);
   }
   var started = false;
   function observe(id, fn) {
@@ -464,7 +553,7 @@
       route();
     });
   }
-  global.CyndiPortal = { openProject: function (no, step) { return openProject(no, step); }, go: go, leaveProject: leaveProject, route: route, start: start, stepUrl: stepUrl, state: S };
+  global.CyndiPortal = { legacyOrderLink: legacyOrderLink, openProject: function (no, step) { return openProject(no, step); }, go: go, leaveProject: leaveProject, route: route, start: start, stepUrl: stepUrl, state: S };
   if (doc && doc.readyState === 'loading') doc.addEventListener('DOMContentLoaded', function () { setTimeout(start, 0); });
   else if (doc) setTimeout(start, 0);
 })(typeof window !== 'undefined' ? window : globalThis);

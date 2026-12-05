@@ -14,8 +14,8 @@ const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, PUBLIC), 'utf8');
 const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
 const haveApp = existsSync(new URL('src/components/PortalNav.jsx', SHOWCASE));
-const ORDER = ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'];
-const KEYS = ['catalog', 'projects', 'purchase-orders', 'requisitions', 'inventory', 'team'];
+const ORDER = ['Catalog', 'Projects', 'Requisitions', 'Inventory', 'Team'];
+const KEYS = ['catalog', 'projects', 'requisitions', 'inventory', 'team'];
 const page = read('portal/dashboard/index.html');
 const access = read('portal/dashboard/access.js');
 // access.js NAV_ITEMS, read from the file itself
@@ -27,7 +27,7 @@ const markupItems = () => {
 const appItems = () => [...readFileSync(new URL('src/components/PortalNav.jsx', SHOWCASE), 'utf8')
   .matchAll(/key: '([\w-]+)', label: '([^']+)', href: '([^']+)', icon: '\w+', any: \[([^\]]*)\]/g)]
   .map((m) => ({ key: m[1], label: m[2], href: m[3], any: [...m[4].matchAll(/'([\w.]+)'/g)].map((x) => x[1]) }));
-test('one list: Catalog first, then Projects, Purchase Orders, Requisitions, Inventory, Team, in access.js, the Portal markup and the Catalog app', () => {
+test('one list: Catalog first, then Projects, Requisitions, Inventory, Team (no Purchase Orders tab: orders live in their project), in access.js, the Portal markup and the Catalog app', () => {
   assert.deepEqual(NAV_ITEMS.map((i) => i.label), ORDER);
   assert.deepEqual(NAV_ITEMS.map((i) => i.key), KEYS);
   assert.deepEqual(markupItems(), NAV_ITEMS.map((i) => ({ key: i.key, label: i.label })), 'the markup is the same list in the same order');
@@ -39,7 +39,7 @@ test('one list: Catalog first, then Projects, Purchase Orders, Requisitions, Inv
 test('the Catalog app renders the same list (keys, labels, order, capabilities) and links to the same pages', { skip: !haveApp }, () => {
   const items = appItems();
   assert.deepEqual(items.map(({ key, label, any }) => ({ key, label, any })), NAV_ITEMS.map(({ key, label, any }) => ({ key, label, any })));
-  assert.deepEqual(items.map((i) => i.href), ['/showcase/', '/portal/dashboard/', '/portal/dashboard/?view=purchase-orders', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
+  assert.deepEqual(items.map((i) => i.href), ['/showcase/', '/portal/dashboard/', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
   const portalHref = /<a href="([^"]+)" data-nav="catalog">/.exec(page)[1];
   assert.equal(portalHref, items[0].href, 'both copies link the Catalog to the same address');
 });
@@ -96,25 +96,26 @@ test('per role: the visible items keep the list order; the nav stays hidden unti
 });
 // --- the active item for every page / URL type ---------------------------------------------------------------------------------
 const navKeyOf = Function(`${/function navKeyOf\(v,project\)\{[\s\S]*?\n\}/.exec(page)[0]}; return navKeyOf;`)();
-test('active item: every screen and URL type maps to the item of the page shown (purchase orders and requisitions were never highlighted before)', () => {
+test('active item: every screen and URL type maps to the item of the page shown', () => {
   const cases = [
     // [setView argument as the page and project-views.js call it, project, expected item]
-    ['projects', '', 'projects'], ['orders', '', 'purchase-orders'], ['portals', '', 'requisitions'], ['inventory', '', 'inventory'], ['team', '', 'team'],
+    ['projects', '', 'projects'], ['orders', '', 'projects'], ['portals', '', 'requisitions'], ['inventory', '', 'inventory'], ['team', '', 'team'],
     ['project', 'PRJ-26-004', 'projects'], ['orderform', 'PRJ-26-004', 'projects'], ['tab-shortlist', '', 'projects'], ['tab-mockups', '', 'projects'],
     ['orders', 'PRJ-26-004', 'projects'], ['nonsense', '', 'projects'],
   ];
   for (const [v, project, want] of cases) assert.equal(navKeyOf(v, project), want, `${v} ${project}`);
   const keys = new Set(markupItems().map((i) => i.key));
   for (const [v, project] of cases) assert.ok(keys.has(navKeyOf(v, project)), 'always an existing nav item');
-  // setView: the public names (?view=purchase-orders) are mapped to the screens first, then back to the nav item
+  // setView: the public names (?view=requisitions) are mapped to the screens first, then back to the nav item; the old purchase-orders / orders names open Projects
   const setView = /function setView\(v,opts\)\{[\s\S]*?\n\}/.exec(page)[0];
-  assert.match(setView, /v=v==='purchase-orders'\?'orders':v==='requisitions'\?'portals'/);
+  assert.match(setView, /v=v==='purchase-orders'\|\|v==='orders'\?'projects':v==='requisitions'\?'portals'/);
   assert.match(setView, /const navView=navKeyOf\(v,project\);/);
   assert.match(setView, /document\.querySelectorAll\('\.mainnav \[data-view\]'\)\.forEach\(x=>\{const on=x\.dataset\.view===navView;x\.classList\.toggle\('active',on\);if\(on\)x\.setAttribute\('aria-current','page'\)/);
   assert.match(page, /document\.querySelectorAll\('\.mainnav \[data-view\]'\)\.forEach\(b=>b\.addEventListener\('click'/);
   // deep links: ?view= (old names too) and ?project=&step= go through project-views.js route() -> setView, back/forward too (popstate)
   const pv = read('portal/dashboard/project-views.js');
-  assert.match(pv, /var target = v === 'purchase-orders' \? 'orders' : v === 'requisitions' \? 'portals' : v;/);
+  assert.match(pv, /var target = v === 'requisitions' \? 'portals' : v;/);
+  assert.match(pv, /if \(v === 'purchase-orders' \|\| v === 'orders'\) \{ legacyOrderLink\(/);
   assert.match(pv, /global\.addEventListener\('popstate', route\)/);
 });
 test('the Catalog app: Catalog is current on the Catalog, Projects inside a project Showcase; the current item carries aria-current', { skip: !haveApp }, () => {
@@ -129,5 +130,5 @@ test('cache busting: every Portal dashboard script and the stylesheet carry the 
   const vs = [...page.matchAll(/\/portal\/dashboard\/[\w.-]+\.(?:js|css)\?v=(\w+)/g)].map((m) => m[1]);
   assert.ok(vs.length >= 8);
   assert.equal(new Set(vs).size, 1, 'one version for all');
-  assert.notEqual(vs[0], '20261207l', 'bumped with this change');
+  assert.notEqual(vs[0], '20261208d', 'bumped with this change');
 });
