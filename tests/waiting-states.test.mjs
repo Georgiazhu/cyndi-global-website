@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { boot, flush, allNodes, buttonsWithText } from './helpers/tabs-dom-stub.mjs';
+import { boot, flush, click, allNodes, buttonsWithText } from './helpers/tabs-dom-stub.mjs';
 import { loadDashboard } from '../functions/_lib/dashboard.js';
 import { mockupIds } from './helpers/mockup-fixture.mjs';
 import { httpWorld } from './helpers/mockup-http-fixture.mjs';
@@ -44,35 +44,40 @@ async function portal({ open, mockups, shortlist, caps = CAPS }) {
   ctx.section = open === 'mockups' ? ctx.nodes.secMock : ctx.nodes.secShort;
   return ctx;
 }
-const cards = (ctx) => allNodes(ctx.section).filter((n) => n.hasClass && n.hasClass('tb-product'));
-const noActions = (n) => !buttonsWithText(n, /^Approve$|^Return with reason$|^Post comment$/).length && !allNodes(n).some((x) => x.tag === 'textarea');
+const panes = (ctx) => allNodes(ctx.section).filter((n) => n.hasClass && (n.hasClass('mw-preview') || n.hasClass('mw-panel')));
+const noActions = (n) => !buttonsWithText(n, /^Approve$|^Request changes$|^Post comment$/).length && !allNodes(n).some((x) => x.tag === 'textarea');
 // ---------------------------------------------------------------- Mockups tab
-test('Mockups tab: a todo mockup is a greyed read-only card "Waiting for Cyndi: first design in progress", product info stays', async () => {
+test('Mockups tab: a todo mockup is a greyed read-only workspace "Waiting for Cyndi: first design in progress", product info stays', async () => {
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo()])] } });
-  const [card] = cards(c);
-  assert.ok(card.hasClass('tb-waiting'), 'shared waiting class');
-  assert.match(card.textContent, /Waiting for Cyndi: first design in progress/);
-  assert.match(card.textContent, /Hoodie/); assert.match(card.textContent, /CW-HOOD-01/);
-  assert.ok(noActions(card), 'no Approve / Return buttons and no comment box');
+  const [preview, panel] = panes(c);
+  assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'), 'shared waiting class on both panes');
+  assert.match(c.section.textContent, /With Cyndi \(1\)/);
+  assert.match(panel.textContent, /Waiting for Cyndi: first design in progress/);
+  assert.match(preview.textContent, /Hoodie/); assert.match(preview.textContent, /CW-HOOD-01/);
+  assert.ok(noActions(panel) && noActions(preview), 'no Approve / Request changes buttons and no comment box');
   assert.ok(!c.section.textContent.includes('waiting for your approval'), 'a todo card does not count as waiting for the client');
 });
 test('Mockups tab: a returned mockup is greyed "Waiting for Cyndi: revising after your feedback", reason, images and comments stay readable, no actions', async () => {
   const c = await portal({ open: 'mockups', mockups: { groups: [group([returned()])] } });
-  const [card] = cards(c);
-  assert.ok(card.hasClass('tb-waiting'));
-  assert.match(card.textContent, /Waiting for Cyndi: revising after your feedback/);
-  assert.match(card.textContent, /Logo is too small/); assert.match(card.textContent, /First round/);
-  assert.ok(allNodes(card).some((n) => n.tag === 'img' && /\/api\/client\/mockup-files\/77\?kind=comment/.test(n.attrs.src || '')), 'the return images are still shown');
-  assert.ok(allNodes(card).some((n) => n.tag === 'img' && n.attrs.src === '/api/client/mockup-files/101'), 'the latest design preview stays');
-  assert.ok(noActions(card));
-  assert.match(card.textContent, /Comments are paused/);
+  const [preview, panel] = panes(c);
+  assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'));
+  assert.match(c.section.textContent, /Changes requested \(1\)/);
+  assert.match(panel.textContent, /Waiting for Cyndi: revising after your feedback/);
+  assert.match(panel.textContent, /Logo is too small/); assert.match(panel.textContent, /First round/);
+  assert.ok(allNodes(panel).some((n) => n.tag === 'img' && /\/api\/client\/mockup-files\/77\?kind=comment/.test(n.attrs.src || '')), 'the return images are still shown');
+  assert.ok(allNodes(preview).some((n) => n.tag === 'img' && n.attrs.src === '/api/client/mockup-files/101'), 'the latest design preview stays');
+  assert.ok(noActions(panel) && noActions(preview));
+  assert.match(panel.textContent, /Comments are paused/);
 });
-test('Mockups tab: a submitted mockup is NOT greyed and keeps Approve / Return; the "waiting for your approval" count only counts submitted ones', async () => {
+test('Mockups tab: a submitted mockup is NOT greyed and keeps Approve / Request changes; the "waiting for your approval" count only counts submitted ones', async () => {
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo({ id: 10 }), returned({ id: 12 }), mk({ id: 13 })])], counts: { toReview: 1 } } });
-  const list = cards(c);
-  assert.deepEqual(list.map((n) => n.hasClass('tb-waiting')), [true, true, false], 'ordered by id: todo, returned, submitted');
-  const live = list[2];
-  assert.ok(buttonsWithText(live, /^Approve$/).length && buttonsWithText(live, /^Return with reason$/).length);
+  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [false, false], 'the first pending product opens, not greyed');
+  assert.ok(buttonsWithText(c.section, /^Approve$/).length && buttonsWithText(c.section, /^Request changes$/).length);
+  assert.deepEqual(c.section.querySelectorAll('.mw-tab').map((t) => t.textContent), ['Pending (1)', 'Approved (0)', 'Changes requested (1)', 'With Cyndi (1)']);
+  click(buttonsWithText(c.section, /^Changes requested \(1\)$/)[0]);
+  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'returned: greyed');
+  click(buttonsWithText(c.section, /^With Cyndi \(1\)$/)[0]);
+  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'todo: greyed');
   assert.match(c.section.textContent, /1 mockup waiting for your approval\./);
 });
 // ---------------------------------------------------------------- Projects tab mapping

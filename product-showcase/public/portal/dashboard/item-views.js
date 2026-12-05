@@ -365,7 +365,7 @@
     var d = v && v.decision;
     if (!d || (v.status !== 'approved' && v.status !== 'returned')) return null;
     var ret = v.status === 'returned';
-    var text = (ret ? 'Returned' : 'Approved') + (d.by ? ' by ' + d.by : '') + (d.at ? ' on ' + T.when(d.at) : '') + (ret && d.reason ? '. Reason: ' + d.reason : '.');
+    var text = (ret ? (o && o.returnedWord) || 'Returned' : 'Approved') + (d.by ? ' by ' + d.by : '') + (d.at ? ' on ' + T.when(d.at) : '') + (ret && d.reason ? '. Reason: ' + d.reason : '.');
     var cls = T.isAdmin() ? 'msg ' + (ret ? 'err' : 'ok') : 'info' + (ret ? ' tb-returned' : '');
     var box = h('div', { class: cls, text: text });
     var pics = ret && o && o.commentUrl ? commentImages(d.images, o.commentUrl, 'Return reason image') : null;

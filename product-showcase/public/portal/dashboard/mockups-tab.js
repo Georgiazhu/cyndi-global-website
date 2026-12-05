@@ -8,6 +8,9 @@
  *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 3 `images` when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
  *   POST /api/client/projects/:no/assets  multipart field "file"          (asset.upload; PNG/JPEG/WebP, 10 MB)
+ * Phase 3 layout: ONE workspace per project (one product at a time): the product queue on the left (Pending / Approved / Changes requested / With Cyndi),
+ * the design preview with its set of images in the centre, the decision panel on the right (Approve, Request changes with a comment and pictures,
+ * the thread). After Approve or Request changes the workspace moves on to the next pending product. No version compare; waiting states stay greyed.
  * Roles: client_admin approves or returns; client_designer views, comments, uploads brand assets; client_viewer has no tab.
  * No e-mail is sent by anything here (D31): the page says "Cyndi is preparing your designs (N of M ready)" instead.
  */
@@ -23,7 +26,7 @@
   var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 3;
   var FILE_ROUTE = '/api/client/mockup-files/';
 
-  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {} };
+  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {}, ws: {}, advance: null };
   function can(c) { return S.caps.has(c); }
   function phaseLabel(p) { var s = String(p || '').replace(/_/g, ' ').toLowerCase(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
 
@@ -135,7 +138,7 @@
     var p = g.project || {};
     var prog = g.progress || {};
     var ready = num(prog.ready), total = num(prog.total);
-    var cards = objs(g.mockups).sort(function (a, b) { return num(a.id) - num(b.id); });
+    var cards = objs(g.mockups).filter(function (v) { return BUCKET_KEYS.indexOf(v.status) >= 0; }).sort(function (a, b) { return num(a.id) - num(b.id); });
     var removed = objs(g.removed);
     var confirmed = g.selectionConfirmed === true;
     var summary = h('summary', null, [
@@ -153,20 +156,162 @@
       else if (total > 0 && ready < total) body.appendChild(h('div', { class: 'tb-banner tb-banner-muted tb-progress', role: 'status', text: 'Cyndi is preparing your designs (' + ready + ' of ' + total + ' ready)' }));
       else if (total > 0) body.appendChild(h('div', { class: 'tb-banner tb-banner-muted tb-progress', role: 'status', text: 'All ' + total + (total === 1 ? ' design is' : ' designs are') + ' ready for your review.' }));
     }
-    var list = h('div', { class: 'tb-vers' });
-    cards.forEach(function (v) { list.appendChild(renderCard(g, v, false)); });
-    if (list.firstChild) body.appendChild(list);
+    if (cards.length) body.appendChild(renderWorkspace(g, cards));
     else if (confirmed && !S.status) body.appendChild(T.emptyBox('No design submitted yet', 'Cyndi is working on your designs. They appear here as soon as the first one is ready.'));
     if (removed.length) {
       var hist = h('details', { class: 'tb-history', open: S.status === 'void' }, h('summary', { text: 'No longer in your selection (' + removed.length + ')' }));
       var hl = h('div', { class: 'tb-vers' });
-      removed.forEach(function (v) { hl.appendChild(renderCard(g, v, true)); });
+      removed.forEach(function (v) { hl.appendChild(renderCard(g, v)); });
       hist.appendChild(hl); body.appendChild(hist);
     }
     body.appendChild(renderAssets(g));
     return h('details', { class: 'tb-group', open: true }, [summary, body]);
   }
-
+  // ---------- the workspace of one project: queue | preview | decision panel ----------
+  // The four buckets are the four server statuses a client can see: submitted = Pending (your turn), approved, returned = Changes requested
+  // (Cyndi is revising), todo = With Cyndi (first design in progress). The last two are greyed and read-only.
+  var BUCKETS = [['submitted', 'Pending', 'pill wait'], ['approved', 'Approved', 'pill ok'], ['returned', 'Changes requested', 'pill tb-warn'], ['todo', 'With Cyndi', 'pill company']];
+  var BUCKET_KEYS = BUCKETS.map(function (b) { return b[0]; });
+  function bucketLabel(status) { for (var i = 0; i < BUCKETS.length; i++) if (BUCKETS[i][0] === status) return BUCKETS[i]; return [status, String(status || ''), 'pill tb-muted']; }
+  function pill(status) { var b = bucketLabel(status); return h('span', { class: b[2], text: b[1] }); }
+  function sameId(a, b) { return String(a) === String(b); }
+  // Which product is open: the one the person chose; after an approval or a change request the next pending one (the first pending one after it,
+  // else the first pending one); with nothing pending the product just handled; first load: the first pending product, else the first bucket that has one.
+  function chooseSelection(ws, cards, advance) {
+    var pending = cards.filter(function (c) { return c.status === 'submitted'; });
+    if (advance) {
+      var nxt = pending.filter(function (c) { return num(c.id) > num(advance.from); })[0] || pending[0];
+      var same = cards.filter(function (c) { return sameId(c.id, advance.from); })[0];
+      var pick = nxt || same;
+      if (pick) { ws.sel = pick.id; ws.tab = pick.status; return pick; }
+    }
+    var cur = cards.filter(function (c) { return sameId(c.id, ws.sel); })[0];
+    if (cur) { ws.tab = cur.status; return cur; }
+    var tabs = [ws.tab].concat(BUCKET_KEYS);
+    for (var i = 0; i < tabs.length; i++) {
+      var first = cards.filter(function (c) { return c.status === tabs[i]; })[0];
+      if (first) { ws.tab = first.status; ws.sel = first.id; return first; }
+    }
+    ws.sel = null; return null;
+  }
+  function renderWorkspace(g, cards) {
+    var no = String((g.project || {}).projectNo || '');
+    var ws = S.ws[no] || (S.ws[no] = { tab: 'submitted', sel: null });
+    var adv = S.advance && S.advance.project === no ? S.advance : null;
+    if (adv) S.advance = null;
+    var root = h('div', { class: 'mw' });
+    var focusId = null;
+    function paint() {
+      var cur = chooseSelection(ws, cards, adv); adv = null;
+      T.clear(root);
+      root.appendChild(renderQueue(g, cards, ws, cur, function (tab, id) {
+        ws.tab = tab; ws.sel = id;
+        if (id == null) { var first = cards.filter(function (c) { return c.status === tab; })[0]; ws.sel = first ? first.id : null; }
+        focusId = id != null ? id : ws.tab; paint();
+      }));
+      if (cur) {
+        root.appendChild(renderPreview(g, cur));
+        root.appendChild(renderPanel(g, cur));
+      } else root.appendChild(h('div', { class: 'mw-empty' }, T.emptyBox('Nothing in this list', 'Choose another list on the left.')));
+      if (focusId != null) {
+        var el = root.querySelector('[data-mw-item="' + String(focusId) + '"]') || root.querySelector('[data-mw-tab="' + String(focusId) + '"]');
+        if (el && el.focus) el.focus();
+        focusId = null;
+      }
+    }
+    paint();
+    return root;
+  }
+  // The queue: the four lists with their counts (buttons, aria-pressed) and the products of the open list.
+  function renderQueue(g, cards, ws, cur, choose) {
+    var nav = h('div', { class: 'mw-tabs', role: 'group', 'aria-label': 'Mockup lists' });
+    BUCKETS.forEach(function (b) {
+      var n = cards.filter(function (c) { return c.status === b[0]; }).length;
+      var on = ws.tab === b[0];
+      nav.appendChild(h('button', { type: 'button', class: 'mw-tab' + (on ? ' mw-tab-on' : ''), 'data-mw-tab': b[0], 'aria-pressed': on ? 'true' : 'false', disabled: n === 0 && !on, text: b[1] + ' (' + n + ')', onclick: function () { choose(b[0], null); } }));
+    });
+    var list = h('ul', { class: 'mw-list' });
+    cards.filter(function (c) { return c.status === ws.tab; }).forEach(function (v) {
+      var open = cur && sameId(v.id, cur.id);
+      var name = v.productName || v.sku || 'Product';
+      var item = h('button', { type: 'button', class: 'mw-item' + (open ? ' mw-item-on' : '') + (v.status === 'todo' || v.status === 'returned' ? ' mw-item-wait' : ''), 'data-mw-item': String(v.id), 'aria-current': open ? 'true' : null, onclick: function () { choose(v.status, v.id); } }, [
+        I.thumb(v.image, name, { fallback: String(name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2) }),
+        h('span', { class: 'mw-itext' }, [h('b', { text: name }), v.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + v.sku }) : null, v.status === 'submitted' && num(v.round) > 0 ? h('span', { class: 'tb-sub', text: 'Round ' + num(v.round) }) : null])
+      ]);
+      list.appendChild(h('li', null, item));
+    });
+    var pend = cards.filter(function (c) { return c.status === 'submitted'; }).length;
+    var hint = !pend ? h('p', { class: 'tb-hint mw-done', role: 'status', text: 'No design is waiting for your review.' }) : null;
+    return h('div', { class: 'mw-queue' }, [nav, hint, list]);
+  }
+  // The preview: product, status, the CURRENT design set (all its images; no older rounds, nothing to compare).
+  function renderPreview(g, v) {
+    var waitText = T.mockupWaitingText(v.status);
+    var box = h('div', { class: 'mw-preview' + (waitText ? ' ' + T.WAITING_CLASS : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
+    var sel = linesText(v.lines);
+    box.appendChild(h('div', { class: 'mw-phead' }, [
+      I.productHead(v, sel ? 'In your selection: ' + sel : ''),
+      h('div', { class: 'tb-vstatus' }, [pill(v.status), num(v.round) > 0 ? h('span', { class: 'tb-sub tb-round', text: 'Round ' + num(v.round) }) : null, v.updatedAt || v.submittedAt ? h('span', { class: 'tb-sub', text: 'Updated ' + T.when(v.updatedAt || v.submittedAt) }) : null])
+    ]));
+    box.appendChild(I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } }));
+    return box;
+  }
+  // The decision panel: waiting note, decision record, Approve, Request changes (comment + up to 3 pictures), the thread and the comment box.
+  function renderPanel(g, v) {
+    var canAct = g.selectionConfirmed === true && v.status === 'submitted';
+    var waitText = T.mockupWaitingText(v.status);
+    var box = h('div', { class: 'mw-panel' + (waitText ? ' ' + T.WAITING_CLASS : '') });
+    var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
+    function showMsg(text, kind, withRefresh) {
+      T.clear(msg); msg.className = 'tb-msg tb-msg-' + (kind || 'err');
+      msg.setAttribute('role', kind === 'ok' ? 'status' : 'alert');
+      msg.appendChild(h('span', { text: text }));
+      if (withRefresh) msg.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Refresh', onclick: function () { load(); } }));
+      T.show(msg, true);
+    }
+    box.appendChild(h('div', { class: 'mw-status' }, [pill(v.status)]));
+    if (waitText) box.appendChild(h('p', { class: 'tb-waiting-label', role: 'status', text: waitText }));
+    if (v.linesChanged) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
+    var dec = I.decision(v, { commentUrl: commentUrl, returnedWord: 'Changes requested' });
+    if (dec) box.appendChild(dec);
+    box.appendChild(msg);
+    if (v.status === 'submitted') {
+      if (can('mockup.approve') && canAct) box.appendChild(decisionControls(g, v, showMsg));
+      else if (can('mockup.approve')) box.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
+      else if (S.caps.known) box.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
+    } else if (v.status === 'returned') {
+      box.appendChild(h('p', { class: 'tb-hint', text: 'You asked for changes. A new round will appear here when Cyndi submits it.' }));
+    } else if (v.status === 'todo') {
+      box.appendChild(h('p', { class: 'tb-hint', text: 'Cyndi is preparing this design. It appears here as soon as it is ready.' }));
+    }
+    if (waitText && v.status === 'returned') box.appendChild(h('p', { class: 'tb-hint tb-waiting-note', text: 'Comments are paused while Cyndi works on this design. Earlier comments stay below.' }));
+    if (v.status !== 'todo') box.appendChild(renderThread(v, showMsg, canAct, true));
+    return box;
+  }
+  // Approve (asks to confirm) and Request changes (a reason is required; up to 3 pictures show the change).
+  function decisionControls(g, v, showMsg) {
+    var id = 'mw' + String(v.id == null ? '' : v.id).replace(/[^A-Za-z0-9_-]/g, '');
+    var approve = I.button('Approve', '');
+    var ta = h('textarea', { id: id + 'r', maxlength: MAX_REASON, rows: 3, 'aria-required': 'true' });
+    var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
+    var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request' });
+    var ret = I.button('Request changes', 'gray');
+    ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; ta.removeAttribute('aria-invalid'); });
+    approve.addEventListener('click', function () { approveDialog(g, v, [approve, ret], showMsg); });
+    ret.addEventListener('click', function () {
+      var reason = ta.value.trim();
+      if (!reason) { ta.setAttribute('aria-invalid', 'true'); showMsg('Tell Cyndi what to change before you request changes.', 'err'); return; }
+      if (reason.length > MAX_REASON) { showMsg('The reason can be at most ' + MAX_REASON + ' characters.', 'err'); return; }
+      T.runAction([approve, ret], function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/return', withImages({ round: v.round, reason: reason, contentHash: v.contentHash }, pick.files())); }).then(function (r) {
+        if (r.kind === 'ok') { S.advance = { project: String((g.project || {}).projectNo || ''), from: v.id }; load('Changes requested. Cyndi will work on a new round.'); return; }
+        showMsg(T.actionMessage(r, 'request changes'), 'err', r.code === 'STALE_VERSION');
+      });
+    });
+    return h('div', { class: 'mw-decide' }, [
+      h('div', { class: 'footbar' }, [approve]),
+      h('div', { class: 'mw-change' }, [T.field(id + 'r', 'Request changes: what should be different?', ta), count, pick.el, h('div', { class: 'footbar' }, [ret])])
+    ]);
+  }
   // ---------- images: always through the signed-in file route (never /api/media) ----------
   function fileUrl(id, kind) { return id == null || id === '' ? '' : FILE_ROUTE + encodeURIComponent(String(id)) + (kind === 'asset' ? '?kind=asset' : kind === 'comment' ? '?kind=comment' : ''); }
   function commentUrl(id) { return fileUrl(id, 'comment'); }
@@ -183,66 +328,33 @@
     return objs(lines).map(function (l) { return [l.colorName, l.size].filter(Boolean).join(' ') + (l.qty != null ? ' × ' + l.qty : ''); }).filter(function (t) { return t.trim(); }).join('; ');
   }
 
-  // ---------- one card per product ----------
-  function renderCard(g, v, readOnly) {
-    var canAct = g.selectionConfirmed === true && !readOnly && v.status !== 'todo' && v.status !== 'returned';
-    // todo / returned: the client has done their part and waits for Cyndi (greyed, read-only; one shared class)
-    var waitText = readOnly ? '' : T.mockupWaitingText(v.status);
-    var card = h('div', { class: 'tb-vcard tb-product' + (v.status === 'submitted' ? ' tb-latest' : '') + (waitText ? ' ' + T.WAITING_CLASS : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
+  // ---------- a product that left the selection: one read-only card (the design is kept for reference) ----------
+  function renderCard(g, v) {
+    var card = h('div', { class: 'tb-vcard tb-product', 'data-mockup': String(v.id == null ? '' : v.id) });
     card.appendChild(I.cardHead(v, { selection: linesText(v.lines), roundText: num(v.round) > 0 ? 'Round ' + num(v.round) : '', when: v.updatedAt || v.submittedAt }));
     var right = h('div', { class: 'tb-vstack' });
     var left = I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } });
-    if (v.linesChanged && !readOnly) right.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
-    if (readOnly) right.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
-
-    if (waitText) right.appendChild(h('p', { class: 'tb-waiting-label', role: 'status', text: waitText }));
+    right.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
     var dec = I.decision(v, { commentUrl: commentUrl });
     if (dec) right.appendChild(dec);
-
-    var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
-    function showMsg(text, kind, withRefresh) {
-      T.clear(msg); msg.className = 'tb-msg tb-msg-' + (kind || 'err');
-      msg.setAttribute('role', kind === 'ok' ? 'status' : 'alert');
-      msg.appendChild(h('span', { text: text }));
-      if (withRefresh) msg.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Refresh', onclick: function () { load(); } }));
-      T.show(msg, true);
-    }
-    right.appendChild(msg);
-
-    if (v.status === 'submitted' && !readOnly) {
-      if (can('mockup.approve') && canAct) {
-        var approve = I.button('Approve', '');
-        var ret = I.button('Return with reason', 'gray');
-        approve.addEventListener('click', function () { approveDialog(g, v, [approve, ret], showMsg); });
-        ret.addEventListener('click', function () { returnDialog(g, v, [approve, ret], showMsg); });
-        right.appendChild(h('div', { class: 'footbar' }, [approve, ret]));
-      } else if (can('mockup.approve')) {
-        right.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
-      } else if (S.caps.known) {
-        right.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
-      }
-    } else if (v.status === 'returned' && !readOnly) {
-      right.appendChild(h('p', { class: 'tb-hint', text: 'Returned to Cyndi. A new round will appear here when Cyndi submits it.' }));
-    }
-    if (waitText) right.appendChild(h('p', { class: 'tb-hint tb-waiting-note', text: 'Comments are paused while Cyndi works on this design. Earlier comments stay below.' }));
     card.appendChild(I.cardBody(left, right));
-    // only the latest set is shown (the gallery above): one mockup per product, no history of older rounds (D32)
-    card.appendChild(renderThread(v, showMsg, canAct));
+    card.appendChild(renderThread(v, function () {}, false, false));
     return card;
   }
-
-  function renderThread(v, showMsg, allowComment) {
-    var wrap = h('div');
+  // The thread of one product. plain = shown open with a heading (the workspace); otherwise the collapsed "Comments (n)" block.
+  function renderThread(v, showMsg, allowComment, plain) {
+    var wrap = h('div', { class: plain ? 'mw-thread' : null });
     var comments = objs(v.comments);
     var ul = h('ul', { class: 'tb-thread' });
     comments.forEach(function (c) {
       var cyndi = String(c.side || c.author_type || '').toLowerCase() === 'cyndi';
       ul.appendChild(h('li', null, [
-        h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cyndi ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cyndi ? 'tb-side-cyndi' : 'tb-side-client'), text: cyndi ? 'Cyndi' : 'Client' }), c.kind === 'return' ? h('span', { class: 'tb-side tb-side-return', text: 'Returned' }) : null, c.at ? h('span', { text: T.when(c.at) }) : null]),
+        h('div', { class: 'tb-who' }, [h('b', { text: c.author || (cyndi ? 'Cyndi' : 'Client') }), h('span', { class: 'tb-side ' + (cyndi ? 'tb-side-cyndi' : 'tb-side-client'), text: cyndi ? 'Cyndi' : 'Client' }), c.kind === 'return' ? h('span', { class: 'tb-side tb-side-return', text: 'Changes requested' }) : null, c.at ? h('span', { text: T.when(c.at) }) : null]),
         h('div', { class: 'tb-body', text: c.body || '' }),
         I.commentImages(c.images, commentUrl)
       ]));
     });
+    if (plain) wrap.appendChild(h('h4', { class: 'mw-thread-title', text: 'Comments (' + comments.length + ')' }));
     if (ul.firstChild) wrap.appendChild(ul);
     else if (comments.length === 0) wrap.appendChild(h('p', { class: 'tb-hint', text: 'No comments yet.' }));
     // Comments live only here (Shortlist has none). Read-only roles and removed products get no box at all.
@@ -263,12 +375,12 @@
       });
       wrap.appendChild(h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), pick.el, post]));
     }
+    if (plain) return wrap;
     if (!comments.length && !wrap.firstChild) return wrap;
     return I.commentsBlock(comments.length, [wrap], S.cOpen, String(v.id));
   }
-
   // ---------- Gate 2 dialogs ----------
-  // approve { round, contentHash }; return { round, reason, contentHash }. The round and the fingerprint come from the card the user is looking at,
+  // approve { round, contentHash } (asks first); request changes (POST .../return) { round, reason, contentHash } is the form on the panel. The round and the fingerprint come from the card the user is looking at,
   // so a design that changed in the meantime is refused by the server (STALE_VERSION) instead of being approved blind.
   function approveDialog(g, v, btns, showMsg) {
     var p = g.project || {};
@@ -278,6 +390,7 @@
       onConfirm: function () {
         return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/approve', { round: v.round, contentHash: v.contentHash }); }).then(function (r) {
           if (r.kind === 'ok') {
+            S.advance = { project: String(p.projectNo || ''), from: v.id };
             var all = r.data && r.data.gate2 && r.data.gate2.ok === true;
             load(all ? 'Mockup approved. Every design of this project is now approved.' : 'Mockup approved.');
             return { ok: true };
@@ -288,27 +401,6 @@
       }
     });
   }
-  function returnDialog(g, v, btns, showMsg) {
-    var ta = h('textarea', { id: 'tbReturnReason', maxlength: MAX_REASON, rows: 4, 'aria-required': 'true' });
-    var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
-    var pick = I.imagePicker({ max: MAX_IMAGES, id: 'tbReturnImages', label: 'Attach images to the return reason' });
-    ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; });
-    T.openModal({
-      title: 'Return ' + (v.productName || 'mockup'), confirmLabel: 'Return to Cyndi', focus: ta,
-      body: h('div', null, [h('p', { text: 'Tell Cyndi what to change. A reason is required. You can add up to 3 pictures that show the change.' }), T.field('tbReturnReason', 'Reason', ta), count, pick.el]),
-      onConfirm: function () {
-        var reason = ta.value.trim();
-        if (!reason) { ta.setAttribute('aria-invalid', 'true'); return { ok: false, message: 'Enter a reason for returning this mockup.' }; }
-        if (reason.length > MAX_REASON) return { ok: false, message: 'The reason can be at most ' + MAX_REASON + ' characters.' };
-        return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/return', withImages({ round: v.round, reason: reason, contentHash: v.contentHash }, pick.files())); }).then(function (r) {
-          if (r.kind === 'ok') { load('Mockup returned to Cyndi.'); return { ok: true }; }
-          if (r.code === 'STALE_VERSION') { showMsg(T.actionMessage(r), 'err', true); return { ok: true }; }
-          return { ok: false, message: T.actionMessage(r, 'return this mockup') };
-        });
-      }
-    });
-  }
-
   // ---------- designer assets (brand files of the project) ----------
   // A client-uploaded asset is the same row as a mockup design (index.html lists client uploads as mockup rows with a "by" line).
   // Bytes come from GET /api/client/mockup-files/:id?kind=asset.

@@ -375,23 +375,23 @@ test('Shortlist: unavailable or forbidden actions show a message, never a fake s
 });
 
 // ---------------------------------------------------------------- Mockups behaviour by role
-test('Mockups: client_admin approves or returns; designer only comments and uploads', async () => {
+test('Mockups: client_admin approves or requests changes; designer only comments and uploads', async () => {
   const data = J({ groups: [mockProject([mockVersion()])] });
   const admin = await portal({ open: 'mockups', mockups: data });
-  assert.ok(admin.btn(/^Approve$/) && admin.btn(/^Return with reason$/));
+  assert.ok(admin.btn(/^Approve$/) && admin.btn(/^Request changes$/));
   assert.match(admin.text(), /1 mockup waiting for your approval/);
   const designer = await portal({ open: 'mockups', caps: CAPS.designer, mockups: data });
-  assert.ok(!designer.btn(/Approve|Return/));
+  assert.ok(!designer.btn(/^Approve$|^Request changes$/));
   assert.match(designer.text(), /Waiting for approval/);
-  for (const c of [admin, designer]) {
-    assert.ok(allNodes(c.section).some((n) => n.tag === 'textarea'), 'comment box');
+  for (const [c, n] of [[admin, 3], [designer, 2]]) {
+    assert.ok(c.section.querySelector('.tb-commentbox textarea'), 'comment box');
     const files = allNodes(c.section).filter((n) => n.tag === 'input' && n.attrs.type === 'file');
-    assert.equal(files.length, 2, 'the asset upload and the comment image picker');
+    assert.equal(files.length, n, n === 3 ? 'the asset upload, the comment image picker and the change-request picker' : 'the asset upload and the comment image picker');
     for (const file of files) assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
   }
   const readOnly = await portal({ open: 'mockups', caps: ['shortlist.view', 'mockup.view'], mockups: data });
   assert.ok(!allNodes(readOnly.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')), 'view-only role: no comment box, no upload');
-  assert.ok(!readOnly.btn(/Approve|Return|Post comment|Upload/));
+  assert.ok(!readOnly.btn(/^Approve$|^Request changes$|Post comment|Upload/));
 });
 
 test('Mockups: images use the signed-in file route, never /api/media', async () => {
@@ -401,22 +401,17 @@ test('Mockups: images use the signed-in file route, never /api/media', async () 
   assert.ok(!c.html().includes('/api/media'));
   assert.match(c.text(), /logo\.png/); assert.match(c.text(), /179 KB/);
 });
-test('Mockups: return needs a reason (dialog stays open, nothing sent), then sends {round, reason, contentHash}', async () => {
+test('Mockups: request changes needs a reason (nothing sent), then sends {round, reason, contentHash}', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
-  click(c.btn(/^Return with reason$/));
-  const dlg = overlay(c);
-  click(c.btn(/^Return to Cyndi$/, dlg)); await flush();
-  assert.match(dlg.textContent, /Enter a reason for returning this mockup\./);
+  click(c.btn(/^Request changes$/)); await flush();
+  assert.match(c.text(), /Tell Cyndi what to change before you request changes\./);
   assert.equal(c.posts().length, 0);
-  assert.ok(overlay(c), 'dialog still open');
-  const ta = dlg.querySelector('textarea');
+  const ta = c.section.querySelector('.mw-change textarea');
   assert.equal(ta.attrs.maxlength, '600');
   ta.value = 'Make logo bigger'; fire(ta, 'input');
-  click(c.btn(/^Return to Cyndi$/, dlg)); await flush();
+  click(c.btn(/^Request changes$/)); await flush();
   assert.deepEqual(c.posts()[0], { url: '/api/client/mockups/302/return', method: 'POST', body: { round: 2, reason: 'Make logo bigger', contentHash: 'd00dfeed1234abcd' } });
-  assert.ok(overlay(c) === null, 'dialog closed after success');
 });
-
 test('Mockups: approve sends round and content hash; STALE_VERSION shows "Content changed, refresh"', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ error: 'x', code: 'STALE_VERSION' }, 409) : undefined) });
   click(c.btn(/^Approve$/)); click(c.btn(/^Approve$/, overlay(c))); await flush();
@@ -428,7 +423,7 @@ test('Mockups: comment box posts the text; empty comment cannot be sent', async 
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
   const post = c.btn(/^Post comment$/);
   assert.equal(post.disabled, true);
-  const ta = allNodes(c.section).find((n) => n.tag === 'textarea');
+  const ta = c.section.querySelector('.tb-commentbox textarea');
   ta.value = '  Looks good  '; fire(ta, 'input');
   assert.equal(post.disabled, false);
   click(post); await flush();
@@ -475,7 +470,7 @@ test('preview mode: off by default; on with ?preview=1 it makes no network call 
   assert.match(c.nodes.secMock.textContent, /Summit|Global Sales Summit/); assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
   c = await run('?preview=1&role=designer');
   assert.ok(!/\$/.test(c.nodes.secShort.textContent)); assert.ok(!buttonsWithText(c.nodes.secShort, /Confirm|Save|Reopen/).length);
-  assert.ok(!buttonsWithText(c.nodes.secMock, /Approve|Return/).length); assert.match(c.nodes.secMock.textContent, /Waiting for approval/);
+  assert.ok(!buttonsWithText(c.nodes.secMock, /^Approve$|^Request changes$/).length); assert.match(c.nodes.secMock.textContent, /Waiting for approval/);
   c = await run('?preview=1&role=viewer');
   assert.ok(c.nodes.navMock.hasClass('hidden')); assert.ok(!c.nodes.navShort.hasClass('hidden'));
   assert.ok(!/\$/.test(c.nodes.secShort.textContent));
@@ -712,14 +707,15 @@ test('item view: one mockup design is the Portal mockup row; the product card us
   const a = pdf.querySelector('a');
   assert.equal(a.textContent, 'PDF'); assert.equal(a.attrs.target, '_blank'); assert.equal(a.attrs.rel, 'noopener'); assert.equal(a.attrs.href, '/api/client/mockup-files/3023?kind=asset');
   assert.ok(has(none.querySelector('.thumb'), 'thumb') && none.querySelector('.thumb').textContent === 'MK', 'no image: <span class="thumb">MK</span>');
-  // status pills, decision box, action bar
-  assert.ok(c.section.querySelector('.tb-vhead .pill.wait'), 'submitted = pill wait');
-  assert.ok(c.section.querySelector('.tb-vhead .pill.tb-warn'), 'returned pill');
-  const info = c.section.querySelector('.info.tb-returned');
-  assert.equal(info.textContent, 'Returned by Fei on 2026-11-24 12:00. Reason: Logo too small');
-  const bar = c.section.querySelector('.footbar');
+  // status pills, decision box, action bar (the workspace opens the pending product first)
+  assert.ok(c.section.querySelector('.mw-phead .pill.wait'), 'submitted = pill wait');
+  const bar = c.section.querySelector('.mw-decide');
   assert.ok(has(c.btn(/^Approve$/, bar), 'btn', 'small') && !c.btn(/^Approve$/, bar).hasClass('gray'));
-  assert.ok(has(c.btn(/^Return with reason$/, bar), 'btn', 'gray', 'small'));
+  assert.ok(has(c.btn(/^Request changes$/, bar), 'btn', 'gray', 'small'));
+  click(c.btn(/^Changes requested \(1\)$/));
+  assert.ok(c.section.querySelector('.mw-phead .pill.tb-warn'), 'returned pill');
+  const info = c.section.querySelector('.info.tb-returned');
+  assert.equal(info.textContent, 'Changes requested by Fei on 2026-11-24 12:00. Reason: Logo too small');
   // client-uploaded asset: same row, "by" line, then the .upload box and a .btn.line.small
   const assets = c.section.querySelector('.tb-assets .section');
   assert.equal(assets.querySelector('h2').textContent, 'Your brand assets');
@@ -742,7 +738,7 @@ test('item view: hostile mockup values stay text in the shared rows and the deci
   assert.ok(!markup.includes('<script') && !markup.includes('<b>alert'), 'no markup from server values');
   assert.ok(markup.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   allNodes(c.section).forEach((n) => Object.entries(n.attrs).forEach(([k, v]) => { assert.ok(!/^on/i.test(k)); if (k === 'src' || k === 'href') assert.ok(!/^\s*javascript:/i.test(v)); }));
-  const img = c.section.querySelector('.tb-vcard .tb-latestimg');
+  const img = c.section.querySelector('.mw-preview .tb-latestimg');
   assert.equal(img.attrs.src, '/api/client/mockup-files/1%22%3E%3Cb%3E', 'id is URL-encoded inside the file route');
 });
 test('item view: legacy shortlist items use the old compact row (thumb | name | sku) in the same section frame', async () => {
