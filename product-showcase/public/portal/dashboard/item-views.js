@@ -232,7 +232,9 @@
     var input = h('input', { type: 'file', accept: PICK_TYPES.join(','), multiple: true, id: o.id || null, 'aria-label': o.label || 'Attach images' });
     var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
     var list = h('ul', { class: 'tb-pickedlist' });
-    var el = h('div', { class: 'tb-picker' }, [input, h('div', { class: 'tb-hint', text: hint }), err, list]);
+    var addBtn = o.compact ? h('button', { type: 'button', class: T.isAdmin() ? 'line sm' : 'btn line small', text: 'Add images', 'aria-label': o.label || 'Add images', onclick: function () { input.click(); } }) : null;
+    if (addBtn) input.className = 'tb-sr';
+    var el = h('div', { class: 'tb-picker' + (addBtn ? ' tb-picker-compact' : '') }, [addBtn, input, h('div', { class: 'tb-hint', text: hint }), err, list]);
     function setErr(t) { err.textContent = t || ''; T.show(err, !!t); }
     function paint() {
       T.clear(list);

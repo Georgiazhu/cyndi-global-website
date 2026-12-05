@@ -54,14 +54,13 @@ async function portal({ caps = CAPS.admin, groups, body, search = '', extra } = 
 }
 const overlay = (ctx) => ctx.doc.body.querySelector('.tb-overlay');
 
-test('Mockups tab: ONE progress header ("Mockups · N of M approved", a segment per product, one legend line) replaces the filter pills and the preparing banner', async () => {
+test('Mockups tab: no progress header, no filter pills and no preparing banner; the list starts with the first group heading', async () => {
   let c = await portal({ groups: [group([card(), card({ id: 12, status: 'approved' }), card({ id: 13, status: 'returned' }), card({ id: 14, status: 'todo' })], { progress: { ready: 3, total: 4 } })] });
-  assert.match(c.section.querySelector('.mw-ptitle').textContent, /^Mockups · 1 of 4 approved$/);
-  assert.deepEqual(c.section.querySelectorAll('.mw-seg').map((x) => x.className.replace('mw-seg ', '')), ['mw-amber', 'mw-green', 'mw-blue', 'mw-blue'], 'one segment per product, coloured by state');
-  assert.match(c.section.querySelector('.mw-legend').textContent, /ApprovedYour reviewWith Cyndi/);
+  assert.ok(!c.section.querySelector('.mw-ptitle') && !c.section.querySelector('.mw-seg') && !c.section.querySelector('.mw-legend') && !/of \d+ approved/.test(c.text()), 'the progress header is gone');
+  assert.equal(c.section.querySelector('.mw-queue').children[0].className.includes('mw-group'), true, 'the list starts with the first group');
   assert.ok(!/preparing your designs/.test(c.text()) && !c.section.querySelector('.mw-tab'), 'no banner, no filter pills');
   c = await portal({ groups: [group([card({ status: 'approved' })], { project: { phase: 'MOCKUP_APPROVED' } })] });
-  assert.match(c.text(), /All designs of this project are approved\./); assert.match(c.section.querySelector('.mw-ptitle').textContent, /1 of 1 approved/);
+  assert.match(c.text(), /All designs of this project are approved\./);
   c = await portal({ groups: [group([], { progress: { ready: 0, total: 2 } })] });
   assert.match(c.text(), /No design submitted yet/);
   c = await portal({ groups: [group([], { selectionConfirmed: false, selectionStatus: 'draft', progress: { ready: 0, total: 0 } })] });
@@ -144,7 +143,7 @@ test('Mockups tab: after Approve or Request changes the workspace moves on to th
   // the last pending product: request changes; nothing pending is left, the product just handled stays open in its new list
   const ta = c.section.querySelector('.mw-change textarea'); ta.value = 'More contrast'; fire(ta, 'input');
   phase = 3; click(c.btn(/^Request changes$/)); await flush();
-  assert.match(open(), /Tote|Cap/); assert.match(c.text(), /With Cyndi \(1\)/); assert.ok(!/Your review \(/.test(c.text()), 'no review group is left'); assert.match(c.section.querySelector('.mw-ptitle').textContent, /2 of 3 approved/);
+  assert.match(open(), /Tote|Cap/); assert.match(c.text(), /With Cyndi \(1\)/); assert.ok(!/Your review \(/.test(c.text()), 'no review group is left');
   assert.ok(c.section.querySelector('.mw-preview.tb-waiting'), 'the product waiting for Cyndi is greyed');
 });
 test('Mockups tab: STALE_VERSION offers a refresh that loads again; other failures stay readable in the dialog', async () => {
@@ -248,7 +247,7 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
   const c = await run('?preview=1&role=admin');
   const text = c.nodes.secMock.textContent;
   assert.equal(c.calls.length, 0);
-  assert.match(text, /Mockups · \d of \d approved/); assert.ok(!/Cyndi is preparing your designs/.test(text), 'the banner is gone');
+  assert.ok(!/of \d+ approved/.test(text) && !/Cyndi is preparing your designs/.test(text), 'no header, no banner');
   assert.match(text, /No longer in your selection \(1\)/);
   assert.ok(!/Embroidered Cap|Cap front \(draft\)/.test(text), 'a todo mockup and a file in preparation never reach the client');
   assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
@@ -812,7 +811,18 @@ test('workspace: no version compare and no history of earlier rounds, no e-mail 
   assert.ok(!/compare|history of|earlier round/i.test(code.replace(/removed\.length|tb-history/g, '')), 'nothing to compare');
   assert.ok(!/e-?mail/i.test(code));
   const css = src('portal/dashboard/tabs.css');
-  assert.match(css, /\.mw\{display:grid;grid-template-columns:250px minmax\(0,1fr\) 340px/, 'list | preview | panel'); assert.match(css, /\.mw-bar\{display:flex/);
+  assert.match(css, /\.mw\{display:grid;grid-template-columns:minmax\(0,280px\) minmax\(0,1fr\) minmax\(0,300px\)/, 'list | preview (the rest) | panel <= 300'); assert.match(css, /\.wrap:has\(#view-tab-mockups\.active\)\{max-width:1360px\}/, 'the page column grows for this step'); assert.match(css, /\.mw>\*\{min-width:0\}/); assert.match(css, /\.mw-itext b\{display:-webkit-box;-webkit-line-clamp:2/, 'names clamp to 2 lines'); assert.match(css, /\.mw-preview,\.mw-panel\{position:relative;z-index:1;isolation:isolate/, 'own stacking context'); assert.ok(!/\.mw-bar\{/.test(css));
   assert.match(css, /@media\(max-width:700px\)\{\.mw\{grid-template-columns:minmax\(0,1fr\)\}/, 'stacked on a narrow screen');
   assert.match(css, /body\.in-project #view-tab-mockups \.tb-bar\{display:none\}/, 'inside a project the queue replaces the status filter');
+});
+
+test('workspace rows: the full name and subtitle are tooltips; the panel has Approve and Request changes side by side and a compact Add images button', async () => {
+  const long = 'DEMO 22oz Van Metro Sport Bottle — Push/Pull Cap 4CP Duplex';
+  const c = await portal({ groups: [group([card({ productName: long })])] });
+  const row = c.section.querySelector('.mw-item');
+  assert.equal(row.querySelector('.mw-itext b').attrs.title, long); assert.ok(row.querySelector('.mw-isub').attrs.title);
+  const bar = c.section.querySelector('.mw-actions');
+  assert.deepEqual(bar.querySelectorAll('button').map((b) => b.textContent), ['Approve', 'Request changes']);
+  assert.equal(c.section.querySelector('.mw-change textarea').attrs.rows, '3');
+  assert.ok(c.btn(/^Add images$/, c.section.querySelector('.mw-change')), 'a small Add images button');
 });

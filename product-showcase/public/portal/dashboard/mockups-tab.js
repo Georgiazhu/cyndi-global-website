@@ -8,7 +8,7 @@
  *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 3 `images` when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
  *   POST /api/client/projects/:no/assets  multipart field "file"          (asset.upload; PNG/JPEG/WebP, 10 MB)
- * Phase 3 layout: ONE workspace per project (one product at a time): on the left a progress header and ONE product list grouped Your review / With Cyndi / Approved / No longer in your selection,
+ * Phase 3 layout: ONE workspace per project (one product at a time): on the left ONE product list grouped Your review / With Cyndi / Approved / No longer in your selection,
  * the design preview with its set of images in the centre, the decision panel on the right (Approve, Request changes with a comment and pictures,
  * the thread). After Approve or Request changes the workspace moves on to the next pending product. No version compare; waiting states stay greyed.
  * Roles: client_admin approves or returns; client_designer views, comments, uploads brand assets; client_viewer has no tab.
@@ -217,19 +217,6 @@
     paint();
     return root;
   }
-  // The progress header: "Mockups · N of M approved" and ONE thin bar with a segment per product (void products are not counted), then a one-line legend.
-  function progressHeader(cards) {
-    var live = cards.filter(function (c) { return c.status !== 'void'; });
-    var done = live.filter(function (c) { return c.status === 'approved'; }).length;
-    var bar = h('div', { class: 'mw-bar', role: 'img', 'aria-label': done + ' of ' + live.length + ' approved' });
-    live.forEach(function (c) { bar.appendChild(h('span', { class: 'mw-seg mw-' + COLOR_OF[c.status], title: (c.productName || 'Product') + ': ' + (PILL_OF[c.status] || [''])[0] })); });
-    var legend = h('p', { class: 'mw-legend' }, [
-      h('span', { class: 'mw-key' }, [h('i', { class: 'mw-dot mw-green' }), 'Approved']),
-      h('span', { class: 'mw-key' }, [h('i', { class: 'mw-dot mw-amber' }), 'Your review']),
-      h('span', { class: 'mw-key' }, [h('i', { class: 'mw-dot mw-blue' }), 'With Cyndi'])
-    ]);
-    return h('div', { class: 'mw-progress' }, [h('h3', { class: 'mw-ptitle', text: 'Mockups · ' + done + ' of ' + live.length + ' approved' }), bar, legend]);
-  }
   // Row subtitle: where the product is and what happens next.
   function rowSub(v) {
     var r = num(v.round) > 0 ? ' · round ' + num(v.round) : '';
@@ -258,13 +245,13 @@
     var wait = v.status === 'todo' || v.status === 'returned' || v.status === 'void';
     var item = h('button', { type: 'button', class: 'mw-item' + (open ? ' mw-item-on' : '') + (wait ? ' mw-item-wait' : ''), 'data-mw-item': String(v.id), 'aria-current': open ? 'true' : null, onclick: function () { choose(v.id); } }, [
       I.thumb(v.image, name, { fallback: String(name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2) }),
-      h('span', { class: 'mw-itext' }, [h('b', { text: name }), v.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + v.sku }) : null, h('span', { class: 'tb-sub mw-isub', text: rowSub(v) }), flow(v)])
+      h('span', { class: 'mw-itext' }, [h('b', { text: name, title: name }), v.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + v.sku, title: 'SKU ' + v.sku }) : null, h('span', { class: 'tb-sub mw-isub', text: rowSub(v), title: rowSub(v) }), flow(v)])
     ]);
     return h('li', null, item);
   }
   // The queue: the progress header, then ONE list in workflow order with a small heading and count per group; empty groups are hidden; the grey group is collapsed.
   function renderQueue(cards, cur, choose) {
-    var box = h('div', { class: 'mw-queue' }, progressHeader(cards));
+    var box = h('div', { class: 'mw-queue' });
     GROUPS.forEach(function (gr) {
       var rows = cards.filter(function (c) { return gr[2].indexOf(c.status) >= 0; });
       if (!rows.length) return;
@@ -329,7 +316,7 @@
     var approve = I.button('Approve', '');
     var ta = h('textarea', { id: id + 'r', maxlength: MAX_REASON, rows: 3, 'aria-required': 'true' });
     var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
-    var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request' });
+    var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request', compact: true });
     var ret = I.button('Request changes', 'gray');
     ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; ta.removeAttribute('aria-invalid'); });
     approve.addEventListener('click', function () { approveDialog(g, v, [approve, ret], showMsg); });
@@ -343,8 +330,8 @@
       });
     });
     return h('div', { class: 'mw-decide' }, [
-      h('div', { class: 'footbar' }, [approve]),
-      h('div', { class: 'mw-change' }, [T.field(id + 'r', 'Request changes: what should be different?', ta), count, pick.el, h('div', { class: 'footbar' }, [ret])])
+      h('div', { class: 'footbar' + ' mw-actions' }, [approve, ret]),
+      h('div', { class: 'mw-change' }, [T.field(id + 'r', 'To request changes, say what should be different', ta), count, pick.el])
     ]);
   }
   // ---------- images: always through the signed-in file route (never /api/media) ----------
@@ -385,7 +372,7 @@
       var ta = h('textarea', { id: id, maxlength: MAX_COMMENT, rows: 2 });
       var post = h('button', { type: 'button', class: 'btn line small', text: 'Post comment', disabled: true });
       ta.addEventListener('input', function () { post.disabled = !ta.value.trim(); });
-      var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to the comment' });
+      var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to the comment', compact: plain });
       post.addEventListener('click', function () {
         var body = ta.value.trim();
         if (!body) return;
