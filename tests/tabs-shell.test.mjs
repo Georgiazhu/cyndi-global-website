@@ -277,7 +277,8 @@ test('Shortlist: fingerprint tooltip on the status chip, no revision label, no v
   assert.match(c.html(), /title="Fingerprint a41f09c2"/);
   const names = allNodes(c.section).filter((n) => n.tag === 'h3').map((n) => n.textContent);
   assert.deepEqual(names, ['Has draft', 'Older']);
-  assert.doesNotMatch(c.text(), /revision \d/, 'the technical revision number is not shown');
+  assert.equal((c.text().match(/revision \d/g) || []).length, 1, 'the revision shows only once, in the "Submitted to Cyndi on <date> · revision n" banner (owner, phase 3)');
+  assert.match(c.section.querySelectorAll('.tb-banner-confirmed').map((n) => n.textContent).join(' '), /Submitted to Cyndi( on \S+ \S+)? · revision 2\./);
   assert.doesNotMatch(c.text(), /History|Superseded|Version history|\bv\d\b|version/i, 'one sheet per project: no history, no version wording');
   assert.equal(allNodes(c.section).filter((n) => n.tag === 'details' && /tb-history/.test(n.attrs.class || '')).length, 0);
   assert.ok(!c.html().includes('value="superseded"'), 'no Superseded status filter');

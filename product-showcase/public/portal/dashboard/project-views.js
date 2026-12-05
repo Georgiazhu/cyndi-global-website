@@ -87,7 +87,7 @@
   }
 
   // ---------- project header: breadcrumb + title + stepper ----------
-  function renderHeader(p, step) {
+  function renderHeader(p, step, viewKey) {
     var box = nodeOf('projectHeader');
     if (!box) return;
     T.clear(box);
@@ -107,7 +107,7 @@
       var live = s.state === 'done' || s.state === 'current';
       var kids = [h('span', { class: 'ps-dot', text: s.state === 'done' ? '\u2713' : s.state === 'waiting' ? '\u25F7' : String(i + 1) }), h('span', { class: 'ps-label', text: s.label }),
         h('span', { class: 'ps-vh', text: ' (' + (s.state === 'current' && !s.canAct ? 'in progress' : STEP_STATE_TEXT[s.state] || '') + ')' })];
-      var cls = 'ps-step ps-' + s.state + (step === s.key ? ' ps-viewing' : '');
+      var cls = 'ps-step ps-' + s.state + ((viewKey || step) === s.key ? ' ps-viewing' : '');
       var item = live
         ? h('a', { class: cls, href: stepUrl(p.projectNo, s.key), title: s.label, 'aria-current': s.state === 'current' ? 'step' : null, onclick: function (e) { e.preventDefault(); go(p.projectNo, s.key); } }, kids)
         : h('span', { class: cls, 'aria-disabled': 'true', title: s.state === 'waiting' ? CYNDI_TIP + (s.reason ? '. ' + s.reason : '') : s.reason || '' }, kids);
@@ -121,23 +121,44 @@
   }
   // ---------- project page panels (the view-project section) ----------
   function panel(title, body) { return h('div', { class: 'section' }, [h('h2', { text: title }), h('div', { class: 'body' }, body)]); }
-  function overviewPanels(d) {
-    var p = d.project, sum = d.summary || {};
-    var step;
-    if (p.nextAction) {
-      step = [h('p', { class: 'ps-next-title', text: p.nextAction.label }),
-        p.nextAction.note ? h('p', { class: 'hint', text: p.nextAction.note }) : null,
-        nextOrWaiting(p, false),
-        !p.nextAction.canAct && p.nextAction.reason ? h('p', { class: 'hint', text: p.nextAction.reason }) : null];
-    } else step = [h('p', { class: 'ps-next-title tb-waiting', text: p.waitingText || p.badge.text })];
+  // The step whose content a project page shows when no step is in the address (Projects list, attention cards, breadcrumb): the step the project
+  // is at. Your turn -> that step; with Cyndi -> the step she is working on (a first mockup round with no design yet shows the submitted Shortlist
+  // read-only, which is what there is to look at); completed or closed -> the last step that is done.
+  function currentStepKey(p) {
+    var steps = p.steps || [], a = p.nextAction;
+    if (a && STEP_KEYS.indexOf(a.step) >= 0) return a.step;
+    var wait = steps.filter(function (x) { return x.state === 'waiting'; })[0];
+    if (wait) {
+      var m = p.mockups;
+      if (wait.key === 'mockups' && m && !(Number(m.submitted) + Number(m.approved) > 0) && stepOf(p, 'shortlist') && stepOf(p, 'shortlist').state === 'done') return 'shortlist';
+      return wait.key;
+    }
+    for (var i = steps.length - 1; i >= 0; i--) if (steps[i].state === 'done') return steps[i].key;
+    return 'brief';
+  }
+  // "Project details" under the step content: the summary tiles and the recent activity, collapsed.
+  function detailsNode(d) {
+    var sum = d.summary || {};
     var kv = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), h('b', { text: v })]); };
     var summary = h('div', { class: 'ps-kvs' }, [kv('Products shortlisted', String(sum.products || 0)), kv('Total quantity', String(sum.units || 0)),
-      kv('Delivery target', sum.deliveryTarget || '—'), kv('Delivery city', sum.deliveryCity || '—')]);
+      kv('Delivery target', sum.deliveryTarget || '\u2014'), kv('Delivery city', sum.deliveryCity || '\u2014')]);
     var acts = (d.activity || []).map(function (a) {
-      return h('li', null, [h('span', { class: 'when', text: T.when(a.at) }), h('div', { class: 'ps-act-text' }, [h('b', { text: a.actor || 'Cyndi Global' }), ' · ' + (a.detail || String(a.action || '').replace(/_/g, ' '))])]);
+      return h('li', null, [h('span', { class: 'when', text: T.when(a.at) }), h('div', { class: 'ps-act-text' }, [h('b', { text: a.actor || 'Cyndi Global' }), ' \u00b7 ' + (a.detail || String(a.action || '').replace(/_/g, ' '))])]);
     });
-    return [panel('Your next step', step), panel('Project summary', summary),
-      panel('Recent activity', acts.length ? h('ul', { class: 'ps-activity' }, acts) : h('p', { class: 'hint', text: 'No activity yet.' }))];
+    return h('details', { class: 'ps-details' }, [h('summary', { text: 'Project details' }), panel('Project summary', summary),
+      panel('Recent activity', acts.length ? h('ul', { class: 'ps-activity' }, acts) : h('p', { class: 'hint', text: 'No activity yet.' }))]);
+  }
+  function showDetails(d) {
+    var box = nodeOf('projectDetails');
+    if (!box) return;
+    T.clear(box);
+    if (d) { box.appendChild(detailsNode(d)); T.show(box, true); } else T.show(box, false);
+  }
+  function showNote(text) {
+    var box = nodeOf('projectNote');
+    if (!box) return;
+    T.clear(box);
+    if (text) { box.appendChild(h('p', { class: 'tb-waiting-label ps-waitline', role: 'status', text: text })); T.show(box, true); } else T.show(box, false);
   }
   function briefPanel(d) {
     var p = d.project, sum = d.summary || {};
@@ -200,7 +221,7 @@
     try { if (global.history && global.history.pushState) global.history.pushState(null, '', (loc.pathname || '/portal/dashboard/')); } catch { /* ignore */ }
     setView('projects');
   }
-  function leaveProject() { S.cur = null; S.mounted = ''; T.show(nodeOf('projectHeader'), false); }
+  function leaveProject() { S.cur = null; S.mounted = ''; T.show(nodeOf('projectHeader'), false); showNote(''); showDetails(null); }
 
   function fetchDetail(no) {
     return T.request('GET', '/api/client/projects/' + enc(no)).then(function (r) {
@@ -232,34 +253,38 @@
   // Draws header + the step. The legacy screens (Shortlist tab, Mockups tab, order screen) are mounted once per project and step.
   function draw(d) {
     if (!S.cur || S.cur.no !== d.project.projectNo) return;
-    var p = d.project, step = S.cur.step;
-    renderHeader(p, step);
+    var p = d.project, asked = S.cur.step;
+    var step = asked === 'overview' ? currentStepKey(p) : asked; // no step in the address: show the step the project is at, right under the stepper
+    renderHeader(p, asked, step);
     var s = stepOf(p, step);
     var live = s && (s.state === 'done' || s.state === 'current');
     var key = p.projectNo + '|' + step;
     var mount = null;
     if (step === 'shortlist' && live && can('shortlist.view')) mount = 'shortlist';
-    else if (step === 'mockups' && live && can('mockup.view')) mount = 'mockups';
+    else if (step === 'mockups' && (live || (s && s.state === 'waiting')) && can('mockup.view')) mount = 'mockups';
     else if (step === 'order' && live) mount = 'order';
+    // the grey "Waiting for Cyndi: ..." line (project-level text) above content that is read-only because Cyndi has the turn
+    showNote(asked === 'overview' && p.waitingOn === 'cyndi' && p.waitingText ? p.waitingText : '');
+    showDetails(asked === 'overview' ? d : null);
     if (mount) {
-      if (S.mounted !== key) { S.mounted = key; mountLegacy(mount, p.projectNo); }
+      if (S.mounted !== key) { S.mounted = key; mountLegacy(mount, p.projectNo, asked); }
       return;
     }
     S.mounted = '';
-    if (activeSection() !== 'view-project') setView('project', { project: p.projectNo, step: step }); // no scroll jump on a refresh
+    if (activeSection() !== 'view-project') setView('project', { project: p.projectNo, step: asked }); // no scroll jump on a refresh; no step in the address stays none
     var nodes;
-    if (step === 'overview') nodes = overviewPanels(d);
-    else if (step === 'brief') nodes = briefPanel(d);
+    if (step === 'brief') nodes = briefPanel(d);
     else if (step === 'showcase') nodes = showcasePanel(d);
     else if (step === 'mockups' && live) nodes = mockupsStatusPanel(p, s);
-    else nodes = waitingPanel(s);
+    else if (s) nodes = waitingPanel(s);
+    else nodes = [T.emptyBox('Nothing to show yet', 'This step has no content yet.')];
     fillProjectView(nodes);
   }
-  function mountLegacy(which, no) {
+  function mountLegacy(which, no, urlStep) {
     if (which === 'order') { if (typeof global.openOrderForm === 'function') global.openOrderForm(no); return; }
     var mod = T.modules[which];
     if (mod && mod.select) mod.select(no);
-    setView(which === 'shortlist' ? 'tab-shortlist' : 'tab-mockups', { project: no, step: which });
+    setView(which === 'shortlist' ? 'tab-shortlist' : 'tab-mockups', { project: no, step: urlStep || which });
     if (mod && mod.show) mod.show();
   }
 
@@ -330,7 +355,7 @@
     if (tasks.length) {
       sec.appendChild(h('div', { class: 'ps-tasks' }, tasks.map(function (t) {
         return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('span', { class: 'ps-task-sub' }, [h('span', { class: 'ps-task-name', text: t.title }), h('span', { class: 'ps-task-no', text: ' \u00b7 ' + t.projectNo })]), h('b', { class: 'ps-task-title', text: t.label })]),
-          h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, t.step); } })]);
+          h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, 'overview'); } })]);
       })));
     } else {
       var cyndi = all.filter(function (p) { return p.waitingOn === 'cyndi'; }).length;

@@ -75,6 +75,8 @@ async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}
   ctx.header = mk('projectHeader', 'hidden');
   ctx.projects = mk('view-projects', 'view active');
   ctx.project = mk('view-project', 'view');
+  ctx.note = mk('projectNote', 'hidden');
+  ctx.details = mk('projectDetails', 'hidden');
   Object.assign(ctx, { pushed, views, store, P: ctx.sandbox.CyndiPortal });
   ctx.fetches = () => ctx.calls.filter((c) => c.method === 'GET' && c.url !== '/api/client/me').map((c) => c.url);
   if (open) { ctx.P.start(); await flush(); }
@@ -132,12 +134,12 @@ test('Projects page: Progress is a mini stepper (six dots on a line) with the st
   assert.match(css, /\.ps-prog-txt\{[^}]*text-align:left/);
   assert.match(css, /\.ps-mdot-done\{[^}]*green/);
 });
-test('Projects page: a task button opens the project at that step; with nothing to do it says so', async () => {
+test('Projects page: a task button opens the project (the step it is at shows by itself); with nothing to do it says so', async () => {
   const ctx = await page();
   const task = allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Review 2 mockups'));
   click(buttonsWithText(task, /Open/)[0]);
   await flush();
-  assert.equal(ctx.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-003&step=mockups');
+  assert.equal(ctx.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-003', 'no step in the address: the project opens on its current step');
   const quiet = await page({ routes: (url) => (url === '/api/client/projects' ? J({ projects: listOf(ADMIN).projects.filter((p) => p.waitingOn === 'cyndi'), tasks: [], truncated: false }) : undefined) });
   assert.match(texts(quiet.projects), /You are all caught up/);
   assert.match(texts(quiet.projects), /with Cyndi right now/);
@@ -235,22 +237,19 @@ test('project overview: a project waiting for Cyndi greys the Showcase step and 
   assert.equal(buttonsWithText(ctx.project, /./).length, 0, 'no button anywhere in the panel');
   assert.match(texts(ctx.header), /With Cyndi/);
 });
-test('project overview: exactly one primary button; a role that may not act sees it greyed with the reason', async () => {
-  const admin = await page({ search: '?project=PRJ-26-003' });
-  const next = allNodes(admin.project).filter((n) => n.tag === 'button');
-  assert.equal(next.length, 1);
-  assert.match(next[0].textContent, /Review 2 mockups/);
-  assert.equal(next[0].disabled, false);
-  assert.match(texts(admin.project), /1 more with Cyndi/);
-  click(next[0]);
-  assert.equal(admin.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-003&step=mockups');
+test('project overview: no "Your next step" card; the current step shows under the stepper (Mockups for a project to review); a role without mockup access sees a plain note and no button', async () => {
+  const seen = [];
+  const admin = await page({ search: '?project=PRJ-26-003', open: false });
+  admin.T.register('mockups', { init() {}, show() { seen.push('show'); }, select(no) { seen.push('select ' + no); } });
+  admin.P.start(); await flush();
+  assert.deepEqual(seen, ['select PRJ-26-003', 'show'], 'the Mockups workspace is the content');
+  assert.deepEqual(admin.views.at(-1), ['tab-mockups', { project: 'PRJ-26-003', step: 'overview' }], 'the address keeps no step');
+  assert.ok(!/Your next step/.test(texts(admin.project)) && !/Your next step/.test(texts(admin.details)));
+  assert.ok(step(admin, 'Mockups').hasClass('ps-viewing') && !step(admin, 'Showcase').hasClass('ps-viewing'), 'the stepper marks the step on screen');
+  assert.ok(!/PRJ-26-003 \/ Mockups/.test(texts(admin.header)), 'the address has no step: the breadcrumb stays on the project');
   const viewer = await page({ search: '?project=PRJ-26-003', caps: VIEWER });
-  const b = allNodes(viewer.project).filter((n) => n.tag === 'button');
-  assert.equal(b.length, 1);
-  assert.equal(b[0].disabled, true);
-  assert.ok(b[0].hasClass('ps-greyed'));
-  assert.match(b[0].attrs.title, /Only your company admin can approve mockups/);
-  assert.equal(hasHandler(b[0]), false, 'a greyed button never carries a click handler');
+  assert.equal(allNodes(viewer.project).filter((n) => n.tag === 'button').length, 0);
+  assert.match(texts(viewer.project), /Designs are visible to members with mockup access\./);
 });
 test('project overview: summary and recent activity; hostile text is shown as text, never as markup', async () => {
   const evil = '<img src=x onerror=alert(1)>';
@@ -262,12 +261,14 @@ test('project overview: summary and recent activity; hostile text is shown as te
     }
     return undefined;
   } });
-  const t = texts(ctx.project);
+  const t = texts(ctx.details);
+  assert.ok(ctx.details.querySelector('details.ps-details') && !ctx.details.querySelector('details.ps-details').hasAttribute('open'), 'collapsed "Project details"');
+  assert.match(t, /Project details/);
   assert.match(t, /Products shortlisted2/);
   assert.match(t, /Total quantity15/);
   assert.match(t, /Delivery target2026-12-01/);
   assert.match(t, /Recent activity/);
-  for (const n of [ctx.header, ctx.project]) {
+  for (const n of [ctx.header, ctx.details]) {
     const out = html(n);
     assert.ok(!out.includes('<img'), 'no injected element');
     assert.ok(out.includes('&lt;img src=x onerror=alert(1)&gt;'));
@@ -287,7 +288,7 @@ test('step pages: Brief is read-only, Invoice says Not available yet, a locked s
   assert.ok(allNodes(locked.project).some((n) => n.hasClass('tb-waiting')), 'greyed panel');
   assert.equal(locked.views.some((v) => v[0] === 'tab-mockups'), false, 'the Mockups tab is not mounted for a locked step');
   const unknown = await page({ search: '?project=PRJ-26-001&step=bogus' });
-  assert.match(texts(unknown.project), /Your next step/, 'an unknown step falls back to the overview');
+  assert.ok(!/Your next step/.test(texts(unknown.project)) && allNodes(unknown.project).some((n) => n.tag === 'a' && /Pick products/.test(n.textContent)), 'an unknown step falls back to the step the project is at (Showcase: Pick products)');
 });
 test('Showcase step: links to the Showcase with this project; waiting shows the greyed reason and no link', async () => {
   const ctx = await page({ search: '?project=PRJ-26-001&step=showcase' });
@@ -341,11 +342,13 @@ test('each step view renders the existing screen scoped to THAT project: selecte
   assert.deepEqual(log.splice(0), ['shortlist.select PRJ-26-004', 'shortlist.show']);
   ctx.P.go('PRJ-26-004', 'mockups'); await flush();
   assert.deepEqual(log.splice(0), ['mockups.select PRJ-26-004', 'mockups.show']);
-  // a greyed step (Mockups of a project Cyndi is still preparing) shows its waiting panel and mounts nothing
+  // Mockups of a project Cyndi is still preparing: the workspace opens (its rows are greyed), nothing is hidden behind a panel
   ctx.P.go('PRJ-26-005', 'mockups'); await flush();
+  assert.deepEqual(log.splice(0), ['mockups.select PRJ-26-005', 'mockups.show']);
+  // a locked step shows its waiting panel and mounts nothing
+  ctx.P.go('PRJ-26-002', 'mockups'); await flush();
   assert.deepEqual(log.splice(0), []);
   assert.equal(ctx.views.at(-1)[0], 'project');
-  assert.match(texts(ctx.project), /Waiting for Cyndi: preparing your mockups/);
   // a locked step (Shortlist before any product is picked) mounts nothing either
   ctx.P.go('PRJ-26-001', 'shortlist'); await flush();
   assert.deepEqual(log.splice(0), []);
@@ -519,8 +522,8 @@ test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in b
 });
 test('visual refresh: segmented tabs with count chips, soft status pills with a dot, task cards in a grid, activity as a timeline, icons are CSS masks (no new library)', async () => {
   const c = await page({ search: '?project=PRJ-26-003' });
-  assert.match(texts(c.project), /Project created/);
-  const li = allNodes(c.project).find((n) => n.tag === 'li');
+  assert.match(texts(c.details), /Project created/);
+  const li = allNodes(c.details).find((n) => n.tag === 'li');
   assert.ok(allNodes(li).some((n) => n.hasClass('when')) && allNodes(li).some((n) => n.hasClass('ps-act-text')), 'date line, then the text');
   assert.ok(allNodes(c.header).some((n) => n.hasClass('ps-avatar')), 'round project initials in the header');
   const list = await page();
@@ -655,7 +658,9 @@ test('Showcase step: the top window goes to the full-page Showcase (project mode
   const list = await page();
   const task = allNodes(list.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Pick products'));
   click(buttonsWithText(task, /Open/)[0]); await flush();
-  assert.equal(list.sandbox.location.href, '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001');
+  assert.equal(list.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-001', 'the card opens the project');
+  const pick = allNodes(list.project).find((n) => n.tag === 'a' && /Pick products/.test(n.textContent));
+  assert.equal(pick.attrs.href, '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001', 'the Showcase step shows a panel whose button opens the full-page Showcase');
   // waiting: a grey panel, nothing to open
   const waiting = await page({ search: '?project=PRJ-26-002' });
   assert.equal(step(waiting, 'Showcase').tag, 'span');
@@ -663,4 +668,43 @@ test('Showcase step: the top window goes to the full-page Showcase (project mode
   // a role without shortlist.view has no project Showcase (the step opens the page, which explains)
   const buyer = await page({ search: '?project=PRJ-26-001', caps: capsForRole('client_buyer') });
   assert.equal(allNodes(buyer.project).filter((n) => n.tag === 'iframe').length, 0);
+});
+
+test('project page without a step shows the step the project is at: Shortlist to confirm, Showcase to pick from, order, With Cyndi (read-only plus the grey waiting line), Completed (last done step)', async () => {
+  const seen = [];
+  const open = async (no, kind, routes) => {
+    const ctx = await page({ search: '?project=' + no, open: false, routes: (url) => (url === '/api/client/projects/' + no ? J({ ...detailOf('PRJ-26-001', ADMIN), project: proj(no, 'Kit', kind, ADMIN, { brief: 'x', mockups: { submitted: (FACTS[kind].mockups || {}).submitted || 0, withCyndi: (FACTS[kind].mockups || {}).todo || 0, approved: (FACTS[kind].mockups || {}).approved || 0 } }) }) : routes && routes(url)) });
+    for (const m of ['shortlist', 'mockups']) ctx.T.register(m, { init() {}, show() { seen.push(m + '.show'); }, select(n) { seen.push(m + '.select ' + n); } });
+    ctx.sandbox.openOrderForm = (n) => seen.push('order ' + n);
+    ctx.P.start(); await flush();
+    return ctx;
+  };
+  const draft = await open('PRJ-26-001', 'draft');
+  assert.deepEqual(seen.splice(0), ['shortlist.select PRJ-26-001', 'shortlist.show'], 'draft: the Shortlist review itself, so the user submits right there');
+  assert.ok(step(draft, 'Shortlist').hasClass('ps-viewing'));
+  const prep = await open('PRJ-26-005', 'prep');
+  assert.deepEqual(seen.splice(0), ['shortlist.select PRJ-26-005', 'shortlist.show'], 'first designs in preparation: the submitted Shortlist, read-only');
+  assert.ok(!prep.note.hasClass('hidden') && /Waiting for Cyndi: preparing your mockups/.test(texts(prep.note)), 'the grey waiting line');
+  assert.ok(allNodes(prep.note).some((n) => n.hasClass('tb-waiting-label')));
+  const order = await open('PRJ-26-004', 'order');
+  assert.deepEqual(seen.splice(0), ['order PRJ-26-004'], 'all mockups approved: the order screen');
+  const done = await open('PRJ-26-004', 'done');
+  assert.deepEqual(seen.splice(0), ['order PRJ-26-004'], 'completed: the last step that is done (the purchase order) is shown'); assert.ok(done.note.hasClass('hidden'));
+  assert.ok(!done.details.hasClass('hidden'), 'project details stay below');
+  const review = await open('PRJ-26-003', 'review');
+  assert.ok(review.note.hasClass('hidden'), 'no waiting line when it is the user\'s turn');
+  assert.ok(!review.details.hasClass('hidden'));
+  // an explicit step has no details block and no waiting line
+  const explicit = await page({ search: '?project=PRJ-26-005&step=brief' });
+  assert.ok(explicit.details.hasClass('hidden') && explicit.note.hasClass('hidden'));
+  // leaving the project hides both
+  review.P.leaveProject(); assert.ok(review.details.hasClass('hidden') && review.note.hasClass('hidden'));
+});
+test('attention cards and list rows open the project without a step; the Shortlist banner says submitted date and revision', () => {
+  const code = read('portal/dashboard/project-views.js');
+  assert.match(code, /onclick: function \(\) \{ go\(t\.projectNo, 'overview'\); \}/, 'attention card');
+  assert.ok(!/go\(t\.projectNo, t\.step\)/.test(code));
+  assert.ok(!/Your next step/.test(code));
+  assert.match(read('portal/dashboard/shortlist-tab.js'), /' \\u00b7 revision ' \+ sheet\.revision/);
+  assert.match(read('portal/dashboard/index.html'), /id="projectNote"[\s\S]*id="projectDetails"/);
 });

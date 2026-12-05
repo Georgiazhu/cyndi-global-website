@@ -23,7 +23,7 @@ test('portal: the old per-project Shortlist page and its picker are gone; a proj
   assert.ok(!/slPicker|slRows|slMeta|renderShortlistPicker|addPickedShortlist|removeShortlist|confirmShortlist/.test(portal), 'old picker code removed');
   assert.ok(!/openShortlist|openMockup/.test(portal), 'no per-project card buttons any more');
   assert.match(portal, /<section class="view" id="view-tab-shortlist"/);
-  assert.match(views, /setView\(which === 'shortlist' \? 'tab-shortlist' : 'tab-mockups', \{ project: no, step: which \}\)/, 'the step page mounts the existing tab under the project header');
+  assert.match(views, /setView\(which === 'shortlist' \? 'tab-shortlist' : 'tab-mockups', \{ project: no, step: urlStep \|\| which \}\)/, 'the step page mounts the existing tab under the project header');
 });
 test('portal: clients cannot create projects: no new-project form, no create call, a note says Cyndi sets them up', () => {
   for (const id of ['npTitle', 'npBrief', 'npCategories', 'npQty', 'npNeededBy', 'npBudget', 'npCity', 'startPicking']) assert.doesNotMatch(portal, new RegExp(`id="${id}"`), id);

@@ -600,3 +600,8 @@ details.mw-group>summary.mw-gh{cursor:pointer}
 .mw-fline{display:inline-block;flex:none;width:16px;height:2px;background:#C5CAD3}
 .mw-fline.mw-green{background:#15803D}
 .mw-itext>.mw-flow{overflow:visible;flex:none}
+/* project page opened without a step: the grey waiting line and the collapsed project details under the step content */
+#projectNote{max-width:1120px;margin:0 auto;padding:6px 24px 0}
+#projectNote .ps-waitline{margin:0;padding:8px 12px;border:1px solid var(--line,#E7E9EE);border-radius:10px;background:#FAFAF9}
+#projectDetails{max-width:1120px;margin:0 auto;padding:8px 24px 40px}
+.ps-details>summary{cursor:pointer;font-size:13px;font-weight:700;color:var(--ink2,#374151);padding:8px 0}

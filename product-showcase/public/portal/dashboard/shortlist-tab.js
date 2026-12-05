@@ -252,7 +252,7 @@
     if (status === 'draft') {
       box.appendChild(h('div', { class: 'tb-banner tb-banner-draft', text: can('selection.confirm') ? 'Draft. Not submitted yet. Cyndi cannot start the mockups until you submit it to Cyndi.' : can('selection.edit') ? 'Draft. You can edit it. Your company admin submits it to Cyndi.' : 'Draft. Waiting for your company admin to submit it to Cyndi.' }));
     } else if (status === 'confirmed') {
-      box.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Submitted to Cyndi' + (sheet.confirmedAt ? ' on ' + T.when(sheet.confirmedAt) : '') + '. Cyndi can start the mockups. This selection is read-only until you reopen it.' }));
+      box.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Submitted to Cyndi' + (sheet.confirmedAt ? ' on ' + T.when(sheet.confirmedAt) : '') + (sheet.revision != null ? ' \u00b7 revision ' + sheet.revision : '') + '. Cyndi can start the mockups. This selection is read-only until you reopen it.' }));
     }
     var offered = status === 'draft' ? lines.filter(function (l) { return l.notOffered === true; }).length : 0;
     if (offered) {

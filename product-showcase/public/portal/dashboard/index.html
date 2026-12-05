@@ -191,7 +191,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261207i" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261207k" />
 </head>
 <body>
 
@@ -212,6 +212,8 @@ tr:last-child td{border-bottom:0}
 
 <!-- PROJECT HEADER: breadcrumb, title and the six-step stepper, shown on every project page (filled by project-views.js) -->
 <div id="projectHeader" class="hidden" aria-label="Project"></div>
+<!-- the grey "Waiting for Cyndi: ..." line of a project page that opens on a step Cyndi is working on (project-views.js) -->
+<div id="projectNote" class="hidden"></div>
 
 <!-- PROJECTS (tasks on top, project table below) / PROJECT PAGE (filled by project-views.js) -->
 <section class="view active" id="view-projects" aria-label="Projects"></section>
@@ -230,6 +232,8 @@ tr:last-child td{border-bottom:0}
 <section class="view" id="view-tab-mockups" aria-label="Mockups"></section>
 <!-- TEAM TAB (users.manage; filled by team-tab.js) -->
 <section class="view" id="view-team" aria-label="Team"></section>
+<!-- PROJECT DETAILS (summary and recent activity, collapsed) under the step content of a project page opened without a step -->
+<div id="projectDetails" class="hidden"></div>
 
 <!-- PURCHASE ORDERS -->
 <section class="view" id="view-orders">
@@ -851,12 +855,12 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261207i"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261207i"></script>
-<script src="/portal/dashboard/project-views.js?v=20261207i"></script>
-<script src="/portal/dashboard/item-views.js?v=20261207i"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261207i"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261207i"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261207i"></script>
+<script src="/portal/dashboard/access.js?v=20261207k"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261207k"></script>
+<script src="/portal/dashboard/project-views.js?v=20261207k"></script>
+<script src="/portal/dashboard/item-views.js?v=20261207k"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261207k"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261207k"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261207k"></script>
 </body>
 </html>
