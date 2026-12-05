@@ -208,3 +208,13 @@ test('a product without photographs: the image area is only the "Image pending" 
   const gm = read('src/components/GalleryModal.jsx');
   assert.match(gm, /\{images\.length > 1 && \(/, 'prev / next only with several photographs');
 });
+test('add drawer: wide on desktop, compact grid, stacked blocks under 700 px, helper text without Review', { skip }, () => {
+  const d = read('src/components/ProductPickDrawer.jsx'); const css = read('src/index.css');
+  assert.match(css, /\.pm \.sc-drawer\.sc-wide \{ width: min\(760px, 92vw\)/); assert.match(d, /sc-drawer sc-wide/);
+  assert.match(d, /h-9 w-14/, 'inputs 56 x 36 px'); assert.match(d, /title=\{r\.name\}/, 'long colour names truncate with a tooltip');
+  assert.match(css, /th\.sc-colname \{ position: sticky; left: 0/, 'sticky colour column');
+  assert.match(css, /@media \(max-width: 699px\)[\s\S]*td\.sc-cell::before \{ content: attr\(data-size\)/, 'stacked layout with size labels');
+  assert.match(d, /data-size=/);
+  assert.ok(d.includes('Enter a quantity for each colour and size you want.') && d.includes('Change the quantities you want.'));
+  assert.ok(!/then review/.test(d));
+});
