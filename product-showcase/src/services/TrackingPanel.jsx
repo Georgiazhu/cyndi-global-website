@@ -1,7 +1,7 @@
 import { useState } from 'react'
 
 // 客户物流查询面板（中英双语）
-// 数据源统一走 /api/tracking：运单号实时查轨迹，自有产品编号查仓储记录。
+// 数据源统一走 /api/tracking：顺丰 / 燕文运单号实时查轨迹，自有产品编号查仓储记录。
 // 面向客户的所有文案统一使用 Cyndi Global 品牌，不暴露背后的承运商名称。
 // 与站点其余部分一致：米白底、深墨色字、橙色点缀、细边框。
 
@@ -10,11 +10,13 @@ const I18N = {
     badge: 'SHIPMENT TRACKING',
     title: 'Where is my shipment?',
     intro: 'Enter your tracking number to see live tracking and milestones.',
-    placeholder: 'e.g. UH183870291YP',
+    placeholder: 'e.g. SF1011603494291 or UH183870291YP',
     button: 'Track',
     searching: 'Searching…',
     hint: 'Try a sample:',
     hintYanwen: 'Shipment tracking no.',
+    phoneLabel: 'Phone last 4 (for SF, optional)',
+    phonePlaceholder: '1234',
     required: 'Please enter a tracking number.',
     notFound: 'No record found for this number. Please check and try again.',
     notConfigured: 'Live tracking is being set up. Please contact us for this shipment.',
@@ -53,11 +55,13 @@ const I18N = {
     badge: '物流追踪',
     title: '查询我的货物',
     intro: '输入您的物流单号，查看实时轨迹与运输节点。',
-    placeholder: '例如 UH183870291YP',
+    placeholder: '例如 SF1011603494291 或 UH183870291YP',
     button: '查询',
     searching: '查询中…',
     hint: '可试示例：',
     hintYanwen: '物流单号',
+    phoneLabel: '手机号后四位（顺丰可选）',
+    phonePlaceholder: '1234',
     required: '请输入物流单号。',
     notFound: '未查询到该单号的记录，请核对后重试。',
     notConfigured: '实时查询正在开通中，请联系我们获取该票货状态。',
@@ -131,6 +135,7 @@ function fmtDate(value, lang, withTime = true) {
 export default function TrackingPanel() {
   const [lang, setLang] = useState('en')
   const [query, setQuery] = useState('')
+  const [phone, setPhone] = useState('')
   const [loading, setLoading] = useState(false)
   const [result, setResult] = useState(null)
   const [error, setError] = useState('')
@@ -142,10 +147,11 @@ export default function TrackingPanel() {
     if (!q) { setError(t.required); setResult(null); return }
     setLoading(true); setError(''); setResult(null)
     try {
-      const res = await fetch(`/api/tracking?q=${encodeURIComponent(q)}`, { headers: { Accept: 'application/json' } })
+      const suffix = phone.trim() ? `&phone=${encodeURIComponent(phone.trim())}` : ''
+      const res = await fetch(`/api/tracking?q=${encodeURIComponent(q)}${suffix}`, { headers: { Accept: 'application/json' } })
       const body = await res.json().catch(() => ({}))
       if (!res.ok || body.found === false || body.error) {
-        if (body.code === 'LIVE_TRACKING_NOT_CONFIGURED') setError(t.notConfigured)
+        if (body.code === 'LIVE_TRACKING_NOT_CONFIGURED' || body.code === 'SF_TRACKING_NOT_CONFIGURED') setError(t.notConfigured)
         else if (res.status === 404 || body.found === false) setError(t.notFound)
         else setError(body.error || t.genericError)
         return
@@ -202,11 +208,24 @@ export default function TrackingPanel() {
           >{loading ? t.searching : t.button}</button>
         </form>
 
-        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[12px] text-stone-500">
+        <div className="mt-3 flex flex-wrap items-center gap-x-4 gap-y-2 text-[12px] text-stone-500">
           <span>{t.hint}</span>
           <button type="button" onClick={() => sample('UH183870291YP')} className="text-[#1e5a8a] hover:underline">
             {t.hintYanwen} <code className="font-mono">UH183870291YP</code>
           </button>
+          <label className="flex items-center gap-2">
+            <span>{t.phoneLabel}</span>
+            <input
+              type="text"
+              inputMode="numeric"
+              maxLength={4}
+              value={phone}
+              onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, 4))}
+              placeholder={t.phonePlaceholder}
+              aria-label={t.phoneLabel}
+              className="w-20 rounded-lg border border-stone-300 px-2 py-1.5 text-[12px] tracking-widest text-stone-700 outline-none focus:border-[#1e5a8a]"
+            />
+          </label>
         </div>
 
         {error && (
