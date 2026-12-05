@@ -41,6 +41,10 @@ export function projectSteps(rawFacts, caps = null) {
   const m = facts.mockups && typeof facts.mockups === 'object' ? facts.mockups : {};
   const todo = n(m.todo), submitted = n(m.submitted), returned = n(m.returned), approved = n(m.approved);
   const withCyndi = todo + returned;
+  // Gate 2, the same condition the server checks when an order is placed. The server sends it as facts.gate2 ({ ok }); without it the
+  // counts decide (a live mockup that is not approved, or none at all, keeps the order step closed).
+  const live = todo + submitted + returned + approved;
+  const gateOpen = facts.gate2 && typeof facts.gate2 === 'object' ? facts.gate2.ok === true : (sheetStatus === 'confirmed' && live > 0 && approved === live);
   const countsVisible = hasCap(caps, 'mockup.view');
 
   const state = { brief: 'done', showcase: 'locked', shortlist: 'locked', mockups: 'locked', order: 'locked', invoice: 'unavailable' };
@@ -74,11 +78,12 @@ export function projectSteps(rawFacts, caps = null) {
     state.order = 'current';
     waitingOn = 'cyndi';
     waitingText = WAIT + 'producing your orders';
-  } else if (phase === 'MOCKUP_APPROVED') {
+  } else if (phase === 'MOCKUP_APPROVED' && gateOpen) {
     for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
     state.order = 'current';
     next = { label: 'Confirm order', step: 'order' };
-  } else if (phase === 'SELECTION_CONFIRMED' && sheetStatus !== 'draft') {
+  } else if ((phase === 'SELECTION_CONFIRMED' || phase === 'MOCKUP_APPROVED') && sheetStatus !== 'draft') {
+    // (MOCKUP_APPROVED with Gate 2 not met, e.g. a mockup is not approved: the project is still at the mockup step.)
     state.showcase = 'done'; state.shortlist = 'done';
     if (submitted > 0) {
       state.mockups = 'current';
@@ -105,7 +110,7 @@ export function projectSteps(rawFacts, caps = null) {
   }
   if (state.shortlist === 'locked' && !reason.shortlist) reason.shortlist = 'Opens after you pick products';
   if (state.mockups === 'locked' && !reason.mockups) reason.mockups = 'Opens after your Shortlist is submitted';
-  if (state.order === 'locked' && !reason.order) reason.order = 'Opens after your mockups are approved';
+  if (state.order === 'locked' && !reason.order) reason.order = phase === 'MOCKUP_APPROVED' ? 'Not yet' : 'Opens after your mockups are approved';
 
   const steps = STEP_KEYS.map((key) => {
     const st = state[key];

@@ -269,6 +269,23 @@ export async function assertGate2(db, projectNo, opts = {}) {
   return { ok: true, revision: Number(sheet.revision), contentHash: sheet.content_hash, mockupIds: ids.map((r) => Number(r.id)) };
 }
 
+/**
+ * Gate 2 for display: the SAME predicate as assertGate2 (so the Portal never offers an order the server will refuse), plus the numbers
+ * for the sentence "N of M approved". total counts the live mockups, or the products of the Shortlist when some have no mockup yet.
+ * Returns { ok, approved, total }; never throws for "closed".
+ */
+export async function gate2Summary(db, projectNo) {
+  const g = await assertGate2(db, projectNo);
+  const sheet = typeof projectNo === 'string' && PROJECT_NO_RE.test(projectNo) ? await sheetOf(db, projectNo) : null;
+  const rev = sheet ? Number(sheet.revision) : 0;
+  const hash = sheet ? sheet.content_hash : '';
+  const m = (await db.prepare(`SELECT COALESCE(SUM(status <> 'void'), 0) AS live,
+      COALESCE(SUM(status = 'approved' AND selection_revision = ?2 AND selection_hash = ?3), 0) AS approved
+    FROM mockups WHERE project_no = ?1`).bind(String(projectNo), rev, hash).first()) || {};
+  const prod = await db.prepare('SELECT COUNT(DISTINCT product_id) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(String(projectNo)).first();
+  const live = Number(m.live) || 0;
+  return { ok: g.ok === true, approved: Number(m.approved) || 0, total: Math.max(live, Number(prod?.n) || 0) };
+}
 // ---- Cyndi's to do list ------------------------------------------------------------------------------------
 /**
  * `todo` (new) and `returned` (needs rework) mockups, across projects and clients, oldest first, at most 200; counts are over ALL

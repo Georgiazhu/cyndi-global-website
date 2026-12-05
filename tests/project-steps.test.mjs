@@ -29,6 +29,10 @@ const TABLE = [
   ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 3 mockups', 'mockups'],
   ['reopened after confirm (draft with lines)', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: draft(2) }), ['done', 'done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
   ['all mockups approved', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'you', 'Confirm order', 'order'],
+  ['phase MOCKUP_APPROVED but one mockup is not approved (counts)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, submitted: 1 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
+  ['phase MOCKUP_APPROVED but a mockup is still with Cyndi', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, returned: 1 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['phase MOCKUP_APPROVED but the project has no mockup at all', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: {} }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['phase MOCKUP_APPROVED, the server says Gate 2 is closed (all approved but another revision)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 }, gate2: { ok: false, approved: 0, total: 3 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
   ['order confirmed', facts({ phase: 'ORDER_CONFIRMED', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
   ['older single-order project (status completed, phase ORDER_CONFIRMED) stays open', facts({ phase: 'ORDER_CONFIRMED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
   ['completed', facts({ phase: 'COMPLETED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'done', 'unavailable'], 'completed', null, null],
@@ -85,20 +89,20 @@ test('steps: stage names the step the project is at, stage and waiting-on stay s
   assert.equal(projectSteps(facts(), ADMIN).stage, 'Showcase');
   assert.equal(projectSteps(facts({ showcase: published }), ADMIN).stage, 'Showcase');
   assert.equal(projectSteps(facts({ phase: 'SHOWCASE', showcase: published, sheet: draft() }), ADMIN).stage, 'Shortlist');
-  assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed }), ADMIN).stage, 'Purchase order');
+  assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN).stage, 'Purchase order');
   assert.equal(projectSteps(facts({ phase: 'COMPLETED', status: 'completed' }), ADMIN).stage, 'Completed');
 });
 test('steps: progress counts done steps plus half for the current one', () => {
   assert.equal(projectSteps(facts(), ADMIN).progress, 1);
   assert.equal(projectSteps(facts({ showcase: published }), ADMIN).progress, 1.5);
-  assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed }), ADMIN).progress, 4.5);
+  assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN).progress, 4.5);
   assert.equal(projectSteps(facts({ phase: 'COMPLETED', status: 'completed' }), ADMIN).progress, 5);
 });
 test('steps: roles - the same state, but canAct and the reason follow the capability (designer edits, only the admin submits)', () => {
   const pick = facts({ showcase: published });
   const shortlist = facts({ phase: 'SHOWCASE', showcase: published, sheet: draft() });
   const mockups = facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1 } });
-  const order = facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed });
+  const order = facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } });
   const act = (f, caps) => projectSteps(f, caps).nextAction;
   assert.equal(act(pick, ADMIN).canAct, true);
   assert.equal(act(pick, DESIGNER).canAct, true, 'designer: selection.edit');
@@ -140,11 +144,19 @@ test('tasks: one task per project from its next action, only when the caller may
   assert.deepEqual(projectTasks(mk(facts(), ADMIN)), [], 'waiting for Cyndi: no task');
   assert.equal(projectTasks(mk(facts({ showcase: published }), DESIGNER))[0].type, 'pick');
   assert.equal(projectTasks(mk(facts({ phase: 'SHOWCASE', showcase: published, sheet: draft() }), ADMIN))[0].type, 'confirm_shortlist');
-  assert.equal(projectTasks(mk(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed }), ADMIN))[0].type, 'confirm_order');
+  assert.equal(projectTasks(mk(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN))[0].type, 'confirm_order');
   assert.deepEqual(projectTasks(null), []);
 });
 test('capabilities: nobody has project.create any more and the designer has selection.edit', () => {
   for (const [role, caps] of Object.entries(ROLE_CAPS)) assert.ok(!caps.includes('project.create'), role);
   assert.ok(ROLE_CAPS.client_designer.includes('selection.edit'));
   assert.ok(!ROLE_CAPS.client_designer.includes('selection.confirm'));
+});
+test('steps: Gate 2 not met greys the Purchase order step with "Not yet"', () => {
+  const r = projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, submitted: 1 } }), ADMIN);
+  const order = r.steps.find((s) => s.key === 'order');
+  assert.equal(order.state, 'locked'); assert.equal(order.reason, 'Not yet'); assert.equal(order.canAct, false);
+  assert.equal(r.nextAction.step, 'mockups'); assert.equal(r.badge.text, 'Action needed');
+  const ok = projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 }, gate2: { ok: true, approved: 3, total: 3 } }), ADMIN);
+  assert.equal(ok.steps.find((s) => s.key === 'order').state, 'current');
 });

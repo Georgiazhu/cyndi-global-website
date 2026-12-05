@@ -49,7 +49,7 @@ async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}
   const route = (url, method, body) => {
     const path = url.split('?')[0];
     if (path === '/api/client/me') return ME(caps);
-    if (method !== 'GET') return J({ ok: true });
+    if (method !== 'GET') { const r = routes && routes(url, method, body); return r || J({ ok: true }); }
     if (routes) { const r = routes(url, method, body); if (r) return r; }
     if (path === '/api/client/projects') return J(listOf(caps));
     const om = path.match(/^\/api\/client\/projects\/(PRJ-\d{2}-\d{3,})\/orders$/);
@@ -742,7 +742,8 @@ const ORDERS = (over = {}) => ({
       totals: { goods: 50, setupFees: 0, printFees: 0, additionalFees: 0, total: 50 } },
   ], ...over,
 });
-const orderPage = (caps, orders, search = '?project=PRJ-26-004&step=order') => page({ caps, search, routes: (url) => {
+const orderPage = (caps, orders, search = '?project=PRJ-26-004&step=order', extra) => page({ caps, search, routes: (url, method, body) => {
+  if (extra) { const e = extra(url, method, body); if (e) return e; }
   if (url === '/api/client/projects/PRJ-26-004') { const d = detailOf('PRJ-26-004', caps); d.project = proj('PRJ-26-004', 'Kit four', 'done', caps, { orderProgress: { label: 'Shipped \u00b7 1 of 2 orders', orders: 2 } }); return J(d); }
   if (url === '/api/client/projects/PRJ-26-004/orders') return J(orders);
   return undefined;
@@ -997,4 +998,25 @@ test('Purchase order step: shipment cards with status, carrier, tracking link, t
   assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'i').length, 0);
   open('ORD-26-004-02'); await flush(); open('ORD-26-004-01'); await flush();
   assert.match(texts(ctx.project), /No shipment has been recorded for this order yet/);
+});
+
+test('Gate 2 not met (phase says MOCKUP_APPROVED, a design is not approved): New order is disabled with the reason, no drawer opens', async () => {
+  const ctx = await orderPage(ADMIN, BATCHES({ orders: [], ordering: { ...BATCHES().ordering, phase: 'MOCKUP_APPROVED', gate2: { ok: false, approved: 1, total: 3 }, canOrder: false, canComplete: false } }));
+  const nb = buttonsWithText(ctx.project, /^New order$/);
+  assert.equal(nb.length, 1); assert.ok(nb[0].disabled);
+  assert.match(texts(ctx.project), /Approve every design first \(1 of 3 approved\)/);
+  click(nb[0]); await flush();
+  assert.ok(!drawerOf(ctx), 'a disabled button opens nothing');
+});
+test('New order drawer: when the server still refuses (Gate 2 closed in the meantime) the drawer shows the server message, not a generic error', async () => {
+  const msg = 'Not every design is approved yet (Gate 2)';
+  const ctx = await orderPage(ADMIN, BATCHES(), undefined, (url, method) => (method === 'POST' ? J({ error: msg, code: 'GATE2_NOT_APPROVED', message: msg }, 409) : undefined));
+  click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
+  click(buttonsWithText(drawerOf(ctx), /^Confirm order$/)[0]); await flush();
+  const dr = drawerOf(ctx);
+  assert.ok(dr, 'the drawer stays open');
+  const err = allNodes(dr).filter((n) => n.hasClass('tb-msg-err'))[0];
+  assert.ok(!err.hasClass('hidden'));
+  assert.match(err.textContent, /Not every design is approved yet \(Gate 2\)/);
+  assert.doesNotMatch(err.textContent, /Could not place this order\. Please try again/);
 });

@@ -438,7 +438,12 @@
       if (n('returned') > 0) return wait('revisions after your feedback');
       return wait('first designs');
     }
-    if (phase === 'MOCKUP_APPROVED') return your('create a purchase order');
+    if (phase === 'MOCKUP_APPROVED') {
+      // The phase can be ahead of the designs (Gate 2 is checked by the server when the order is placed): a design that is not approved keeps this at the mockup step.
+      if (n('submitted') > 0) return your('review ' + n('submitted') + (n('submitted') === 1 ? ' mockup' : ' mockups'));
+      if (n('todo') + n('returned') > 0) return wait(n('returned') > 0 ? 'revisions after your feedback' : 'first designs');
+      return your('create a purchase order');
+    }
     return null;
   }
   // The Shortlist cannot be picked yet: the server (selection.js awaitsShowcaseList) sets the flag, this is the only place the portal reads it.

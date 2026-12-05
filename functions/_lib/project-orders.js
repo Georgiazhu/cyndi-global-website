@@ -1,7 +1,7 @@
 // Purchase orders of one project, as the Portal's "Purchase order" step shows them (read only).
 //
 //   getProjectOrders(db, { clientId, caps, projectNo }) -> { project, access: { lines, money }, ordering, orders[], progress } | null (not this company's project)
-//     ordering: { phase, completed, canOrder, canComplete, allOrdered, pieces: { confirmed, ordered, left }, lines? }  what may happen next; lines (order.view): per confirmed Shortlist line the confirmed,
+//     ordering: { phase, completed, canOrder, canComplete, allOrdered, gate2?: { ok, approved, total }, pieces: { confirmed, ordered, left }, lines? }  what may happen next; lines (order.view): per confirmed Shortlist line the confirmed,
 //     ordered and remaining pieces (see order-allocation.js). canOrder / canComplete also need order.confirm; the server checks every action again.
 //   orderProgress(statusCounts)                         -> see order-progress.js (pure; also used by the project list)
 //
@@ -15,6 +15,7 @@ import { ORDER_STATUS_LABEL as STATUS_LABEL, lowerStatus, orderProgress } from '
 import { shpLoadForOrderSafe } from './shipments.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { loadAllocation } from './order-allocation.js';
+import { gate2Summary } from './mockups.js';
 
 const MAX_ORDERS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -99,7 +100,9 @@ async function orderingOf(db, p, caps, detail, orders) {
   if (!open && phase !== 'COMPLETED') return out;
   const alloc = await loadAllocation(db, p.project_no);
   const left = alloc.reduce((n, a) => n + a.remaining, 0);
-  out.canOrder = open && mayAct && left > 0;
+  // Gate 2 (all non-void mockups approved at the confirmed Shortlist): the same check the server runs when the order is placed.
+  if (open) out.gate2 = await gate2Summary(db, p.project_no);
+  out.canOrder = open && mayAct && left > 0 && out.gate2.ok;
   out.canComplete = phase === 'ORDER_CONFIRMED' && mayAct && live;
   out.allOrdered = alloc.length > 0 && left === 0;
   // piece counts only (no amounts, no lines): every member sees the progress line "Ordered x / y pcs"

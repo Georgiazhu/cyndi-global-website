@@ -7,6 +7,7 @@ import { reopenSheet } from '../functions/_lib/selection.js';
 import { capsForRole } from '../functions/_lib/capabilities.js';
 import { mutateDashboard } from '../functions/_lib/dashboard.js';
 import { getProjectOrders } from '../functions/_lib/project-orders.js';
+import { listClientProjects } from '../functions/_lib/project-overview.js';
 import { loadAllocation } from '../functions/_lib/order-allocation.js';
 import * as dash from '../functions/api/portal/dashboard.js';
 import * as adminProjects from '../functions/api/admin/projects.js';
@@ -255,4 +256,24 @@ test('project lists: a project with orders is open (Pending Cyndi) until it is c
   await w.complete();
   p = await list();
   assert.deepEqual([p.waitingOn, p.badge.text, p.stage], ['completed', 'Completed', 'Completed']);
+});
+test('phase says MOCKUP_APPROVED but a design is not approved: the payload says canOrder false with the Gate 2 numbers, the project list keeps the Mockups step open, and the server refuses the order', async () => {
+  const w = await world();
+  await w.approveAll();
+  const ids = Object.values(mockupIds(w));
+  // damage the demo state the way a bad seed would: one design goes back to not approved while the phase stays MOCKUP_APPROVED
+  w.sqlite.exec('DROP TRIGGER IF EXISTS trg_mockups_edges');
+  w.sqlite.prepare("UPDATE mockups SET status = 'submitted', decided_by = NULL, decided_at = NULL, decision_note = NULL WHERE id = ?").run(ids[0]);
+  assert.equal(w.phase(), 'MOCKUP_APPROVED');
+  const ADMIN = capsForRole('client_admin');
+  const d = await getProjectOrders(w.db, { clientId: CLIENT_A, caps: ADMIN, projectNo: w.projectNo });
+  assert.equal(d.ordering.canOrder, false);
+  assert.deepEqual(d.ordering.gate2, { ok: false, approved: ids.length - 1, total: ids.length });
+  const list = await listClientProjects(w.db, { clientId: CLIENT_A, caps: ADMIN, companyName: 'Acme' });
+  const p = list.projects.find((x) => x.projectNo === w.projectNo);
+  assert.equal(p.steps.find((s) => s.key === 'order').state, 'locked');
+  assert.equal(p.steps.find((s) => s.key === 'mockups').state, 'current');
+  assert.equal(p.waitingOn, 'you');
+  const res = await w.order();
+  assert.equal(res.status, 409); assert.equal(await codeOf(res), 'GATE2_NOT_APPROVED');
 });

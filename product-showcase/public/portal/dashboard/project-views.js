@@ -5,7 +5,7 @@
  *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
  *                                     tasks:[{ type, label, step, projectNo, title }], truncated }
  *   GET /api/client/projects/:no    { project (same fields + brief, deliveryCity), summary, activity[] }
- *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, pieces?:{confirmed,ordered,left}, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, shipment: null|{count,carrier,statusLabel}, lines?, totals?, shipments? }], progress }
+ *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, gate2?:{ok,approved,total}, pieces?:{confirmed,ordered,left}, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, shipment: null|{count,carrier,statusLabel}, lines?, totals?, shipments? }], progress }
  *   POST /api/portal/dashboard/           { action:'confirmOrder', projectNo, items:[{ lineNo, qty }] } places one batch of the confirmed Shortlist;
  *                                         { action:'completeProject', projectNo } closes the project by hand (both order.confirm; the server checks again)
  * Project payloads may carry orderProgress { label, orders } (status only, no amounts): shown in the list and the project header.
@@ -237,6 +237,7 @@
   function newOrderState(data) {
     var ord = data.ordering || {};
     if (!ord.lines || !can('order.confirm') || ord.completed) return null;
+    if (ord.gate2 && ord.gate2.ok === false) return { disabled: true, reason: 'Approve every design first (' + (Number(ord.gate2.approved) || 0) + ' of ' + (Number(ord.gate2.total) || 0) + ' approved)' };
     if (ord.canOrder) return { disabled: false, reason: '' };
     if (ord.allOrdered) return { disabled: true, reason: 'Everything on the Shortlist is ordered' };
     return null;

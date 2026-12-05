@@ -9,6 +9,7 @@ import { ensureSelectionSchema } from './selection-schema.js';
 import { listActivity } from './project-activity.js';
 import { projectSteps, projectTasks } from './project-steps.js';
 import { orderProgress } from './order-progress.js';
+import { gate2Summary } from './mockups.js';
 
 export const MAX_PROJECTS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -39,6 +40,10 @@ async function loadFacts(db, clientId, projectRows) {
   (f, r) => { f.sheet = { status: r.status, revision: Number(r.revision) || 0, lines: Number(r.lines) || 0, units: Number(r.units) || 0 }; });
   each(await rows(db, 'SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE client_id = ?1 GROUP BY project_no, status', clientId),
     (f, r) => { f.mockups[r.status] = Number(r.n) || 0; });
+  // Gate 2 for projects at the order step, with the same predicate the server uses when an order is placed.
+  for (const r of projectRows) {
+    if (r.phase === 'MOCKUP_APPROVED' || r.phase === 'ORDER_CONFIRMED') facts.get(r.project_no).gate2 = await gate2Summary(db, r.project_no);
+  }
   try {
     each(await rows(db, "SELECT project_no, status, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%' GROUP BY project_no, status", clientId),
       (f, r) => { f.order = true; f.orderStatus[String(r.status || 'confirmed').toLowerCase()] = Number(r.n) || 0; });
