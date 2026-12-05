@@ -127,7 +127,7 @@ export function projectSteps(rawFacts, caps = null) {
   const active = steps.find((s) => s.state === 'current' || s.state === 'waiting');
   const stage = waitingOn === 'completed' ? 'Completed' : waitingOn === 'closed' ? 'Closed'
     : phase === 'ORDER_CONFIRMED' ? 'Order confirmed' : active ? active.label : 'Brief';
-  const badge = waitingOn === 'you' ? { text: 'Action required', tone: 'action' }
+  const badge = waitingOn === 'you' ? { text: 'Your turn', tone: 'action' }
     : waitingOn === 'cyndi' ? { text: 'With Cyndi', tone: 'wait' }
       : waitingOn === 'completed' ? { text: 'Completed', tone: 'done' } : { text: 'Closed', tone: 'closed' };
   return { phase, stage, steps, waitingOn, badge, nextAction, waitingText, progress, closed };

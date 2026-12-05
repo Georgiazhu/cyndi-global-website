@@ -47,6 +47,7 @@
   function show() { if (!S.ui) return; if (!S.loaded || Date.now() - S.lastLoad > 30000) load(); }
   function select(projectNo) {
     if (!PROJECT_NO.test(String(projectNo || ''))) return;
+    if (S.project !== projectNo) S.status = ''; // a filter set on another project must not hide this project's data
     S.project = projectNo; S.loaded = false;
     if (!S.known[projectNo]) S.known[projectNo] = projectNo;
     syncOptions();

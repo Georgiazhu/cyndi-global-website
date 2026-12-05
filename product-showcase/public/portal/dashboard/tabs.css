@@ -259,10 +259,12 @@ a.ps-step:hover{border-color:var(--accent,#C4763B);background:var(--accent-soft,
 .ps-row-title{font-size:13.7px;font-weight:600;color:var(--ink,#1C1917)}
 .ps-row-wait{background:#FCFBF9}
 .ps-row-next{min-width:150px;text-align:right}
-.ps-seg-bar{display:inline-flex;gap:3px}
-.ps-seg{width:16px;height:6px;border-radius:3px;background:#E7E3DC}
-.ps-seg.full{background:var(--green,#1E7040)}
-.ps-seg.half{background:linear-gradient(90deg,var(--accent,#C4763B) 50%,#E7E3DC 50%)}
+.ps-pills{display:flex;flex-wrap:wrap;gap:4px}
+.ps-pill{display:inline-block;font-size:10px;font-weight:600;line-height:1;padding:4px 7px;border-radius:6px;border:1px solid var(--line,#E7E3DC);background:#fff;color:var(--muted,#8C7B66);white-space:nowrap}
+.ps-pill-done{border-color:#BFD9C8;background:#EAF4EE;color:var(--green,#1E7040)}
+.ps-pill-current{border-color:var(--accent,#C4763B);background:var(--accent-soft,#FBF0E6);color:var(--accent,#C4763B);box-shadow:0 0 0 1px var(--accent,#C4763B) inset}
+.ps-pill-waiting,.ps-pill-locked,.ps-pill-unavailable{background:#F3F1EC;color:#A39888;border-style:dashed}
+.ps-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .ps-toolbar{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin-bottom:12px}
 .ps-tabs{display:flex;gap:6px;flex-wrap:wrap}
 .ps-tab{border:1px solid var(--line,#E7E3DC);background:#fff;color:var(--ink2,#4A443E);border-radius:999px;padding:5px 13px;font-size:11.6px;font-weight:600}
@@ -274,6 +276,7 @@ a.ps-step:hover{border-color:var(--accent,#C4763B);background:var(--accent-soft,
 .ps-empty{padding:16px}
 /* Project pages mount the existing Shortlist and Mockups tabs: the project is already chosen, so their own title and project picker go. */
 body.in-project #view-tab-shortlist>.band,body.in-project #view-tab-mockups>.band,
-body.in-project #view-tab-shortlist .tb-field:has(#tbSlProject),body.in-project #view-tab-mockups .tb-field:has(#tbMkProject){display:none}
+body.in-project #view-tab-shortlist .tb-field:has(#tbSlProject),body.in-project #view-tab-mockups .tb-field:has(#tbMkProject),
+body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #view-orderform>.backbar{display:none}
 @media(max-width:860px){.ps-stepper{grid-template-columns:repeat(3,1fr)}.ps-row,.ps-task{flex-wrap:wrap}.ps-row-next{text-align:left}}
 @media(max-width:520px){.ps-stepper{grid-template-columns:repeat(2,1fr)}}

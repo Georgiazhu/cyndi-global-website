@@ -1,5 +1,5 @@
 /*
- * Portal project pages: Dashboard, Projects list, project overview with the six-step stepper.
+ * Portal project pages: ONE Projects page (tasks on top, project table below), project overview with the six-step stepper.
  * Plain script, no bundler. Everything lives under window.CyndiPortal; it builds on window.CyndiTabs (tabs-common.js).
  *
  *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
@@ -23,7 +23,9 @@
   var enc = encodeURIComponent;
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
   var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order', 'invoice'];
-  var TABS = [['all', 'All'], ['you', 'Needs you'], ['cyndi', 'With Cyndi'], ['done', 'Completed']];
+  var TABS = [['all', 'All'], ['you', 'Your turn'], ['cyndi', 'With Cyndi'], ['done', 'Completed']];
+  var STATUS_TEXT = { you: 'Your turn', cyndi: 'With Cyndi', completed: 'Completed', closed: 'Closed' };
+  var STEP_STATE_TEXT = { done: 'done', current: 'your turn', waiting: 'with Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
   var STEP_SUB = { done: 'Done', current: 'Your turn', waiting: 'With Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
   var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', detail: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
 
@@ -35,23 +37,23 @@
   function stepOf(p, key) { return (p.steps || []).filter(function (x) { return x.key === key; })[0] || null; }
 
   // ---------- pieces ----------
-  function waitingPill(p) {
+  function statusPill(p) {
     var w = p.waitingOn;
-    var text = w === 'you' ? 'You' : w === 'cyndi' ? 'Cyndi' : w === 'completed' ? 'Completed' : 'Closed';
     var cls = w === 'you' ? 'pill orange' : w === 'completed' ? 'pill green' : 'pill tb-muted';
-    return h('span', { class: cls, text: text });
+    return h('span', { class: cls, text: STATUS_TEXT[w] || 'Closed' });
   }
   function statusBadge(p) {
     var b = p.badge || { text: '', tone: '' };
     return h('span', { class: 'pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : 'tb-muted'), text: b.text });
   }
-  // Six segments: done steps full, the current step half.
-  function segments(p) {
-    var box = h('span', { class: 'ps-seg-bar', role: 'img', 'aria-label': 'Progress: ' + Math.floor(p.progress || 0) + ' of 6 steps done' });
-    for (var i = 0; i < 6; i++) {
-      var left = (p.progress || 0) - i;
-      box.appendChild(h('span', { class: 'ps-seg' + (left >= 1 ? ' full' : left > 0 ? ' half' : '') }));
-    }
+  // The six steps as small labelled boxes: done = check + green, current = highlighted, waiting / locked / unavailable = grey.
+  // Every box also carries its state as text (hidden visually), so the state never depends on colour only.
+  function stepPills(p) {
+    var box = h('span', { class: 'ps-pills' });
+    (p.steps || []).forEach(function (s) {
+      var label = (s.state === 'done' ? '\u2713 ' : '') + s.label;
+      box.appendChild(h('span', { class: 'ps-pill ps-pill-' + s.state, title: s.label + ': ' + (STEP_STATE_TEXT[s.state] || '') }, [label, h('span', { class: 'ps-vh', text: ' (' + (STEP_STATE_TEXT[s.state] || '') + ')' })]));
+    });
     return box;
   }
   function openBtn(no, step, text, cls, enabled, reason) {
@@ -69,7 +71,7 @@
     var box = nodeOf('projectHeader');
     if (!box) return;
     T.clear(box);
-    var crumbs = [h('a', { href: (loc.pathname || '/portal/dashboard/') + '?view=projects', class: 'ps-crumb', text: 'Projects', onclick: function (e) { e.preventDefault(); leaveToProjects(); } }), ' / '];
+    var crumbs = [h('a', { href: (loc.pathname || '/portal/dashboard/'), class: 'ps-crumb', text: 'Projects', onclick: function (e) { e.preventDefault(); leaveToProjects(); } }), ' / '];
     if (step && step !== 'overview') {
       crumbs.push(h('a', { href: stepUrl(p.projectNo), class: 'ps-crumb', text: p.projectNo, onclick: function (e) { e.preventDefault(); go(p.projectNo, 'overview'); } }), ' / ', h('span', { class: 'ps-crumb-now', text: stepLabel(p, step) }));
     } else crumbs.push(h('span', { class: 'ps-crumb-now', text: p.projectNo }));
@@ -161,7 +163,7 @@
     openProject(no, step);
   }
   function leaveToProjects() {
-    try { if (global.history && global.history.pushState) global.history.pushState(null, '', (loc.pathname || '/portal/dashboard/') + '?view=projects'); } catch { /* ignore */ }
+    try { if (global.history && global.history.pushState) global.history.pushState(null, '', (loc.pathname || '/portal/dashboard/')); } catch { /* ignore */ }
     setView('projects');
   }
   function leaveProject() { S.cur = null; S.mounted = ''; T.show(nodeOf('projectHeader'), false); }
@@ -241,50 +243,30 @@
     return S.listFailed ? T.stateBox(S.listFailed, { onRetry: retry }) : null;
   }
 
-  // ---------- Dashboard ----------
-  function renderDashboard() {
-    var sec = nodeOf('view-dashboard');
-    if (!sec) return;
-    T.clear(sec);
-    var name = S.me && S.me.user && S.me.user.displayName ? String(S.me.user.displayName).split(' ')[0] : '';
-    sec.appendChild(h('div', { class: 'band' }, [h('h1', { text: name ? 'Hello, ' + name : 'Hello' }), h('div', { class: 'meta', text: 'What needs you, and where each project stands.' })]));
-    if (S.list && S.list.noAccess) {
-      sec.appendChild(T.emptyBox('No projects for your role', 'Use the menu above for the parts of the Portal you can open.'));
-      return;
-    }
-    if (!S.list) { sec.appendChild(S.listFailed ? listProblem(refreshList) : T.skeleton(3)); return; }
-    if (S.listFailed) sec.appendChild(h('div', { class: 'tb-msg tb-msg-warn', role: 'status', text: 'Could not refresh. Showing the last data.' }));
-    var tasks = S.list.tasks || [];
-    var rows = tasks.map(function (t) {
-      return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('b', { text: t.label }), h('span', { class: 'ps-task-sub', text: t.title + ' · ' + t.projectNo })]),
-        h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, t.step); } })]);
-    });
-    var cyndi = (S.list.projects || []).filter(function (p) { return p.waitingOn === 'cyndi'; }).length;
-    sec.appendChild(h('h2', { class: 'section-title', text: 'Needs your attention' }));
-    sec.appendChild(rows.length ? h('div', { class: 'ps-tasks' }, rows)
-      : T.emptyBox('You are all caught up', cyndi ? cyndi + (cyndi === 1 ? ' project is' : ' projects are') + ' with Cyndi right now.' : 'Nothing needs you right now.'));
-    var active = (S.list.projects || []).filter(function (p) { return !p.closed && p.waitingOn !== 'completed'; }).slice(0, 6);
-    sec.appendChild(h('h2', { class: 'section-title', text: 'Active projects' }));
-    sec.appendChild(active.length ? h('div', { class: 'ps-compact' }, active.map(compactRow))
-      : T.emptyBox('No active projects', 'Cyndi Global sets up your projects. They appear here once they exist.'));
-    sec.appendChild(h('p', null, h('a', { class: 'tb-link', href: (loc.pathname || '/portal/dashboard/') + '?view=projects', text: 'View all projects →', onclick: function (e) { e.preventDefault(); leaveToProjects(); } })));
-  }
-  function compactRow(p) {
-    return h('div', { class: 'ps-row' + (p.waitingOn === 'you' ? '' : ' ps-row-wait') }, [
-      h('div', { class: 'ps-row-main' }, [h('a', { class: 'ps-row-title', href: stepUrl(p.projectNo), text: p.title, onclick: function (e) { e.preventDefault(); go(p.projectNo, 'overview'); } }), h('span', { class: 'ps-row-sub', text: p.projectNo + ' · ' + p.stage })]),
-      segments(p), h('div', { class: 'ps-row-next' }, nextOrWaiting(p, true))]);
-  }
-
-  // ---------- Projects list ----------
+  // ---------- Projects page: tasks on top, the project table below ----------
   function matchesTab(p, tab) { return tab === 'all' || (tab === 'done' ? p.waitingOn === 'completed' || p.waitingOn === 'closed' : p.waitingOn === tab); }
+  var ORDER = { you: 0, cyndi: 1, completed: 2, closed: 3 };
   function renderProjects() {
     var sec = nodeOf('view-projects');
     if (!sec) return;
     T.clear(sec);
     sec.appendChild(h('div', { class: 'band' }, [h('h1', { text: 'Projects' }), h('div', { class: 'meta', text: 'Projects are set up by Cyndi Global. Each one moves through Brief, Showcase, Shortlist, Mockups, Purchase order and Invoice.' })]));
-    if (S.list && S.list.noAccess) { sec.appendChild(T.stateBox('forbidden')); return; }
+    if (S.list && S.list.noAccess) { sec.appendChild(T.emptyBox('No projects for your role', 'Use the menu above for the parts of the Portal you can open.')); return; }
     if (!S.list) { sec.appendChild(S.listFailed ? listProblem(refreshList) : T.skeleton(4)); return; }
+    if (S.listFailed) sec.appendChild(h('div', { class: 'tb-msg tb-msg-warn', role: 'status', text: 'Could not refresh. Showing the last data.' }));
     var all = S.list.projects || [];
+    var tasks = S.list.tasks || [];
+    sec.appendChild(h('h2', { class: 'section-title', text: 'Needs your attention' }));
+    if (tasks.length) {
+      sec.appendChild(h('div', { class: 'ps-tasks' }, tasks.map(function (t) {
+        return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('b', { text: t.label }), h('span', { class: 'ps-task-sub', text: t.title + ' \u00b7 ' + t.projectNo })]),
+          h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, t.step); } })]);
+      })));
+    } else {
+      var cyndi = all.filter(function (p) { return p.waitingOn === 'cyndi'; }).length;
+      sec.appendChild(T.emptyBox('You are all caught up', cyndi ? cyndi + (cyndi === 1 ? ' project is' : ' projects are') + ' with Cyndi right now.' : 'Nothing needs you right now.'));
+    }
+    sec.appendChild(h('h2', { class: 'section-title', text: 'All projects' }));
     var tabs = h('div', { class: 'ps-tabs', role: 'tablist' }, TABS.map(function (t) {
       var n = all.filter(function (p) { return matchesTab(p, t[0]); }).length;
       return h('button', { type: 'button', role: 'tab', class: 'ps-tab' + (S.tab === t[0] ? ' on' : ''), 'aria-selected': S.tab === t[0] ? 'true' : 'false', text: t[1] + ' (' + n + ')', onclick: function () { S.tab = t[0]; renderProjects(); } });
@@ -301,27 +283,27 @@
     if (!S.ui.rows) return;
     var q = S.q.trim().toLowerCase();
     var list = (S.list.projects || []).filter(function (p) { return matchesTab(p, S.tab) && (!q || (p.title + ' ' + p.projectNo).toLowerCase().indexOf(q) >= 0); });
-    list.sort(function (a, b) { return (b.waitingOn === 'you') - (a.waitingOn === 'you') || String(b.updatedAt).localeCompare(String(a.updatedAt)); });
+    // Active projects first (Your turn, then With Cyndi), then Completed and Closed; newest first inside each group.
+    list.sort(function (a, b) { return (ORDER[a.waitingOn] === undefined ? 9 : ORDER[a.waitingOn]) - (ORDER[b.waitingOn] === undefined ? 9 : ORDER[b.waitingOn]) || String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     var body = S.ui.rows.querySelector('.body');
     T.clear(body);
     if (!list.length) { body.appendChild(h('p', { class: 'hint ps-empty', text: (S.list.projects || []).length ? 'No project matches.' : 'No projects yet. Cyndi Global sets up your projects.' })); return; }
-    var head = h('tr', null, ['Project', 'Stage', 'Progress', 'Waiting on', 'Updated'].map(function (t) { return h('th', { text: t }); }));
+    var head = h('tr', null, ['Project', 'Progress', 'Status', 'Updated'].map(function (t) { return h('th', { text: t }); }));
     var trs = list.map(function (p) {
       var open = function () { go(p.projectNo, 'overview'); };
       var tr = h('tr', { class: 'ps-tr' + (p.waitingOn === 'you' ? '' : ' ps-tr-wait'), tabindex: '0', role: 'link', 'aria-label': 'Open ' + p.title }, [
-        h('td', null, [h('b', { text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo })]), h('td', { text: p.stage }), h('td', null, segments(p)),
-        h('td', null, waitingPill(p)), h('td', { text: dateOf(p.updatedAt) })]);
+        h('td', null, [h('b', { text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo })]), h('td', null, stepPills(p)),
+        h('td', null, statusPill(p)), h('td', { text: dateOf(p.updatedAt) })]);
       tr.addEventListener('click', open);
       tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
       return tr;
     });
     body.appendChild(h('table', null, [h('thead', null, head), h('tbody', null, trs)]));
   }
-
   // ---------- refresh, routing, start ----------
   function activeSection() { var a = doc.querySelector('.view.active'); return a ? a.id : ''; }
   function refreshList() {
-    return loadList().then(function () { var a = activeSection(); if (a === 'view-dashboard') renderDashboard(); else if (a === 'view-projects') renderProjects(); });
+    return loadList().then(function () { if (activeSection() === 'view-projects') renderProjects(); });
   }
   function refreshOpen() {
     var a = activeSection();
@@ -329,7 +311,7 @@
       var no = S.cur.no, my = ++S.seq;
       return fetchDetail(no).then(function (r) { if (my === S.seq && r.kind === 'ok' && S.cur && S.cur.no === no) draw(S.detail[no]); });
     }
-    if (a === 'view-dashboard' || a === 'view-projects') return refreshList();
+    if (a === 'view-projects') return refreshList();
     return Promise.resolve();
   }
   function route() {
@@ -337,7 +319,7 @@
     if (/^#(shortlist|mockups)\?project=/.test(loc.hash || '')) return; // the hash route of tabs-common opens it
     var no = q.get('project');
     if (no !== null) { openProject(no, q.get('step') || 'overview'); return; }
-    var v = q.get('view') || 'dashboard';
+    var v = q.get('view') || 'projects';
     if (v === 'tab-shortlist' || v === 'tab-mockups' || v === 'showcase') {
       var last = remembered(), step = v === 'tab-shortlist' ? 'shortlist' : v === 'tab-mockups' ? 'mockups' : 'showcase';
       if (last) { openProject(last, step); return; }
@@ -345,8 +327,8 @@
       return;
     }
     var target = v === 'purchase-orders' ? 'orders' : v === 'requisitions' ? 'portals' : v;
-    var screens = { dashboard: 1, projects: 1, orders: 1, portals: 1, inventory: 1, team: 1 };
-    setView(Object.prototype.hasOwnProperty.call(screens, target) ? target : 'dashboard');
+    var screens = { projects: 1, orders: 1, portals: 1, inventory: 1, team: 1 };
+    setView(Object.prototype.hasOwnProperty.call(screens, target) ? target : 'projects'); // the old Dashboard address opens Projects
   }
   var started = false;
   function observe(id, fn) {
@@ -355,14 +337,13 @@
     new global.MutationObserver(function () { if (sec.classList.contains('active')) fn(); }).observe(sec, { attributes: true, attributeFilter: ['class'] });
   }
   function start() {
-    if (started || !nodeOf('view-dashboard')) return;
+    if (started || !nodeOf('view-projects')) return;
     started = true;
     T.getMe().then(function (me) {
       S.known = me.status === 'ok';
       S.caps = me.caps;
       S.me = me.me || null;
       S.userKey = me.me && me.me.user && me.me.user.email ? String(me.me.user.email).toLowerCase() : '';
-      observe('view-dashboard', function () { renderDashboard(); refreshList(); });
       observe('view-projects', function () { renderProjects(); refreshList(); });
       T.onWrite(function () { refreshOpen(); });
       if (global.addEventListener) {
@@ -371,7 +352,7 @@
       }
       global.setInterval(function () { if (!doc.hidden) refreshOpen(); }, 30000);
       var first = new URLSearchParams(loc.search || '');
-      if (first.get('project') === null && !first.get('view')) { renderDashboard(); refreshList(); }
+      if (first.get('project') === null && (!first.get('view') || first.get('view') === 'projects' || first.get('view') === 'dashboard')) { renderProjects(); refreshList(); }
       route();
     });
   }
