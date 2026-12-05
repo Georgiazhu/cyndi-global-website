@@ -125,6 +125,8 @@ test('Projects page: Progress is a mini stepper (six dots on a line) with the st
   assert.ok(!rows.some((r) => allNodes(r).some((n) => n.hasClass('ps-seg') || n.hasClass('ps-pill'))), 'the segmented bar and the boxes are gone');
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-mdot\{[^}]*width:11px;height:11px/);
+  assert.match(css, /\.ps-prog\{[^}]*gap:12px 24px;flex-wrap:wrap/, 'space between the dots and the text, wraps on narrow screens');
+  assert.match(css, /\.ps-prog-txt\{[^}]*text-align:left/);
   assert.match(css, /\.ps-mdot-done\{[^}]*green/);
 });
 test('Projects page: a task button opens the project at that step; with nothing to do it says so', async () => {
