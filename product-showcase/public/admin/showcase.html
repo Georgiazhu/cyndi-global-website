@@ -53,9 +53,9 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
 .preview-head{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--blue);font-weight:700;margin-bottom:8px}
 .list-row{display:grid;grid-template-columns:52px minmax(0,1fr) 92px auto;gap:10px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}
 .price-cell{text-align:right;font-weight:700;color:var(--navy);white-space:nowrap}
-.list-row[data-row-id]{cursor:grab}
-.list-row[data-row-id].dragging{opacity:.45;cursor:grabbing}
-.list-row[data-row-id].drag-over{background:#eef6fb;outline:2px dashed var(--blue);outline-offset:-2px}
+.list-row[data-row-id],.list-row[data-cat-id]{cursor:grab}
+.list-row[data-row-id].dragging,.list-row[data-cat-id].dragging{opacity:.45;cursor:grabbing}
+.list-row[data-row-id].drag-over,.list-row[data-cat-id].drag-over{background:#eef6fb;outline:2px dashed var(--blue);outline-offset:-2px}
 .list-row.cat-row{grid-template-columns:minmax(0,1fr) auto}
 .list-row.cat-row>div:first-child{min-width:0}
 .list-row:last-child{border-bottom:0}
@@ -128,6 +128,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
         <input id="newCatName" placeholder="Category name, e.g. Drinkware">
         <input id="newCatId" placeholder="English id, e.g. drinkware (used as the URL anchor)" style="max-width:260px">
         <button id="addCat">Add category</button>
+        <span class="hint" style="margin-left:auto">Drag a row to change category order on the live site.</span>
       </div>
       <div id="catList"></div>
     </div>
@@ -426,17 +427,75 @@ $('addCat').addEventListener('click',async()=>{
   }catch(err){showMsg(err.message,'err')}
 });
 
+// Categories are sorted by their stored sort value. Drag to reorder, save once.
+let catReordering=false;
+let draggedCatId=null;
+async function reorderCategory(id,targetIndex){
+  if(catReordering)return showMsg('Saving previous category order…');
+  const previous=DATA.categories.slice();
+  const from=previous.findIndex(c=>c.id===id);
+  if(from<0||targetIndex<0||targetIndex>=previous.length||from===targetIndex)return;
+  const ids=previous.map(c=>c.id);
+  ids.splice(from,1);
+  ids.splice(targetIndex,0,id);
+  const byId=new Map(previous.map(c=>[c.id,c]));
+  const ordered=ids.map(x=>byId.get(x));
+  catReordering=true;
+  DATA.categories=ordered;
+  renderCats();fillCatSelect();
+  const payload=ordered.map((c,idx)=>({id:c.id,sort:(idx+1)*10}));
+  try{
+    await api('/api/admin/showcase',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({op:'reorderCategories',categories:payload})});
+    showMsg('Category order saved','ok');
+  }catch(e){
+    DATA.categories=previous;
+    renderCats();fillCatSelect();
+    showMsg('Category reorder failed: '+e.message,'err');
+  }finally{catReordering=false}
+}
+
 function renderCats(){
   const el=$('catList');
   if(!DATA.categories.length){el.innerHTML='<p class="hint">No categories yet — add one first.</p>';return}
   el.innerHTML=DATA.categories.map(c=>{
     const n=DATA.products.filter(p=>p.categoryId===c.id).length;
-    return '<div class="list-row cat-row"><div><b>'+esc(c.name)+'</b><br><span class="hint">id: '+esc(c.id)+' · '+n+' products</span></div>'
+    return '<div class="list-row cat-row" draggable="true" data-cat-id="'+esc(c.id)+'" title="Drag to reorder"><div><b>'+esc(c.name)+'</b><br><span class="hint">id: '+esc(c.id)+' · '+n+' products</span></div>'
       +'<div class="row" style="gap:6px">'
       +'<button class="secondary small" data-rename="'+esc(c.id)+'">Rename</button>'
       +'<button class="secondary small" data-delcat="'+esc(c.id)+'">Delete</button>'
       +'</div></div>';
   }).join('');
+  el.querySelectorAll('[data-cat-id]').forEach(row=>{
+    row.addEventListener('dragstart',e=>{
+      if(catReordering){e.preventDefault();return}
+      draggedCatId=row.dataset.catId;
+      row.classList.add('dragging');
+      e.dataTransfer.effectAllowed='move';
+      e.dataTransfer.setData('text/plain',draggedCatId);
+    });
+    row.addEventListener('dragend',()=>{
+      row.classList.remove('dragging');
+      el.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));
+      draggedCatId=null;
+    });
+    row.addEventListener('dragover',e=>{
+      if(!draggedCatId)return;
+      e.preventDefault();
+      row.classList.add('drag-over');
+      e.dataTransfer.dropEffect='move';
+    });
+    row.addEventListener('dragleave',()=>row.classList.remove('drag-over'));
+    row.addEventListener('drop',e=>{
+      e.preventDefault();
+      const id=e.dataTransfer.getData('text/plain')||draggedCatId,target=row.dataset.catId;
+      draggedCatId=null;
+      el.querySelectorAll('.dragging,.drag-over').forEach(x=>x.classList.remove('dragging','drag-over'));
+      if(id&&id!==target){
+        const i=DATA.categories.findIndex(c=>c.id===target);
+        reorderCategory(id,i);
+      }
+    });
+  });
   el.querySelectorAll('[data-rename]').forEach(b=>b.addEventListener('click',async()=>{
     const id=b.dataset.rename,cur=DATA.categories.find(c=>c.id===id);
     const nn=prompt('New category name',cur.name);if(nn==null)return;

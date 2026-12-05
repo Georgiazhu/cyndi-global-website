@@ -244,6 +244,18 @@ export async function onRequestPost({ request, env }) {
       return reply({ ok: true });
     }
 
+    if (op === 'reorderCategories') {
+      // body: { categories: [{id, sort}] } — one batched D1 write.
+      const list = Array.isArray(body.categories) ? body.categories : [];
+      const statements = list
+        .filter((item) => !!item?.id)
+        .map((item) => env.DB.prepare(
+          'UPDATE showcase_categories SET sort = ?2, updated_at = ?3 WHERE id = ?1'
+        ).bind(String(item.id), Number(item.sort) || 0, ts));
+      if (statements.length) await env.DB.batch(statements);
+      return reply({ ok: true });
+    }
+
     if (op === 'deleteCategory') {
       const id = String(body.id || '').trim();
       if (!id) return reply({ error: 'id is required' }, 400);
