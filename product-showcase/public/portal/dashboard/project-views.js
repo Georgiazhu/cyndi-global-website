@@ -41,12 +41,12 @@
   // ---------- pieces ----------
   function statusPill(p) {
     var w = p.waitingOn;
-    var cls = w === 'you' ? 'pill orange' : w === 'completed' ? 'pill green' : w === 'cyndi' ? 'pill ps-pill-cyndi' : 'pill tb-muted';
+    var cls = 'ps-st ' + (w === 'you' ? 'pill orange' : w === 'completed' ? 'pill green' : w === 'cyndi' ? 'pill ps-pill-cyndi' : 'pill tb-muted');
     return h('span', { class: cls, text: STATUS_TEXT[w] || 'Closed' });
   }
   function statusBadge(p) {
     var b = p.badge || { text: '', tone: '' };
-    return h('span', { class: 'pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : b.tone === 'wait' ? 'ps-pill-cyndi' : 'tb-muted'), text: b.text });
+    return h('span', { class: 'ps-st pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : b.tone === 'wait' ? 'ps-pill-cyndi' : 'tb-muted'), text: b.text });
   }
   // Index of the step the line is filled up to: the first step that is not done (not counting Invoice, which is never open yet), else the last done one.
   function reachedIndex(steps) {
@@ -93,7 +93,7 @@
     T.clear(box);
     var toList = function (e) { e.preventDefault(); leaveToProjects(); };
     box.appendChild(h('div', { class: 'ps-topbar' }, [
-      h('a', { href: listUrl(), class: 'ps-back', text: '\u2190 Back to projects', onclick: toList }),
+      h('a', { href: listUrl(), class: 'ps-back', text: 'Back to projects', onclick: toList }),
       h('nav', { class: 'ps-crumbs', 'aria-label': 'Breadcrumb' }, (function () {
         var c = [h('a', { href: listUrl(), class: 'ps-crumb', text: 'Projects', onclick: toList }), ' / '];
         if (step && step !== 'overview') c.push(h('a', { href: stepUrl(p.projectNo), class: 'ps-crumb', text: p.projectNo, onclick: function (e) { e.preventDefault(); go(p.projectNo, 'overview'); } }), ' / ', h('span', { class: 'ps-crumb-now', text: stepLabel(p, step) }));
@@ -101,7 +101,7 @@
         return c;
       })())]));
     var meta = [p.projectNo, p.company, p.neededBy ? 'Delivery target ' + p.neededBy : ''].filter(Boolean).join(' \u00b7 ');
-    box.appendChild(h('div', { class: 'ps-head' }, [h('div', null, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta })]), statusBadge(p)]));
+    box.appendChild(h('div', { class: 'ps-head' }, [h('span', { class: 'ps-avatar', 'aria-hidden': 'true', text: T.initials(p.title) }), h('div', { class: 'ps-head-main' }, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta })]), statusBadge(p)]));
     var steps = p.steps || [], reach = reachedIndex(steps);
     var list = h('ol', { class: 'ps-stepper' });
     steps.forEach(function (s, i) {
@@ -135,7 +135,7 @@
     var summary = h('div', { class: 'ps-kvs' }, [kv('Products shortlisted', String(sum.products || 0)), kv('Total quantity', String(sum.units || 0)),
       kv('Delivery target', sum.deliveryTarget || '—'), kv('Delivery city', sum.deliveryCity || '—')]);
     var acts = (d.activity || []).map(function (a) {
-      return h('li', null, [h('b', { text: a.actor || 'Cyndi Global' }), ' · ' + (a.detail || String(a.action || '').replace(/_/g, ' ')) + ' ', h('span', { class: 'when', text: T.when(a.at) })]);
+      return h('li', null, [h('span', { class: 'when', text: T.when(a.at) }), h('div', { class: 'ps-act-text' }, [h('b', { text: a.actor || 'Cyndi Global' }), ' · ' + (a.detail || String(a.action || '').replace(/_/g, ' '))])]);
     });
     return [panel('Your next step', step), panel('Project summary', summary),
       panel('Recent activity', acts.length ? h('ul', { class: 'ps-activity' }, acts) : h('p', { class: 'hint', text: 'No activity yet.' }))];
@@ -283,7 +283,7 @@
     sec.appendChild(h('h2', { class: 'section-title', text: 'Needs your attention' }));
     if (tasks.length) {
       sec.appendChild(h('div', { class: 'ps-tasks' }, tasks.map(function (t) {
-        return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('b', { text: t.label }), h('span', { class: 'ps-task-sub', text: t.title + ' \u00b7 ' + t.projectNo })]),
+        return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('span', { class: 'ps-task-sub', text: t.title + ' \u00b7 ' + t.projectNo }), h('b', { text: t.label })]),
           h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, t.step); } })]);
       })));
     } else {
@@ -293,7 +293,7 @@
     sec.appendChild(h('h2', { class: 'section-title', text: 'All projects' }));
     var tabs = h('div', { class: 'ps-tabs', role: 'tablist' }, TABS.map(function (t) {
       var n = all.filter(function (p) { return matchesTab(p, t[0]); }).length;
-      return h('button', { type: 'button', role: 'tab', class: 'ps-tab' + (S.tab === t[0] ? ' on' : ''), 'aria-selected': S.tab === t[0] ? 'true' : 'false', text: t[1] + ' (' + n + ')', onclick: function () { S.tab = t[0]; renderProjects(); } });
+      return h('button', { type: 'button', role: 'tab', class: 'ps-tab' + (S.tab === t[0] ? ' on' : ''), 'aria-selected': S.tab === t[0] ? 'true' : 'false', onclick: function () { S.tab = t[0]; renderProjects(); } }, [t[1] + ' ', h('span', { class: 'ps-count', text: String(n) })]);
     }));
     var search = h('input', { type: 'search', id: 'psSearch', class: 'ps-search', placeholder: 'Search by name or number', 'aria-label': 'Search projects', value: S.q });
     search.addEventListener('input', function () { S.q = search.value; renderProjectRows(); });

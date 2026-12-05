@@ -89,8 +89,8 @@ test('Projects page: tasks on top, one table below with step boxes and a Status 
   const ctx = await page();
   const t = texts(ctx.projects);
   assert.match(t, /Needs your attention/);
-  assert.match(t, /Pick products.*Kit one · PRJ-26-001/);
-  assert.match(t, /Review 2 mockups.*Kit three · PRJ-26-003/);
+  assert.match(t, /Kit one · PRJ-26-001.*Pick products/);
+  assert.match(t, /Kit three · PRJ-26-003.*Review 2 mockups/);
   assert.equal(allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).length, 2);
   assert.ok(t.indexOf('Needs your attention') < t.indexOf('All projects'), 'tasks come first, the table below');
   const heads = allNodes(ctx.projects).filter((n) => n.tag === 'th').map((n) => n.textContent);
@@ -151,10 +151,10 @@ test('Projects page: a role without project access sees a plain note and the lis
 test('Projects page: tabs All / Your turn / With Cyndi / Completed with exclusive counts, search, active first (Your turn, then With Cyndi) then Completed, whole row opens the project', async () => {
   const c = await page();
   const t = texts(c.projects);
-  assert.match(t, /All \(5\)/);
-  assert.match(t, /Your turn \(2\)/);
-  assert.match(t, /With Cyndi \(2\)/);
-  assert.match(t, /Completed \(1\)/);
+  assert.match(t, /All 5/);
+  assert.match(t, /Your turn 2/);
+  assert.match(t, /With Cyndi 2/);
+  assert.match(t, /Completed 1/);
   const rowsOf = () => allNodes(c.projects).filter((n) => n.hasClass('ps-tr'));
   assert.deepEqual(rowsOf().map((r) => /Kit ([a-z]+)/.exec(r.textContent)[1]), ['three', 'one', 'five', 'two', 'four'], 'Your turn, then With Cyndi, then Completed; newest first inside a group');
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
@@ -198,7 +198,7 @@ test('project overview: breadcrumb, header, six steps; done and current steps ar
   assert.ok(!ctx.header.hasClass('hidden'));
   assert.match(texts(ctx.header), /Projects \/ PRJ-26-001/);
   const back = allNodes(ctx.header).find((n) => n.hasClass('ps-back'));
-  assert.equal(back.textContent, '← Back to projects');
+  assert.equal(back.textContent, 'Back to projects');
   assert.match(texts(ctx.header), /PRJ-26-001 · HRT/);
   assert.ok(!/Needed by/.test(texts(ctx.header)));
   assert.match(texts(ctx.header), /Kit one/);
@@ -517,4 +517,23 @@ test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in b
   const wd = allNodes(two).filter((n) => n.hasClass('ps-mdot'))[1];
   assert.equal(wd.attrs.title, 'Showcase: Cyndi is working on this');
   assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[2].attrs.title, 'Shortlist: not open yet');
+});
+test('visual refresh: segmented tabs with count chips, soft status pills with a dot, task cards in a grid, activity as a timeline, icons are CSS masks (no new library)', async () => {
+  const c = await page({ search: '?project=PRJ-26-003' });
+  assert.match(texts(c.project), /Project created/);
+  const li = allNodes(c.project).find((n) => n.tag === 'li');
+  assert.ok(allNodes(li).some((n) => n.hasClass('when')) && allNodes(li).some((n) => n.hasClass('ps-act-text')), 'date line, then the text');
+  assert.ok(allNodes(c.header).some((n) => n.hasClass('ps-avatar')), 'round project initials in the header');
+  const list = await page();
+  const tabs = allNodes(list.projects).filter((n) => n.hasClass('ps-tab'));
+  assert.deepEqual(tabs.map((t) => allNodes(t).filter((n) => n.hasClass('ps-count')).map((n) => n.textContent)[0]), ['5', '2', '2', '1']);
+  assert.ok(allNodes(list.projects).filter((n) => n.hasClass('pill')).every((n) => n.hasClass('ps-st')), 'every status label has the dot style');
+  const task = allNodes(list.projects).find((n) => n.hasClass('ps-task'));
+  assert.match(task.children[0].children[0].textContent, /PRJ-26-/, 'muted project line first, task title below');
+  const css = read('portal/dashboard/tabs.css');
+  assert.match(css, /\.ps-tasks\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(300px,1fr\)\)/);
+  assert.match(css, /\.ps-tabs\{display:inline-flex[^}]*border-radius:999px/);
+  assert.match(css, /mask:var\(--ico\)/);
+  assert.match(css, /\.ps-search:focus-visible/, 'focus rings stay');
+  assert.ok(!/<link[^>]*(fontawesome|material-icons|lucide)/i.test(read('portal/dashboard/index.html')), 'no icon library');
 });
