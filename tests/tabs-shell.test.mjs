@@ -108,7 +108,7 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   const nav = page.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   const labels = [...nav.matchAll(/<(?:a|button)[^>]*>([^<]+)<\/(?:a|button)>/g)].map((m) => m[1]);
   // 'Team' (P3) is the last item and starts hidden: access.js shows it only for users.manage. It is not one of the D25 tabs.
-  assert.deepEqual(labels, ['Projects', 'Catalog', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team']);
+  assert.deepEqual(labels, ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team']);
   assert.doesNotMatch(nav, /Shortlist|Mockups/, 'Shortlist and Mockups are project steps, not top-level tabs');
   assert.match(nav, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
   assert.match(nav, /<a href="\/showcase\/" data-nav="catalog">Catalog<\/a>/);

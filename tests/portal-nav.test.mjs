@@ -1,6 +1,6 @@
 // The Portal navigation has ONE definition: the items, labels, order, capabilities and the active item. Three copies must agree:
 // access.js NAV_ITEMS (the list), the markup of portal/dashboard/index.html (rendered before any script runs) and the Catalog app's
-// PortalNav.jsx PORTAL_ITEMS (its own copy of the nav). This file pins the order (Projects, Catalog, ...), the labels, the per-role visibility,
+// PortalNav.jsx PORTAL_ITEMS (its own copy of the nav). This file pins the order (Catalog first), the labels, the per-role visibility,
 // the active item for every page / URL type, and that the nav is shown only once its visibility is decided (no item appears and vanishes).
 // Run: SHOWCASE_DIR=/path/to/showcase ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-nav.test.mjs
 import { test } from 'node:test';
@@ -14,8 +14,8 @@ const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, PUBLIC), 'utf8');
 const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
 const haveApp = existsSync(new URL('src/components/PortalNav.jsx', SHOWCASE));
-const ORDER = ['Projects', 'Catalog', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'];
-const KEYS = ['projects', 'catalog', 'purchase-orders', 'requisitions', 'inventory', 'team'];
+const ORDER = ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'];
+const KEYS = ['catalog', 'projects', 'purchase-orders', 'requisitions', 'inventory', 'team'];
 const page = read('portal/dashboard/index.html');
 const access = read('portal/dashboard/access.js');
 // access.js NAV_ITEMS, read from the file itself
@@ -27,21 +27,21 @@ const markupItems = () => {
 const appItems = () => [...readFileSync(new URL('src/components/PortalNav.jsx', SHOWCASE), 'utf8')
   .matchAll(/key: '([\w-]+)', label: '([^']+)', href: '([^']+)', icon: '\w+', any: \[([^\]]*)\]/g)]
   .map((m) => ({ key: m[1], label: m[2], href: m[3], any: [...m[4].matchAll(/'([\w.]+)'/g)].map((x) => x[1]) }));
-test('one list: Projects, Catalog, Purchase Orders, Requisitions, Inventory, Team, in access.js, the Portal markup and the Catalog app', () => {
+test('one list: Catalog first, then Projects, Purchase Orders, Requisitions, Inventory, Team, in access.js, the Portal markup and the Catalog app', () => {
   assert.deepEqual(NAV_ITEMS.map((i) => i.label), ORDER);
   assert.deepEqual(NAV_ITEMS.map((i) => i.key), KEYS);
   assert.deepEqual(markupItems(), NAV_ITEMS.map((i) => ({ key: i.key, label: i.label })), 'the markup is the same list in the same order');
   assert.doesNotMatch(page, />Showcase<\/a>/, 'the top nav item is called Catalog');
   const tabs = Function(`return (${/var TABS = (\{[\s\S]*?\n {2}\});/.exec(access)[1]});`)();
-  for (const i of NAV_ITEMS.filter((x) => x.key !== 'catalog')) assert.deepEqual(tabs[i.key], i.any, `${i.key}: the visibility rule is the list's`);
-  assert.deepEqual(NAV_ITEMS.find((x) => x.key === 'catalog').any, [], 'every member sees the Catalog');
+  for (const i of NAV_ITEMS.slice(1)) assert.deepEqual(tabs[i.key], i.any, `${i.key}: the visibility rule is the list's`);
+  assert.deepEqual(NAV_ITEMS[0].any, [], 'every member sees the Catalog');
 });
 test('the Catalog app renders the same list (keys, labels, order, capabilities) and links to the same pages', { skip: !haveApp }, () => {
   const items = appItems();
   assert.deepEqual(items.map(({ key, label, any }) => ({ key, label, any })), NAV_ITEMS.map(({ key, label, any }) => ({ key, label, any })));
-  assert.deepEqual(items.map((i) => i.href), ['/portal/dashboard/', '/showcase/', '/portal/dashboard/?view=purchase-orders', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
+  assert.deepEqual(items.map((i) => i.href), ['/showcase/', '/portal/dashboard/', '/portal/dashboard/?view=purchase-orders', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
   const portalHref = /<a href="([^"]+)" data-nav="catalog">/.exec(page)[1];
-  assert.equal(portalHref, items.find((i) => i.key === 'catalog').href, 'both copies link the Catalog to the same address');
+  assert.equal(portalHref, items[0].href, 'both copies link the Catalog to the same address');
 });
 // --- per role: what access.js leaves visible -------------------------------------------------------------------------------------
 function runAccess(status, body, { rejects = false } = {}) {
@@ -50,7 +50,7 @@ function runAccess(status, body, { rejects = false } = {}) {
     return { attrs, disabled: false, clicked: 0, classList: { add: (c) => cls.add(c), remove: (c) => cls.delete(c), contains: (c) => cls.has(c) }, cls,
       setAttribute(k, v) { this.attrs[k] = v; }, removeAttribute(k) { delete this.attrs[k]; }, click() { this.clicked += 1; } };
   };
-  const buttons = Object.fromEntries(markupItems().filter((i) => i.key !== 'catalog').map((i) => [i.key, el({ cls: i.key === 'team' ? ['hidden'] : i.key === 'projects' ? ['active'] : [] })]));
+  const buttons = Object.fromEntries(markupItems().slice(1).map((i) => [i.key, el({ cls: i.key === 'team' ? ['hidden'] : i.key === 'projects' ? ['active'] : [] })]));
   const navEl = el({ cls: ['nav-pending'] });
   const document = {
     body: { firstChild: null, insertBefore() {} }, createElement: () => el({}),
@@ -69,11 +69,11 @@ function runAccess(status, body, { rejects = false } = {}) {
   return { buttons, navEl, location, sandbox };
 }
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
-const visible = (r) => KEYS.filter((k) => k === 'catalog' || (r.buttons[k] && !r.buttons[k].cls.has('hidden')));
+const visible = (r) => ['catalog', ...Object.keys(r.buttons).filter((k) => !r.buttons[k].cls.has('hidden'))];
 test('per role: the visible items keep the list order; the nav stays hidden until the decision and is then shown once', async () => {
   const expect = {
-    client_admin: KEYS, client_designer: ['projects', 'catalog'], client_viewer: ['projects', 'catalog'],
-    client_buyer: ['catalog', 'inventory'], client_shared: ['projects', 'catalog', 'requisitions', 'inventory'],
+    client_admin: KEYS, client_designer: ['catalog', 'projects'], client_viewer: ['catalog', 'projects'],
+    client_buyer: ['catalog', 'inventory'], client_shared: ['catalog', 'projects', 'requisitions', 'inventory'],
   };
   for (const [role, caps] of Object.entries(ROLE_CAPS)) {
     const r = runAccess(200, { capabilities: [...caps] });
