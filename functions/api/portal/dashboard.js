@@ -2,7 +2,7 @@
 // POST /api/portal/dashboard/  — shortlist / mockup / order actions, written back to D1.
 // Uses the same customer session as /api/me and /api/login (cookie: customer_session).
 //
-// P2: a live company membership is required. GET needs shortlist.view; every POST action needs its own
+// P2: a live company membership is required. GET needs an active membership only (each section is built from the member's own capabilities); every POST action needs its own
 // capability (DASHBOARD_ACTION_CAPS in _lib/dashboard.js, enforced there too). Projects and orders are read by
 // the member's client_id; another company's project number is a 404. Without the matching capability the
 // price, order and stock sections are not generated.
@@ -10,12 +10,12 @@ import { json } from '../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { ANY_MEMBER } from '../../_lib/capabilities.js';
 import { sameOriginOk } from '../../_lib/public-guard.js';
-import { DASHBOARD_ACTION_CAPS, loadDashboard, mutateDashboard } from '../../_lib/dashboard.js';
+import { DASHBOARD_ACTION_CAPS, loadDashboard, mutateDashboard, retiredActionError } from '../../_lib/dashboard.js';
 const MAX_BODY_BYTES = 128 * 1024;
 export async function onRequestGet({ request, env }) {
   let ctx;
   try {
-    ctx = await requireClientCapability(request, env, 'shortlist.view');
+    ctx = await requireClientCapability(request, env, ANY_MEMBER);
   } catch (e) {
     return authErrorResponse(e, CLIENT_NO_STORE);
   }
@@ -43,6 +43,9 @@ export async function onRequestPost({ request, env }) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON body' }, 400, CLIENT_NO_STORE); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Invalid JSON body' }, 400, CLIENT_NO_STORE);
+  // Retired actions answer 410 to every member before any capability or project lookup; nothing is written.
+  const gone = retiredActionError(String(body.action || ''));
+  if (gone) return json({ error: gone.message, code: gone.code }, 410, CLIENT_NO_STORE);
   const need = DASHBOARD_ACTION_CAPS[String(body.action || '')];
   if (!need) return json({ error: 'Unknown action' }, 400, CLIENT_NO_STORE);
   if (!ctx.caps.has(need)) return json({ error: 'You do not have permission to do this', code: 'NO_CAPABILITY' }, 403, CLIENT_NO_STORE);
@@ -51,6 +54,6 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     const status = Number(e?.status) || 500;
     if (status >= 500) console.error('portal dashboard POST:', String(e?.message || e).slice(0, 160));
-    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined }, status, CLIENT_NO_STORE);
+    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined, ...(e?.code === 'ALREADY_CONFIRMED' && e?.orderNo ? { orderNo: e.orderNo } : {}) }, status, CLIENT_NO_STORE);
   }
 }

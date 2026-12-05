@@ -4,10 +4,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
   ensureDashboardSchema, loadDashboard, mutateDashboard,
-  adminCreateProject, adminPublishMockups, adminUpdateOrderPricing,
+  adminCreateProject, adminUpdateOrderPricing,
   adminUpdateProject, listAdminProjects,
 } from '../functions/_lib/dashboard.js';
 import * as dashboard from '../functions/_lib/dashboard.js';
+import { insertLegacyOrder } from './helpers/legacy-order-fixture.mjs';
 import { ensureClientShowcaseSchema } from '../functions/_lib/client-showcase.js';
 // Minimal D1-compatible wrapper over node:sqlite so the real SQL runs in tests.
 function d1(sqlite) {
@@ -65,17 +66,11 @@ test('legacy order and pricing flow on the old columns, delivery city on both pr
   const { db, sqlite, alice } = await fixture();
   const clientProject = await mutateDashboard(db, alice, { action: 'createProject', title: 'Client project' });
   assert.ok(clientProject.projectNo.startsWith('PRJ-'));
-  // Old-style state (the later order slice rewires confirmOrder to the confirmed selection sheet).
-  sqlite.prepare("UPDATE client_projects SET shortlist_json = '[[\"Bottle\",\"BT-08\",22,\"\"]]', stage = 2 WHERE project_no = ?").run(clientProject.projectNo);
-  await adminPublishMockups(db, clientProject.projectNo, [{ label: 'Bottle lid print', sku: 'BT-08' }], 'Cyndi Global', true);
-  await mutateDashboard(db, alice, { action: 'confirmMockup', projectNo: clientProject.projectNo });
-  const order = await mutateDashboard(db, alice, {
-    action: 'confirmOrder', projectNo: clientProject.projectNo,
-    items: [
-      { productIndex: 0, color: 'Steel', size: 'OS', qty: 12 },
-      { productIndex: 0, color: 'Black', size: 'OS', qty: 8 },
-    ],
-  });
+  // The old confirmOrder path is closed (tests/legacy-gates.test.mjs); the readers and the repricing run on an ORD- row put in by SQL.
+  const order = await insertLegacyOrder(db, { orderNo: 'ORD-26-901-01', projectNo: clientProject.projectNo, user: alice, items: [
+    { name: 'Bottle', sku: 'BT-08', size: 'OS', quantity: 12, color: 'Steel', unitPrice: 22 },
+    { name: 'Bottle', sku: 'BT-08', size: 'OS', quantity: 8, color: 'Black', unitPrice: 22 },
+  ] });
   const afterOrder = await loadDashboard(db, alice);
   const placed = afterOrder.orders.find((o) => o.id === order.orderNo);
   assert.deepEqual(placed.items.map((it) => [it[1], it[2], it[3], it[4]]), [

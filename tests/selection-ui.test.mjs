@@ -4,8 +4,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
+import { resolve, sep } from 'node:path';
+import { pathToFileURL } from 'node:url';
 const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
-const SHOWCASE = new URL('../showcase/', import.meta.url);
+// The Showcase app lives in its own repo: SHOWCASE_DIR points at its checkout (default: ../showcase/ next to the tests).
+const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
 const read = (rel, base = PUBLIC) => readFileSync(new URL(rel, base), 'utf8');
 const portal = read('portal/dashboard/index.html');
 const adminPage = read('admin/projects.html');
@@ -37,6 +40,20 @@ test('portal: the new-project form has the step 1 fields and posts to POST /api/
   assert.ok(!/innerHTML/.test(cats));
   assert.match(cats, /createTextNode\(String\(c\.name\|\|id\)\)/);
 });
+test('portal: after creating a project a "Start picking products" prompt opens the Showcase with that project (DOM API only)', () => {
+  assert.match(portal, /id="startPicking"/);
+  const fn = portal.slice(portal.indexOf('function showStartPicking'), portal.indexOf('function highlightProject'));
+  assert.match(fn, /Start picking products/);
+  assert.match(fn, /'\/showcase\/\?project='\+encodeURIComponent\(projectNo\)\+'&return=shortlist'/);
+  assert.ok(!/innerHTML/.test(fn), 'the project number is never put into markup');
+  assert.match(fn, /\^PRJ-\\d\{2\}-\\d\{3,\}\$/, 'only a valid project number is used');
+  assert.match(portal, /showStartPicking\(r\.projectNo\)/);
+  assert.match(portal, /You then pick products from it in the Showcase\./);
+  assert.ok(!/pick products from it in the Shortlist tab/.test(portal), 'the old hint is gone');
+  assert.match(tab, /Pick products in Showcase/);
+  assert.match(tab, /Pick more products/);
+  assert.match(tab, /Check colour, size and quantity on every line/);
+});
 test('portal: the Shortlist tab uses the real endpoints and the real field names', () => {
   const code = stripComments(tab);
   for (const needle of ['/api/client/shortlist', '/selection', "'/confirm'", "'/reopen'", "op: 'update'", "op: 'remove'", 'LINE_NOT_OFFERED', 'confirmedByName', 'legacyShortlist', 'priceSubtotal', 'notOffered']) assert.ok(code.includes(needle), needle);
@@ -59,10 +76,13 @@ test('admin: the old 01 Shortlist pane, its picker and the customer pool editor 
   assert.ok(!/id="pushSL"|id="saveSL"|id="picker"|pickerFilter|Pick from/.test(adminPage));
   assert.ok(!/action:'publishShortlist'/.test(adminPage));
   assert.match(adminPage, /id="poolCard" hidden aria-hidden="true"/, 'pool editor hidden (D30)');
-  // the old 02 Mockup and 03 Order panes are untouched
+  // close-legacy-gates: the old 02 Mockup pane is read-only history that points to the Mockups tab; the 03 pane keeps only the fee editor
+  // of existing orders (no "Create order", no "Confirm & push to client").
   assert.match(adminPage, /data-tab="2"[^>]*>02 Mockup</);
   assert.match(adminPage, /data-tab="3"[^>]*>03 Order & Activity</);
-  assert.match(adminPage, /Design mockups for client review/);
+  assert.ok(!/publishMockups|action:'createOrder'|id="saveMK"|id="pushMK"|Design mockups for client review|Create order(?! for client)|id="orderBtn"/.test(adminPage));
+  assert.match(adminPage, /Earlier designs \(read-only history\)/);
+  assert.match(adminPage, /updateOrderPricing/);
 });
 test('admin: the create form has the step 1 fields and saves them through the project edit route', () => {
   for (const id of ['newQty', 'newNeededBy', 'newBudget', 'newCats', 'newCity', 'newBrief']) assert.match(adminPage, new RegExp(`id="${id}"`), id);
@@ -115,7 +135,7 @@ test('showcase app: server refusals map to one plain sentence; a stale or confir
   assert.deepEqual(Object.keys(sel.addErrorMessage(stale)), ['text', 'reload']);
   assert.equal(sel.addErrorMessage(stale).reload, true);
   const confirmed = sel.addErrorMessage(await fail(409, { error: 'x', code: 'NOT_DRAFT' }));
-  assert.match(confirmed.text, /Reopen the Shortlist to add products/);
+  assert.match(confirmed.text, /Selection confirmed\. Reopen it in Shortlist to make changes\./);
   assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'NOT_IN_SHOWCASE' })).text, /off the Showcase/);
   assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'DUPLICATE_LINE' })).text, /already on the Shortlist/);
   assert.match(sel.addErrorMessage(await fail(400, { error: 'x', code: 'INVALID_COLOUR' })).text, /Ask Cyndi/);
@@ -125,17 +145,19 @@ test('showcase app: server refusals map to one plain sentence; a stale or confir
   const out = await fail(401, { error: 'Please sign in' });
   assert.equal(out.authRequired, true);
 });
-test('showcase app: sources have the banner, the dialog, no raw HTML sinks and no retired project helpers', { skip: !haveShowcase }, () => {
+test('showcase app: sources have the project bar, the picker, the tray, no raw HTML sinks and no retired helpers', { skip: !haveShowcase }, () => {
   const app = read('src/App.jsx', SHOWCASE);
-  const dialog = read('src/components/AddToShortlistDialog.jsx', SHOWCASE);
-  const banner = read('src/components/ProjectBanner.jsx', SHOWCASE);
-  assert.match(banner, /Adding to project/); assert.match(banner, /Back to Shortlist/); assert.match(banner, /Reopen the Shortlist to add products/);
-  assert.match(dialog, /Add to shortlist/);
+  const bar = read('src/components/ProjectBar.jsx', SHOWCASE);
+  assert.match(bar, /Adding to:/); assert.match(bar, /Go to Shortlist/); assert.match(bar, /Choose a project to start picking|CHOOSE_PROJECT_TEXT/);
+  assert.ok(!existsSync(new URL('src/components/AddToShortlistDialog.jsx', SHOWCASE)), 'the colour / quantity dialog is gone');
+  assert.ok(!existsSync(new URL('src/components/ProjectBanner.jsx', SHOWCASE)), 'the old banner is gone');
   assert.match(app, /readProjectParams\(window\.location\.search\)/);
-  assert.match(app, /can\('selection\.edit'\) && projectCtx\?\.status === 'ready'/);
   assert.ok(!/projects\.js|addToShortlist|createProject/.test(app), 'the old dashboard-action helpers are not used');
   assert.ok(!existsSync(new URL('src/data/projects.js', SHOWCASE)), 'retired helper file removed');
-  for (const f of [app, dialog, banner, read('src/data/selection.js', SHOWCASE)]) assert.ok(!/dangerouslySetInnerHTML|innerHTML|eval\(/.test(f));
+  for (const f of ['src/App.jsx', 'src/data/selection.js', 'src/data/picking.js', 'src/components/ProjectBar.jsx', 'src/components/ProjectPickerDialog.jsx', 'src/components/SelectionTray.jsx', 'src/components/PickButton.jsx']) {
+    assert.ok(!/dangerouslySetInnerHTML|innerHTML|eval\(/.test(read(f, SHOWCASE)), f);
+  }
+  const dialog = read('src/components/PickButton.jsx', SHOWCASE);
   // no price or stock in the dialog (the Shortlist holds a purchase quantity)
   assert.ok(!/stock|unitPrice|formatAmount/i.test(dialog.replace(/\/\*[\s\S]*?\*\//g, '')));
   // the cart and the order views are still wired (shared storefront account behaviour unchanged)

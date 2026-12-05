@@ -14,13 +14,16 @@ const CAPS = {
   admin: ['catalog.view', 'price.view', 'shortlist.view', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve'],
   designer: ['catalog.view', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
 };
+
+const latestOf = (files) => { const f = files.filter((x) => x.round != null).sort((a, b) => b.round - a.round || a.id - b.id)[0]; return f ? { id: f.id, label: f.label, contentType: f.contentType, round: f.round, createdAt: f.createdAt || null } : null; };
+const withLatest = (m) => ({ ...m, latestFile: latestOf(m.files) });
 const J = (json, status = 200) => ({ status, json });
 const ME = (caps) => J({ capabilities: caps, role: 'x', user: {}, client: {} });
 const HASH = 'a'.repeat(64);
 const EVIL = '<img src=x onerror=alert(1)>';
 
 // ---------------------------------------------------------------- Portal: Mockups tab
-const card = (extra = {}) => ({
+const card = (extra = {}) => withLatest({
   id: 11, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'submitted', round: 1, submittedAt: '2026-11-24T10:05', contentHash: HASH, linesChanged: false,
   lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [{ id: 101, label: 'Chest logo', contentType: 'image/png', size: 2048, round: 1 }], comments: [], decision: null, ...extra,
 });
@@ -63,12 +66,17 @@ test('Mockups tab: progress line says how many designs are ready, no e-mail prom
   assert.match(c.text(), /Cyndi is preparing your designs \(0 of 2 ready\)/);
   assert.match(c.text(), /No design submitted yet/);
   c = await portal({ groups: [group([], { selectionConfirmed: false, selectionStatus: 'draft', progress: { ready: 0, total: 0 } })] });
-  assert.match(c.text(), /Confirm the Shortlist first/);
-  assert.ok(!/preparing your designs/.test(c.text()));
+  assert.ok(!/Confirm the Shortlist first/.test(c.text()), 'a never-confirmed project is not listed');
+  assert.match(c.text(), /No mockups yet\. Mockups start after you confirm a Shortlist\./);
+  assert.ok(!/preparing your designs/.test(c.text()) && !/Brand assets|brand assets/.test(c.text()), 'no banner and no brand-asset box for it');
+  const mixed = await portal({ groups: [group([], { selectionConfirmed: false, selectionStatus: 'draft', progress: { ready: 0, total: 0 }, project: { projectNo: 'PRJ-26-004', name: 'Hidden' } }), group([card()], { project: { projectNo: 'PRJ-26-005', name: 'Shown' } })] });
+  assert.ok(!/PRJ-26-004/.test(mixed.text()) && /PRJ-26-005/.test(mixed.text()));
+  const opts = [...mixed.section.querySelectorAll('select#tbMkProject option')].map((o) => o.value);
+  assert.deepEqual(opts, ['', 'PRJ-26-005'], 'the Project dropdown lists only shown projects');
   for (const x of [await portal({ groups: [] }), await portal({ groups: [group([card()])] })]) assert.ok(!/e-?mail/i.test(x.text()), 'D31: the page never promises an e-mail');
 });
 
-test('Mockups tab: one card per product with status chip, round and thumbnails through the signed-in route; earlier rounds are folded', async () => {
+test('Mockups tab: one card per product with status chip, round and the latest design through the signed-in route; no earlier rounds', async () => {
   const c = await portal({ groups: [group([
     card({ id: 11, round: 2, files: [{ id: 101, label: 'Round one', contentType: 'image/png', size: 10, round: 1 }, { id: 102, label: 'Round two', contentType: 'image/png', size: 10, round: 2 }, { id: 103, label: 'Back', contentType: 'image/webp', size: 10, round: 2 }] }),
     card({ id: 12, productId: 'p2', productName: 'Cap', sku: 'KP-CAP-02', status: 'approved', round: 1, files: [{ id: 104, label: 'Front', contentType: 'image/jpeg', size: 10, round: 1 }], decision: { by: 'Fei', at: '2026-11-25T09:00', reason: null } }),
@@ -78,11 +86,10 @@ test('Mockups tab: one card per product with status chip, round and thumbnails t
   assert.match(cards[0].textContent, /Hoodie/); assert.match(cards[0].textContent, /SKU CW-HOOD-01/); assert.match(cards[0].textContent, /Round 2/); assert.ok(cards[0].querySelector('.pill.wait'));
   assert.match(cards[1].textContent, /Cap/); assert.ok(cards[1].querySelector('.pill.ok'));
   assert.match(cards[0].textContent, /In your selection: Black M × 60/);
-  const earlier = cards[0].querySelector('details.tb-history');
-  assert.match(earlier.querySelector('summary').textContent, /Earlier rounds \(1\)/);
-  assert.deepEqual(earlier.querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/101']);
-  const current = cards[0].querySelectorAll('.section').find((s) => s.querySelector('h2').textContent === 'Designs for review');
-  assert.deepEqual(current.querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/102', '/api/client/mockup-files/103']);
+  assert.ok(!cards[0].querySelector('details.tb-history'), 'D32: no history of earlier rounds');
+  assert.ok(!/Round one/.test(cards[0].textContent), 'a file of an earlier round is not listed');
+  assert.equal(cards[0].querySelector('.tb-latestimg').attrs.src, '/api/client/mockup-files/102', 'the large latest design is the first file of the newest round');
+  assert.deepEqual(cards[0].querySelectorAll('.tb-latestbox img').map((n) => n.attrs.src), ['/api/client/mockup-files/102', '/api/client/mockup-files/102', '/api/client/mockup-files/103'], 'preview + one thumbnail per image of the current set');
   assert.ok(!c.section.querySelector('details.tb-history ~ x'), 'sanity');
   assert.ok(!html(c.section).includes('/api/media'));
   assert.match(cards[1].textContent, /Approved by Fei/);
@@ -127,7 +134,7 @@ test('Mockups tab: STALE_VERSION offers a refresh that loads again; other failur
 
 test('Mockups tab: a reopened selection pauses approve, return and comments; a removed product is read-only', async () => {
   const open = await portal({ groups: [group([card()], { selectionConfirmed: false, selectionOpen: true, selectionStatus: 'draft' })] });
-  assert.match(open.text(), /You reopened the selection\. Designs are paused until you confirm it again\./);
+  assert.match(open.text(), /Shortlist reopened\. Changes apply when it is confirmed again\./);
   assert.match(open.text(), /Approving is paused/);
   assert.ok(!open.btn(/^Approve$|^Return with reason$|^Post comment$/));
   assert.ok(!allNodes(open.section).some((n) => n.tag === 'textarea'), 'no comment box while Gate 1 is closed');
@@ -158,7 +165,7 @@ test('Mockups tab: designer assets come from the asset route; upload is checked 
   const data = [group([card()], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })];
   const c = await portal({ groups: data, extra: (u, m) => (m === 'POST' ? J({ error: 'Only PNG, JPEG or WebP images are allowed', code: 'UNSUPPORTED_FILE_TYPE' }, 400) : undefined) });
   assert.deepEqual(c.section.querySelector('.tb-assets').querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/901?kind=asset']);
-  const file = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  const file = c.section.querySelector('.tb-assets input[type=file]');
   const up = c.btn(/^Upload$/);
   file.files = [{ name: 'a.pdf', type: 'application/pdf', size: 5 }]; fire(file, 'change');
   assert.match(c.text(), /Only PNG, JPEG or WebP/); assert.equal(up.disabled, true);
@@ -169,7 +176,7 @@ test('Mockups tab: designer assets come from the asset route; upload is checked 
   assert.equal(c.posts()[0].url, '/api/client/projects/PRJ-26-002/assets');
   assert.match(c.text(), /Only PNG, JPEG or WebP images are allowed|request was not accepted/);
   const ok = await portal({ groups: data, extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
-  const f2 = allNodes(ok.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  const f2 = ok.section.querySelector('.tb-assets input[type=file]');
   f2.files = [{ name: 'b.png', type: 'image/png', size: 100 }]; fire(f2, 'change'); click(ok.btn(/^Upload$/)); await flush();
   assert.equal(ok.live(), 'Brand asset uploaded.'); assert.equal(ok.gets().length, 2);
 });
@@ -180,7 +187,7 @@ test('Mockups tab: filters use the server statuses; list states for 403, 404, 5x
   assert.deepEqual(status.querySelectorAll('option').map((o) => o.value), ['', 'submitted', 'approved', 'returned', 'void']);
   status.value = 'void'; fire(status, 'change'); await flush();
   assert.equal(c.gets().pop().url, '/api/client/mockups?status=void');
-  assert.match((await portal({ groups: [] })).text(), /There are no mockups yet\./);
+  assert.match((await portal({ groups: [] })).text(), /No mockups yet\. Mockups start/);
   assert.match((await portal({ body: J({ error: 'x', code: 'NO_CAPABILITY' }, 403) })).text(), /You do not have access to this section/);
   assert.match((await portal({ body: J({}, 404) })).text(), /Not available yet/);
   assert.match((await portal({ body: J({ error: 'x' }, 500) })).text(), /Could not load/);
@@ -223,7 +230,7 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
   assert.ok(buttonsWithText(fresh.nodes.secMock, /^Approve$/).length, 'a fresh load starts from the sample again');
   const d = await run('?preview=1&role=designer');
   assert.ok(!buttonsWithText(d.nodes.secMock, /^Approve$|^Return/).length); assert.match(d.nodes.secMock.textContent, /Waiting for approval/);
-  for (const [state, re] of [['empty', /There are no mockups yet/], ['403', /do not have access/], ['404', /Not available yet/], ['501', /Not available yet/], ['error', /Could not load/]]) {
+  for (const [state, re] of [['empty', /No mockups yet\. Mockups start/], ['403', /do not have access/], ['404', /Not available yet/], ['501', /Not available yet/], ['error', /Could not load/]]) {
     const s = await run('?preview=1&role=admin&state=' + state);
     assert.match(s.nodes.secMock.textContent, re, state); assert.equal(s.calls.length, 0);
   }
@@ -233,7 +240,7 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
 
 // ---------------------------------------------------------------- Cyndi admin: Mockups tab and to do list
 const FILES = ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'];
-const adminMock = (extra = {}) => ({
+const adminMock = (extra = {}) => withLatest({
   id: 303, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'todo', round: 0, submittedAt: null, contentHash: null, linesChanged: false,
   lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [], comments: [], decision: null, ...extra,
 });
@@ -361,7 +368,8 @@ test('admin Mockups tab: one card per product; images from the admin file route;
   assert.match(body.textContent, /Round 1 in preparation \(the client cannot see these yet\)/);
   assert.match(body.textContent, /Next: round 2/); assert.match(body.textContent, /Reason: Too small/);
   assert.match(body.textContent, /Nice/);
-  assert.ok(!buttonsWithText(body, /Approve|Return|Reply|Push/i).length && !allNodes(body).some((n) => n.tag === 'textarea'), 'Cyndi cannot approve, return or reply');
+  assert.ok(!buttonsWithText(body, /Approve|Return|Reply|Push/i).length, 'Cyndi cannot approve or return');
+  assert.ok(buttonsWithText(body, /^Post comment$/).length > 0, 'Cyndi can comment (text and up to 3 images)');
   assert.equal(buttonsWithText(body, /^Upload file$/).length, 2, 'only todo and returned mockups take files');
   assert.equal(buttonsWithText(body, /^Remove$/).length, 1, 'only the file in preparation can be removed');
   assert.match(body.textContent, /No longer in the selection \(1\)/);
@@ -531,4 +539,213 @@ test('P3 files: no innerHTML sink with data, no /api/media, nothing for e-mail, 
   // the client tab calls only the real client paths
   const clientCode = src('portal/dashboard/mockups-tab.js');
   for (const p of ['/api/client/mockups', '/api/client/mockup-files/', '/approve', '/return', '/comments', '/assets']) assert.ok(clientCode.includes(p), p);
+});
+// ---------------------------------------------------------------- product thumbnail and latest design (both sides)
+test('Mockups tab: every card has the product thumbnail (placeholder without image), the large latest design with status, round and time, and a placeholder before any design', async () => {
+  const c = await portal({ groups: [group([
+    card({ id: 11, image: '/img/hd.png', round: 2, updatedAt: '2026-11-25T09:00', files: [{ id: 102, label: 'Front', contentType: 'image/png', size: 10, round: 2 }] }),
+    card({ id: 12, productId: 'p2', productName: 'Cap', image: '', status: 'approved', files: [{ id: 104, label: 'Cap', contentType: 'image/png', size: 10, round: 1 }] }),
+    card({ id: 13, productId: 'p3', productName: 'Tote', status: 'submitted', files: [], latestFile: null }),
+  ])] });
+  const cards = c.section.querySelectorAll('.tb-product');
+  assert.equal(cards[0].querySelector('.tb-prodhead img.tb-prodthumb').attrs.src, '/img/hd.png');
+  assert.match(cards[0].querySelector('.tb-prodhead').textContent, /Hoodie[\s\S]*SKU CW-HOOD-01/);
+  assert.ok(cards[1].querySelector('.tb-prodhead .tb-noimg') && !cards[1].querySelector('.tb-prodhead img'), 'neutral placeholder without a Showcase image');
+  const big = cards[0].querySelector('.tb-latestimg');
+  assert.equal(big.attrs.src, '/api/client/mockup-files/102');
+  const head = cards[0].querySelector('.tb-vhead');
+  assert.match(head.querySelector('.tb-vstatus').textContent, /Round 2/);
+  assert.match(head.querySelector('.tb-vstatus').textContent, /Updated/);
+  assert.equal(head.querySelectorAll('.pill').length, 1, 'one status badge, in the header only');
+  assert.ok(!cards[0].querySelector('.tb-latestmeta') && cards[0].querySelectorAll('.pill').length === 1 && !/Latest design/.test(cards[0].textContent), 'status and round are not repeated below the header');
+  assert.match(head.querySelector('.tb-prodhead').textContent, /In your selection:/);
+  assert.ok(cards[0].querySelector('.tb-vbody .tb-vleft .tb-latestimg') && cards[0].querySelector('.tb-vbody .tb-vright'), 'two columns');
+  const open = cards[0].querySelector('.tb-fulllink');
+  assert.equal(open.attrs.href, '/api/client/mockup-files/102'); assert.equal(open.attrs.target, '_blank');
+  click(cards[0].querySelector('.tb-latestbtn'));
+  assert.ok(overlay(c).querySelector('.tb-lightbox img'), 'click opens the lightbox');
+  assert.equal(overlay(c).querySelector('.tb-lightbox img').attrs.src, '/api/client/mockup-files/102');
+  assert.match(cards[2].textContent, /Design not uploaded yet/); assert.ok(!cards[2].querySelector('.tb-latestimg'));
+});
+test('portal dashboard: the address bar follows the tab on screen (?view=), so a reload or a shared link opens the same tab', async () => {
+  const vm = await import('node:vm');
+  const page = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
+  const from = page.indexOf('function syncViewUrl(v){');
+  const fn = page.slice(from, page.indexOf('\n}\n', from) + 3);
+  assert.match(page, /syncViewUrl\(v\);\s*window\.scrollTo/, 'setView calls it');
+  const run = (start, v) => {
+    const loc = { href: start };
+    const ctx = { URL, location: { get href() { return loc.href; } }, history: { replaceState(_s, _t, u) { loc.href = new URL(u, 'http://x').href; } } };
+    vm.runInNewContext(`${fn}; syncViewUrl(${JSON.stringify(v)});`, ctx);
+    return new URL(loc.href).search + new URL(loc.href).hash;
+  };
+  const base = 'http://x/portal/dashboard/';
+  assert.equal(run(base + '?view=purchase-orders', 'tab-mockups'), '?view=tab-mockups', 'the reported case: Mockups tab with a purchase-orders URL');
+  assert.equal(run(base + '?view=purchase-orders#mockups', 'orders'), '?view=purchase-orders', 'a stale tab hash is dropped when another tab opens');
+  assert.equal(run(base + '#mockups?project=PRJ-26-005', 'tab-mockups'), '?view=tab-mockups#mockups?project=PRJ-26-005', 'its own hash stays');
+  assert.equal(run(base + '?view=inventory', 'projects'), '');
+  assert.equal(run(base, 'portals'), '?view=requisitions');
+});
+// ---------------------------------------------------------------- multi-image designs and images in comments
+const setOf = (n, round = 1) => Array.from({ length: n }, (_, i) => ({ id: 500 + i, label: `Image ${i + 1}`, contentType: 'image/png', size: 100, round, position: i + 1 }));
+const keydown = (c, key) => { let stopped = false; c.doc.listeners.filter((l) => l.type === 'keydown').forEach((l) => l.fn({ key, preventDefault() { stopped = true; } })); return stopped; };
+const viewerOf = (c) => c.doc.body.querySelector('.tb-viewer');
+const viewerSrc = (c) => viewerOf(c).querySelector('.tb-lightbox img').attrs.src;
+const pickFiles = (input, files) => { input.files = files; fire(input, 'change'); };
+const PNG = (name = 'a.png', size = 100) => ({ name, type: 'image/png', size });
+test('gallery: the preview shows the current image with a "1 / N" counter, ~48px thumbnails switch it, a click opens the viewer; one image shows no counter and no thumbnails', async () => {
+  const c = await portal({ groups: [group([card({ files: setOf(3) }), card({ id: 12, productId: 'p2', productName: 'Cap', files: setOf(1).map((f) => ({ ...f, id: 700 })) })])] });
+  const [multi, single] = c.section.querySelectorAll('.tb-product');
+  const img = () => multi.querySelector('.tb-latestimg');
+  assert.equal(img().attrs.src, '/api/client/mockup-files/500'); assert.equal(multi.querySelector('.tb-counter').textContent, '1 / 3');
+  const thumbs = multi.querySelectorAll('.tb-thumbbtn');
+  assert.deepEqual(thumbs.map((t) => t.querySelector('img').attrs.src), ['/api/client/mockup-files/500', '/api/client/mockup-files/501', '/api/client/mockup-files/502']);
+  assert.equal(thumbs[0].attrs['aria-current'], 'true');
+  click(thumbs[1]);
+  assert.equal(img().attrs.src, '/api/client/mockup-files/501'); assert.equal(multi.querySelector('.tb-counter').textContent, '2 / 3');
+  assert.equal(multi.querySelector('.tb-fulllink').attrs.href, '/api/client/mockup-files/501');
+  assert.ok(!thumbs[0].hasAttribute('aria-current') && thumbs[1].attrs['aria-current'] === 'true');
+  // the viewer opens at the current image; Next / Previous and the arrow keys move; Escape and Close leave
+  click(multi.querySelector('.tb-latestbtn'));
+  assert.ok(viewerOf(c)); assert.equal(viewerSrc(c), '/api/client/mockup-files/501'); assert.match(viewerOf(c).textContent, /2 \/ 3/);
+  assert.equal(viewerOf(c).querySelector('a.tb-fulllink').attrs.href, '/api/client/mockup-files/501'); assert.equal(viewerOf(c).querySelector('a.tb-fulllink').textContent, 'Open full size');
+  assert.equal(keydown(c, 'ArrowRight'), true); assert.equal(viewerSrc(c), '/api/client/mockup-files/502'); assert.match(viewerOf(c).textContent, /3 \/ 3/);
+  keydown(c, 'ArrowRight'); assert.equal(viewerSrc(c), '/api/client/mockup-files/500', 'wraps around');
+  keydown(c, 'ArrowLeft'); assert.equal(viewerSrc(c), '/api/client/mockup-files/502');
+  click(c.btn(/^Previous$/, viewerOf(c))); assert.equal(viewerSrc(c), '/api/client/mockup-files/501');
+  click(c.btn(/^Next$/, viewerOf(c))); assert.equal(viewerSrc(c), '/api/client/mockup-files/502');
+  keydown(c, 'Escape');
+  assert.equal(viewerOf(c), null); assert.equal(c.doc.listeners.filter((l) => l.type === 'keydown').length, 0, 'the key listener is removed on close');
+  click(multi.querySelector('.tb-latestbtn')); click(c.btn(/^Close$/, viewerOf(c))); assert.equal(viewerOf(c), null);
+  // one image: no counter, no thumbnails, the viewer has no Previous / Next
+  assert.ok(!single.querySelector('.tb-counter') && !single.querySelector('.tb-thumbbtn'));
+  click(single.querySelector('.tb-latestbtn')); assert.ok(viewerOf(c) && !c.btn(/^(Previous|Next)$/, viewerOf(c))); keydown(c, 'Escape');
+  assert.ok(!html(c.section).includes('/api/media'));
+});
+test('gallery: only the newest round counts, a removed or hostile image never breaks it, and every image URL is the access-checked route', async () => {
+  const files = [...setOf(2, 1), ...setOf(3, 2).map((f, i) => ({ ...f, id: 600 + i })), { id: '9"><b>', label: EVIL, contentType: 'image/png', round: 2, position: 4 }];
+  const c = await portal({ groups: [group([card({ round: 2, files })])] });
+  const box = c.section.querySelector('.tb-latestbox');
+  assert.equal(box.querySelector('.tb-counter').textContent, '1 / 4');
+  const urls = box.querySelectorAll('img').map((n) => n.attrs.src);
+  assert.ok(urls.length === 5 && urls.every((u) => u.startsWith('/api/client/mockup-files/')), JSON.stringify(urls));
+  assert.ok(!urls.includes('/api/client/mockup-files/500'), 'round 1 is not shown');
+  assert.ok(urls.includes('/api/client/mockup-files/9%22%3E%3Cb%3E'), 'the id is URL-encoded inside the route'); assert.ok(!html(c.section).includes('<img src=x'));
+});
+test('comments with images: the picker takes up to 3 PNG / JPEG / WebP files of 10 MB, refuses the rest on the client side, and the post is multipart with the right field names', async () => {
+  const c = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
+  const box = c.section.querySelector('.tb-commentbox');
+  const input = box.querySelector('input[type=file]');
+  assert.equal(input.attrs.accept, 'image/png,image/jpeg,image/webp'); assert.ok(input.hasAttribute('multiple'));
+  assert.match(box.textContent, /Up to 3 images, PNG, JPEG or WebP, 10 MB each/);
+  pickFiles(input, [{ name: 'a.svg', type: 'image/svg+xml', size: 10 }]);
+  assert.match(box.textContent, /Up to 3 images, PNG, JPEG or WebP, 10 MB each\./); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 0);
+  pickFiles(input, [PNG('big.png', 11 * 1024 * 1024)]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 0);
+  const [f1, f2, f3, f4] = [PNG('1.png'), { name: '2.jpg', type: 'image/jpeg', size: 5 }, { name: '3.webp', type: 'image/webp', size: 5 }, PNG('4.png')];
+  pickFiles(input, [f1, f2]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 2);
+  pickFiles(input, [f3, f4]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 3, 'a 4th image is refused');
+  assert.match(box.querySelector('.tb-msg-err').textContent, /Up to 3 images/);
+  click(buttonsWithText(box, /^Remove$/)[2]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 2, 'a picked image can be removed again');
+  const ta = box.querySelector('textarea'); ta.value = 'See the marks'; fire(ta, 'input');
+  click(c.btn(/^Post comment$/)); await flush();
+  const post = c.posts()[0];
+  assert.equal(post.url, '/api/client/mockups/11/comments');
+  assert.equal(post.body.get('body'), 'See the marks'); assert.deepEqual(post.body.getAll('images'), [f1, f2]);
+  // without pictures it stays JSON
+  const d = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
+  const t2 = d.section.querySelector('.tb-commentbox textarea'); t2.value = 'Only words'; fire(t2, 'input');
+  click(d.btn(/^Post comment$/)); await flush();
+  assert.deepEqual(d.posts()[0].body, { body: 'Only words' });
+});
+test('return with reason and images: the dialog has the same picker, sends multipart (round, reason, contentHash, images) and JSON without pictures', async () => {
+  const c = await portal({ groups: [group([card({ round: 3 })])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
+  click(c.btn(/^Return with reason$/));
+  const dlg = overlay(c);
+  const input = dlg.querySelector('input[type=file]');
+  assert.ok(input && /Up to 3 images/.test(dlg.textContent));
+  const [a, b, x, y] = [PNG('a.png'), PNG('b.png'), PNG('c.png'), PNG('d.png')];
+  pickFiles(input, [a, b, x, y]);
+  assert.equal(dlg.querySelectorAll('.tb-pickedlist li').length, 3, 'the 4th image is refused');
+  const ta = dlg.querySelector('textarea'); ta.value = 'Make it bigger'; fire(ta, 'input');
+  click(c.btn(/^Return to Cyndi$/, dlg)); await flush();
+  const post = c.posts()[0];
+  assert.equal(post.url, '/api/client/mockups/11/return');
+  assert.deepEqual(['round', 'reason', 'contentHash'].map((k) => post.body.get(k)), ['3', 'Make it bigger', HASH]); assert.deepEqual(post.body.getAll('images'), [a, b, x]);
+  const d = await portal({ groups: [group([card({ round: 3 })])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
+  click(d.btn(/^Return with reason$/)); const dlg2 = overlay(d); const t = dlg2.querySelector('textarea'); t.value = 'Words only'; fire(t, 'input');
+  click(d.btn(/^Return to Cyndi$/, dlg2)); await flush();
+  assert.deepEqual(d.posts()[0].body, { round: 3, reason: 'Words only', contentHash: HASH });
+});
+test('images in comments and in the return reason: small thumbnails from the comment route, a click opens the viewer; text stays text', async () => {
+  const dec = { by: 'Fei', at: '2026-11-24T12:00', reason: 'See the marks', images: [{ id: 41, contentType: 'image/png', position: 1 }, { id: 42, contentType: 'image/jpeg', position: 2 }] };
+  const comments = [
+    { id: 1, side: 'client', author: 'Fei', at: '2026-11-24T12:00', body: 'See the marks', kind: 'return', images: dec.images },
+    { id: 2, side: 'cyndi', author: 'Cyndi', at: '2026-11-25T09:00', body: EVIL, kind: 'comment', images: [{ id: 43, contentType: 'image/webp', position: 1 }] },
+  ];
+  const c = await portal({ groups: [group([card({ status: 'returned', decision: dec, comments })])] });
+  const box = c.section.querySelector('.info.tb-returned');
+  assert.deepEqual(box.querySelectorAll('.tb-cimg').map((n) => n.attrs.src), ['/api/client/mockup-files/41?kind=comment', '/api/client/mockup-files/42?kind=comment']);
+  const items = c.section.querySelectorAll('.tb-thread li');
+  assert.equal(items.length, 2); assert.match(items[0].textContent, /Returned/);
+  assert.deepEqual(items[1].querySelectorAll('.tb-cimg').map((n) => n.attrs.src), ['/api/client/mockup-files/43?kind=comment']);
+  assert.ok(!html(c.section).includes('<img src=x'), 'hostile text is escaped');
+  click(box.querySelectorAll('.tb-cimgbtn')[1]);
+  assert.equal(viewerSrc(c), '/api/client/mockup-files/42?kind=comment'); assert.match(viewerOf(c).textContent, /2 \/ 2/);
+  keydown(c, 'Escape');
+});
+test('admin: several images are uploaded one request each (up to 6), the 7th is blocked client-side, the first image is labelled Main image, Up / Down post the new order', async () => {
+  const prep = [7, 8, 9].map((id, i) => ({ id, label: `Img ${i + 1}`, contentType: 'image/png', size: 100, round: null, uploadedBy: 'ops', position: i + 1 }));
+  const c = await admin({ open: 'mockups', routes: (u, m) => (m === 'GET' ? J({ groups: [adminGroup([adminMock({ files: prep })])] }) : J({ ok: true }, 201)) });
+  const body = c.body();
+  assert.match(body.textContent, /Main image/); assert.equal(body.querySelectorAll('tbody tr').filter((r) => /Main image/.test(r.textContent)).length, 1);
+  const ups = buttonsWithText(body, /^Up$/); const downs = buttonsWithText(body, /^Down$/);
+  assert.equal(ups.length, 3); assert.equal(ups[0].disabled, true); assert.equal(downs[2].disabled, true);
+  click(downs[0]); await flush();
+  assert.deepEqual(c.writes()[0], { url: '/api/admin/mockups/303/reorder', method: 'POST', body: { fileIds: [8, 7, 9] } });
+  click(buttonsWithText(c.body(), /^Up$/)[2]); await flush();
+  assert.deepEqual(c.writes()[1].body, { fileIds: [7, 9, 8] });
+  // upload: the input takes several files; more than the room left is refused before any request
+  const file = allNodes(c.body()).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  assert.ok(file.hasAttribute('multiple'));
+  const [p, q, r, s] = [PNG('p.png'), PNG('q.png'), PNG('r.png'), PNG('s.png')];
+  file.files = [p, q, r, s]; fire(file, 'change');
+  assert.match(c.body().textContent, /A design holds up to 6 images \(3 already uploaded\)\./); assert.equal(buttonsWithText(c.body(), /^Upload file$/)[0].disabled, true);
+  file.files = [p, q]; fire(file, 'change');
+  click(buttonsWithText(c.body(), /^Upload file$/)[0]); await flush();
+  const posts = c.writes().filter((x) => x.url === '/api/admin/mockups/303/files');
+  assert.equal(posts.length, 2); assert.deepEqual(posts.map((x) => x.body.get('file')), [p, q]);
+  assert.match(c.body().textContent, /Submit round 1 to client/); assert.match(c.body().textContent, /replace/);
+  const seventh = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([adminMock({ files: [...prep, ...[10, 11, 12].map((id) => ({ ...prep[0], id }))] })])] }) });
+  const f6 = allNodes(seventh.body()).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  f6.files = [p]; fire(f6, 'change');
+  assert.match(seventh.body().textContent, /A design holds up to 6 images \(6 already uploaded\)\./);
+});
+test('admin: the gallery shows the submitted set from the admin route, Cyndi can comment with up to 3 images, comment images use the admin route, nothing else is reachable', async () => {
+  const sent = setOf(3).map((f) => ({ ...f, uploadedBy: 'ops' }));
+  const comments = [{ id: 1, side: 'client', author: 'Fei', at: '2026-11-22T09:00', body: 'Nice', kind: 'comment', images: [{ id: 61, contentType: 'image/png', position: 1 }] }];
+  const c = await admin({ open: 'mockups', routes: (u, m) => (m === 'GET' ? J({ groups: [adminGroup([adminMock({ id: 305, status: 'submitted', round: 1, contentHash: HASH, files: sent, comments })])] }) : J({ ok: true })) });
+  const body = c.body();
+  assert.equal(body.querySelector('.tb-counter').textContent, '1 / 3'); assert.equal(body.querySelectorAll('.tb-thumbbtn').length, 3);
+  const urls = allNodes(body).filter((n) => n.tag === 'img').map((n) => n.attrs.src);
+  assert.ok(urls.every((u) => u.startsWith('/api/admin/mockup-files/')), JSON.stringify(urls)); assert.ok(urls.includes('/api/admin/mockup-files/61?kind=comment'));
+  assert.ok(!html(body).includes('/api/client/') && !html(body).includes('/api/media'));
+  click(body.querySelector('.tb-latestbtn')); assert.ok(viewerOf(c)); keydown(c, 'ArrowRight'); assert.equal(viewerSrc(c), '/api/admin/mockup-files/501'); keydown(c, 'Escape');
+  const box = body.querySelector('.tb-commentbox'); const input = box.querySelector('input[type=file]');
+  const [a, b] = [PNG('a.png'), PNG('b.png')];
+  pickFiles(input, [a, b]);
+  const ta = box.querySelector('textarea'); ta.value = 'Updated colours'; fire(ta, 'input');
+  click(buttonsWithText(box, /^Post comment$/)[0]); await flush();
+  const post = c.writes()[0];
+  assert.equal(post.url, '/api/admin/mockups/305/comments'); assert.equal(post.body.get('body'), 'Updated colours'); assert.deepEqual(post.body.getAll('images'), [a, b]);
+  assert.ok(!buttonsWithText(body, /Approve|Return/i).length, 'still no approve or return on Cyndi side');
+});
+test('viewer and buyer see no Mockups tab and no image control at all; a designer comments with images but has no return button', async () => {
+  for (const caps of [['catalog.view', 'shortlist.view'], ['catalog.view', 'shortlist.view', 'price.view', 'order.confirm']]) {
+    const ctx = boot({ routes: (u) => (u === '/api/client/me' ? ME(caps) : J({ groups: [] })) });
+    ctx.T.bootstrap(); await flush();
+    assert.ok(ctx.nodes.navMock.hasClass('hidden'), 'no Mockups tab');
+    assert.ok(!allNodes(ctx.nodes.secMock).some((n) => n.tag === 'input' && n.attrs.type === 'file'));
+  }
+  const d = await portal({ caps: CAPS.designer, groups: [group([card()])] });
+  assert.ok(d.section.querySelector('.tb-commentbox input[type=file]')); assert.ok(!d.btn(/^Return with reason$/));
 });

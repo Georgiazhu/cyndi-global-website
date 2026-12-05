@@ -398,7 +398,42 @@
     });
   }
 
+  // ---- "Your turn" / "Waiting for Cyndi" wording, ONE place. The shared CSS class for every waiting element is .tb-waiting (greyed). ----
+  var WAITING_PREFIX = 'Waiting for Cyndi: ';
+  var TURN_PREFIX = 'Your turn: ';
+  var WAITING_CLASS = 'tb-waiting';
+  // Mockup states in which the client has done their part: todo (first design in progress) and returned (Cyndi is revising).
+  function mockupWaitingText(status) {
+    if (status === 'todo') return WAITING_PREFIX + 'first design in progress';
+    if (status === 'returned') return WAITING_PREFIX + 'revising after your feedback';
+    return '';
+  }
+  // Whose turn is it on a Projects-tab project (fields from /api/portal/dashboard: phase, sheetStatus, sheetLines, showcasePublished,
+  // mockupCounts). Returns { kind: 'your' | 'wait', text } or null (closed projects keep their "Closed" badge; unknown phase says nothing).
+  function projectTurn(p) {
+    if (!p || p.done || p.closed || !p.phase) return null;
+    var c = p.mockupCounts && typeof p.mockupCounts === 'object' ? p.mockupCounts : {};
+    var n = function (k) { return Number(c[k]) || 0; };
+    var your = function (t) { return { kind: 'your', text: TURN_PREFIX + t }; };
+    var wait = function (t) { return { kind: 'wait', text: WAITING_PREFIX + t }; };
+    var phase = String(p.phase);
+    if (phase === 'BRIEF' || (phase === 'SHOWCASE' && p.showcasePublished !== true)) return wait('preparing the project Showcase');
+    if (phase === 'SHOWCASE') return your(p.sheetStatus === 'draft' && Number(p.sheetLines) > 0 ? 'confirm your Shortlist' : 'pick products for your Shortlist');
+    if (phase === 'SELECTION_CONFIRMED') {
+      if (p.sheetStatus === 'draft') return your('confirm your Shortlist again');
+      if (n('submitted') > 0) return your('review ' + n('submitted') + (n('submitted') === 1 ? ' mockup' : ' mockups'));
+      if (n('returned') > 0) return wait('revisions after your feedback');
+      return wait('first designs');
+    }
+    if (phase === 'MOCKUP_APPROVED') return your('create a purchase order');
+    return null;
+  }
+  // The Shortlist cannot be picked yet: the server (selection.js awaitsShowcaseList) sets the flag, this is the only place the portal reads it.
+  var SHOWCASE_WAIT_TEXT = WAITING_PREFIX + 'preparing the products for this project';
+  function awaitingShowcase(p) { return !!p && p.awaitingShowcase === true; }
   global.CyndiTabs = {
+    awaitingShowcase: awaitingShowcase, SHOWCASE_WAIT_TEXT: SHOWCASE_WAIT_TEXT,
+    WAITING_CLASS: WAITING_CLASS, mockupWaitingText: mockupWaitingText, projectTurn: projectTurn, WAITING_PREFIX: WAITING_PREFIX,
     preview: preview, esc: esc, safeUrl: safeUrl, h: h, add: add, clear: clear, show: show,
     when: when, money: money, bytes: bytes, initials: initials,
     request: request, getMe: getMe, goLogin: goLogin, setAuthHandler: setAuthHandler, previewBanner: previewBanner, classify: classify,

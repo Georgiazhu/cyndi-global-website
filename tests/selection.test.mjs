@@ -1420,7 +1420,10 @@ test('listShortlist: grouping, filters, validation, ordering, one sheet per proj
   insertProject(w.sqlite, { project_no: 'PRJ-26-950', title: 'Legacy', stage: 2, shortlist_json: '[["Hoodie","HD-01",38,"hd.png"],["Cap","CP-02",14,""]]' });
   insertProject(w.sqlite, { project_no: 'PRJ-26-951', title: 'Empty' });
   const all = await listShortlist(w.db, { clientId: CLIENT_A });
-  assert.deepEqual(all.groups.map((g) => g.project.projectNo).sort(), [a1, a2, 'PRJ-26-950'].sort(), 'projects without a sheet appear only with legacy content');
+  assert.deepEqual(all.groups.map((g) => g.project.projectNo).sort(), [a1, a2, 'PRJ-26-950', 'PRJ-26-951'].sort(), 'projects without a sheet appear with legacy content or while they wait for the Showcase list');
+  assert.equal(all.groups.find((g) => g.project.projectNo === 'PRJ-26-951').awaitingShowcase, true, 'no sheet, no published list: waiting for Cyndi');
+  assert.equal(all.groups.find((g) => g.project.projectNo === 'PRJ-26-950').awaitingShowcase, true);
+  assert.equal(all.groups.find((g) => g.project.projectNo === a1).awaitingShowcase, false, 'a project with a sheet is never waiting');
   assert.equal(all.truncated, false);
   const g1 = all.groups.find((g) => g.project.projectNo === a1);
   assert.deepEqual([g1.sheet.revision, g1.sheet.status], [3, 'draft'], 'reopened in place: one sheet, revision 3');
@@ -1446,7 +1449,7 @@ test('listShortlist: grouping, filters, validation, ordering, one sheet per proj
   await rejects(listShortlist(w.db, { clientId: CLIENT_A, status: 'bogus' }), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'status'));
   for (const bad of ['PRJ-1', 'prj-26-001', 'PRJ-26-001; x', 5, {}]) await rejects(listShortlist(w.db, { clientId: CLIENT_A, projectNo: bad }), 'INVALID_INPUT');
   await rejects(listShortlist(w.db, { clientId: CLIENT_A, projectNo: 'PRJ-26-990' }), 'NOT_FOUND');
-  assert.equal((await listShortlist(w.db, { clientId: CLIENT_A, projectNo: '', status: '' })).groups.length, 3, 'empty filters mean no filter');
+  assert.equal((await listShortlist(w.db, { clientId: CLIENT_A, projectNo: '', status: '' })).groups.length, 4, 'empty filters mean no filter');
   // confirm again: the same row, revision 4, and the status filter finds it
   const s2 = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: a1 })).sheet;
   assert.ok(Array.isArray(s2.lines), 'a single project shows its sheet with its lines');

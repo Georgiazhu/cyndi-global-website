@@ -1,3 +1,4 @@
+import { runOnce } from './ready-once.js';
 // RETIRED (D30, S3a wiring, 2026-11-27): nothing in functions/ imports this file any more. The per-account pool is replaced by the
 // project's Showcase list (selection.js, table project_showcase_items). The table client_showcase_pools and its rows stay as they are
 // (no migration, no DROP) until the clean-up slice S6a deletes this file together with the table.
@@ -29,18 +30,15 @@ const SCHEMA = `CREATE TABLE IF NOT EXISTS client_showcase_pools (
 )`;
 
 const HIDDEN_COLUMN = `ALTER TABLE showcase_products ADD COLUMN hidden INTEGER NOT NULL DEFAULT 0`;
-const schemaReady = new WeakMap();
+const schemaDone = new WeakSet();
 
 export async function ensureClientShowcaseSchema(db) {
-  if (schemaReady.has(db)) return schemaReady.get(db);
-  const ready = (async () => {
+  return runOnce(schemaDone, db, async () => {
     await db.prepare(SCHEMA).run();
     // Older databases predate the hide flag. Adding it here keeps every
     // client-facing catalogue query able to filter hidden products.
     try { await db.prepare(HIDDEN_COLUMN).run(); } catch { /* already there or table not created yet */ }
-  })();
-  schemaReady.set(db, ready);
-  try { await ready; } catch (e) { schemaReady.delete(db); throw e; }
+  });
 }
 
 /** null = not curated yet (all catalogue products), [] = intentionally empty pool. */

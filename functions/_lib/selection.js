@@ -388,6 +388,14 @@ export async function createProject(db, args) {
 }
 
 // ---- project loading -----------------------------------------------------------------------------------
+/**
+ * THE rule for "this project cannot be picked yet because Cyndi has not published its Showcase list": no published list on a project
+ * that is still open. Open decision (owner): projects without a curated list may later fall back to the full Showcase; switching that on
+ * means changing this one function (the portal reads the `awaitingShowcase` flag the Shortlist list carries, never the rule itself).
+ */
+export function awaitsShowcaseList(project, publishedNos) {
+  return !publishedNos.has(project.project_no) && !CLOSED_PHASES.includes(project.phase);
+}
 const PROJECT_COLS = 'project_no, client_id, title, phase, status, created_by, created_at, updated_at, shortlist_json';
 async function loadProject(db, projectNo, clientId) {
   const row = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE project_no = ?1 AND client_id = ?2`)
@@ -933,13 +941,28 @@ export async function addLine(db, args) {
   if (typeof args?.productId !== 'string' || !args.productId || args.productId.length > LIMITS.PRODUCT_ID) throw invalid('productId', 'required');
   if (args.colorId !== undefined && args.colorId !== null && (typeof args.colorId !== 'string' || args.colorId.length > LIMITS.COLOUR_ID)) throw invalid('colorId', 'type');
   if (args.size !== undefined && args.size !== null && (typeof args.size !== 'string' || args.size.length > LIMITS.SIZE)) throw invalid('size', 'type');
-  const qty = intOf(args?.qty, 'qty', { min: 1, max: LIMITS.QTY });
+  const useDefaults = args?.useDefaults === true;
+  if (useDefaults && (args.colorId || args.size)) throw invalid('useDefaults', 'conflict');
+  const qty = useDefaults && args?.qty === undefined ? 1 : intOf(args?.qty, 'qty', { min: 1, max: LIMITS.QTY });
   const note = lineText(args?.note, 'note', LIMITS.NOTE);
   const expectedRevision = intOf(args?.expectedRevision, 'expectedRevision', { optional: true });
   const now = args?.now || nowIso();
   const { sheet } = await requireDraft(db, projectNo, clientId, expectedRevision);
   const { product } = await productInShowcase(db, clientId, projectNo, args.productId);
-  const variant = resolveVariant(product, args.colorId ?? undefined, args.size ?? undefined);
+  let variant;
+  if (useDefaults) {
+    // "Add the product only" from the Showcase: first colour, first size, as the old shortlist did. A product that is already
+    // on the sheet (any variant) is left alone, so a double click or a second tab never writes a second line.
+    const present = await db.prepare('SELECT line_no, product_id, color_id, size, qty, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no ASC LIMIT 1')
+      .bind(projectNo, product.id).first();
+    if (present) return { sheet: await sheetOut(db, sheet), line: lineOut(present), added: false };
+    variant = defaultVariant(product);
+    if (variant.colorId === null) throw fail('INVALID_COLOUR', 'This product\'s first colour has no id; choose the colour in the Shortlist tab', { field: 'colorId', reason: 'no_id' });
+    const first = parseArray(product.colors_json)[0];
+    variant.colorName = isObj(first) && typeof first.name === 'string' ? first.name : '';
+  } else {
+    variant = resolveVariant(product, args.colorId ?? undefined, args.size ?? undefined);
+  }
   const count = await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first();
   if (Number(count.n) >= LIMITS.MAX_LINES) throw fail('LINE_LIMIT', `A selection sheet holds at most ${LIMITS.MAX_LINES} lines`);
   try {
@@ -1342,9 +1365,11 @@ export async function listShortlist(db, args) {
   // Which projects appear: all that have a matching sheet; a project asked for by number always; a project that
   // only has the old shortlist_json (no sheet at all) when no status filter is set.
   const anySheet = new Set((await db.prepare('SELECT DISTINCT project_no FROM selection_sheets WHERE client_id = ?1').bind(clientId).all()).results.map((r) => r.project_no));
+  // A project with no sheet that still waits for Cyndi's Showcase list is listed too (a greyed "waiting" card), see awaitsShowcaseList.
+  const publishedNos = new Set((await db.prepare("SELECT project_no FROM project_showcases WHERE client_id = ?1 AND status = 'published'").bind(clientId).all()).results.map((r) => r.project_no));
   const shown = projectRows.filter((p) => projectNo
     || sheetByProject.has(p.project_no)
-    || (!status && !anySheet.has(p.project_no) && legacyList(p.shortlist_json).length > 0));
+    || (!status && !anySheet.has(p.project_no) && (legacyList(p.shortlist_json).length > 0 || awaitsShowcaseList(p, publishedNos))));
   shown.sort((a, b) => {
     const da = sheetByProject.get(a.project_no)?.status === 'draft' ? 0 : 1;
     const db2 = sheetByProject.get(b.project_no)?.status === 'draft' ? 0 : 1;
@@ -1434,6 +1459,7 @@ export async function listShortlist(db, args) {
       },
       showcase: sc ? { status: 'published', publishedAt: sc.published_at, updatedAt: sc.updated_at } : null,
       sheet,
+      awaitingShowcase: !s && awaitsShowcaseList(p, publishedNos),
     };
     if (!anySheet.has(p.project_no)) {
       const legacy = legacyList(p.shortlist_json);
@@ -1543,4 +1569,41 @@ export async function legacyAddToDraft(db, args) {
     clientId, projectNo, actor: args.actor, productId: product.id, colorId: def.colorId, size: def.size, qty: 1, now: args.now,
   });
   return { added: true, sheet: res.sheet, line: res.line };
+}
+/**
+ * Projects of this company the Showcase can pick for: phase SHOWCASE, Showcase published, and no sheet yet or a draft sheet.
+ * Per project: the list size and the number of selected products (both without hidden products). With `productId` only the
+ * projects whose list contains that (visible) product. Newest first, MAX_GROUPS at most. No price and no stock keys.
+ */
+export async function listPickableProjects(db, args) {
+  await prep(db);
+  const clientId = clientIdOf(args?.clientId);
+  const productId = args?.productId;
+  if (productId !== undefined && productId !== null && (typeof productId !== 'string' || !productId || productId.length > LIMITS.PRODUCT_ID)) throw invalid('productId', 'type');
+  const filterSql = productId
+    ? `AND EXISTS (SELECT 1 FROM project_showcase_items fi JOIN showcase_products fp ON fp.id = fi.product_id AND fp.client_id = p.client_id
+        WHERE fi.project_no = p.project_no AND fi.client_id = p.client_id AND fi.product_id = ?3 AND COALESCE(fp.hidden, 0) = 0)`
+    : '';
+  const binds = productId ? [clientId, LIMITS.MAX_GROUPS + 1, productId] : [clientId, LIMITS.MAX_GROUPS + 1];
+  const res = await db.prepare(`SELECT p.project_no, p.title, p.phase, p.updated_at, s.revision AS sheet_revision,
+      (SELECT COUNT(*) FROM project_showcase_items i JOIN showcase_products sp ON sp.id = i.product_id AND sp.client_id = p.client_id
+        WHERE i.project_no = p.project_no AND i.client_id = p.client_id AND COALESCE(sp.hidden, 0) = 0) AS list_count,
+      (SELECT COUNT(DISTINCT l.product_id) FROM selection_sheet_lines l
+        JOIN project_showcase_items li ON li.project_no = l.project_no AND li.client_id = p.client_id AND li.product_id = l.product_id
+        JOIN showcase_products lp ON lp.id = l.product_id AND lp.client_id = p.client_id AND COALESCE(lp.hidden, 0) = 0
+        WHERE l.project_no = p.project_no AND s.status = 'draft') AS selected_count
+    FROM client_projects p
+    JOIN project_showcases sc ON sc.project_no = p.project_no AND sc.client_id = p.client_id AND sc.status = 'published'
+    LEFT JOIN selection_sheets s ON s.project_no = p.project_no AND s.client_id = p.client_id
+    WHERE p.client_id = ?1 AND p.phase = 'SHOWCASE' AND (s.project_no IS NULL OR s.status = 'draft') ${filterSql}
+    ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ?2`).bind(...binds).all();
+  const rows = res.results || [];
+  return {
+    truncated: rows.length > LIMITS.MAX_GROUPS,
+    projects: rows.slice(0, LIMITS.MAX_GROUPS).map((r) => ({
+      projectNo: r.project_no, title: r.title, phase: r.phase,
+      sheet: { status: r.sheet_revision == null ? null : 'draft', revision: r.sheet_revision == null ? null : Number(r.sheet_revision) },
+      listCount: Number(r.list_count), selectedCount: Number(r.selected_count),
+    })),
+  };
 }

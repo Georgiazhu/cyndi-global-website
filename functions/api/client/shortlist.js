@@ -23,7 +23,7 @@ export async function onRequestGet({ request, env }) {
       clientId: ctx.clientId, projectNo: query.get('projectNo') || undefined, status: query.get('status') || undefined,
       canViewPrice: hasPrice(ctx.caps), canViewStock: false,
     });
-    const projects = out.groups.map((g) => ({ ...g.project, showcase: g.showcase, sheet: g.sheet, ...(g.legacyShortlist ? { legacyShortlist: g.legacyShortlist } : {}) }));
+    const projects = out.groups.map((g) => ({ ...g.project, showcase: g.showcase, sheet: g.sheet, awaitingShowcase: g.awaitingShowcase === true, ...(g.legacyShortlist ? { legacyShortlist: g.legacyShortlist } : {}) }));
     return json({ projects, truncated: out.truncated }, 200, CLIENT_NO_STORE);
   } catch (e) {
     return selectionErrorResponse(e);

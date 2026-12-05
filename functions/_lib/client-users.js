@@ -18,6 +18,7 @@
 //   - client_id of every query comes from the caller's membership (client callers) and a row of another client
 //     is NOT_FOUND (404), never 403.
 //   - No personal data in audit rows (ids, roles, states only; invitations only as ids).
+import { runOnce } from './ready-once.js';
 import { AUTH_LIMITS, authThrottle } from './auth-throttle.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { ASSIGNABLE_ROLES, CAPABILITIES, ROLE_LABELS, capsForRole, isAssignableRole } from './capabilities.js';
@@ -68,17 +69,12 @@ export function timingSafeEqualHex(a, b) {
 
 // ---- schema support: audit_log, batch_guard, redemption_throttle come from 0019 A; created defensively ----------
 const SUPPORT_DDL = RDX_TABLES_DDL.filter((sql) => /\b(batch_guard|audit_log|redemption_throttle|idx_audit_entity|idx_audit_client|idx_throttle_window)\b/.test(sql));
-const supportByDb = new WeakMap();
+const supportDone = new WeakSet();
 export function ensureUserSupport(db) {
-  let ready = supportByDb.get(db);
-  if (!ready) {
-    ready = (async () => {
+  return runOnce(supportDone, db, async () => {
       await ensureTenancySchema(db);
       for (const sql of SUPPORT_DDL) await db.prepare(sql).run();
-    })().catch((e) => { supportByDb.delete(db); throw e; });
-    supportByDb.set(db, ready);
-  }
-  return ready;
+  });
 }
 
 // ---- input --------------------------------------------------------------------------------------------------------

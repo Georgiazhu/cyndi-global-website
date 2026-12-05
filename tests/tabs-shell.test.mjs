@@ -24,7 +24,10 @@ const project = (sheetOrList, extra = {}) => ({ projectNo: 'PRJ-26-001', title: 
 // GET /api/client/projects/:no/showcase (colour and size options for the draft selects)
 const SC = { project: { projectNo: 'PRJ-26-001', title: 'Q4 Kit', phase: 'SHOWCASE' }, showcase: { status: 'published' }, sheet: { status: 'draft', revision: 3 }, items: [{ productId: 'p1', sku: 'CW-HOOD-01', name: 'Hoodie', image: '', note: '', sort: 0, colors: [{ id: 'black', name: 'Black', hex: '#000' }, { id: 'navy', name: 'Navy', hex: '#123' }], sizes: ['S', 'M'] }] };
 // ONE mockup per product (D32): GET /api/client/mockups answers { groups:[{ project, selectionConfirmed, progress, mockups, removed, assets }] }
-const mockVersion = (extra = {}) => ({ id: 302, productId: 'p1', productName: 'Tote Bag', sku: 'BG-TP-12', status: 'submitted', round: 2, submittedAt: '2026-11-24T10:05', contentHash: 'd00dfeed1234abcd', linesChanged: false, lines: [], files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }], comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Logo bigger' }], decision: null, ...extra });
+
+const latestOf = (files) => { const f = files.filter((x) => x.round != null).sort((a, b) => b.round - a.round || a.id - b.id)[0]; return f ? { id: f.id, label: f.label, contentType: f.contentType, round: f.round, createdAt: f.createdAt || null } : null; };
+const withLatest = (m) => ({ ...m, latestFile: latestOf(m.files) });
+const mockVersion = (extra = {}) => withLatest({ id: 302, productId: 'p1', productName: 'Tote Bag', sku: 'BG-TP-12', status: 'submitted', round: 2, submittedAt: '2026-11-24T10:05', contentHash: 'd00dfeed1234abcd', linesChanged: false, lines: [], files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }], comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Logo bigger' }], decision: null, ...extra });
 const mockProject = (mockups, extra = {}) => ({ project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', ...(extra.project || {}) }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false, progress: { ready: mockups.length, total: mockups.length }, mockups, removed: [], assets: [], ...Object.fromEntries(Object.entries(extra).filter(([k]) => k !== 'project')) });
 
 // Boots the portal page scripts and opens one tab. routes: (path, method, body) => response.
@@ -112,8 +115,8 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   assert.match(page, /id="navTabMockups" class="hidden"/);
   assert.match(page, /<section class="view" id="view-tab-shortlist"/);
   assert.match(page, /<section class="view" id="view-tab-mockups"/);
-  assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css"/);
-  for (const f of ['tabs-common.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}"></script>`));
+  assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css(\?v=\w+)?"/);
+  for (const f of ['tabs-common.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
   assert.ok(!/preview-data/.test(page), 'preview data must not be referenced by the page');
   const admin = readFileSync(new URL('admin/projects.html', PUBLIC), 'utf8');
   assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js"><\/script>/);
@@ -192,10 +195,11 @@ test('empty states carry a short explanatory sentence', async () => {
   c.T.modules.shortlist.show(); await flush();
   assert.match(c.nodes.secShort.textContent, /No selection sheets match these filters\./);
   c = await portal({ open: 'mockups', mockups: J({ groups: [] }) });
-  assert.match(c.text(), /There are no mockups yet/);
+  assert.match(c.text(), /No mockups yet\. Mockups start after you confirm a Shortlist\./);
   c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([], { selectionConfirmed: false, selectionStatus: 'draft', project: { projectNo: 'PRJ-26-001' } })] }) });
-  assert.match(c.text(), /Confirm the Shortlist first/);
-  assert.equal(allNodes(c.section).find((n) => n.tag === 'a').getAttribute('href'), '#shortlist?project=PRJ-26-001');
+  assert.ok(!/Confirm the Shortlist first/.test(c.text()));
+  assert.match(c.text(), /No mockups yet\. Mockups start after you confirm a Shortlist\./);
+  assert.equal(allNodes(c.section).find((n) => n.tag === 'a' && /shortlist/.test(n.getAttribute('href') || '')).getAttribute('href'), '#shortlist');
   c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([])] }) });
   assert.match(c.text(), /Cyndi is working on your designs/);
   assert.match(c.text(), /No brand assets uploaded yet\./);
@@ -246,13 +250,13 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   const confirmed = J({ projects: [project([sheet({ status: 'confirmed', confirmedAt: '2026-11-18T14:30', confirmedBy: 'Fei', canReopen: true })])] });
   const admin = await portal({ shortlist: draft });
   assert.ok(allNodes(admin.section).some((n) => n.tag === 'input' && n.attrs.type === 'number'), 'quantity input for client_admin');
-  assert.ok(admin.btn(/^Confirm selection$/) && admin.btn(/^Save draft$/) && admin.btn(/^Add products$/));
+  assert.ok(admin.btn(/^Confirm selection$/) && admin.btn(/^Save draft$/) && admin.btn(/^Pick (more products|products in Showcase)$/));
   assert.ok(!admin.btn(/Reopen/));
   assert.match(admin.text(), /Draft/); assert.match(admin.text(), /Not confirmed yet/);
   for (const caps of [CAPS.designer, CAPS.viewer]) {
     const c = await portal({ caps, shortlist: draft });
     assert.ok(!c.section.querySelectorAll('.tb-sheet').some((sh) => allNodes(sh).some((n) => n.tag === 'input' || n.tag === 'textarea' || n.tag === 'select')), 'read-only: no inputs in the sheet');
-    assert.ok(!c.btn(/Confirm|Save|Reopen|Add products|Remove/), 'read-only: no write buttons');
+    assert.ok(!c.btn(/Confirm|Save|Reopen|Pick (more products|products in Showcase)|Remove/), 'read-only: no write buttons');
     assert.match(c.text(), /Waiting for your company admin to confirm/);
     assert.match(c.text(), /Left chest/, 'note is shown read-only');
   }
@@ -264,7 +268,7 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   const noReopen = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: false })])] }) });
   assert.ok(!noReopen.btn(/Reopen/), 'no Reopen when a confirmed quote exists');
   const unknownMe = await portal({ me: J({}, 404), shortlist: draft });
-  assert.ok(!unknownMe.btn(/Confirm|Save|Reopen|Add products/), 'when capabilities are unknown, no write control is shown');
+  assert.ok(!unknownMe.btn(/Confirm|Save|Reopen|Pick (more products|products in Showcase)/), 'when capabilities are unknown, no write control is shown');
 });
 
 test('Shortlist: revision label and fingerprint tooltip, no version history, draft-first order', async () => {
@@ -382,8 +386,9 @@ test('Mockups: client_admin approves or returns; designer only comments and uplo
   assert.match(designer.text(), /Waiting for approval/);
   for (const c of [admin, designer]) {
     assert.ok(allNodes(c.section).some((n) => n.tag === 'textarea'), 'comment box');
-    const file = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
-    assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
+    const files = allNodes(c.section).filter((n) => n.tag === 'input' && n.attrs.type === 'file');
+    assert.equal(files.length, 2, 'the asset upload and the comment image picker');
+    for (const file of files) assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
   }
   const readOnly = await portal({ open: 'mockups', caps: ['shortlist.view', 'mockup.view'], mockups: data });
   assert.ok(!allNodes(readOnly.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')), 'view-only role: no comment box, no upload');
@@ -393,7 +398,7 @@ test('Mockups: client_admin approves or returns; designer only comments and uplo
 test('Mockups: images use the signed-in file route, never /api/media', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion({ files: [{ id: 3021, label: 'Tote', contentType: 'image/png', size: 1, round: 2 }, { id: 3023, label: 'Back', contentType: 'image/webp', size: 1, round: 2 }] })], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })] }) });
   const srcs = allNodes(c.section).filter((n) => n.tag === 'img').map((n) => n.attrs.src);
-  assert.deepEqual(srcs.sort(), ['/api/client/mockup-files/3021', '/api/client/mockup-files/3023', '/api/client/mockup-files/901?kind=asset']);
+  assert.deepEqual(srcs.sort(), ['/api/client/mockup-files/3021', '/api/client/mockup-files/3021', '/api/client/mockup-files/3023', '/api/client/mockup-files/901?kind=asset']);
   assert.ok(!c.html().includes('/api/media'));
   assert.match(c.text(), /logo\.png/); assert.match(c.text(), /179 KB/);
 });
@@ -433,7 +438,7 @@ test('Mockups: comment box posts the text; empty comment cannot be sent', async 
 
 test('Mockups: brand-asset upload checks type and 10 MB client-side, then posts multipart', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
-  const file = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'file');
+  const file = c.section.querySelector('.tb-assets input[type=file]');
   const up = c.btn(/^Upload$/);
   assert.equal(up.disabled, true);
   file.files = [{ name: 'x.svg', type: 'image/svg+xml', size: 10 }]; fire(file, 'change');
@@ -622,9 +627,8 @@ test('item views: every class the shared helpers use for one item is defined by 
   }
   // The old inline renderers still carry exactly these class names (they were not touched).
   // (the old openShortlist row and its inline Remove button were retired in S3a; the shared row keeps their classes)
-  assert.match(PAGE, /<span class="thumb">MK<\/span>/);
-  assert.match(PAGE, /<a href="'\+esc\(safeUrl\(o\.pdfUrl\|\|o\.image\)\)\+'" target="_blank" rel="noopener">PDF<\/a>/);
-  assert.match(PAGE, /<div class="upload"><input type="file" id="mkFile"/);
+  // close-legacy-gates: the old Mockup page of index.html (thumb MK, PDF link, mkFile upload) is retired; the classes stay defined in the CSS above.
+  assert.doesNotMatch(PAGE, /id="mkFile"|id="view-mockup"/);
   // Admin: the admin page's own classes.
   const adminCss = ADMIN_PAGE.match(/<style>([\s\S]*?)<\/style>/)[1];
   for (const sel of ['.thumb{', '.pill{', '.pill.done{', '.pill.s1{', '.pill.s2{', 'button.line{', 'button.sm{', '.msg.ok', '.msg.err', '.hint']) assert.ok(adminCss.includes(sel), `projects.html must define ${sel}`);
@@ -695,18 +699,19 @@ test('item view: hostile shortlist values stay text inside the shared row (name,
 test('item view: one mockup design is the Portal mockup row; the product card uses .section, .info and .footbar with .btn buttons', async () => {
   const dec = { by: 'Fei', at: '2026-11-24T12:00', reason: 'Logo too small' };
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([
-    mockVersion({ files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }, { id: 3023, label: 'Tote back', contentType: 'application/pdf', size: 1, round: 2 }, { label: 'No file id', contentType: 'image/png', round: 2 }] }),
+    mockVersion({ files: [{ id: 3021, label: 'Tote front', contentType: 'image/png', size: 2048, round: 2 }] }),
     mockVersion({ id: 301, productName: 'Bottle', status: 'returned', decision: dec, files: [] }),
-  ], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })] }) });
-  const designs = c.section.querySelectorAll('.tb-vcard .section').find((s) => s.querySelector('h2').textContent === 'Designs for review');
-  const rows = designs.querySelectorAll('tbody tr');
+  ], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 },
+    { id: 3021, name: 'Tote front', contentType: 'image/png', size: 2048 }, { id: 3023, name: 'Tote back', contentType: 'application/pdf', size: 1 }, { name: 'No file id', contentType: 'image/png' }] })] }) });
+  assert.ok(!c.section.querySelectorAll('.tb-vcard .section').length, 'the set of images is the gallery now, not a table');
+  const rows = c.section.querySelectorAll('.tb-assets .section tbody tr').slice(1);
   assert.equal(rows.length, 3);
   const [img, pdf, none] = rows;
-  assert.ok(has(img.querySelector('img'), 'thumb') && img.querySelector('img').attrs.src === '/api/client/mockup-files/3021' && img.querySelector('img').attrs.alt === '');
+  assert.ok(has(img.querySelector('img'), 'thumb') && img.querySelector('img').attrs.src === '/api/client/mockup-files/3021?kind=asset' && img.querySelector('img').attrs.alt === '');
   assert.equal(img.children[1].querySelector('b').textContent, 'Tote front');
   assert.deepEqual(img.children[1].querySelectorAll('.tb-subline').map((n) => n.textContent), ['2 KB']);
   const a = pdf.querySelector('a');
-  assert.equal(a.textContent, 'PDF'); assert.equal(a.attrs.target, '_blank'); assert.equal(a.attrs.rel, 'noopener'); assert.equal(a.attrs.href, '/api/client/mockup-files/3023');
+  assert.equal(a.textContent, 'PDF'); assert.equal(a.attrs.target, '_blank'); assert.equal(a.attrs.rel, 'noopener'); assert.equal(a.attrs.href, '/api/client/mockup-files/3023?kind=asset');
   assert.ok(has(none.querySelector('.thumb'), 'thumb') && none.querySelector('.thumb').textContent === 'MK', 'no image: <span class="thumb">MK</span>');
   // status pills, decision box, action bar
   assert.ok(c.section.querySelector('.tb-vhead .pill.wait'), 'submitted = pill wait');
@@ -738,7 +743,7 @@ test('item view: hostile mockup values stay text in the shared rows and the deci
   assert.ok(!markup.includes('<script') && !markup.includes('<b>alert'), 'no markup from server values');
   assert.ok(markup.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
   allNodes(c.section).forEach((n) => Object.entries(n.attrs).forEach(([k, v]) => { assert.ok(!/^on/i.test(k)); if (k === 'src' || k === 'href') assert.ok(!/^\s*javascript:/i.test(v)); }));
-  const img = c.section.querySelector('.tb-vcard tbody img');
+  const img = c.section.querySelector('.tb-vcard .tb-latestimg');
   assert.equal(img.attrs.src, '/api/client/mockup-files/1%22%3E%3Cb%3E', 'id is URL-encoded inside the file route');
 });
 test('item view: legacy shortlist items use the old compact row (thumb | name | sku) in the same section frame', async () => {
@@ -758,7 +763,7 @@ const watchNav = (c) => { c.assigned = []; c.sandbox.location.assign = (u) => c.
 test('Shortlist: no product picker is left in the tab (no picker markup, no Showcase product call, no picker code)', async () => {
   const c = await portal({ shortlist: J({ projects: [project([sheet()]), project([sheet({ lines: [] })], { projectNo: 'PRJ-26-007', title: 'Empty' })] }) });
   watchNav(c);
-  for (const b of buttonsWithText(c.section, /^Add products$/)) { click(b); await flush(); }
+  for (const b of buttonsWithText(c.section, /^Pick (more products|products in Showcase)$/)) { click(b); await flush(); }
   assert.ok(!c.section.querySelector('.tb-picker') && !c.section.querySelector('.tb-pickerhost') && !c.section.querySelector('.tb-pick'));
   assert.ok(!allNodes(c.section).some((n) => n.tag === 'input' && n.attrs.type === 'checkbox'), 'no checkbox list');
   assert.ok(!c.btn(/Add selected to draft/));
@@ -770,7 +775,7 @@ test('Shortlist: no product picker is left in the tab (no picker markup, no Show
 
 test('Shortlist: "Add products" (client_admin, draft) opens /showcase/?project=<no>&return=shortlist', async () => {
   const c = watchNav(await portal({ shortlist: J({ projects: [project([sheet()])] }) }));
-  const add = c.btn(/^Add products$/);
+  const add = c.btn(/^Pick (more products|products in Showcase)$/);
   assert.ok(add && !add.disabled);
   assert.equal(add.getAttribute('data-href'), SHOWCASE_URL);
   click(add); await flush();
@@ -791,7 +796,7 @@ test('Shortlist: the Showcase URL is built with URLSearchParams (encoded) and on
   assert.equal(q.get('project'), 'PRJ 1&return=evil#x<y>"');
   // a project number the tab does not recognise never gets a button
   const c = await portal({ shortlist: J({ projects: [project([sheet()], { projectNo: 'PRJ-26-001&x=<b>' })] }) });
-  assert.ok(!c.btn(/^Add products$/));
+  assert.ok(!c.btn(/^Pick (more products|products in Showcase)$/));
   assert.ok(c.html().includes('PRJ-26-001&amp;x=&lt;b&gt;'), 'the odd project number is still shown as text');
   const code = stripComments(src('portal/dashboard/shortlist-tab.js'));
   assert.ok(!/['"]\/showcase\/\?/.test(code), 'no string-built Showcase URL in the tab');
@@ -800,42 +805,42 @@ test('Shortlist: the Showcase URL is built with URLSearchParams (encoded) and on
 test('Shortlist: empty draft shows "No products yet" with the same Add products button; unsaved edits ask first', async () => {
   const c = watchNav(await portal({ shortlist: J({ projects: [project([sheet({ lines: [] })])] }) }));
   const empty = c.section.querySelector('.tb-state-empty');
-  assert.match(empty.textContent, /No products yet\. Add products from the Showcase\./);
-  const add = c.btn(/^Add products$/, empty);
+  assert.match(empty.textContent, /No products yet\. Pick products in the Showcase\./);
+  const add = c.btn(/^Pick (more products|products in Showcase)$/, empty);
   assert.ok(add, 'call to action inside the empty state');
-  assert.equal(buttonsWithText(c.section, /^Add products$/).length, 1, 'only one Add products button');
+  assert.equal(buttonsWithText(c.section, /^Pick (more products|products in Showcase)$/).length, 1, 'only one Add products button');
   click(add); await flush();
   assert.deepEqual(c.assigned, [SHOWCASE_URL]);
   // dirty working copy: a dialog first, nothing happens on Cancel
   const d = watchNav(await portal({ shortlist: J({ projects: [project([sheet()])] }) }));
   const qty = allNodes(d.section).find((n) => n.tag === 'input' && n.attrs.type === 'number');
   qty.value = '75'; fire(qty, 'input');
-  click(d.btn(/^Add products$/)); await flush();
+  click(d.btn(/^Pick (more products|products in Showcase)$/)); await flush();
   assert.ok(overlay(d), 'asks before leaving with unsaved changes');
   assert.match(overlay(d).textContent, /unsaved changes/);
   click(d.btn(/^Cancel$/, overlay(d))); await flush();
   assert.deepEqual(d.assigned, []);
-  click(d.btn(/^Add products$/)); click(d.btn(/^Open the Showcase$/, overlay(d))); await flush();
+  click(d.btn(/^Pick (more products|products in Showcase)$/)); click(d.btn(/^Open the Showcase$/, overlay(d))); await flush();
   assert.deepEqual(d.assigned, [SHOWCASE_URL]);
 });
 
 test('Shortlist: confirmed sheet shows Add products disabled with "Reopen to change"; unpublished Showcase disables it; no button for designer or viewer', async () => {
   const conf = watchNav(await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: true })])] }) }));
-  const add = conf.btn(/^Add products$/);
+  const add = conf.btn(/^Pick (more products|products in Showcase)$/);
   assert.ok(add && add.disabled);
   assert.equal(add.getAttribute('title'), 'Reopen to change');
   assert.match(conf.text(), /Reopen to change/);
   click(add); await flush();
   assert.deepEqual(conf.assigned, []);
   const locked = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', canReopen: false })])] }) });
-  assert.ok(!locked.btn(/^Add products$/), 'no hint when the sheet cannot be reopened');
+  assert.ok(!locked.btn(/^Pick (more products|products in Showcase)$/), 'no hint when the sheet cannot be reopened');
   const unpub = await portal({ shortlist: J({ projects: [project([sheet()], { showcase: null })] }) });
-  assert.equal(unpub.btn(/^Add products$/).disabled, true);
+  assert.equal(unpub.btn(/^Pick (more products|products in Showcase)$/).disabled, true);
   for (const caps of [CAPS.designer, CAPS.viewer]) {
     for (const st of [sheet(), sheet({ lines: [] }), sheet({ status: 'confirmed' })]) {
       const c = await portal({ caps, shortlist: J({ projects: [project([st])] }) });
-      assert.ok(!c.btn(/Add products/), 'no Add products without selection.edit');
-      assert.doesNotMatch(c.text(), /Add products from the Showcase|Reopen to change/);
+      assert.ok(!c.btn(/Pick (more products|products in Showcase)/), 'no Add products without selection.edit');
+      assert.doesNotMatch(c.text(), /Pick products in the Showcase|Reopen to change/);
     }
   }
 });
@@ -846,15 +851,15 @@ test('Shortlist preview: Add products shows a note and never leaves the preview'
   c.T.bootstrap(); await flush();
   c.T.modules.shortlist.show(); await flush(); await flush();
   const sec = c.nodes.secShort;
-  const adds = buttonsWithText(sec, /^Add products$/);
+  const adds = buttonsWithText(sec, /^Pick (more products|products in Showcase)$/);
   assert.ok(adds.length >= 2, 'draft with lines and the empty sample draft');
   click(adds[0]); await flush();
   assert.deepEqual(c.assigned, []); assert.equal(c.calls.length, 0);
   assert.match(sec.textContent, /Preview: this opens the Showcase for project Q4 Onboarding Kit \(PRJ-26-001\)\./);
-  assert.match(sec.textContent, /No products yet\. Add products from the Showcase\./, 'empty sample draft shows the call to action');
+  assert.match(sec.textContent, /No products yet\. Pick products in the Showcase\./, 'empty sample draft shows the call to action');
   const d = boot({ search: '?preview=1&role=designer', routes: () => { throw new Error('network'); } });
   d.T.bootstrap(); await flush(); d.T.modules.shortlist.show(); await flush(); await flush();
-  assert.equal(buttonsWithText(d.nodes.secShort, /Add products/).length, 0);
+  assert.equal(buttonsWithText(d.nodes.secShort, /Pick (more products|products in Showcase)/).length, 0);
 });
 
 test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.s1/.s2, .msg, .hint, button.line.sm) and no portal classes', async () => {
@@ -869,9 +874,7 @@ test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.
   body = c.body();
   assert.ok(body.querySelector('.pill.tb-warn') && body.querySelector('.pill.s2'), 'returned and todo pills');
   assert.ok(body.querySelector('.msg.err'), 'returned decision uses the page .msg.err');
-  const rows = body.querySelectorAll('.tb-vcard tbody tr');
-  assert.ok(has(rows[0].querySelector('img'), 'thumb') && rows[0].querySelector('img').attrs.src === '/api/admin/mockup-files/1');
-  assert.deepEqual(rows[0].children[1].querySelectorAll('.hint').map((n) => n.textContent), ['by Ana · 1 KB']);
+  assert.equal(body.querySelector('.tb-vcard .tb-latestimg').attrs.src, '/api/admin/mockup-files/1');
   assert.ok(!body.querySelector('.btn') && !body.querySelector('.info'));
   assert.match(body.querySelector('.tb-assets').textContent, /logo\.png/); assert.match(body.querySelector('.tb-assets').textContent, /by Megan/);
 });

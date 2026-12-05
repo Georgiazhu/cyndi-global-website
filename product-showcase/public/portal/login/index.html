@@ -75,31 +75,56 @@ if (notice === '1') {
   msg.textContent = 'Password reset successfully. Please sign in with your new password.';
   msg.className = 'msg ok';
 }
+// One login attempt. Network stalls and HTTP errors are both surfaced as rejections.
+function postLogin(timeoutMs) {
+  return new Promise((resolve, reject) => {
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), timeoutMs);
+    fetch('/api/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'same-origin',
+      signal: ctrl.signal,
+      body: JSON.stringify({ email: $('#email').value.trim(), password: $('#pw').value }),
+    })
+      .then(async (res) => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) reject(new Error(data.error || `Sign-in failed (${res.status})`));
+        else resolve(data);
+      })
+      .catch(reject)
+      .finally(() => clearTimeout(timer));
+  });
+}
+
 $('#f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const btn = $('#submit'), msg = $('#msg');
   btn.disabled = true; btn.textContent = 'Signing in…'; msg.style.display = 'none';
-  const ctrl = new AbortController();
-  const timer = setTimeout(() => ctrl.abort(), 20000);
   try {
-    const res = await fetch('/api/login', {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, signal: ctrl.signal,
-      body: JSON.stringify({ email: $('#email').value.trim(), password: $('#pw').value }),
-    });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || 'Sign-in failed');
+    let data;
+    try {
+      data = await postLogin(15000);
+    } catch (err) {
+      // A slow or briefly blocked first request is retried once with a longer window.
+      if (err.name !== 'AbortError' && err.name !== 'TypeError') throw err;
+      msg.textContent = 'Sign-in is taking longer than expected — retrying once…';
+      msg.className = 'msg err'; msg.style.display = 'block';
+      btn.textContent = 'Retrying…';
+      data = await postLogin(60000);
+    }
     const u = data.user || {};
     location.href = u.mustChangePassword
       ? '/portal/setup-password/?next=' + encodeURIComponent(next)
       : next;
   } catch (err) {
     msg.textContent = (err.name === 'AbortError')
-      ? 'Sign-in timed out. Please check your connection and try again.'
-      : (err.message || 'Sign-in failed');
+      ? 'Sign-in timed out after two attempts. Try an incognito window with extensions disabled.'
+      : (err.name === 'TypeError')
+        ? 'Cannot reach the sign-in service. Check your connection or any browser extension blocking requests.'
+        : (err.message || 'Sign-in failed');
     msg.className = 'msg err'; msg.style.display = 'block';
     btn.disabled = false; btn.textContent = 'Sign in';
-  } finally {
-    clearTimeout(timer);
   }
 });
 </script>

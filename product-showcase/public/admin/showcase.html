@@ -52,6 +52,8 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
 .preview{border:1px solid var(--line);border-radius:10px;padding:14px;background:#fbfdff;margin-bottom:12px}
 .preview-head{font-size:11px;text-transform:uppercase;letter-spacing:.5px;color:var(--blue);font-weight:700;margin-bottom:8px}
 .list-row{display:grid;grid-template-columns:52px 1fr auto;gap:10px;align-items:center;padding:8px;border-bottom:1px solid var(--line)}
+.list-row.cat-row{grid-template-columns:minmax(0,1fr) auto}
+.list-row.cat-row>div:first-child{min-width:0}
 .list-row:last-child{border-bottom:0}
 .tabs{display:flex;gap:6px;margin-bottom:16px;flex-wrap:wrap}
 .tabs button{background:#fff;color:var(--navy);border:1px solid var(--line);font-weight:600}
@@ -418,7 +420,7 @@ function renderCats(){
   if(!DATA.categories.length){el.innerHTML='<p class="hint">No categories yet — add one first.</p>';return}
   el.innerHTML=DATA.categories.map(c=>{
     const n=DATA.products.filter(p=>p.categoryId===c.id).length;
-    return '<div class="list-row"><div><b>'+esc(c.name)+'</b><br><span class="hint">id: '+esc(c.id)+' · '+n+' products</span></div>'
+    return '<div class="list-row cat-row"><div><b>'+esc(c.name)+'</b><br><span class="hint">id: '+esc(c.id)+' · '+n+' products</span></div>'
       +'<div class="row" style="gap:6px">'
       +'<button class="secondary small" data-rename="'+esc(c.id)+'">Rename</button>'
       +'<button class="secondary small" data-delcat="'+esc(c.id)+'">Delete</button>'

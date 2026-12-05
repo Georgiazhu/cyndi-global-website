@@ -9,21 +9,35 @@
 //   orders.project_no       (new nullable column; ALTER TABLE ADD COLUMN cannot use IF NOT EXISTS)
 // No existing row is modified unless the customer explicitly confirms a shortlist/mockup/order.
 
+import { runOnce } from './ready-once.js';
 import { logActivity, listActivity } from './project-activity.js';
-import { legacyAddToDraft, removeLine, syncLegacyStage } from './selection.js';
+import { legacyAddToDraft, removeLine, syncLegacyStage, assertGate1, phaseStmt, phaseAuditStmt } from './selection.js';
+import { assertGate2 } from './mockups.js';
+import { gate2ConditionSql } from './mockup-sql.js';
+import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
+import { auditStatement } from './audit.js';
 import { ensureSelectionSchema } from './selection-schema.js';
+import { schemaPresent } from './schema-probe.js';
 import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly, tagClient } from './client-scope.js';
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, channelLabel, orderKind,
 } from './order-channels.js';
 
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
-const schemaByDb = new WeakMap();
+const schemaDone = new WeakSet();
+/** A finished, archived or cancelled project belongs under Past Projects. */
+function projectIsClosed(r) {
+  return r.status === 'completed' || r.status === 'archived' || r.status === 'cancelled'
+    || r.phase === 'COMPLETED' || r.phase === 'CANCELLED';
+}
 
 export async function ensureDashboardSchema(db) {
-  let schemaPromise = schemaByDb.get(db);
-  if (!schemaPromise) {
-    schemaPromise = (async () => {
+  return runOnce(schemaDone, db, async () => {
+      // Fast path: the project table, its index and the late columns already exist; only the channel check remains.
+      if (await schemaPresent(db, {
+        objects: ['client_projects', 'idx_client_projects_user'],
+        columns: ['client_projects.brief', 'client_projects.delivery_city', 'orders.project_no'],
+      })) { await ensureOrderChannelSchema(db); return; }
       await db.prepare(`CREATE TABLE IF NOT EXISTS client_projects (
         project_no      TEXT PRIMARY KEY,
         user_id         TEXT NOT NULL,
@@ -64,10 +78,7 @@ export async function ensureDashboardSchema(db) {
         }
       }
       await ensureOrderChannelSchema(db);
-    })().catch((e) => { schemaByDb.delete(db); throw e; });
-    schemaByDb.set(db, schemaPromise);
-  }
-  return schemaPromise;
+  });
 }
 
 const now = () => new Date().toISOString();
@@ -154,62 +165,6 @@ function orderNoForProject(db, projectNo) {
   })();
 }
 
-// First visit only: if BOTH tables are empty for this customer, seed the demo program into D1.
-// If the account already has real orders we never inject fake ones.
-async function seedIfEmpty(db, user) {
-  const id = uid(user);
-  const projects = await db.prepare(
-    'SELECT project_no FROM client_projects WHERE user_id = ?1 LIMIT 1'
-  ).bind(id).first();
-  const orders = await db.prepare(
-    'SELECT order_no FROM orders WHERE customer_id = ?1 LIMIT 1'
-  ).bind(Number(id)).first();
-  if (projects || orders) return;
-
-  const ts = now();
-  const seeds = [
-    ['PRJ-26-001', 'Q4 Onboarding Kit', 1, 'active',
-      [['Heavyweight Hoodie', 'CW-HOOD-01', 38], ['Embroidered Cap', 'KP-CAP-02', 14], ['Insulated Bottle', 'BT-BTL-08', 22]],
-      ['Left chest embroidery · Hoodie', 'Centre print · Tote']],
-    ['PRJ-26-002', 'Global Sales Summit 2027', 2, 'active',
-      [['Recycled Tote Bag', 'BG-TP-12', 18]],
-      ['Front logo · Tote', 'Sleeve print · Tote']],
-    ['PRJ-26-003', 'APAC Employee Care Package', 3, 'active',
-      [['Insulated Bottle', 'BT-BTL-08', 22]],
-      ['Laser engraving · Bottle']],
-    ['PRJ-26-004', 'Brand Refresh Merch Drop', 3, 'completed',
-      [['Organic Cotton Tee', 'CW-TEE-04', 26], ['Recycled Tote Bag', 'BG-TP-12', 18]],
-      ['Front print · Tee']],
-    ['PRJ-26-005', 'EMEA Client Gifts', 3, 'completed',
-      [['Insulated Bottle', 'BT-BTL-08', 22]],
-      ['Deboss · Bottle']],
-  ];
-  for (const [no, title, stage, status, shortlist, mockups] of seeds) {
-    await db.prepare(`INSERT OR IGNORE INTO client_projects
-      (project_no,user_id,title,created_by,created_at,stage,status,shortlist_json,mockups_json,updated_at)
-      VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9,?10)`).bind(
-      no, id, title, uname(user), ts, stage, status,
-      JSON.stringify(shortlist), JSON.stringify(mockups), ts
-    ).run();
-  }
-  const realOrders = [
-    ['ORD-26-004-01', 'PRJ-26-004', '2026-10-18',
-      [['Organic Cotton Tee', 'CW-TEE-04', 'M', 600], ['Recycled Tote Bag', 'BG-TP-12', 'OS', 320]]],
-    ['ORD-26-005-01', 'PRJ-26-005', '2026-09-02',
-      [['Insulated Bottle', 'BT-BTL-08', 'OS', 280]]],
-  ];
-  for (const [no, project, createdAt, items] of realOrders) {
-    const stamp = `${createdAt}T09:00:00.000Z`;
-    await db.prepare(`INSERT OR IGNORE INTO orders
-      (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no)
-      VALUES (?1,?2,?3,?4,?5,?6,0,'confirmed',?7,?7,?8)`).bind(
-      no, Number(id), uname(user), user.email,
-      JSON.stringify(items.map((it) => ({ name: it[0], sku: it[1], size: it[2], quantity: it[3] }))),
-      units(items), stamp, project
-    ).run();
-  }
-}
-
 // The client's catalogue (price lookup for the legacy order actions and the old product picker). The old per-account showcase pool
 // is retired (D30): it is not read. Which products a project may add is its Showcase list (selection.js); the server checks every add.
 async function showcaseForDashboard(db, customerId, scope = null) {
@@ -257,12 +212,21 @@ export const DASHBOARD_ACTION_CAPS = Object.freeze({
   addShortlist: 'selection.edit',
   removeShortlist: 'selection.edit',
   confirmShortlist: 'selection.confirm',
-  uploadMockup: 'asset.upload',
-  confirmMockup: 'mockup.approve',
-  returnMockup: 'mockup.approve',
-  removeMockup: 'mockup.approve',
   confirmOrder: 'order.confirm',
 });
+// Client actions of the old JSON flow that no longer exist. They answer 410 for every member, whatever the role, and write nothing:
+// the design step lives in the Mockups tab (authenticated mockup routes, one row per product, Gate 1 and Gate 2 enforced by the server).
+// The old column client_projects.mockups_json is read-only history now.
+export const RETIRED_DASHBOARD_ACTIONS = Object.freeze({
+  uploadMockup: 'USE_MOCKUPS_TAB',
+  removeMockup: 'USE_MOCKUPS_TAB',
+  returnMockup: 'USE_MOCKUPS_TAB',
+  confirmMockup: 'USE_MOCKUPS_TAB',
+});
+export function retiredActionError(action) {
+  const code = Object.prototype.hasOwnProperty.call(RETIRED_DASHBOARD_ACTIONS, action) ? RETIRED_DASHBOARD_ACTIONS[action] : null;
+  return code ? Object.assign(new Error('This action has moved: upload, review and approve designs in the Mockups tab'), { status: 410, code }) : null;
+}
 // Activity lines whose text carries an amount ("$123.00 · 600 pcs").
 const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
 
@@ -299,6 +263,31 @@ async function shortlistsFromSheets(db, projectNos) {
   return out;
 }
 
+/**
+ * What the Projects tab needs to say whose turn it is, per project: sheet status and line count, whether Cyndi published the project
+ * Showcase list, and the mockup counts by status. Never throws (a database without those tables simply has no facts).
+ */
+async function turnFacts(db, projectNos, canMockups) {
+  const out = new Map(projectNos.map((no) => [no, { sheetStatus: null, sheetLines: 0, showcasePublished: false, mockupCounts: {} }]));
+  const marks = (part) => part.map((_, k) => `?${k + 1}`).join(', ');
+  const read = async (sql, each) => {
+    for (let i = 0; i < projectNos.length; i += 90) {
+      const part = projectNos.slice(i, i + 90);
+      try { for (const r of (await db.prepare(sql.replace('%IN%', marks(part))).bind(...part).all()).results || []) each(r); } catch (e) {
+        console.error('dashboard turn facts:', String(e?.message || e).slice(0, 120));
+      }
+    }
+  };
+  await read('SELECT s.project_no, s.status, (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS n FROM selection_sheets s WHERE s.project_no IN (%IN%)',
+    (r) => { const f = out.get(r.project_no); if (f) { f.sheetStatus = r.status; f.sheetLines = Number(r.n) || 0; } });
+  await read("SELECT project_no FROM project_showcases WHERE status = 'published' AND project_no IN (%IN%)",
+    (r) => { const f = out.get(r.project_no); if (f) f.showcasePublished = true; });
+  if (canMockups) {
+    await read("SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE status <> 'void' AND project_no IN (%IN%) GROUP BY project_no, status",
+      (r) => { const f = out.get(r.project_no); if (f) f.mockupCounts[r.status] = Number(r.n) || 0; });
+  }
+  return out;
+}
 // One read assembles every dashboard section from real D1 rows.
 // `scope` = { clientId, caps } from requireClientCapability (the client tier, P2): projects and orders are
 // read by client_id (every member of the company sees the same projects), and the sections a role may not see
@@ -310,15 +299,28 @@ export async function loadDashboard(db, user, scope = null) {
   // because "Projects" must be the real starting point for every client event.
   const id = uid(user);
   const caps = scope?.caps || null;
-  const pRes = scope
-    ? await db.prepare('SELECT * FROM client_projects WHERE client_id = ?1 ORDER BY created_at DESC').bind(Number(scope.clientId)).all()
-    : await db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
+  // Client tier: each section is built only when its own capability is present (a role without shortlist.view
+  // or mockup.view gets an empty project list, not an error).
+  const withProjects = !scope || caps.has('shortlist.view') || caps.has('mockup.view');
+  // The three independent reads (projects, orders, catalogue) run together: fewer sequential D1 round trips.
+  const withCatalogue = !scope || caps.has('catalog.view');
+  const cataloguePromise = withCatalogue ? showcaseForDashboard(db, id, scope) : Promise.resolve([]);
+  const pPromise = !withProjects ? { results: [] } : scope
+    ? db.prepare('SELECT * FROM client_projects WHERE client_id = ?1 ORDER BY created_at DESC').bind(Number(scope.clientId)).all()
+    : db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
   // Orders carry amounts: the section needs order.view AND price.view (no role has the first without the second).
   const withOrders = !scope || (caps.has('order.view') && hasPrice(caps));
-  const oRes = !withOrders ? { results: [] }
+  // The stock view is netted from the order rows, so they are read for inventory.view too; they are only
+  // returned (with amounts) when withOrders is true.
+  const withInventory = !scope || hasStock(caps);
+  const oPromise = !(withOrders || withInventory) ? { results: [] }
     : scope
-      ? await db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
-      : await db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
+      ? db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
+      : db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
+  const [pRes, oRes] = await Promise.all([pPromise, oPromise]);
+  // Orders Cyndi created for the client (the audit rows); the client sees that it was done on their behalf, not which admin did it.
+  const behalf = scope && withOrders && (oRes.results || []).some((r) => String(r.order_no || '').startsWith('ORD-'))
+    ? await onBehalfMarkers(db, scope.clientId) : new Map();
   const orders = (oRes.results || []).map((r) => {
     const channel = normalizeChannel(r.order_channel, r.source_type === 'REWARDS_STORE' ? 'M2'
       : r.source_type === 'PERSONAL_LINK' ? 'M3' : r.source_type === 'OPEN_PORTAL' ? 'M4' : 'M1');
@@ -339,6 +341,7 @@ export async function loadDashboard(db, user, scope = null) {
       sourceType: r.source_type || meta.sourceType,
       approvalStatus: r.approval_status || 'NOT_REQUIRED',
       fulfilmentStatus: r.fulfilment_status || 'READY_FOR_DISPATCH',
+      createdOnBehalf: behalf.has(r.order_no) ? { at: behalf.get(r.order_no).at, for: String(r.customer_name || '') } : null,
       shipping: r.shipping_name ? {
         name: r.shipping_name, email: r.shipping_email || '', phone: r.shipping_phone || '',
         countryCode: r.shipping_country_code || '', state: r.shipping_state || '',
@@ -367,6 +370,7 @@ export async function loadDashboard(db, user, scope = null) {
   };
   const shapeActivity = (list) => (!scope || (hasPrice(caps) && caps.has('order.view'))
     ? list : list.filter((a) => !PRICED_ACTIVITY.has(a.action)));
+  const facts = withProjects ? await turnFacts(db, projectRows.map((r) => r.project_no), !scope || caps.has('mockup.view')) : new Map();
   const projects = projectRows.map((r) => {
     const activity = shapeActivity(byProject.get(r.project_no) || []);
     return {
@@ -378,11 +382,16 @@ export async function loadDashboard(db, user, scope = null) {
       brief: text(r.brief, 600),
       deliveryCity: text(r.delivery_city, 120),
       stage: int(r.stage, 1),
-      done: r.status === 'completed',
+      done: projectIsClosed(r),
+      closed: projectIsClosed(r) && r.status !== 'completed',
       status: r.status || 'active',
+      phase: r.phase || '',
+      ...(facts.get(r.project_no) || {}),
       // S3a: the old keys shortlist / stage / done stay (the Showcase app reads them). The shortlist is derived from the project's selection
       // sheet (one entry per product); only a project that has no sheet at all still shows its old shortlist_json (read-only history).
-      shortlist: shapeShortlist(sheetLists.has(r.project_no) ? sheetLists.get(r.project_no) : r.shortlist_json),
+      // Only with shortlist.view (portal-access rule).
+      shortlist: !scope || caps.has('shortlist.view')
+        ? shapeShortlist(sheetLists.has(r.project_no) ? sheetLists.get(r.project_no) : r.shortlist_json) : [],
       mockups: !scope || caps.has('mockup.view') ? arrayOf(parseJson(r.mockups_json, [])) : [],
       ...(withOrders ? { orderCount: orders.filter((o) => o.project === r.project_no).length } : {}),
       activity,
@@ -394,8 +403,6 @@ export async function loadDashboard(db, user, scope = null) {
   // The warehouse table is the source of truth for admin; this is the client-facing view.
   // Never let a stock-shaping edge case take down the whole Projects page.
   let inventory = [];
-  // Client tier: the stock view is built from orders, so it needs inventory.view on top of the orders section.
-  const withInventory = !scope || (hasStock(caps) && withOrders);
   if (withInventory) try {
     const stock = new Map();
     for (const o of orders) {
@@ -445,7 +452,7 @@ export async function loadDashboard(db, user, scope = null) {
   }
 
   // Product picker: id, sku, name, image, category, colours, sizes always; price and tiers only with price.view.
-  const catalogue = await showcaseForDashboard(db, id, scope);
+  const catalogue = await cataloguePromise;
   const pickable = scope ? catalogue.map((p) => ({
     id: p.id, sku: p.sku, name: p.name, image: p.image, category: p.category, colors: p.colors, sizes: p.sizes,
     ...priceOnly(caps, { price: p.price, pricing: p.pricing }),
@@ -453,6 +460,7 @@ export async function loadDashboard(db, user, scope = null) {
   return {
     user: { id: user.id, email: user.email, displayName: user.displayName || user.display_name },
     projects,
+    ...(scope ? { capabilities: [...caps].sort() } : {}),
     showcase: pickable,
     ...(withOrders ? { orders } : {}),
     ...(withInventory ? { inventory } : {}),
@@ -492,6 +500,8 @@ function selectionToHttp(e) {
 export async function mutateDashboard(db, user, body, scope = null) {
   await ensureDashboardSchema(db);
   const action = text(body?.action, 40);
+  const retired = retiredActionError(action);
+  if (retired) throw retired;
   // Client tier: the capability for this action, checked here as well as at the endpoint (default deny).
   if (scope) {
     const need = DASHBOARD_ACTION_CAPS[action];
@@ -518,16 +528,6 @@ export async function mutateDashboard(db, user, body, scope = null) {
   const projectNo = text(body?.projectNo, 40);
   const row = await getProject(db, user, projectNo, scope);
   const ts = now();
-
-  const save = (patch) => {
-    const shortlist = patch.shortlist !== undefined ? patch.shortlist : parseJson(row.shortlist_json, []);
-    const mockups = patch.mockups !== undefined ? patch.mockups : parseJson(row.mockups_json, []);
-    return db.prepare(`UPDATE client_projects SET stage=?1,status=?2,shortlist_json=?3,mockups_json=?4,updated_at=?5
-      WHERE project_no=?6 AND ${scope ? 'client_id' : 'user_id'}=?7`).bind(
-      patch.stage ?? int(row.stage, 1), patch.status ?? row.status,
-      JSON.stringify(shortlist), JSON.stringify(mockups), ts, projectNo, scope ? Number(scope.clientId) : uid(user)
-    ).run();
-  };
 
   switch (action) {
     // S3a compatibility layer (workflow-redesign.md §16 S3a row). The three old shortlist actions now work on the project's selection
@@ -583,95 +583,220 @@ export async function mutateDashboard(db, user, body, scope = null) {
     case 'confirmShortlist': {
       throw Object.assign(new Error('Confirm your selection in the Shortlist tab'), { status: 410, code: 'USE_SELECTION_CONFIRM' });
     }
-    case 'removeMockup': {
-      const list = arrayOf(parseJson(row.mockups_json, []));
-      const i = int(body?.index, -1);
-      if (i < 0 || i >= list.length) throw Object.assign(new Error('Invalid index'), { status: 400 });
-      const reason = text(body?.reason, 200) || 'no reason given';
-      const removed = list[i];
-      const label = typeof removed === 'string' ? removed : (removed?.label || 'Design mockup');
-      list.splice(i, 1);
-      await save({ mockups: list });
-      await logActivity(db, projectNo, uname(user), 'mockup_rejected', `Client rejected "${label}" · ${reason}`, 'client');
-      return { ok: true, message: `Design removed · reason: ${reason}` };
-    }
-    case 'uploadMockup': {
-      const list = arrayOf(parseJson(row.mockups_json, []));
-      const fileName = text(body?.fileName, 120);
-      const imageUrl = text(body?.imageUrl, 500);
-      // Only URLs handed out by /api/portal/mockup-upload are stored; anything else (javascript:, foreign hosts) is refused.
-      if (imageUrl && !/^\/api\/media\?(?:key|id)=/.test(imageUrl)) {
-        throw Object.assign(new Error('Invalid image URL'), { status: 400 });
-      }
-      if (!imageUrl && !fileName) throw Object.assign(new Error('Choose a file first'), { status: 400 });
-      list.push({ label: fileName || 'Client design', image: imageUrl, by: uname(user), role: 'client' });
-      await save({ mockups: list });
-      await logActivity(db, projectNo, uname(user), 'mockup_uploaded', `Client uploaded ${fileName || 'a design'} for review`, 'client');
-      return { ok: true, message: 'Design uploaded for Cyndi to review' };
-    }
-    case 'returnMockup': {
-      const reason = text(body?.reason, 600);
-      if (!reason) throw Object.assign(new Error('Add a note for Cyndi'), { status: 400 });
-      await save({ stage: 2 });
-      await logActivity(db, projectNo, uname(user), 'mockup_returned', `Client returned mockups · ${reason}`, 'client');
-      return { ok: true, message: 'Mockups returned to Cyndi with your notes' };
-    }
-    case 'confirmMockup': {
-      const list = arrayOf(parseJson(row.mockups_json, []));
-      if (!list.length) throw Object.assign(new Error('Cyndi has not uploaded any mockups yet'), { status: 409 });
-      await save({ stage: 3 });
-      await logActivity(db, projectNo, uname(user), 'mockup_confirmed', 'Client approved the mockup · ready for order', 'client');
-      return { ok: true, message: 'Mockup confirmed · choose colors, sizes and quantities' };
-    }
-    case 'confirmOrder': {
-      if (int(row.stage, 1) < 3) throw Object.assign(new Error('Mockup is not confirmed yet'), { status: 409 });
-      const selections = Array.isArray(body?.items) ? body.items : [];
-      if (!selections.length) throw Object.assign(new Error('No items to order'), { status: 400 });
-      const shortlist = arrayOf(parseJson(row.shortlist_json, []));
-      const catalogue = await showcaseForDashboard(db, uid(user), scope);
-      const items = selections.map((sel, i) => {
-        // A line can duplicate a shortlist product (different colour/size), so
-        // the client sends productIndex explicitly. Legacy clients fall back to
-        // the old one-line-per-shortlist-item mapping.
-        const requested = sel?.productIndex !== undefined ? int(sel.productIndex, -1) : i;
-        const index = requested >= 0 && requested < shortlist.length ? requested : i;
-        const src = shortlist[index] || ['Product', 'ITEM', 0];
-        const sku = String(src[1] || 'ITEM');
-        const qty = Math.max(1, int(sel?.qty, 1));
-        const color = String(text(sel?.color, 40));
-        const size = String(text(sel?.size, 20) || 'OS');
-        const priced = priceLine(catalogue, sku, qty);
-        return [String(src[0] || 'Product'), sku, size, qty, color,
-          priced.unitPrice, priced.lineTotal, priced.setupFee, priced.printFee, priced.decoration];
-      });
-      const orderNo = await orderNoForProject(db, projectNo);
-      const channel = normalizeChannel(body?.channel, 'M1');
-      if (!['M1', 'M2'].includes(channel)) {
-        throw Object.assign(new Error('Only M1/M2 orders can be created from a project'), { status: 400 });
-      }
-      const meta = CHANNELS[channel];
-      const snapshot = items.map((it) => ({
-        name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
-        unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
-      }));
-      await db.prepare(`INSERT INTO orders
-        (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-         source_type,approval_status,fulfilment_status,order_channel,origin_type${scope ? ',client_id' : ''})
-        VALUES (?1,?2,?3,?4,?5,?6,?7,'confirmed',?8,?8,?9,?10,'NOT_REQUIRED','READY_FOR_DISPATCH',?11,?12${scope ? ',?13' : ''})`).bind(
-        orderNo, Number(uid(user)), uname(user), user.email,
-        JSON.stringify(snapshot), units(items), orderTotal(items), ts, projectNo,
-        meta.sourceType, channel, meta.origin, ...(scope ? [Number(scope.clientId)] : [])
-      ).run();
-      await save({ status: 'completed' });
-      await logActivity(db, projectNo, uname(user), 'order_created',
-        `${orderNo} created · $${orderTotal(items).toFixed(2)} · ${units(items)} pcs`, 'client');
-      return { ok: true, orderNo, total: orderTotal(items), message: `${orderNo} created · $${orderTotal(items).toFixed(2)} · ${units(items)} pcs` };
-    }
+    case 'confirmOrder':
+      return confirmProjectOrder(db, user, { projectNo, scope, row, now: ts });
     default:
       throw Object.assign(new Error('Unknown action'), { status: 400 });
   }
 }
 
+
+const orderError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
+const ORDER_LINE_COLS = `l.line_no, l.product_id, l.color_id, l.size, l.qty, p.sku, p.name, p.pricing_json, p.colors_json, COALESCE(p.hidden, 0) AS hidden,
+  p.id AS found_id`;
+export const ON_BEHALF_AUDIT_ACTION = 'order.create_on_behalf';
+const MAX_UNIT_PRICE = 100000;
+/**
+ * The order step for a project, shared by the client's "Confirm Purchase Order" (confirmOrder) and Cyndi's "Create order for client"
+ * (adminCreateOrderForClient). ONE code path builds the order: the checks of Gate 1, Gate 2 and the phase (checkOrderGates), the lines
+ * from the confirmed selection sheet only (readOrderLines + buildOrderSnapshot) and the batch (placeProjectOrder) in which the gates are
+ * checked again inside the INSERT ... WHERE. Nothing the request carries but the optional unit prices of Cyndi is read.
+ * Errors (status code): 403 NO_CAPABILITY | CLIENT_SCOPE_REQUIRED; 404; 409 ALREADY_CONFIRMED, GATE1_NOT_CONFIRMED, GATE2_NOT_APPROVED,
+ * WRONG_PHASE, PRODUCT_UNAVAILABLE, PRICE_MISSING, EMPTY_SELECTION, STALE_VERSION, PROJECT_NO_CLIENT; 400 BAD_PRICE | UNKNOWN_LINE.
+ */
+async function existingOrderNo(db, projectNo, clientId) {
+  return (await db.prepare(`SELECT order_no FROM orders WHERE project_no = ?1 AND client_id = ?2 AND order_no LIKE 'ORD-%'
+    ORDER BY created_at ASC LIMIT 1`).bind(projectNo, clientId).first())?.order_no || null;
+}
+async function alreadyOrdered(db, projectNo, clientId) {
+  return orderError(409, 'ALREADY_CONFIRMED', 'This project already has a confirmed purchase order', { orderNo: await existingOrderNo(db, projectNo, clientId) });
+}
+/** Phase, Gate 1 and Gate 2 for the order step; throws the stable error, otherwise returns the confirmed revision and hash. */
+async function checkOrderGates(db, projectNo, clientId) {
+  await ensureSelectionSchema(db);
+  await ensureOrderChannelSchema(db);
+  // Re-read the phase here (the row the caller has may be a moment old).
+  const phase = (await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first())?.phase;
+  if (phase === 'ORDER_CONFIRMED' || phase === 'COMPLETED' || await existingOrderNo(db, projectNo, clientId)) throw await alreadyOrdered(db, projectNo, clientId);
+  const g1 = await assertGate1(db, projectNo, { clientId });
+  if (!g1.ok) throw orderError(409, g1.code, g1.message);
+  const g2 = await assertGate2(db, projectNo, { clientId, revision: g1.revision, contentHash: g1.contentHash });
+  if (!g2.ok) throw orderError(409, g2.code, g2.message);
+  if (phase !== 'MOCKUP_APPROVED') throw orderError(409, 'WRONG_PHASE', 'The project is not at the order step', { phase });
+  return { phase, revision: g1.revision, contentHash: g1.contentHash };
+}
+/** The lines of the confirmed selection sheet with their product (the only source of order lines). */
+async function readOrderLines(db, projectNo, clientId) {
+  const res = await db.prepare(`SELECT ${ORDER_LINE_COLS} FROM selection_sheet_lines l
+    LEFT JOIN showcase_products p ON p.id = l.product_id AND p.client_id = ?2
+    WHERE l.project_no = ?1 ORDER BY l.line_no ASC`).bind(projectNo, clientId).all();
+  const lines = res.results || [];
+  if (!lines.length) throw orderError(409, 'EMPTY_SELECTION', 'The confirmed selection has no lines');
+  for (const l of lines) {
+    if (l.found_id == null || Number(l.hidden) === 1) throw orderError(409, 'PRODUCT_UNAVAILABLE', 'A product of this selection is no longer available; ask Cyndi');
+  }
+  return lines;
+}
+const tierPriceOf = (l) => priceLine([{ sku: l.sku, pricing: arrayOf(parseJson(l.pricing_json, [])) }], l.sku, int(l.qty, 0));
+/** Cyndi's unit prices: [{ lineNo, unitPrice }] into a Map(lineNo -> price). Anything else is a 400. */
+function parseUnitPrices(raw, lines) {
+  const out = new Map();
+  if (raw == null) return out;
+  if (!Array.isArray(raw)) throw orderError(400, 'BAD_PRICE', 'Unit prices must be a list');
+  const known = new Set(lines.map((l) => Number(l.line_no)));
+  for (const e of raw) {
+    const lineNo = typeof e?.lineNo === 'number' ? e.lineNo : Number.NaN;
+    if (!Number.isInteger(lineNo) || !known.has(lineNo) || out.has(lineNo)) throw orderError(400, 'UNKNOWN_LINE', 'A unit price names a line that is not in the confirmed selection');
+    const v = e.unitPrice;
+    const price = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : Number.NaN);
+    if (!Number.isFinite(price) || price <= 0 || price > MAX_UNIT_PRICE) throw orderError(400, 'BAD_PRICE', `A unit price must be a number above 0 and at most ${MAX_UNIT_PRICE}`);
+    out.set(lineNo, round2(price));
+  }
+  return out;
+}
+function buildOrderSnapshot(lines, overrides = new Map()) {
+  const snapshot = [];
+  for (const l of lines) {
+    const qty = int(l.qty, 0);
+    const tier = tierPriceOf(l);
+    const given = overrides.get(Number(l.line_no));
+    const unitPrice = given ?? tier.unitPrice;
+    if (qty < 1 || !(unitPrice > 0)) throw orderError(409, 'PRICE_MISSING', 'A product of this selection has no price yet; ask Cyndi');
+    const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
+    snapshot.push({
+      name: String(l.name || 'Product'), sku: String(l.sku || l.product_id), size: String(l.size || ''), quantity: qty,
+      color: String(colour?.name || l.color_id || ''), colorId: String(l.color_id || ''), productId: String(l.product_id),
+      unitPrice, lineTotal: round2(qty * unitPrice), setupFee: 0, printFee: 0, decoration: '',
+    });
+  }
+  return snapshot;
+}
+/**
+ * One batch: the gates are checked again inside the INSERT ... WHERE and in a guard statement, so a reopen (or the other party's order)
+ * between the read and the write rolls everything back. Phase -> ORDER_CONFIRMED, audit row with revision and hash.
+ * `actor` is { kind: 'client_user' | 'cyndi_admin', id }, `buyer` the customer columns of the row, `audit` the audit action name.
+ */
+async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit, unitPrices, activity, now: ts }) {
+  const gate = await checkOrderGates(db, projectNo, clientId);
+  const lines = await readOrderLines(db, projectNo, clientId);
+  const snapshot = buildOrderSnapshot(lines, parseUnitPrices(unitPrices, lines));
+  const total = round2(snapshot.reduce((sum, it) => sum + it.lineTotal, 0));
+  const pieces = snapshot.reduce((sum, it) => sum + it.quantity, 0);
+  const meta = CHANNELS.M1;
+  const orderNo = await orderNoForProject(db, projectNo);
+  // ?1 project, ?2 client, ?3 revision, ?4 hash. The same text is the guard and the WHERE of the INSERT.
+  const gates = `EXISTS (SELECT 1 FROM client_projects cp WHERE cp.project_no = ?1 AND cp.client_id = ?2 AND cp.phase = 'MOCKUP_APPROVED')
+    AND ${gate2ConditionSql('?1', '?3', '?4')}
+    AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.project_no = ?1 AND o.order_no LIKE 'ORD-%')
+    AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
+      SELECT 1 FROM showcase_products p WHERE p.id = l.product_id AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 0))`;
+  const orderBinds = [projectNo, clientId, gate.revision, gate.contentHash];
+  const onBehalf = audit === ON_BEHALF_AUDIT_ACTION;
+  const statements = [
+    guardStmt(db, gates, orderBinds),
+    rdxBind(db, `INSERT INTO orders
+      (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
+       source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id)
+      SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2 WHERE ${gates}`,
+    [...orderBinds, orderNo, buyer.customerId, buyer.name, buyer.email, JSON.stringify(snapshot), pieces, total, ts,
+      meta.sourceType, 'M1', meta.origin]),
+    phaseStmt(db, {
+      projectNo, clientId, from: ['MOCKUP_APPROVED'], to: 'ORDER_CONFIRMED', now: ts,
+      cond: "EXISTS (SELECT 1 FROM orders WHERE order_no = ?5 AND project_no = ?1)", condBinds: [orderNo],
+    }),
+    phaseAuditStmt(db, { projectNo, clientId, actor: { actorKind: actor.kind, actorId: actor.id }, from: 'MOCKUP_APPROVED', to: 'ORDER_CONFIRMED', now: ts }),
+    rdxBind(db, "UPDATE client_projects SET status = 'completed' WHERE project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED'", [projectNo, clientId]),
+    auditStatement(db, {
+      at: ts, actorKind: actor.kind, actorId: actor.id, clientId, entity: 'order', entityId: orderNo, action: audit,
+      before: { phase: 'MOCKUP_APPROVED' },
+      after: { project: projectNo, revision: gate.revision, hash: gate.contentHash, lines: snapshot.length, units: pieces, total,
+        ...(onBehalf ? { onBehalf: true, pricedLines: unitPrices ? unitPrices.length : 0 } : {}) },
+    }, 'EXISTS (SELECT 1 FROM orders WHERE order_no = ?12 AND project_no = ?13)', [orderNo, projectNo]),
+    guardStmt(db, "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND project_no = ?2) AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?2 AND phase = 'ORDER_CONFIRMED')",
+      [orderNo, projectNo]),
+  ];
+  try {
+    await db.batch(statements);
+  } catch (e) {
+    if (isBatchGuardError(e) || /UNIQUE constraint failed: orders/i.test(String(e?.message || e))) {
+      if (await existingOrderNo(db, projectNo, clientId)) throw await alreadyOrdered(db, projectNo, clientId);
+      throw orderError(409, 'STALE_VERSION', 'The selection or the designs changed while confirming; reload and check them again');
+    }
+    throw e;
+  }
+  const message = `${orderNo} created${onBehalf ? ' by Cyndi on behalf of the client' : ''} · $${total.toFixed(2)} · ${pieces} pcs`;
+  await logActivity(db, projectNo, activity.by, 'order_created', message, activity.audience);
+  return { ok: true, orderNo, total, message };
+}
+/** "Confirm Purchase Order" (step 6) by the client, until the quote step (S4a) exists. Request items, prices and channel are never read. */
+async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts }) {
+  if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
+  if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
+  const clientId = Number(scope.clientId);
+  if (Number(row.client_id) !== clientId) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  return placeProjectOrder(db, {
+    projectNo, clientId, now: ts, audit: 'order.confirm', unitPrices: null,
+    actor: { kind: 'client_user', id: String(user.id) },
+    buyer: { customerId: Number(uid(user)) || 0, name: uname(user), email: user.email || '' },
+    activity: { by: uname(user), audience: 'client' },
+  });
+}
+async function adminOrderProject(db, projectNo) {
+  const row = await db.prepare('SELECT project_no, client_id, user_id, title FROM client_projects WHERE project_no = ?1').bind(String(projectNo || '')).first();
+  if (!row) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  if (row.client_id == null) throw orderError(409, 'PROJECT_NO_CLIENT', 'This project is not assigned to a company yet');
+  return row;
+}
+/**
+ * Cyndi's "Create order for client": the same order, phase and side effects as the client's confirm, made on the client's behalf and
+ * marked by an audit row (action order.create_on_behalf, actor = the admin id, at = the time). Same Gate 1, Gate 2 and phase; the lines come
+ * only from the confirmed selection sheet. `unitPrices` ([{ lineNo, unitPrice }], optional) are the unit prices Cyndi enters; a line
+ * without one keeps the product's price tier. The caller (the admin route) has checked the admin session.
+ */
+export async function adminCreateOrderForClient(db, projectNo, unitPrices, adminId) {
+  await ensureDashboardSchema(db);
+  const row = await adminOrderProject(db, projectNo);
+  const customer = await db.prepare('SELECT id, email, display_name, username FROM customers WHERE CAST(id AS TEXT) = ?1').bind(String(row.user_id)).first();
+  return placeProjectOrder(db, {
+    projectNo: row.project_no, clientId: Number(row.client_id), now: now(), audit: ON_BEHALF_AUDIT_ACTION,
+    unitPrices: unitPrices == null ? null : unitPrices,
+    actor: { kind: 'cyndi_admin', id: String(adminId || 'admin') },
+    buyer: { customerId: Number(row.user_id) || 0, name: customer?.display_name || customer?.username || '', email: customer?.email || '' },
+    activity: { by: 'Cyndi Global', audience: 'admin' },
+  });
+}
+/** What the admin dialog shows: whether the order can be created now (the same checks) and the lines with the tier price as a suggestion. */
+export async function adminPreviewClientOrder(db, projectNo) {
+  await ensureDashboardSchema(db);
+  const row = await adminOrderProject(db, projectNo);
+  const clientId = Number(row.client_id);
+  try {
+    await checkOrderGates(db, row.project_no, clientId);
+    const lines = await readOrderLines(db, row.project_no, clientId);
+    return {
+      ready: true, projectNo: row.project_no,
+      lines: lines.map((l) => {
+        const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
+        const tier = tierPriceOf(l).unitPrice;
+        return { lineNo: Number(l.line_no), name: String(l.name || 'Product'), sku: String(l.sku || ''), color: String(colour?.name || l.color_id || ''),
+          size: String(l.size || ''), qty: int(l.qty, 0), tierUnitPrice: tier > 0 ? tier : null };
+      }),
+    };
+  } catch (e) {
+    if (!e?.code || e.status !== 409) throw e;
+    return { ready: false, projectNo: row.project_no, code: e.code, message: e.message, ...(e.orderNo ? { orderNo: e.orderNo } : {}) };
+  }
+}
+/** Orders created by Cyndi on a client's behalf: Map(order_no -> { at, by }). Read from the audit rows; a failure only hides the marker. */
+async function onBehalfMarkers(db, clientId = null) {
+  const out = new Map();
+  try {
+    const sql = `SELECT entity_id, actor_id, at FROM audit_log WHERE entity = 'order' AND action = ?1${clientId == null ? '' : ' AND client_id = ?2'} LIMIT 2000`;
+    const res = await (clientId == null ? db.prepare(sql).bind(ON_BEHALF_AUDIT_ACTION) : db.prepare(sql).bind(ON_BEHALF_AUDIT_ACTION, Number(clientId))).all();
+    for (const r of res.results || []) out.set(String(r.entity_id), { at: day(r.at), by: String(r.actor_id || '') });
+  } catch (e) { console.error('on-behalf markers:', String(e?.message || e).slice(0, 120)); }
+  return out;
+}
 // ---------------------------------------------------------------------------
 // Admin-side project management. These write the SAME client_projects rows the
 // customer dashboard reads, so anything published here appears in the client's
@@ -701,6 +826,7 @@ export async function listAdminProjects(db) {
     'SELECT * FROM orders WHERE project_no IS NOT NULL ORDER BY created_at DESC LIMIT 200'
   ).all();
   const ordersByProject = new Map();
+  const behalf = await onBehalfMarkers(db);
   for (const o of orderRes.results || []) {
     if (!ordersByProject.has(o.project_no)) ordersByProject.set(o.project_no, []);
     const channel = normalizeChannel(o.order_channel, o.source_type === 'REWARDS_STORE' ? 'M2' : 'M1');
@@ -709,6 +835,7 @@ export async function listAdminProjects(db) {
       created: day(o.created_at), items: shapeOrderItems(o.items_json),
       channel, channelLabel: channelLabel(channel),
       approvalStatus: o.approval_status || 'NOT_REQUIRED',
+      createdOnBehalf: behalf.has(o.order_no) ? { at: behalf.get(o.order_no).at, by: behalf.get(o.order_no).by, for: String(o.customer_name || '') } : null,
     });
   }
   const feed = await listActivity(db, rows.map((r) => r.project_no));
@@ -731,8 +858,10 @@ export async function listAdminProjects(db) {
     brief: text(r.brief, 600),
     deliveryCity: text(r.delivery_city, 120),
     stage: int(r.stage, 1),
+    phase: r.phase || '',
     status: r.status || 'active',
-    done: r.status === 'completed',
+    done: projectIsClosed(r),
+    closed: projectIsClosed(r) && r.status !== 'completed',
     shortlist: sheetLists.has(r.project_no) ? sheetLists.get(r.project_no) : arrayOf(parseJson(r.shortlist_json, [])),
     mockups: arrayOf(parseJson(r.mockups_json, [])),
     orders: ordersByProject.get(r.project_no) || [],
@@ -761,32 +890,6 @@ export async function adminCreateProject(db, customer, data, adminName) {
   return { ok: true, projectNo };
 }
 
-/** Admin uploads design mockups (label + optional image URL) for the client to review. */
-export async function adminPublishMockups(db, projectNo, mockups, adminName, confirm = false) {
-  await ensureDashboardSchema(db);
-  const list = (Array.isArray(mockups) ? mockups : []).slice(0, 100).map((m) => {
-    if (typeof m === 'string') return text(m, 300);
-    return {
-      label: text(m?.label, 200) || 'Design mockup',
-      sku: text(m?.sku, 60),
-      image: text(m?.image, 500),
-      kind: text(m?.kind, 20),
-      pdfUrl: text(m?.pdfUrl, 500),
-      by: adminName,
-      role: 'admin',
-    };
-  });
-  const current = await db.prepare('SELECT stage, status, shortlist_json, brief FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-  if (!current) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const ts = now();
-  await db.prepare(`UPDATE client_projects SET mockups_json=?1, stage=?2, updated_at=?3 WHERE project_no=?4`).bind(
-    JSON.stringify(list), confirm ? 3 : int(current.stage, 1), ts, projectNo
-  ).run();
-  await logActivity(db, projectNo, adminName, confirm ? 'mockup_confirmed' : 'mockups_published',
-    confirm ? 'Cyndi confirmed the mockups — ready for order' : `Cyndi uploaded ${list.length} design mockup${list.length === 1 ? '' : 's'} for review`, 'admin');
-  return { ok: true, count: list.length };
-}
-
 export async function adminUpdateProject(db, projectNo, data, adminName) {
   await ensureDashboardSchema(db);
   const title = text(data?.title, 160);
@@ -805,53 +908,12 @@ export async function adminUpdateProject(db, projectNo, data, adminName) {
   return { ok: true };
 }
 
-/** Admin creates a production order for a project from its shortlist. */
-export async function adminCreateOrder(db, projectNo, items, adminName, channelInput) {
-  await ensureDashboardSchema(db);
-  const row = await db.prepare('SELECT * FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-  if (!row) throw Object.assign(new Error('Project not found'), { status: 404 });
-  const channel = normalizeChannel(channelInput, 'M1');
-  if (!['M1', 'M2'].includes(channel)) {
-    throw Object.assign(new Error('Only M1/M2 orders can be created from a project'), { status: 400 });
-  }
-  const meta = CHANNELS[channel];
-  const selections = Array.isArray(items) ? items : [];
-  if (!selections.length) throw Object.assign(new Error('No items to order'), { status: 400 });
-  const shortlist = arrayOf(parseJson(row.shortlist_json, []));
-  const catalogue = await showcaseForDashboard(db, row.user_id);
-  const mapped = selections.map((sel, i) => {
-    const requested = sel?.productIndex !== undefined ? int(sel.productIndex, -1) : i;
-    const index = requested >= 0 && requested < shortlist.length ? requested : i;
-    const src = shortlist[index] || ['Product', 'ITEM', 0];
-    const sku = String(src[1] || 'ITEM');
-    const qty = Math.max(1, int(sel?.qty, 1));
-    const priced = priceLine(catalogue, sku, qty, sel?.setupFee, sel?.printFee, sel?.decoration);
-    return [
-      String(src[0] || 'Product'), sku, String(text(sel?.size, 20) || 'OS'), qty,
-      String(text(sel?.color, 40)), priced.unitPrice, priced.lineTotal,
-      priced.setupFee, priced.printFee, priced.decoration,
-    ];
-  });
-  const orderNo = await orderNoForProject(db, projectNo);
-  const snapshot = mapped.map((it) => ({
-    name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
-    unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
-  }));
-  const ts = now();
-  const customerId = Number(uid({ id: row.user_id })) || 0;
-  await db.prepare(`INSERT INTO orders
-    (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-     source_type,approval_status,fulfilment_status,order_channel,origin_type)
-    VALUES (?1,?2,?3,?4,?5,?6,?7,'confirmed',?8,?8,?9,?10,'NOT_REQUIRED','READY_FOR_DISPATCH',?11,?12)`).bind(
-    orderNo, customerId, row.creator || 'Cyndi Global', '',
-    JSON.stringify(snapshot), units(mapped), orderTotal(mapped), ts, projectNo,
-    meta.sourceType, channel, meta.origin
-  ).run();
-  await db.prepare("UPDATE client_projects SET stage=3, status='completed', updated_at=?1 WHERE project_no=?2").bind(ts, projectNo).run();
-  await tagClient(db, 'orders', orderNo, row.client_id ?? null);
-  await logActivity(db, projectNo, adminName, 'order_created',
-    `Cyndi created order ${orderNo} · $${orderTotal(mapped).toFixed(2)} · ${units(mapped)} pcs`, 'admin');
-  return { ok: true, orderNo, total: orderTotal(mapped), units: units(mapped) };
+/**
+ * Retired: the old free-form admin create (lines from the shortlist and the request body, no gates). It stays impossible: always 410, nothing is
+ * read or written. Cyndi's gated way is adminCreateOrderForClient (the same code path as the client's confirmOrder).
+ */
+export async function adminCreateOrder() {
+  throw Object.assign(new Error('Orders are confirmed by the client after the designs are approved; the quote step will replace this'), { status: 410, code: 'USE_CLIENT_CONFIRM' });
 }
 
 /** Cyndi adds setup / per-piece decoration fees to an existing project order. */

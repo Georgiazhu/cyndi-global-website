@@ -87,7 +87,13 @@ export function html(n) {
 export const allNodes = (root) => { const out = []; walk(root, (n) => { if (!n.isText) out.push(n); }); return out; };
 export const buttonsWithText = (root, re) => allNodes(root).filter((n) => n.tag === 'button' && re.test(n.textContent));
 
-class FakeFormData { constructor() { this.m = new Map(); } append(k, v) { this.m.set(k, v); } get(k) { return this.m.get(k); } }
+class FakeFormData {
+  constructor() { this.m = new Map(); }
+  append(k, v) { this.m.set(k, [...(this.m.get(k) || []), v]); }
+  get(k) { return (this.m.get(k) || [])[0]; }
+  getAll(k) { return [...(this.m.get(k) || [])]; }
+  keys() { return [...this.m.keys()]; }
+}
 
 const root = new URL('../../product-showcase/public/', import.meta.url);
 export const src = (rel) => readFileSync(new URL(rel, root), 'utf8');

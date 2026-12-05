@@ -68,7 +68,7 @@ export function fakeBucket({ failPut = false } = {}) {
  * `world` options go to selSqlite (D: false = no 0021b triggers, E: true = install 0021c).
  */
 export async function mockupWorld({ world = {}, confirm = true, now } = {}) {
-  const w = selWorld(world);
+  const w = selWorld({ F: true, G: !!world.E, ...world }); // 0022 is installed like the owner pastes it; G (triggers) goes with 0021c
   const bucket = fakeBucket();
   const created = await createProject(w.db, { clientId: CLIENT_A, userId: '6', createdBy: 'Admin A', fields: { title: 'Autumn kit' } });
   const projectNo = created.projectNo;

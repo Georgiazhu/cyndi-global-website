@@ -11,6 +11,7 @@ import { PRICE_KEY_RE, STOCK_KEY_RE } from '../functions/_lib/client-scope.js';
 import { MAX_OPS, SEL_RATE, parseLineOps, selectionErrorResponse } from '../functions/_lib/selection-http.js';
 import { SelectionError } from '../functions/_lib/selection.js';
 import * as cShortlist from '../functions/api/client/shortlist.js';
+import * as cPicking from '../functions/api/client/picking.js';
 import * as cProjects from '../functions/api/client/projects.js';
 import * as cSelection from '../functions/api/client/projects/[projectNo]/selection.js';
 import * as cConfirm from '../functions/api/client/projects/[projectNo]/selection/confirm.js';
@@ -95,6 +96,7 @@ async function confirmedWorld() {
 // =====================================================================================================
 const CLIENT_ENDPOINTS = (w) => [
   { name: 'GET shortlist', caps: ['shortlist.view'], ok: 200, run: (cookie) => w.call(cShortlist.onRequestGet, '/api/client/shortlist', { cookie }) },
+  { name: 'GET picking', caps: ['selection.edit'], ok: 200, run: (cookie) => w.call(cPicking.onRequestGet, '/api/client/picking', { cookie }) },
   { name: 'PUT selection', caps: ['selection.edit'], ok: 404, run: (cookie) => w.call(cSelection.onRequestPut, sheetPath('PRJ-26-999'), { cookie, method: 'PUT', params: { projectNo: 'PRJ-26-999' }, body: { lines: [add('p3')] } }) },
   { name: 'POST confirm', caps: ['selection.confirm'], ok: 404, run: (cookie) => w.call(cConfirm.onRequestPost, `${sheetPath('PRJ-26-999')}/confirm`, { cookie, method: 'POST', params: { projectNo: 'PRJ-26-999' }, body: { revision: 2, contentHash: 'a'.repeat(64) } }) },
   { name: 'POST reopen', caps: ['selection.edit'], ok: 404, run: (cookie) => w.call(cReopen.onRequestPost, `${sheetPath('PRJ-26-999')}/reopen`, { cookie, method: 'POST', params: { projectNo: 'PRJ-26-999' }, body: {} }) },
@@ -111,11 +113,12 @@ test('authorization matrix: every role against every client endpoint (403 NO_CAP
       if (!allowed) assert.equal((await jsonOf(res)).code, 'NO_CAPABILITY', `${ep.name} as ${name}`);
     }
   }
-  // Per spec: client_admin edits and confirms and creates; designer and viewer only read; buyer and the shared account see none of it.
+  // Per spec: client_admin edits and confirms and creates; designer, viewer and the shared account (shortlist.view since the
+  // portal-access fix) only read; the buyer sees none of it.
   assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.edit')), ['admin', 'adminB']);
   assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.confirm')), ['admin', 'adminB']);
-  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('shortlist.view')), ['admin', 'designer', 'viewer', 'adminB', 'viewerB']);
-  assert.ok(!ROLE_CAPS.client_shared.includes('shortlist.view') && !ROLE_CAPS.client_buyer.includes('selection.edit'));
+  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('shortlist.view')), ['admin', 'designer', 'viewer', 'shared', 'adminB', 'viewerB']);
+  assert.ok(!ROLE_CAPS.client_shared.includes('selection.edit') && !ROLE_CAPS.client_buyer.includes('shortlist.view') && !ROLE_CAPS.client_buyer.includes('selection.edit'));
 });
 test('public sign-up (no membership) gets 403 NO_MEMBERSHIP, no cookie 401, a Cyndi admin cookie alone 401 on every client endpoint', async () => {
   const w = await selHttpWorld();
@@ -516,7 +519,7 @@ test('reopen is refused with 409 ORDER_EXISTS once the project has an order (D6)
   assert.equal(snapshot(w), before);
   assert.equal((await draftHash(w)).status, 'confirmed');
 });
-test('roles on the data: designer and viewer read the sheet (read only, no price), cannot change it; the shared account and the buyer see nothing', async () => {
+test('roles on the data: designer and viewer read the sheet (read only, no price), cannot change it; the shared account reads it (with price.view) and cannot change it; the buyer sees nothing', async () => {
   const w = await draftWorld();
   const sheet = await draftHash(w);
   const before = snapshot(w);
@@ -530,7 +533,15 @@ test('roles on the data: designer and viewer read the sheet (read only, no price
     assert.equal((await reopen(w, who)).status, 403, who);
     assert.equal((await newProject(w, who, { title: 'nope' })).status, 403, who);
   }
-  for (const who of ['buyer', 'shared']) {
+  // client_shared has shortlist.view and price.view: it reads the sheet with prices, but never stock, and cannot change it.
+  const shared = await jsonOf(await list(w, 'shared'));
+  assert.equal(shared.projects[0].sheet.lineCount, 3, 'shared');
+  assert.deepEqual([...keysOf(shared)].filter((k) => STOCK_KEY_RE.test(k)), [], 'shared: no stock key');
+  assert.equal((await put(w, 'shared', [{ op: 'remove', lineNo: 1 }])).status, 403, 'shared');
+  assert.equal((await confirm(w, 'shared', { revision: sheet.revision, contentHash: sheet.contentHash })).status, 403, 'shared');
+  assert.equal((await reopen(w, 'shared')).status, 403, 'shared');
+  assert.equal((await newProject(w, 'shared', { title: 'nope' })).status, 403, 'shared');
+  for (const who of ['buyer']) {
     assert.equal((await list(w, who)).status, 403, who);
     assert.equal((await showcaseOf(w, who)).status, 403, `${who}: no project data without shortlist.view`);
   }
@@ -550,7 +561,10 @@ test('list filters: projectNo and status are validated (400), a status filter na
   assert.equal((await list(w, 'admin', '?projectNo=PRJ-26')).status, 400);
   assert.equal((await list(w, 'admin', '?projectNo=PRJ-26-999')).status, 404);
   const all = await jsonOf(await list(w, 'admin'));
-  assert.deepEqual(all.projects.map((p) => p.projectNo), [w.projectNo], 'only projects that have a sheet show up without a project filter');
+  assert.deepEqual(all.projects.map((p) => p.projectNo).sort(), [w.projectNo, second.projectNo].sort(), 'projects with a sheet show up, and so does one waiting for the Showcase list');
+  assert.equal(all.projects.find((p) => p.projectNo === second.projectNo).awaitingShowcase, true);
+  assert.equal(all.projects.find((p) => p.projectNo === w.projectNo).awaitingShowcase, false);
+  assert.deepEqual((await jsonOf(await list(w, 'admin', '?status=draft'))).projects.map((p) => p.projectNo), [w.projectNo], 'a status filter never lists a waiting project');
   assert.equal((await jsonOf(await list(w, 'admin', '?status=draft'))).projects.length, 1);
   assert.equal((await jsonOf(await list(w, 'admin', '?status=confirmed'))).projects.length, 0);
   const one = await jsonOf(await list(w, 'admin', `?projectNo=${second.projectNo}`));
@@ -925,6 +939,7 @@ test('static: every client handler calls requireClientCapability first with the 
   const read = (f) => readFileSync(new URL(`../${f}`, import.meta.url), 'utf8');
   const expected = {
     'functions/api/client/shortlist.js': ['shortlist.view'],
+    'functions/api/client/picking.js': ['selection.edit'],
     'functions/api/client/projects.js': ['project.create'],
     'functions/api/client/projects/[projectNo]/selection.js': ['selection.edit'],
     'functions/api/client/projects/[projectNo]/selection/confirm.js': ['selection.confirm'],
@@ -939,7 +954,7 @@ test('static: every client handler calls requireClientCapability first with the 
   }
   // the registry of planned routes names the same capability as the handler's first line
   const routeFile = {
-    'GET /api/client/shortlist': 'functions/api/client/shortlist.js', 'POST /api/client/projects': 'functions/api/client/projects.js',
+    'GET /api/client/shortlist': 'functions/api/client/shortlist.js', 'GET /api/client/picking': 'functions/api/client/picking.js', 'POST /api/client/projects': 'functions/api/client/projects.js',
     'PUT /api/client/projects/:no/selection': 'functions/api/client/projects/[projectNo]/selection.js',
     'POST /api/client/projects/:no/selection/confirm': 'functions/api/client/projects/[projectNo]/selection/confirm.js',
     'POST /api/client/projects/:no/selection/reopen': 'functions/api/client/projects/[projectNo]/selection/reopen.js',

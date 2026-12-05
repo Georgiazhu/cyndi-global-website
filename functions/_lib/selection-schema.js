@@ -17,8 +17,10 @@
 // The table `mockup_versions` of the earlier draft is gone: nothing reads or creates it any more. A LOCAL database that
 // still has it and the old mockup_files / mockup_comments shape (column mockup_version_id) gets SCHEMA_OUTDATED from
 // ensureMockupSchema only; the S3a functions are not blocked by it (reset: scripts/reset-local-mockup-tables.sql).
+import { runOnce } from './ready-once.js';
 import { RDX_TABLES_DDL } from './redemption-schema.js';
 import { ensureTenancyColumns, tenAddMissingColumns } from './tenancy-schema.js';
+import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 
 export const SEL_TABLES_DDL = [
   // Showcase (D26): one row per project, no versions. draft = hidden from the client, published = visible.
@@ -147,6 +149,28 @@ export const MOCKUP_FILES_DDL = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_project_assets_project ON project_assets(client_id, project_no)',
 ];
+// Migration 0022 A: images attached to a comment (comments and return reasons), same checks as mockup_files.
+export const MOCKUP_IMAGES_DDL = [
+  `CREATE TABLE IF NOT EXISTS mockup_comment_images (
+    id           INTEGER PRIMARY KEY AUTOINCREMENT,
+    comment_id   INTEGER NOT NULL REFERENCES mockup_comments(id),
+    mockup_id    INTEGER NOT NULL REFERENCES mockups(id),
+    client_id    INTEGER NOT NULL REFERENCES clients(id),
+    position     INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+    r2_key       TEXT NOT NULL UNIQUE,
+    content_type TEXT NOT NULL CHECK (content_type IN ('image/png','image/jpeg','image/webp')),
+    size_bytes   INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),
+    sha256       TEXT NOT NULL CHECK (length(sha256) = 64),
+    created_at   TEXT NOT NULL,
+    UNIQUE (comment_id, position)
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_mockup_comment_images_comment ON mockup_comment_images(comment_id, position)',
+];
+// Migration 0022 B: [table, column, definition] added to the 0021 mockup tables.
+export const MOCKUP_COLUMNS = [
+  ['mockup_files', 'position', 'INTEGER NOT NULL DEFAULT 0'],
+  ['mockup_comments', 'kind', "TEXT NOT NULL DEFAULT 'comment'"],
+];
 
 // Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).
 export const SEL_COLUMNS = [
@@ -202,16 +226,20 @@ async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
 }
 
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
-const schemaByDb = new WeakMap();
+const schemaDone = new WeakSet();
 /**
  * Tables, project columns and indexes of 0021 A/B/C (plus the 0019/0020 pieces they stand on:
  * batch_guard, audit_log, client_projects.client_id). No triggers, no data changes, no backfill.
  */
 export function ensureSelectionSchema(db) {
-  let ready = schemaByDb.get(db);
-  if (!ready) {
-    ready = (async () => {
+  return runOnce(schemaDone, db, async () => {
       await ensureTenancyColumns(db);
+      // Fast path (one read): every table, index and column already exists, so no DDL runs on a cold isolate.
+      // The old-shape check still runs (reads only): an old-shape table has the same names.
+      if (await schemaPresent(db, {
+        objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS]),
+        columns: SEL_COLUMNS.map(([t, c]) => `${t}.${c}`),
+      })) { await assertNotOldShape(db); return; }
       for (const sql of SHARED_FROM_0019) await db.prepare(sql).run();
       await assertNotOldShape(db); // before the DDL: an index on a new column would fail on an old-shape table
       for (const sql of SEL_TABLES_DDL) await db.prepare(sql).run();
@@ -220,27 +248,21 @@ export function ensureSelectionSchema(db) {
       for (const sql of SEL_INDEXES_AFTER_COLUMNS) {
         try { await db.prepare(sql).run(); } catch (e) { console.error('selection schema (index):', e?.message); }
       }
-    })().catch((e) => { schemaByDb.delete(db); throw e; });
-    schemaByDb.set(db, ready);
-  }
-  return ready;
+  });
 }
 
-const mockupSchemaByDb = new WeakMap();
+const mockupSchemaDone = new WeakSet();
 /**
  * Everything ensureSelectionSchema does, plus the tables of the mockup files, comments and the client brand assets.
  * Throws SCHEMA_OUTDATED when the mockup tables still have the shape of the earlier draft (mockup_version_id columns):
  * CREATE TABLE IF NOT EXISTS would keep them and every later statement would fail with "no such column". No triggers.
  */
 export function ensureMockupSchema(db) {
-  let ready = mockupSchemaByDb.get(db);
-  if (!ready) {
-    ready = (async () => {
+  return runOnce(mockupSchemaDone, db, async () => {
       await ensureSelectionSchema(db);
       await assertNotOldShape(db, MOCKUP_OLD_SHAPE_COLUMNS); // before the DDL: the index on mockup_id fails on an old mockup_files
       for (const sql of MOCKUP_FILES_DDL) await db.prepare(sql).run();
-    })().catch((e) => { mockupSchemaByDb.delete(db); throw e; });
-    mockupSchemaByDb.set(db, ready);
-  }
-  return ready;
+      for (const sql of MOCKUP_IMAGES_DDL) await db.prepare(sql).run();
+      await tenAddMissingColumns(db, MOCKUP_COLUMNS); // a database that only has 0021 (no 0022 B yet) gets the columns here
+  });
 }
