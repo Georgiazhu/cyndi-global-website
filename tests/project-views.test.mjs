@@ -524,7 +524,7 @@ test('Pending Cyndi has its own look: dashed blue ring, blue label and tooltip i
   assert.ok(allNodes(two).some((n) => n.hasClass('ps-pill-cyndi')), 'the Status badge matches');
   const wd = allNodes(two).filter((n) => n.hasClass('ps-mdot'))[0];
   assert.equal(wd.attrs.title, 'Showcase: Cyndi is working on this');
-  assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[2].attrs.title, 'Shortlist: not open yet');
+  assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[1].attrs.title, 'Shortlist: not open yet');
 });
 test('visual refresh: segmented tabs with count chips, soft status pills with a dot, task cards in a grid, activity as a timeline, icons are CSS masks (no new library)', async () => {
   const c = await page({ search: '?project=PRJ-26-003' });
