@@ -7,8 +7,10 @@ import { json } from '../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { mockupErrorResponse } from '../../_lib/mockup-http.js';
 import { listMockups } from '../../_lib/mockups.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'mockup.view');
@@ -25,4 +27,5 @@ export async function onRequestGet({ request, env }) {
   } catch (e) {
     return mockupErrorResponse(e);
   }
+  });
 }

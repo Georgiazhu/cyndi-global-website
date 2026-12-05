@@ -11,8 +11,10 @@ import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../
 import { ANY_MEMBER } from '../../_lib/capabilities.js';
 import { sameOriginOk } from '../../_lib/public-guard.js';
 import { DASHBOARD_ACTION_CAPS, loadDashboard, mutateDashboard, retiredActionError } from '../../_lib/dashboard.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
 const MAX_BODY_BYTES = 128 * 1024;
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, ANY_MEMBER);
@@ -25,8 +27,10 @@ export async function onRequestGet({ request, env }) {
     console.error('portal dashboard GET:', String(e?.message || e).slice(0, 160));
     return json({ error: 'Could not load dashboard data' }, 500, CLIENT_NO_STORE);
   }
+  });
 }
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     // Membership first; the capability depends on the action in the body and is checked right after it is read.
@@ -56,4 +60,5 @@ export async function onRequestPost({ request, env }) {
     if (status >= 500) console.error('portal dashboard POST:', String(e?.message || e).slice(0, 160));
     return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined, ...(e?.code === 'ALREADY_CONFIRMED' && e?.orderNo ? { orderNo: e.orderNo } : {}) }, status, CLIENT_NO_STORE);
   }
+  });
 }

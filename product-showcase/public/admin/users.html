@@ -1,0 +1,684 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<title>Users | Cyndi Global</title>
+<style>
+:root{--navy:#0f1f3a;--blue:#1e5a8a;--sky:#eef6fb;--text:#1a2a3a;--muted:#71849a;--line:#dce8f0;--orange:#e07a3a}
+*{box-sizing:border-box}body{margin:0;background:var(--sky);color:var(--text);font-family:Arial,sans-serif}
+header{padding:16px 5%;background:var(--navy);color:#fff;display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+header a{color:#cfe0ee;text-decoration:none;font-size:14px}header a.on{color:#fff;font-weight:700}
+main{max-width:1200px;margin:24px auto;padding:0 16px}
+.card{background:#fff;border-radius:12px;padding:20px;box-shadow:0 8px 24px #0f1f3a12;margin-bottom:16px}
+.card h2{margin:0 0 12px;font-size:16px;color:var(--navy)}
+.field{margin-bottom:12px}label,legend{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+label.inline{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--text)}
+label.inline input{width:auto}
+input,select{width:100%;padding:9px;border:1px solid var(--line);border-radius:8px;font-size:14px;min-width:0}
+button{border:0;border-radius:8px;padding:9px 14px;background:var(--navy);color:#fff;font-weight:700;cursor:pointer;font-size:13px}
+button.secondary{background:#fff;color:var(--navy);border:1px solid var(--line)}
+button.danger{background:#9a3d22}
+button.small{padding:5px 9px;font-size:12px}
+button:disabled,select:disabled,input:disabled{opacity:.45;cursor:default}
+button:focus-visible,a:focus-visible,tr:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible,.drawer:focus-visible{outline:2px solid var(--orange);outline-offset:2px}
+.msg{margin:10px 0;padding:10px;border-radius:8px;background:#e0f0f8;color:#176080;font-size:13px}
+.msg.err{background:#fff1eb;color:#9a3d22}.hidden{display:none!important}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.bar{display:flex;gap:10px;align-items:flex-end;flex-wrap:wrap;margin-bottom:12px}
+.bar .grow{flex:1;min-width:180px}.bar select{width:auto;min-width:130px;max-width:100%}
+fieldset.scope{border:1px solid var(--line);border-radius:8px;padding:4px 10px 6px;margin:0}
+fieldset.scope .row{gap:12px}
+.tablewrap{overflow-x:auto}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 6px;border-bottom:1px solid var(--line);vertical-align:middle}
+th{font-size:11px;text-transform:uppercase;color:var(--muted)}
+td.num,th.num{text-align:right;font-variant-numeric:tabular-nums}
+#rows tr{cursor:pointer}#rows tr:hover{background:#f7fafc}#rows tr.sel{background:#eef6fb}
+.sub{color:var(--muted);font-size:11px}
+.pill{display:inline-block;padding:3px 8px;border-radius:12px;font-size:11px;font-weight:700;background:#eef1f4;color:#45566a;white-space:nowrap}
+.pill.on{background:#e8f8ef;color:#217753}.pill.off{background:#f1e3e3;color:#9a3d22}.pill.warn{background:#fff4dd;color:#8a5a00}.pill.sc{background:#eef6fb;color:var(--blue)}
+.pager{display:flex;gap:6px;align-items:center;justify-content:center;margin-top:16px;flex-wrap:wrap}
+.pager .pageinfo{color:var(--muted);font-size:12px;margin:0 6px}
+.empty{padding:24px;text-align:center;color:var(--muted)}
+.acts{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
+.acts select{width:auto;padding:5px}
+.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:0 14px}
+.caps{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px 14px;font-size:13px;margin-top:10px}
+.caps .yes{color:#217753}.caps .no{color:#9a3d22}
+.checks{font-size:13px;line-height:1.8}
+.overlay{position:fixed;inset:0;background:#0f1f3a55;z-index:20}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:min(580px,100%);background:#fff;z-index:21;overflow:auto;box-shadow:-12px 0 32px #0f1f3a30;padding:22px}
+.drawer h2{margin:0;font-size:20px;color:var(--navy);overflow-wrap:anywhere}
+.drawer h3{font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);margin:24px 0 8px;border-top:1px solid var(--line);padding-top:16px}
+.modal{position:fixed;z-index:21;top:5vh;left:50%;transform:translateX(-50%);width:min(520px,calc(100% - 24px));max-height:90vh;overflow:auto;background:#fff;border-radius:12px;padding:22px;box-shadow:0 12px 40px #0f1f3a40}
+.modal h2{margin:0 0 12px;font-size:18px;color:var(--navy)}
+details.card>summary{cursor:pointer;font-weight:700;color:var(--navy);font-size:16px}
+.show-sm{display:none}
+@media(max-width:820px){.hide-md{display:none}.grid2{grid-template-columns:1fr}}
+@media(max-width:560px){.hide-xs{display:none}.show-sm{display:block}main{padding:0 10px}.card{padding:14px}.bar select{width:100%}}
+</style>
+</head>
+<body>
+<header>
+  <strong>CYNDI GLOBAL — ADMIN</strong>
+  <nav class="row" style="gap:16px;align-items:center" aria-label="Admin" data-admin-auth-slot>
+    <a href="/admin/">Home</a>
+    <a href="/admin/products.html">Products</a>
+    <a href="/admin/orders.html">Orders</a>
+    <a href="/admin/users.html" class="on" aria-current="page">Users</a>
+    <a href="/admin/projects.html">Projects</a>
+    <a href="/admin/showcase.html">Showcase</a>
+    <a href="/admin/inventory.html">Inventory</a>
+    <a href="/admin/logistics.html">Shipping</a>
+  </nav>
+</header>
+<main>
+  <section id="editorView" class="hidden">
+    <div class="card">
+      <h2>Users</h2>
+      <p class="sub" style="margin:-6px 0 12px">One row per person. Click a row (or press Enter on it) to manage the login and, for company members, the company role. A role is a fixed set of capabilities that the server checks on every request. Cyndi staff cannot sign for a client (confirm a shortlist, approve a mockup, confirm an order).</p>
+      <div class="bar">
+        <div class="grow"><label for="fSearch">Search</label><input id="fSearch" type="search" placeholder="Name, e-mail or username" maxlength="100" autocomplete="off"></div>
+        <div><label for="fCompany">Company</label><select id="fCompany"></select></div>
+        <div><label for="fRole">Role</label><select id="fRole"></select></div>
+        <div><label for="fState">Status</label><select id="fState">
+          <option value="">All statuses</option><option value="active">Active</option><option value="disabled">Disabled</option><option value="expired">Expired</option></select></div>
+        <fieldset class="scope"><legend>Show</legend>
+          <div class="row">
+            <label class="inline" for="scopeAll"><input type="radio" name="scope" id="scopeAll" value="all" checked> All</label>
+            <label class="inline" for="scopeMembers"><input type="radio" name="scope" id="scopeMembers" value="members"> Company members</label>
+            <label class="inline" for="scopeShop"><input type="radio" name="scope" id="scopeShop" value="shop"> Shop customers</label>
+          </div>
+        </fieldset>
+      </div>
+      <div class="row" style="margin-bottom:6px">
+        <button type="button" id="inviteBtn">Invite a person</button>
+        <button type="button" class="secondary" id="newShopBtn">New shop customer</button>
+        <button type="button" class="secondary small" id="reload">Refresh</button>
+        <span id="count" class="sub" aria-live="polite"></span>
+      </div>
+      <div id="msg" class="msg hidden" role="status" aria-live="polite"></div>
+      <div class="tablewrap">
+        <table>
+          <caption class="sr">Users</caption>
+          <thead><tr>
+            <th scope="col">Name</th><th scope="col">E-mail and username</th><th scope="col" class="hide-xs">Company</th><th scope="col" class="hide-xs">Role</th>
+            <th scope="col">Status</th><th scope="col" class="hide-md">Expires</th><th scope="col" class="num hide-md">Orders</th>
+          </tr></thead>
+          <tbody id="rows"></tbody>
+        </table>
+      </div>
+      <div id="pager" class="pager"></div>
+    </div>
+    <div class="card">
+      <h2>Pending invitations and resets</h2>
+      <div class="tablewrap">
+        <table>
+          <caption class="sr">Pending invitations and resets</caption>
+          <thead><tr><th scope="col">E-mail</th><th scope="col">Company</th><th scope="col" class="hide-xs">Type</th><th scope="col" class="hide-xs">Role</th><th scope="col">State</th><th scope="col" class="hide-md">Expires</th><th scope="col" class="hide-md">Sent</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+          <tbody id="invites"></tbody>
+        </table>
+      </div>
+    </div>
+    <details class="card" id="companiesCard">
+      <summary>Companies</summary>
+      <p class="sub">A company groups people (for example HRT). Disabling a company blocks portal and Showcase access for all its people.</p>
+      <form id="clientForm" class="row" style="margin-bottom:12px">
+        <label for="cCode" class="sr">Company code</label>
+        <input id="cCode" type="text" placeholder="Code (e.g. HRT)" maxlength="20" required style="width:160px">
+        <label for="cName" class="sr">Company name</label>
+        <input id="cName" type="text" placeholder="Name" maxlength="120" required style="flex:1;min-width:160px;width:auto">
+        <button type="submit">Add company</button>
+      </form>
+      <div id="clientMsg" class="msg hidden" role="status" aria-live="polite"></div>
+      <div class="tablewrap">
+        <table>
+          <caption class="sr">Companies</caption>
+          <thead><tr><th scope="col">Code</th><th scope="col">Name</th><th scope="col" class="num">People</th><th scope="col">Status</th><th scope="col"><span class="sr">Actions</span></th></tr></thead>
+          <tbody id="clientRows"></tbody>
+        </table>
+      </div>
+    </details>
+    <details class="card" id="historyCard">
+      <summary>Recent user-management records</summary>
+      <div class="tablewrap">
+        <table>
+          <caption class="sr">Recent user-management records</caption>
+          <thead><tr><th scope="col">When</th><th scope="col">Action</th><th scope="col">By</th><th scope="col">About</th><th scope="col" class="hide-md">Change</th></tr></thead>
+          <tbody id="history"></tbody>
+        </table>
+      </div>
+    </details>
+  </section>
+</main>
+<div id="overlay" class="overlay hidden"></div>
+<!-- Person detail: ACCOUNT + COMPANY ROLE -->
+<aside id="drawer" class="drawer hidden" role="dialog" aria-modal="true" aria-labelledby="dTitle" tabindex="-1">
+  <div class="row" style="justify-content:space-between;align-items:flex-start;flex-wrap:nowrap">
+    <div style="min-width:0"><h2 id="dTitle"></h2><div id="dSub" class="sub" style="margin-top:4px"></div></div>
+    <button type="button" class="secondary small" id="dClose">Close</button>
+  </div>
+  <div id="dMsg" class="msg hidden" role="status" aria-live="polite"></div>
+  <h3 style="border-top:0;padding-top:0">Account</h3>
+  <form id="custForm">
+    <div class="field"><label for="aEmail">E-mail (login)</label><input id="aEmail" type="email" maxlength="254" required autocomplete="off"></div>
+    <div class="grid2">
+      <div class="field"><label for="aUsername">Username (optional, login)</label><input id="aUsername" type="text" maxlength="40" autocomplete="off"></div>
+      <div class="field"><label for="aDisplay">Display name</label><input id="aDisplay" type="text" maxlength="60" autocomplete="off"></div>
+    </div>
+    <div class="field"><label for="aStatus">Login</label>
+      <select id="aStatus"><option value="active">Enabled</option><option value="disabled">Disabled</option></select></div>
+    <button type="submit" id="aSave">Save account</button>
+  </form>
+  <p class="sub" id="pwState" style="margin:16px 0 4px"></p>
+  <p class="sub" id="pwNote" style="margin:0 0 8px"></p>
+  <div class="row">
+    <label for="rPassword" class="sr">New password</label>
+    <input id="rPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" placeholder="New password (you type it)" style="flex:1;width:auto;min-width:180px">
+    <button type="button" class="secondary" id="rBtn">Reset password</button>
+  </div>
+  <p class="sub">The server never generates or shows a password. The person is signed out everywhere and must choose their own at the next sign-in.</p>
+  <h3>Company role</h3>
+  <div id="roleBox"></div>
+</aside>
+<!-- Invite a person -->
+<div id="inviteModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="iTitle" tabindex="-1">
+  <h2 id="iTitle">Invite a person</h2>
+  <div id="iMsg" class="msg hidden" role="status" aria-live="polite"></div>
+  <form id="inviteForm">
+    <div class="field"><label for="iCompany">Company</label><select id="iCompany" required></select></div>
+    <div class="field"><label for="iEmail">E-mail</label><input id="iEmail" type="email" maxlength="254" required autocomplete="off"></div>
+    <div class="field"><label for="iName">Name (optional)</label><input id="iName" type="text" maxlength="60" autocomplete="off"></div>
+    <div class="field"><label for="iRole">Role</label><select id="iRole"></select></div>
+    <p class="sub">The link is e-mailed to that address, works once, and expires in 7 days. The link itself is never shown here.</p>
+    <div class="row"><button type="submit" id="iSend">Send invitation</button><button type="button" class="secondary" id="iClose">Cancel</button></div>
+  </form>
+</div>
+<!-- New shop customer -->
+<div id="shopModal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="sTitle" tabindex="-1">
+  <h2 id="sTitle">New shop customer</h2>
+  <p class="sub">Creates a shop sign-in account without company access. Company access comes from an invitation.</p>
+  <div id="sMsg" class="msg hidden" role="status" aria-live="polite"></div>
+  <form id="shopForm">
+    <div class="field"><label for="sEmail">E-mail (login)</label><input id="sEmail" type="email" maxlength="254" required autocomplete="off"></div>
+    <div class="grid2">
+      <div class="field"><label for="sUsername">Username (optional)</label><input id="sUsername" type="text" maxlength="40" autocomplete="off"></div>
+      <div class="field"><label for="sDisplay">Display name</label><input id="sDisplay" type="text" maxlength="60" autocomplete="off"></div>
+    </div>
+    <div class="field"><label for="sPassword">Initial password (you type it)</label><input id="sPassword" type="password" minlength="8" maxlength="128" autocomplete="new-password" required></div>
+    <div class="field"><label class="inline" for="sSetup"><input id="sSetup" type="checkbox" checked> Require the customer to set a password on first sign-in</label></div>
+    <div class="row"><button type="submit" id="sSave">Create customer</button><button type="button" class="secondary" id="sClose">Cancel</button></div>
+  </form>
+</div>
+<script src="/admin/admin-auth.js"></script>
+<script src="/admin/mockup-badge.js"></script>
+<script>
+// Everything that comes from the server is written with textContent / DOM properties through h() (never as markup),
+// which is the same guarantee as an esc() helper. No server value is used as a URL.
+const CUSTOMERS_API = '../api/admin/customers';
+const USERS_API = '../api/admin/client-users';
+const PAGE_SIZE = 25;
+const FETCH_PAGE = 100;
+const MAX_FETCH_PAGES = 50;
+const ROLE_NAMES = { client_admin: 'Admin', client_buyer: 'Buyer', client_designer: 'Designer', client_viewer: 'Viewer', client_shared: 'Shared login' };
+const STATE_TEXT = { active: ['on', 'Active'], member_disabled: ['off', 'Member disabled'], account_disabled: ['off', 'Account disabled'], expired: ['warn', 'Expired'], client_disabled: ['off', 'Company disabled'] };
+const state = { customers: [], clients: [], members: [], invites: [], shared: [], catalog: [], roles: [], openId: null, page: 1, busy: false, seq: 0, lastFocus: null, dialog: null,
+  f: { q: '', company: '', role: '', status: '', scope: 'all' }, pendingOpen: null };
+function $(id){return document.getElementById(id)}
+function show(el,text,err){el.textContent=text;el.className='msg'+(err?' err':'');el.classList.remove('hidden')}
+function hide(el){el.classList.add('hidden')}
+function h(tag,props,...kids){
+  const n=document.createElement(tag);
+  if(props)for(const [k,v] of Object.entries(props)){
+    if(v==null||v===false)continue;
+    if(k==='class')n.className=v;
+    else if(k==='text')n.textContent=v;
+    else if(k==='disabled'){n.disabled=!!v}
+    else if(k.startsWith('on'))n.addEventListener(k.slice(2),v);
+    else n.setAttribute(k,String(v));
+  }
+  for(const c of kids.flat()){if(c==null||c===false)continue;n.appendChild(typeof c==='object'?c:document.createTextNode(String(c)))}
+  return n;
+}
+function clear(n){while(n.firstChild)n.removeChild(n.firstChild)}
+class AuthError extends Error{}
+async function api(url,opts){
+  const r=await fetch(url,Object.assign({credentials:'same-origin'},opts||{}));
+  const b=await r.json().catch(()=>({}));
+  if(r.status===401){closeAll();AdminAuth.requireLogin();throw new AuthError('Please sign in again');}
+  if(!r.ok){const e=new Error(b.error||'Request failed');e.status=r.status;e.code=b.code;throw e;}
+  return b;
+}
+function postTo(url,body){return api(url,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})}
+const postCustomers=(body)=>postTo(CUSTOMERS_API,body);
+const postUsers=(body)=>postTo(USERS_API,body);
+function fmtDate(v){if(!v)return '—';const d=new Date(v);return isNaN(d)?String(v):d.toLocaleString(undefined,{dateStyle:'medium',timeStyle:'short'})}
+function roleName(r){return ROLE_NAMES[r]||String(r||'')}
+function errText(e){return e.code==='LAST_ADMIN'?'At least one administrator must remain.':e.message}
+function clientById(id){return state.clients.find(c=>c.id===id)}
+// ---------- Data ----------
+async function loadCustomers(){
+  const out=[];let total=0;
+  for(let page=1;page<=MAX_FETCH_PAGES;page++){
+    const b=await api(CUSTOMERS_API+'?page='+page+'&pageSize='+FETCH_PAGE);
+    const list=b.customers||[];total=b.total||0;out.push(...list);
+    if(!list.length||out.length>=total)break;
+  }
+  return out;
+}
+async function loadAll(){
+  const seq=++state.seq;
+  const [customers,clients,ov]=await Promise.all([loadCustomers(),api(CUSTOMERS_API+'?resource=clients'),api(USERS_API)]);
+  if(seq!==state.seq)return;
+  state.customers=customers;state.clients=clients.clients||[];
+  state.members=ov.members||[];state.invites=ov.invites||[];state.shared=ov.shared||[];state.catalog=ov.capabilityCatalog||[];state.roles=ov.roles||[];
+  fillFilters();renderAll();
+  loadHistory();
+}
+async function loadHistory(){
+  let events=[];
+  try{const hs=await api(USERS_API+'?history=1');events=hs.events||[]}catch(e){if(e instanceof AuthError)return}
+  renderHistory(events);
+}
+async function reload(){
+  try{await loadAll();return true}
+  catch(e){if(!(e instanceof AuthError))showLoadError(e);return false}
+}
+function showLoadError(e){
+  show($('msg'),'Could not load users: '+e.message+'. Use Refresh to try again.',true);
+  $('count').textContent='';
+  const tb=$('rows');clear(tb);tb.appendChild(h('tr',null,h('td',{colspan:'7',class:'empty',text:'The list could not be loaded.'})));
+}
+// ---------- Rows (one per person) ----------
+function allRows(){
+  const byMember=new Map(state.members.map(m=>[m.customerId,m]));
+  const seen=new Set();
+  const rows=state.customers.map(c=>{seen.add(c.id);return {id:c.id,c,m:byMember.get(c.id)||null}});
+  for(const m of state.members)if(!seen.has(m.customerId))rows.push({id:m.customerId,c:null,m});
+  return rows;
+}
+const rName=(r)=>(r.c&&r.c.displayName)||(r.m&&r.m.displayName)||'';
+const rEmail=(r)=>(r.c&&r.c.email)||(r.m&&r.m.email)||'';
+function rCompany(r){if(!r.m)return null;const c=clientById(r.m.clientId);return c?c.code:(r.m.clientCode||('#'+r.m.clientId))}
+function rStatus(r){
+  if(r.c&&r.c.status==='disabled')return {key:'disabled',cls:'off',text:'Login disabled'};
+  if(r.m){const [cls,text]=STATE_TEXT[r.m.state]||['',String(r.m.state)];return {key:r.m.state==='expired'?'expired':(r.m.state==='active'?'active':'disabled'),cls,text}}
+  return {key:'active',cls:'on',text:'Active'};
+}
+function filteredRows(){
+  const f=state.f,q=f.q.toLowerCase();
+  const rows=allRows().filter(r=>{
+    if(f.scope==='members'&&!r.m)return false;
+    if(f.scope==='shop'&&r.m)return false;
+    if(f.company&&!(r.m&&String(r.m.clientId)===f.company))return false;
+    if(f.role&&!(r.m&&r.m.role===f.role))return false;
+    if(f.status&&rStatus(r).key!==f.status)return false;
+    if(q){const hay=[rName(r),rEmail(r),r.c&&r.c.username].filter(Boolean).join(' ').toLowerCase();if(!hay.includes(q))return false}
+    return true;
+  });
+  rows.sort((a,b)=>rEmail(a).toLowerCase().localeCompare(rEmail(b).toLowerCase()));
+  return rows;
+}
+function findRow(id){return allRows().find(r=>r.id===id)||null}
+// ---------- Rendering ----------
+function fillFilters(){
+  const cs=$('fCompany'),rs=$('fRole');
+  clear(cs);cs.appendChild(h('option',{value:'',text:'All companies'}));
+  for(const c of state.clients)cs.appendChild(h('option',{value:String(c.id),text:c.code+' — '+c.name+(c.status==='active'?'':' (disabled)')}));
+  cs.value=state.f.company;
+  clear(rs);rs.appendChild(h('option',{value:'',text:'All roles'}));
+  for(const r of [...state.roles,'client_shared'])rs.appendChild(h('option',{value:r,text:roleName(r)}));
+  rs.value=state.f.role;
+  const ic=$('iCompany'),keep=ic.value;clear(ic);
+  for(const c of state.clients)if(c.status==='active')ic.appendChild(h('option',{value:String(c.id),text:c.code+' — '+c.name}));
+  ic.value=keep||state.f.company||'';if(!ic.value&&ic.children.length)ic.selectedIndex=0;
+  const ir=$('iRole');clear(ir);for(const r of state.roles)ir.appendChild(h('option',{value:r,text:roleName(r)}));
+  const shopOnly=state.f.scope==='shop';$('fCompany').disabled=shopOnly;$('fRole').disabled=shopOnly;
+}
+function renderAll(){hide($('msg'));renderRows();renderInvites();renderClients();if(state.openId!=null)refreshDrawer()}
+function renderRows(){
+  const tb=$('rows');clear(tb);
+  const rows=filteredRows();
+  const pages=Math.max(1,Math.ceil(rows.length/PAGE_SIZE));
+  if(state.page>pages)state.page=pages;
+  $('count').textContent=rows.length+' '+(rows.length===1?'person':'people');
+  if(!rows.length){
+    const none=!allRows().length;
+    tb.appendChild(h('tr',null,h('td',{colspan:'7',class:'empty',text:none?'No users yet. Invite the first person of a company, or add a shop customer.':'No one matches these filters.'})));
+    renderPager(1);return;
+  }
+  const pageRows=rows.slice((state.page-1)*PAGE_SIZE,state.page*PAGE_SIZE);
+  for(const r of pageRows){
+    const st=rStatus(r),company=rCompany(r);
+    const tr=h('tr',{tabindex:'0',class:state.openId===r.id?'sel':null,'aria-label':'Manage '+(rEmail(r)||('user '+r.id))},
+      h('td',null,h('div',{text:rName(r)||'—'}),h('div',{class:'sub show-sm',text:r.m?(company+' · '+roleName(r.m.role)):'Shop customer'})),
+      h('td',null,h('div',{text:rEmail(r)||'—'}),r.c&&r.c.username?h('div',{class:'sub',text:r.c.username}):null),
+      h('td',{class:'hide-xs',text:company||'—'}),
+      h('td',{class:'hide-xs'},r.m?h('span',{class:'pill sc',text:roleName(r.m.role)}):h('span',{class:'sub',text:'Shop customer'}),r.m&&r.m.lastAdmin?h('div',{class:'sub',text:'last administrator'}):null),
+      h('td',null,h('span',{class:'pill '+st.cls,text:st.text})),
+      h('td',{class:'hide-md',text:r.m&&r.m.shared?fmtDate(r.m.expiresAt):'—'}),
+      h('td',{class:'num hide-md',text:r.c?String(r.c.orderCount):'—'}));
+    tr.addEventListener('click',()=>openPerson(r.id,tr));
+    tr.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();openPerson(r.id,tr)}});
+    tb.appendChild(tr);
+  }
+  renderPager(pages);
+}
+function renderPager(pages){
+  const el=$('pager');clear(el);
+  if(pages<=1)return;
+  el.appendChild(h('button',{type:'button',class:'secondary small',disabled:state.page<=1,onclick:()=>{state.page--;renderRows()}},'‹ Prev'));
+  el.appendChild(h('span',{class:'pageinfo',text:'Page '+state.page+' / '+pages}));
+  el.appendChild(h('button',{type:'button',class:'secondary small',disabled:state.page>=pages,onclick:()=>{state.page++;renderRows()}},'Next ›'));
+}
+function inviteButtons(i){
+  return h('div',{class:'acts'},
+    h('button',{type:'button',class:'secondary small',onclick:()=>runInvite({action:'resendInvite',inviteId:i.id},b=>b.mailSent?'Sent again; the old link no longer works':'Renewed, but the e-mail could not be sent')},'Resend'),
+    h('button',{type:'button',class:'secondary small',onclick:()=>{if(confirm('Revoke this invitation?'))runInvite({action:'revokeInvite',inviteId:i.id},'Invitation revoked')}},'Revoke'));
+}
+function renderInvites(){
+  const tb=$('invites');clear(tb);
+  const list=state.invites.filter(i=>!state.f.company||String(i.clientId)===state.f.company);
+  if(!list.length){tb.appendChild(h('tr',null,h('td',{colspan:'8',class:'empty',text:'No pending invitations.'})));return;}
+  for(const i of list){
+    const c=clientById(i.clientId);
+    tb.appendChild(h('tr',null,
+      h('td',{text:i.email}),h('td',{text:c?c.code:(i.clientCode||('#'+i.clientId))}),
+      h('td',{class:'hide-xs',text:i.kind==='reset'?'Reset access':'Invitation'}),h('td',{class:'hide-xs',text:roleName(i.role)}),
+      h('td',null,h('span',{class:'pill '+(i.status==='expired'?'warn':'sc'),text:i.status==='expired'?'Expired':'Pending'})),
+      h('td',{class:'hide-md',text:fmtDate(i.expiresAt)}),h('td',{class:'hide-md',text:String(i.sendCount)}),
+      h('td',null,inviteButtons(i))));
+  }
+}
+function renderHistory(events){
+  const tb=$('history');clear(tb);
+  if(!events.length){tb.appendChild(h('tr',null,h('td',{colspan:'5',class:'empty',text:'No records yet.'})));return;}
+  const chg=x=>{
+    const f=o=>[o.role&&roleName(o.role),o.status,o.expiresAt&&fmtDate(o.expiresAt)].filter(Boolean).join(' · ');
+    const l=f(x.before||{}),r=f(x.after||{});return l&&r?l+' → '+r:(r||l||'');
+  };
+  for(const x of events)tb.appendChild(h('tr',null,h('td',{text:fmtDate(x.at)}),h('td',{text:x.action}),h('td',{text:x.actor}),h('td',{text:x.subject}),h('td',{class:'hide-md',text:chg(x)})));
+}
+// ---------- Companies ----------
+function renderClients(){
+  const tb=$('clientRows');clear(tb);
+  if(!state.clients.length){tb.appendChild(h('tr',null,h('td',{colspan:'5',class:'empty',text:'No companies yet. Add the first one above.'})));return;}
+  for(const c of state.clients){
+    tb.appendChild(h('tr',null,
+      h('td',null,h('code',{text:c.code})),h('td',{text:c.name}),h('td',{class:'num',text:String(c.customerCount)}),
+      h('td',null,h('span',{class:'pill '+(c.status==='active'?'on':'off'),text:c.status==='active'?'Active':'Disabled'})),
+      h('td',null,h('div',{class:'acts',style:'justify-content:flex-end'},
+        h('button',{type:'button',class:'secondary small',onclick:()=>renameClient(c)},'Rename'),
+        h('button',{type:'button',class:'secondary small',onclick:()=>toggleClient(c)},c.status==='active'?'Disable':'Enable')))));
+  }
+}
+async function clientAction(body,okMsg){
+  hide($('clientMsg'));
+  try{await postCustomers(body);show($('clientMsg'),okMsg);await reload();return true}
+  catch(e){if(!(e instanceof AuthError))show($('clientMsg'),e.message,true);return false}
+}
+function renameClient(c){
+  const name=prompt('New name for company '+c.code,c.name);
+  if(name==null||!name.trim()||name.trim()===c.name)return;
+  clientAction({action:'updateClient',id:c.id,name:name.trim()},'Company '+c.code+' renamed');
+}
+function toggleClient(c){
+  const to=c.status==='active'?'disabled':'active';
+  if(to==='disabled'&&!confirm('Disable company '+c.code+'? Its people lose portal and Showcase access until it is enabled again.'))return;
+  clientAction({action:'updateClient',id:c.id,status:to},'Company '+c.code+' is now '+to);
+}
+$('clientForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  if(await clientAction({action:'createClient',code:$('cCode').value.trim(),name:$('cName').value.trim()},'Company added')){$('cCode').value='';$('cName').value=''}
+});
+// ---------- Dialogs (focus kept inside, Escape closes, focus returns) ----------
+const FOCUSABLE='button,input,select,a[href],[tabindex="0"]';
+function openDialog(el,from){
+  if(state.dialog&&state.dialog!==el)closeDialog(false);
+  if(!state.dialog)state.lastFocus=from||document.activeElement;
+  state.dialog=el;
+  $('overlay').classList.remove('hidden');el.classList.remove('hidden');el.focus();
+}
+function closeDialog(restore){
+  const el=state.dialog;if(!el)return;
+  el.classList.add('hidden');$('overlay').classList.add('hidden');state.dialog=null;
+  if(el===$('drawer')){state.openId=null;for(const r of document.querySelectorAll('#rows tr.sel'))r.classList.remove('sel')}
+  if(restore!==false&&state.lastFocus&&document.body.contains(state.lastFocus))state.lastFocus.focus();
+}
+function closeAll(){closeDialog(false)}
+document.addEventListener('keydown',e=>{
+  if(!state.dialog)return;
+  if(e.key==='Escape'){closeDialog()}
+  else if(e.key==='Tab'){
+    const items=[...state.dialog.querySelectorAll(FOCUSABLE)].filter(n=>!n.disabled&&!n.closest('.hidden'));
+    if(!items.length)return;
+    const first=items[0],last=items[items.length-1],cur=document.activeElement;
+    if(e.shiftKey&&(cur===first||cur===state.dialog)){e.preventDefault();last.focus()}
+    else if(!e.shiftKey&&cur===last){e.preventDefault();first.focus()}
+  }
+});
+$('overlay').addEventListener('click',()=>closeDialog());
+$('dClose').addEventListener('click',()=>closeDialog());$('iClose').addEventListener('click',()=>closeDialog());$('sClose').addEventListener('click',()=>closeDialog());
+// ---------- Person detail ----------
+function pwText(c){
+  const f=c.passwordFormat;
+  return f==='pbkdf2'?'Password is set.':f==='legacy'?'Password is set (older format; upgraded automatically at the next sign-in).':'No usable password. Reset it to let this person sign in.';
+}
+function openPerson(id,fromEl){
+  const r=findRow(id);if(!r)return;
+  hide($('dMsg'));
+  state.openId=id;
+  for(const t of document.querySelectorAll('#rows tr.sel'))t.classList.remove('sel');
+  if(fromEl)fromEl.classList.add('sel');
+  refreshDrawer();
+  openDialog($('drawer'),fromEl);
+}
+function refreshDrawer(){
+  const r=findRow(state.openId);
+  if(!r){closeDialog();return}
+  const c=r.c;
+  $('dTitle').textContent=rEmail(r)||('User '+r.id);
+  $('dSub').textContent=(rName(r)?rName(r)+' · ':'')+(r.m?(rCompany(r)+' · '+roleName(r.m.role)):'Shop customer, no company')+(c?' · '+c.orderCount+' order'+(c.orderCount===1?'':'s')+' · created '+fmtDate(c.createdAt):'');
+  const noAcct=!c;
+  for(const id of ['aEmail','aUsername','aDisplay','aStatus','aSave'])$(id).disabled=noAcct;
+  $('aEmail').value=c?c.email:rEmail(r);$('aUsername').value=c&&c.username||'';$('aDisplay').value=c&&c.displayName||'';$('aStatus').value=c?c.status:'active';
+  $('pwState').textContent=c?pwText(c):'The account details of this person are not in the loaded list.';
+  const byLink=!!(r.m&&!r.m.shared);
+  $('pwNote').textContent=byLink?'This person belongs to a company: send a reset link under Company role instead (the password is never set by hand).':'';
+  $('rPassword').value='';$('rPassword').disabled=noAcct||byLink;$('rBtn').disabled=noAcct||byLink;
+  renderRoleBox(r);
+}
+// run an action from the detail panel: one at a time, reload, show the result inside the panel
+async function act(fn,okMsg){
+  if(state.busy)return null;
+  state.busy=true;hide($('dMsg'));
+  try{
+    const b=await fn();
+    await loadAll();
+    show($('dMsg'),typeof okMsg==='function'?okMsg(b):okMsg);
+    return b||{};
+  }catch(e){if(!(e instanceof AuthError))show($('dMsg'),errText(e),true);return null}
+  finally{state.busy=false}
+}
+$('custForm').addEventListener('submit',async e=>{
+  e.preventDefault();
+  const r=findRow(state.openId);if(!r||!r.c)return;
+  const c=r.c,status=$('aStatus').value;
+  if(status==='disabled'&&c.status!=='disabled'&&!confirm('Disable the login of '+c.email+'? They are signed out and cannot sign in until it is enabled again.'))return;
+  act(()=>postCustomers({action:'updateCustomer',id:c.id,status,email:$('aEmail').value.trim(),username:$('aUsername').value.trim()||null,displayName:$('aDisplay').value.trim()||null}),'Account saved');
+});
+$('rBtn').addEventListener('click',async()=>{
+  const r=findRow(state.openId);if(!r||!r.c)return;
+  const pw=$('rPassword').value;
+  if(pw.length<8){show($('dMsg'),'Enter the new password (at least 8 characters)',true);return}
+  if(!confirm('Reset the password for '+r.c.email+'? They are signed out everywhere.'))return;
+  const out=await act(()=>postCustomers({action:'resetPassword',id:r.c.id,requirePasswordSetup:true,password:pw}),'Password reset');
+  if(out)$('rPassword').value='';
+});
+// ---------- Company role section ----------
+function priceLine(m,have){
+  if(m.state!=='active')return 'Prices are not shown: access is not live right now ('+(STATE_TEXT[m.state]?STATE_TEXT[m.state][1]:m.state)+').';
+  return have.has('price.view')?'Prices: this role can see prices.':'Prices are hidden because the role '+roleName(m.role)+' does not include price.view.';
+}
+function renderRoleBox(r){
+  const box=$('roleBox');clear(box);
+  const m=r.m;
+  if(!m){
+    box.appendChild(h('p',{class:'sub',text:'Shop account only: this person belongs to no company, so there is no role to manage here. Company access comes from an invitation (Invite a person).'}));
+    return;
+  }
+  const label=rName(r)||rEmail(r);
+  box.appendChild(h('p',{class:'sub',text:(clientById(m.clientId)?clientById(m.clientId).code+' — '+clientById(m.clientId).name:'Company #'+m.clientId)+' · '+(STATE_TEXT[m.state]?STATE_TEXT[m.state][1]:m.state)}));
+  if(!m.shared){
+    const sel=h('select',{id:'roleSel','aria-label':'Role of '+label,disabled:m.lastAdmin,title:m.lastAdmin?'Keep at least one administrator':null});
+    for(const x of state.roles)sel.appendChild(h('option',{value:x,text:roleName(x)}));
+    sel.value=m.role;
+    box.appendChild(h('div',{class:'row'},
+      h('label',{for:'roleSel',class:'sr',text:'Role'}),sel,
+      h('button',{type:'button',class:'secondary',disabled:m.lastAdmin,onclick:()=>{
+        const to=sel.value;if(to===m.role)return;
+        act(()=>postUsers({action:'setRole',customerId:m.customerId,role:to}),'Role changed to '+roleName(to));
+      }},'Change role')));
+    if(m.lastAdmin)box.appendChild(h('p',{class:'sub',text:'Last administrator: keep at least one administrator for this company.'}));
+    box.appendChild(h('div',{class:'acts',style:'margin-top:10px'},
+      h('button',{type:'button',class:'secondary',disabled:m.lastAdmin&&m.status==='active',title:m.lastAdmin?'Keep at least one administrator':null,onclick:()=>{
+        const to=m.status==='active'?'disabled':'active';
+        if(to==='disabled'&&!confirm('Deactivate '+label+'? They are signed out and lose portal access (their shop account stays).'))return;
+        act(()=>postUsers({action:'setStatus',customerId:m.customerId,status:to}),to==='disabled'?'Member deactivated':'Member activated');
+      }},m.status==='active'?'Deactivate member':'Reactivate member'),
+      h('button',{type:'button',class:'secondary',disabled:m.status!=='active',onclick:()=>{
+        if(!confirm('Send a reset link to '+m.email+'? Their current password keeps working until they use the link.'))return;
+        act(()=>postUsers({action:'resetAccess',customerId:m.customerId}),b=>b.mailSent?'Reset link sent':'Reset created, but the e-mail could not be sent. Use Resend below.');
+      }},'Send reset link')));
+  }else renderSharedBox(box,m);
+  // effective capabilities: why can this person (not) see prices, shortlist, mockups ...
+  const have=new Set(m.capabilities||[]);
+  box.appendChild(h('h4',{style:'margin:18px 0 4px;font-size:13px;color:var(--navy)',text:'What can they do?'}));
+  box.appendChild(h('p',{class:'sub',text:'The list comes from the server: a person without a capability gets 403 even if they type the address of the page.'}));
+  box.appendChild(h('p',{style:'font-size:13px;margin:4px 0',text:priceLine(m,have)}));
+  const caps=h('div',{class:'caps'});
+  for(const cap of state.catalog)caps.appendChild(h('div',{class:have.has(cap)?'yes':'no',text:(have.has(cap)?'✔ ':'✘ ')+cap}));
+  box.appendChild(caps);
+  // pending invitation or reset for this person
+  const mine=state.invites.filter(i=>i.clientId===m.clientId&&String(i.email||'').toLowerCase()===String(m.email||'').toLowerCase());
+  if(mine.length){
+    box.appendChild(h('h4',{style:'margin:18px 0 4px;font-size:13px;color:var(--navy)',text:'Pending invitation or reset'}));
+    for(const i of mine)box.appendChild(h('div',{class:'row',style:'margin:6px 0'},
+      h('span',{class:'sub',text:(i.kind==='reset'?'Reset access':'Invitation')+' · '+(i.status==='expired'?'expired':'pending')+' · expires '+fmtDate(i.expiresAt)}),inviteButtons(i)));
+  }
+}
+function renderSharedBox(box,m){
+  const facts=state.shared.find(s=>s.clientId===m.clientId)||{};
+  const quiet=!facts.lastSharedLoginAt||(Date.now()-Date.parse(facts.lastSharedLoginAt))>7*86400000;
+  const mark=ok=>ok?'✔ ':'✘ ';
+  box.appendChild(h('p',{class:'sub',text:'Shared storefront login (transitional). It keeps working until its expiry date. Shut it down when everybody has a personal account. Shutting it down switches the login off for good: the membership, the shop account, the password and every signed-in browser.'}));
+  box.appendChild(h('div',{class:'checks'},
+    h('div',{text:mark((facts.activeAdmins||0)>=2)+'At least 2 active administrators ('+(facts.activeAdmins||0)+' now)'}),
+    h('div',{text:mark(quiet)+'No shared sign-in in the last 7 days ('+(facts.lastSharedLoginAt?'last: '+fmtDate(facts.lastSharedLoginAt):'none recorded')+')'}),
+    h('div',{class:'sub',text:'Also check that everybody on the HRT list accepted their invitation (or is not needed). These checks are a guide; you decide.'}),
+    h('div',{class:'sub',text:'Shared login: '+(m.status==='active'?'active, expires '+fmtDate(m.expiresAt):'shut down')+' · '+m.state})));
+  if(m.status!=='active')return;
+  const date=h('input',{id:'expDate',type:'date',style:'width:auto'});
+  date.value=m.expiresAt?String(m.expiresAt).slice(0,10):'';
+  box.appendChild(h('div',{class:'row',style:'margin-top:10px'},
+    h('label',{for:'expDate',class:'sr',text:'New expiry date'}),date,
+    h('button',{type:'button',class:'secondary',onclick:()=>{
+      const v=date.value.trim();
+      const iso=v?new Date(v+'T23:59:59Z'):null;
+      if(!iso||isNaN(iso)){show($('dMsg'),'Enter a date like 2027-12-31 (within 2 years)',true);return}
+      act(()=>postUsers({action:'extendShared',customerId:m.customerId,expiresAt:iso.toISOString()}),'Expiry changed');
+    }},'Change expiry'),
+    h('button',{type:'button',class:'danger',onclick:()=>{
+      if(!confirm('Shut down the shared login for good? Nobody can use it any more and every signed-in browser is signed out. This cannot be undone from this page.'))return;
+      act(()=>postUsers({action:'closeShared',customerId:m.customerId,confirm:true}),'Shared login shut down');
+    }},'Shut down shared login')));
+}
+// ---------- Pending list actions (page level) ----------
+async function runInvite(body,okMsg){
+  hide($('msg'));
+  try{const b=await postUsers(body);await loadAll();show($('msg'),typeof okMsg==='function'?okMsg(b):okMsg)}
+  catch(e){if(!(e instanceof AuthError))show($('msg'),errText(e),true)}
+}
+// ---------- Invite a person ----------
+$('inviteBtn').addEventListener('click',()=>{
+  hide($('iMsg'));
+  if(!$('iCompany').children.length){show($('msg'),'There is no active company to invite into. Add a company first (Companies, below).',true);return}
+  if(state.f.company){$('iCompany').value=state.f.company;if(!$('iCompany').value)$('iCompany').selectedIndex=0}
+  openDialog($('inviteModal'),$('inviteBtn'));
+});
+$('inviteForm').addEventListener('submit',async e=>{
+  e.preventDefault();hide($('iMsg'));
+  const clientId=Number($('iCompany').value);
+  if(!clientId){show($('iMsg'),'Choose a company',true);return}
+  const btn=$('iSend');btn.disabled=true;
+  try{
+    const b=await postUsers({action:'invite',clientId,email:$('iEmail').value.trim(),displayName:$('iName').value.trim()||null,role:$('iRole').value});
+    $('iEmail').value='';$('iName').value='';
+    closeDialog();
+    await loadAll();
+    show($('msg'),b.mailSent?'Invitation sent':'Invitation created, but the e-mail could not be sent (mail is not configured). Use Resend once it is.');
+  }catch(err){if(!(err instanceof AuthError))show($('iMsg'),errText(err),true)}
+  finally{btn.disabled=false}
+});
+// ---------- New shop customer ----------
+$('newShopBtn').addEventListener('click',()=>{hide($('sMsg'));openDialog($('shopModal'),$('newShopBtn'))});
+$('shopForm').addEventListener('submit',async e=>{
+  e.preventDefault();hide($('sMsg'));
+  const pw=$('sPassword').value;
+  if(pw.length<8){show($('sMsg'),'Enter an initial password (at least 8 characters)',true);return}
+  const btn=$('sSave');btn.disabled=true;
+  try{
+    await postCustomers({action:'createCustomer',requirePasswordSetup:$('sSetup').checked,password:pw,email:$('sEmail').value.trim(),username:$('sUsername').value.trim()||null,displayName:$('sDisplay').value.trim()||null});
+    for(const id of ['sEmail','sUsername','sDisplay','sPassword'])$(id).value='';
+    closeDialog();
+    await loadAll();
+    show($('msg'),'Shop customer created');
+  }catch(err){if(!(err instanceof AuthError))show($('sMsg'),err.message,true)}
+  finally{btn.disabled=false}
+});
+// ---------- Filters ----------
+let searchTimer=null;
+$('fSearch').addEventListener('input',()=>{clearTimeout(searchTimer);searchTimer=setTimeout(()=>{state.f.q=$('fSearch').value.trim().slice(0,100);state.page=1;renderRows()},200)});
+$('fCompany').addEventListener('change',()=>{state.f.company=$('fCompany').value;state.page=1;renderRows();renderInvites()});
+$('fRole').addEventListener('change',()=>{state.f.role=$('fRole').value;state.page=1;renderRows()});
+$('fState').addEventListener('change',()=>{state.f.status=$('fState').value;state.page=1;renderRows()});
+const SCOPES={scopeAll:'all',scopeMembers:'members',scopeShop:'shop'};
+for(const id of Object.keys(SCOPES))$(id).addEventListener('change',()=>{
+  if(!$(id).checked)return;
+  state.f.scope=SCOPES[id];state.page=1;
+  $('fCompany').disabled=$('fRole').disabled=state.f.scope==='shop';
+  renderRows();
+});
+$('reload').addEventListener('click',()=>{hide($('msg'));reload()});
+// ---------- Start ----------
+// Query: ?company=<id or code> (also the old ?clientId=), ?scope=all|members|shop, ?q=text, ?customer=<id> opens that person.
+function readQuery(){
+  let p;try{p=new URLSearchParams(location.search)}catch(e){return}
+  const company=p.get('company')||p.get('clientId');
+  if(company)state.pendingCompany=company;
+  const scope=p.get('scope');
+  if(scope==='all'||scope==='members'||scope==='shop'){state.f.scope=scope;$(scope==='all'?'scopeAll':scope==='members'?'scopeMembers':'scopeShop').checked=true}
+  const q=p.get('q');if(q){state.f.q=q.slice(0,100);$('fSearch').value=state.f.q}
+  const cid=Number(p.get('customer'));if(Number.isInteger(cid)&&cid>0)state.pendingOpen=cid;
+}
+function applyPending(){
+  if(state.pendingCompany){
+    const want=String(state.pendingCompany).toLowerCase();
+    const c=state.clients.find(x=>String(x.id)===want||String(x.code).toLowerCase()===want);
+    if(c){state.f.company=String(c.id);$('fCompany').value=state.f.company;if(state.f.scope==='all'){state.f.scope='members';$('scopeMembers').checked=true}renderRows();renderInvites()}
+    state.pendingCompany=null;
+  }
+  if(state.pendingOpen){const id=state.pendingOpen;state.pendingOpen=null;if(findRow(id))openPerson(id,null)}
+}
+async function start(){
+  $('editorView').classList.remove('hidden');
+  if(await reload())applyPending();
+}
+readQuery();
+AdminAuth.require({onReady(){start()}});
+</script>
+</body>
+</html>

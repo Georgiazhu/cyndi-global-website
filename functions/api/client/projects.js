@@ -6,7 +6,9 @@
 import { json } from '../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { listClientProjects } from '../../_lib/project-overview.js';
-export async function onRequestGet({ request, env }) {
+import { withDbTiming } from '../../_lib/db-timing.js';
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'shortlist.view');
@@ -20,6 +22,7 @@ export async function onRequestGet({ request, env }) {
     console.error('client projects list:', String(e?.message || e).slice(0, 160));
     return json({ error: 'Could not load your projects', code: 'SERVER_ERROR' }, 500, CLIENT_NO_STORE);
   }
+  });
 }
 export async function onRequestPost() {
   return json({ error: 'Projects are set up by Cyndi Global', code: 'PROJECT_CREATE_RETIRED' }, 410, CLIENT_NO_STORE);

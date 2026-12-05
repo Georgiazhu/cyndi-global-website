@@ -9,8 +9,10 @@ import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../
 import { hasPrice } from '../../_lib/client-scope.js';
 import { selectionErrorResponse } from '../../_lib/selection-http.js';
 import { listShortlist } from '../../_lib/selection.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'shortlist.view');
@@ -28,4 +30,5 @@ export async function onRequestGet({ request, env }) {
   } catch (e) {
     return selectionErrorResponse(e);
   }
+  });
 }

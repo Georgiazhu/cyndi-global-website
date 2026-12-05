@@ -9,6 +9,7 @@ import {
   clientCaller, inviteUser, listClientUsers, resendInvite, resetAccess, revokeInvite, setRole, setStatus, userErrorBody,
 } from '../../_lib/client-users.js';
 import { readCappedJson, sameOriginOk } from '../../_lib/public-guard.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
 
 const MAX_BODY_BYTES = 4 * 1024;
 const ACTIONS = { invite: inviteUser, resendInvite, revokeInvite, setRole, setStatus, resetAccess };
@@ -17,7 +18,8 @@ const fail = (e) => {
   return json(body, status, { ...CLIENT_NO_STORE, ...headers });
 };
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'users.manage');
@@ -29,9 +31,11 @@ export async function onRequestGet({ request, env }) {
   } catch (e) {
     return fail(e);
   }
+  });
 }
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'users.manage');
@@ -50,4 +54,5 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     return fail(e);
   }
+  });
 }

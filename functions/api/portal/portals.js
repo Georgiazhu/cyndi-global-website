@@ -35,8 +35,9 @@ import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvites, getInviteTokens, markInvitesSent,
-  listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData,
+  listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
 // What the Portal needs about the signed-in member: the account row plus the company (clientId) from the membership.
 const memberOf = (ctx) => ({ ...ctx.customer, clientId: ctx.clientId });
 // The client's own showcase (client_id scope, pool applied). The price field exists only with price.view.
@@ -62,7 +63,8 @@ const MANAGE_ACTIONS = new Set(['createPortal', 'updatePortal', 'deletePortal', 
 
 const MAX_BODY_BYTES = 256 * 1024;
 
-export async function onRequestGet({ request, env, waitUntil }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, waitUntil }) => {
   let ctx0;
   try {
     ctx0 = await requireClientCapability(request, env, 'redemption.manage');
@@ -74,6 +76,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
     const url = new URL(request.url);
     const portalId = url.searchParams.get('portalId') || '';
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil, clientId: ctx0.clientId };
+    // once here, not once per branch below (the branches ran the same schema work side by side)
+    await ensureRedemptionSchema(env.DB);
     const [portals, products, invites, pending, one] = await Promise.all([
       listPortals(env.DB, s.customer),
       catalog(env.DB, ctx0),
@@ -92,6 +96,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
     console.error('portal portals GET:', String(e?.message || e).slice(0, 160));
     return json({ error: 'Could not load portals' }, 500, s.cors);
   }
+  });
 }
 
 async function readBody(request) {
@@ -110,7 +115,8 @@ async function readBody(request) {
   } catch { return { error: 'Invalid JSON body', status: 400 }; }
 }
 
-export async function onRequestPost({ request, env, waitUntil }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, waitUntil }) => {
   let ctx0;
   try {
     // Membership first; manage or approve is decided per action right after the body is read.
@@ -195,4 +201,5 @@ export async function onRequestPost({ request, env, waitUntil }) {
       details: app ? (e.details || undefined) : undefined,
     }, status, s.cors);
   }
+  });
 }

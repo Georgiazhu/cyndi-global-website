@@ -20,8 +20,10 @@ import {
 import {
   SelectionError, addLine, ensureDraftSheet, getProjectSelection, removeLine, updateLine,
 } from '../../../../_lib/selection.js';
+import { withDbTiming } from '../../../../_lib/db-timing.js';
 
-export async function onRequestPut({ request, env, params }) {
+export async function onRequestPut(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'selection.edit');
@@ -76,4 +78,5 @@ export async function onRequestPut({ request, env, params }) {
     console.error('selection PUT read-back:', e instanceof SelectionError ? e.code : String(e?.message || e).slice(0, 120));
     return json({ ok: true, applied }, 200, CLIENT_NO_STORE);
   }
+  });
 }

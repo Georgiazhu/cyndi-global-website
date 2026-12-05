@@ -17,12 +17,14 @@ export function ddlObjectNames(ddl) {
 /**
  * true only when every object (table or index) and every 'table.column' exists. Never throws.
  * `objects`: table / index names. `columns`: 'table.column' strings (table names are fixed literals of the caller).
+ * `absent`: 'table.column' strings that must NOT exist (old table shapes); the same single statement reads them.
  */
-export async function schemaPresent(db, { objects = [], columns = [] }) {
+export async function schemaPresent(db, { objects = [], columns = [], absent = [] }) {
   try {
     const wantObjects = [...new Set(objects)];
     const wantColumns = [...new Set(columns)];
-    const tables = [...new Set(wantColumns.map((c) => c.split('.')[0]))];
+    const wantAbsent = [...new Set(absent)];
+    const tables = [...new Set([...wantColumns, ...wantAbsent].map((c) => c.split('.')[0]))];
     if (wantObjects.length + tables.length > MAX_PARAMS) return false;
     const marks = (n, from) => Array.from({ length: n }, (_, i) => `?${from + i}`).join(',');
     const sql = `SELECT name AS n FROM sqlite_master WHERE name IN (${marks(wantObjects.length || 1, 1)})
@@ -32,7 +34,7 @@ export async function schemaPresent(db, { objects = [], columns = [] }) {
     const binds = [...(wantObjects.length ? wantObjects : ['']), ...(tables.length ? tables : [''])];
     const res = await db.prepare(sql).bind(...binds).all();
     const have = new Set((res.results || []).map((r) => r.n));
-    return wantObjects.every((o) => have.has(o)) && wantColumns.every((c) => have.has(c));
+    return wantObjects.every((o) => have.has(o)) && wantColumns.every((c) => have.has(c)) && wantAbsent.every((c) => !have.has(c));
   } catch {
     return false;
   }

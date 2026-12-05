@@ -150,10 +150,16 @@ const CUSTOMER_COLUMNS = `c.id, c.email, c.username, c.display_name, c.status, c
   c.password_hash, c.password_salt, cl.code AS client_code, cl.name AS client_name, cl.status AS client_status`;
 const CUSTOMER_FROM = 'FROM customers c LEFT JOIN clients cl ON cl.id = c.client_id';
 
+const customerByIdSql = `SELECT ${CUSTOMER_COLUMNS} ${CUSTOMER_FROM} WHERE c.id = ?1`;
+// The same customer row plus the membership (client_users joined to clients, same columns the membership check reads), in one statement.
+const customerWithMembershipSql = `SELECT ${CUSTOMER_COLUMNS},
+  u.customer_id AS m_customer_id, u.client_id AS m_client_id, u.role AS m_role, u.status AS m_status, u.expires_at AS m_expires_at,
+  mc.id AS m_client_row, mc.code AS m_client_code, mc.name AS m_client_name, mc.status AS m_client_status
+  ${CUSTOMER_FROM} LEFT JOIN client_users u ON u.customer_id = c.id LEFT JOIN clients mc ON mc.id = u.client_id WHERE c.id = ?1`;
 export async function loadCustomerById(db, id) {
   await ensurePortalSchema(db); // 保证 portal_role / must_change_password 列存在
   await ensureTenancySchema(db); // 保证 sessions_valid_after 列存在
-  return db.prepare(`SELECT ${CUSTOMER_COLUMNS} ${CUSTOMER_FROM} WHERE c.id = ?1`).bind(id).first();
+  return db.prepare(customerByIdSql).bind(id).first();
 }
 
 async function loadCustomerByIdentifier(db, identifier) {
@@ -257,16 +263,35 @@ export async function getCustomerId(request, env) {
 /**
  * 读当前客户会话，并确认账户仍是 active，且 token 不早于 sessions_valid_after。
  * 返回 { configured: false } | { configured: true, customer: row|null }。
+ * With `{ withMembership: true }` the client_users / clients row of the customer is read in the SAME statement (one round trip
+ * instead of two) and comes back as `membership` ({ customer_id, client_id, role, status, expires_at, client_code, client_name,
+ * client_status }, or null when there is no row or the client is missing). Every check on the customer is unchanged, and
+ * `membership` is null whenever `customer` is null. Requires ensureTenancySchema (this function runs it).
  */
-export async function readCustomerSession(request, env) {
-  if (!sessionSecret(env)) return { configured: false, customer: null };
+export async function readCustomerSession(request, env, { withMembership = false } = {}) {
+  if (!sessionSecret(env)) return { configured: false, customer: null, membership: null };
   const token = await readCustomerToken(request, env);
-  if (!token) return { configured: true, customer: null };
-  const row = await loadCustomerById(env.DB, token.cid);
-  if (!row || row.status !== 'active') return { configured: true, customer: null };
+  if (!token) return { configured: true, customer: null, membership: null };
+  let row; let membership = null;
+  if (withMembership) {
+    await ensurePortalSchema(env.DB);
+    await ensureTenancySchema(env.DB);
+    const joined = await env.DB.prepare(customerWithMembershipSql).bind(token.cid).first();
+    if (joined) {
+      const { m_customer_id, m_client_id, m_role, m_status, m_expires_at, m_client_code, m_client_name, m_client_status, m_client_row, ...customerCols } = joined;
+      row = customerCols;
+      if (m_customer_id != null && m_client_row != null) {
+        membership = { customer_id: m_customer_id, client_id: m_client_id, role: m_role, status: m_status, expires_at: m_expires_at,
+          client_code: m_client_code, client_name: m_client_name, client_status: m_client_status };
+      }
+    } else row = null;
+  } else {
+    row = await loadCustomerById(env.DB, token.cid);
+  }
+  if (!row || row.status !== 'active') return { configured: true, customer: null, membership: null };
   const validAfter = Number(row.sessions_valid_after);
-  if (Number.isFinite(validAfter) && validAfter > 0 && token.iat < validAfter) return { configured: true, customer: null };
-  return { configured: true, customer: row };
+  if (Number.isFinite(validAfter) && validAfter > 0 && token.iat < validAfter) return { configured: true, customer: null, membership: null };
+  return { configured: true, customer: row, membership };
 }
 /**
  * Statement for a db.batch(): every session of this customer issued before `atMs` stops working.

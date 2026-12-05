@@ -8,7 +8,9 @@ import { json } from '../../_lib/auth.js';
 import { ANY_MEMBER, ROLE_LABELS } from '../../_lib/capabilities.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { passwordFormat } from '../../_lib/customer-auth.js';
-export async function onRequestGet({ request, env }) {
+import { withDbTiming } from '../../_lib/db-timing.js';
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, ANY_MEMBER);
@@ -29,4 +31,5 @@ export async function onRequestGet({ request, env }) {
     expiresAt: ctx.shared ? ctx.membership.expiresAt : null,
     mustChangePassword: Number(c.must_change_password) === 1 || passwordFormat(c.password_hash) === 'none',
   }, 200, CLIENT_NO_STORE);
+  });
 }

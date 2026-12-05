@@ -122,6 +122,7 @@ export const TEN_INDEXES_AFTER_COLUMNS = [
 // Columns that the P1 session and membership code reads on every request.
 const RUNTIME_COLUMNS = TEN_COLUMNS.filter((c) => c[0] === 'customers');
 import { runOnce } from './ready-once.js';
+import { RAW_DB } from './db-timing.js';
 import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 export async function tenAddMissingColumns(db, columns = TEN_COLUMNS) {
   const tables = [...new Set(columns.map((c) => c[0]))];
@@ -147,6 +148,9 @@ export async function tenAddMissingColumns(db, columns = TEN_COLUMNS) {
 // created showcase and redemption tables on a brand-new database) are skipped and retried on the next
 // call, so the answer is only cached once every table was present.
 const columnsDone = new WeakSet();
+/** Forget that the tenancy columns were complete (ensureRedemptionSchema created tables that were absent when they were checked). */
+export function forgetTenancyColumns(db) { columnsDone.delete((db && db[RAW_DB]) || db); }
+const OPTIONAL_TABLES = new Set(['redemption_portals', 'redemption_invites']);
 async function addColumnsWhereTableExists(db) {
   let complete = true;
   const columns = [...TEN_COLUMNS.filter((c) => c[0] !== 'customers'), ...SHOWCASE_FLAG_COLUMNS];
@@ -156,7 +160,12 @@ async function addColumnsWhereTableExists(db) {
       const res = await db.prepare(`SELECT name FROM pragma_table_info('${table}')`).all();
       have = new Set((res.results || []).map((r) => r.name));
     } catch { have = null; }
-    if (!have || !have.size) { complete = false; continue; } // table not there yet
+    if (!have || !have.size) { // table not there yet
+      // The redemption tables are created by ensureRedemptionSchema (which adds their client_id itself). On a database
+      // that never had them, their absence must not keep this check from being cached: it would re-run on every request.
+      if (!OPTIONAL_TABLES.has(table)) complete = false;
+      continue;
+    }
     for (const [, name, def] of columns.filter((c) => c[0] === table)) {
       if (have.has(name)) continue;
       try { await db.prepare(`ALTER TABLE ${table} ADD COLUMN ${name} ${def}`).run(); } catch (e) {
