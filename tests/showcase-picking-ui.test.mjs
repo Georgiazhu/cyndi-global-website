@@ -106,7 +106,7 @@ test('texts of the owner decision are exact', { skip }, () => {
 });
 test('components: bar, menu, picker, Shortlist drawer and the Add / Added button on both card types', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
-  assert.match(bar, /Adding to:/); assert.match(bar, /Go to Shortlist/); assert.match(bar, /aria-haspopup="menu"/);
+  assert.ok(!/Adding to:/.test(bar)); assert.match(bar, /Go to Shortlist/); assert.match(bar, /aria-haspopup="menu"/);
   assert.match(bar, /Escape/);
   assert.match(bar, /if \(!editor\)/, 'non-editors get a separate read-only branch without add wording');
   const picker = read('src/components/ProjectPickerDialog.jsx');

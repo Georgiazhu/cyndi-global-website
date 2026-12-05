@@ -140,7 +140,7 @@ test('showcase app: server refusals map to one plain sentence; a stale or confir
 test('showcase app: sources have the project bar, the picker, the tray, no raw HTML sinks and no retired helpers', { skip: !haveShowcase }, () => {
   const app = read('src/App.jsx', SHOWCASE);
   const bar = read('src/components/ProjectBar.jsx', SHOWCASE);
-  assert.match(bar, /Adding to:/); assert.match(bar, /Go to Shortlist/); assert.match(bar, /Choose a project to start picking|CHOOSE_PROJECT_TEXT/);
+  assert.ok(!/Adding to:/.test(bar), 'no ADDING TO label'); assert.match(bar, /Go to Shortlist/); assert.match(bar, /Choose a project to start picking|CHOOSE_PROJECT_TEXT/);
   assert.ok(!existsSync(new URL('src/components/AddToShortlistDialog.jsx', SHOWCASE)), 'the colour / quantity dialog is gone');
   assert.ok(!existsSync(new URL('src/components/ProjectBanner.jsx', SHOWCASE)), 'the old banner is gone');
   assert.match(app, /readProjectParams\(window\.location\.search\)/);

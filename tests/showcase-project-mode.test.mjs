@@ -32,7 +32,7 @@ test('project mode has no cart: no cart, order or checkout controls, the Shortli
   assert.match(app, /panel\?\.type === 'shortlist' && projectNo && projectCtx\?\.status === 'ready'/);
   assert.match(app, /editable=\{editor && !confirmed\}/, 'viewers and a submitted sheet get the read-only drawer');
   const nav = read('src/components/ShowcaseNav.jsx');
-  assert.match(nav, /Shortlist \(\{shortlist\.count\}\)/);
+  assert.match(read('src/components/ProjectBar.jsx'), /Shortlist \(\{shortlist\.count\}\)/);
   assert.match(nav, /\{canOrder && \(/, 'the cart button of the public page is unchanged');
   const drawer = read('src/components/ShortlistDrawer.jsx');
   assert.match(drawer, /Shortlist · \{projectNo\}/);
@@ -129,10 +129,11 @@ test('buildGrid / diffLines: new, changed, removed, note only, invalid, extra li
 test('full-page project mode: a header bar with Back to PRJ-.., the title and number and a read-only mini stepper; no frame mode is left', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
   assert.match(bar, /<ProjectHeaderBar projectNo=\{projectNo\} title=\{ctx\.title\} steps=\{ctx\.steps\} backUrl=\{backUrl\} \/>/, 'read-only branch');
-  assert.match(bar, /lead=\{<span[^>]*>Adding to:<\/span>\}/, 'editor branch keeps "Adding to:"');
-  assert.match(bar, /Back to \{projectNo\}/, 'the way back is also there while the project loads or is not published');
+  assert.ok(!/Adding to:/.test(bar), 'no ADDING TO label');
+  assert.match(bar, /const menu = projectNo \? null :/, 'no project switcher in project mode');
+  assert.match(bar, /aria-label=\{`Back to \$\{projectNo\}`\}>← \{projectNo\}/, 'the way back is also there while the project loads or is not published');
   const head = read('src/components/ProjectHeaderBar.jsx');
-  assert.match(head, /← Back to \{projectNo\}/); assert.match(head, /backUrl \|\| backToProjectUrl\(projectNo\)/);
+  assert.match(head, /← \{projectNo\}/); assert.ok(!/pm-headno/.test(head)); assert.match(head, /backUrl \|\| backToProjectUrl\(projectNo\)/);
   assert.match(head, /<ol className="pm-mini"/); assert.match(head, /Cyndi is working on this/);
   assert.ok(!/onClick|<button/.test(head), 'the stepper is read-only');
   const app = read('src/App.jsx');
@@ -176,7 +177,7 @@ test('top navigation: the Portal items in the Portal order for the role, line ic
 });
 test('project cover: the project\'s own information replaces the company cover; the original cover stays outside project mode; slim price notice', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /projectNo && projectCtx\?\.status === 'ready' \? \(\s*<ProjectHero title=\{projectCtx\.title\} projectNo=\{projectNo\} company=\{projectCtx\.company\} stats=\{heroStats\} \/>\s*\) : \(\s*<ShowcaseHeader/, 'the old cover is the fallback outside project mode');
+  assert.match(app, /<ProjectHero title=\{projectCtx\.title\} projectNo=\{projectNo\} company=\{projectCtx\.company\} stats=\{heroStats\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\) : \(\s*<ShowcaseHeader/, 'the old cover is the fallback outside project mode');
   for (const label of ['Delivery target', 'Products in this showcase', 'Categories', 'Your Shortlist', 'Curated by Cyndi']) assert.match(app, new RegExp(`label: '${label}'`), label);
   assert.match(app, /projectCtx\?\.publishedAt/); assert.match(app, /projectCtx\?\.neededBy/);
   const hero = read('src/components/ProjectHero.jsx');
@@ -225,4 +226,17 @@ test('add drawer: wide on desktop, compact grid, stacked blocks under 700 px, he
   assert.match(d, /data-size=/);
   assert.ok(d.includes('Enter a quantity for each colour and size you want.') && d.includes('Change the quantities you want.'));
   assert.ok(!/then review/.test(d));
+});
+
+test('one project bar: back link + title + mini stepper on the left, search and Shortlist (n) on the right; the category pills sit under the cover, not in a sticky bar', { skip }, () => {
+  const bar = read('src/components/ProjectBar.jsx'); const head = read('src/components/ProjectHeaderBar.jsx'); const nav = read('src/components/ShowcaseNav.jsx'); const app = read('src/App.jsx');
+  assert.match(head, /<MiniStepper steps=\{steps\} \/>/); assert.match(head, /pm-headname/);
+  assert.match(bar, /const actions = \(/); assert.match(bar, /type="search"/); assert.match(bar, /onClick=\{shortlist\.onOpen\}/);
+  assert.match(nav, /projectMode = false/); assert.match(nav, /currentView === 'catalogue' && !projectMode && \(\s*<div className="sc-catrow/, 'no category row in the sticky header in project mode');
+  assert.ok(!/search|shortlist/.test(nav.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')), 'the Portal nav header no longer carries the search or the Shortlist button');
+  assert.match(app, /projectMode=\{!!projectNo\}/); assert.match(app, /search=\{projectNo && projectCtx\?\.status === 'ready'/);
+  const hero = read('src/components/ProjectHero.jsx');
+  assert.match(hero, /export function CategoryPills/); assert.match(hero, /href=\{`#\$\{c\.id\}`\}/);
+  const css = read('src/index.css');
+  assert.match(css, /\.pm \.pm-barin \{ min-height: 52px; \}/); assert.match(css, /@media \(max-width: 699px\) \{\s*\.pm \.pm-headbar \{ flex: 1 1 100%/, 'narrow: back + title on line one, search + Shortlist on line two');
 });
