@@ -588,6 +588,16 @@ body.in-project #view-tab-mockups .tb-group>summary{display:none}
 body.in-project #view-tab-mockups .tb-group{border:0;box-shadow:none;background:transparent;margin-top:0}
 body.in-project #view-tab-mockups .tb-group-body{border-top:0;padding:0}
 body.in-project #view-tab-mockups .tb-pending .btn{display:none}
+/* decision panel fit: every grid has one shrinkable track, every child may shrink, inputs are border-box, the action row wraps, the file hint wraps */
+.mw-panel,.mw-decide,.mw-change,.mw-panel .tb-commentbox{grid-template-columns:minmax(0,1fr)}
+.mw-panel *{min-width:0;max-width:100%;box-sizing:border-box}
+.mw-panel textarea,.mw-panel input:not([type=file]),.mw-panel select{width:100%}
+.mw-panel .tb-field{display:block}
+.mw-actions{display:flex;flex-wrap:wrap;gap:8px}
+.mw-actions .btn{flex:1 1 auto;min-width:max-content;max-width:100%;white-space:nowrap;text-align:center}
+.mw-panel .tb-picker .tb-hint,.mw-panel .tb-picker-compact .tb-hint{flex:1 1 100%;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}
+.mw-panel .tb-body,.mw-panel .tb-who{overflow-wrap:anywhere}
+.mw-panel .tb-who{flex-wrap:wrap}
 /* queue redesign: progress header, one list grouped in workflow order, a three-dot flow per row */
 .mw-queue{gap:12px}
 .mw-group{display:grid;gap:6px}
