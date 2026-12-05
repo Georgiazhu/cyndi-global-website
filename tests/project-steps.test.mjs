@@ -23,7 +23,7 @@ const TABLE = [
   ['list published, no sheet', facts({ showcase: published }), ['done', 'current', 'locked', 'locked', 'locked', 'unavailable'], 'you', 'Pick products', 'showcase'],
   ['list published, empty draft sheet', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(0) }), ['done', 'current', 'locked', 'locked', 'locked', 'unavailable'], 'you', 'Pick products', 'showcase'],
   ['draft with lines', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(2) }), ['done', 'done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
-  ['confirmed, mockups still with Cyndi', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { todo: 2 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['confirmed, mockups still pending Cyndi', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { todo: 2 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
   ['confirmed, mockups returned', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { returned: 1, approved: 1 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
   ['confirmed, one mockup submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1, todo: 1 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
   ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 3 mockups', 'mockups'],
@@ -56,17 +56,17 @@ test('steps: Invoice is always greyed "Not available yet", never current or acti
     assert.deepEqual([inv.state, inv.canAct, inv.reason], ['unavailable', false, 'Not available yet']);
   }
 });
-test('steps: the order phase says "Waiting for Cyndi: preparing your order" and the badge reads With Cyndi', () => {
+test('steps: the order phase says "Waiting for Cyndi: preparing your order" and the badge reads Pending Cyndi', () => {
   const r = projectSteps(TABLE.find((t) => t[0] === 'order confirmed')[1], ADMIN);
   assert.equal(r.waitingText, 'Waiting for Cyndi: preparing your order');
-  assert.deepEqual(r.badge, { text: 'With Cyndi', tone: 'wait' });
+  assert.deepEqual(r.badge, { text: 'Pending Cyndi', tone: 'wait' });
   assert.equal(r.stage, 'Order confirmed');
 });
-test('steps: a submitted mockup takes priority over mockups still with Cyndi, and says how many are with Cyndi', () => {
+test('steps: a submitted mockup takes priority over mockups still pending Cyndi, and says how many are pending Cyndi', () => {
   const r = projectSteps(facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 2, todo: 1, returned: 1 } }), ADMIN);
   assert.equal(r.waitingOn, 'you');
   assert.equal(r.nextAction.label, 'Review 2 mockups');
-  assert.equal(r.nextAction.note, '2 more with Cyndi');
+  assert.equal(r.nextAction.note, '2 more pending Cyndi');
 });
 test('steps: if the list is unpublished again after a draft exists, picking stops (Showcase waits) and a confirmed sheet is not affected', () => {
   const back = projectSteps(facts({ phase: 'SHOWCASE', showcase: { published: false, itemCount: 4 }, sheet: draft(2) }), ADMIN);

@@ -23,11 +23,11 @@
   var enc = encodeURIComponent;
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
   var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order', 'invoice'];
-  var TABS = [['all', 'All'], ['you', 'Your turn'], ['cyndi', 'With Cyndi'], ['done', 'Completed']];
-  var STATUS_TEXT = { you: 'Your turn', cyndi: 'With Cyndi', completed: 'Completed', closed: 'Closed' };
+  var TABS = [['all', 'All'], ['you', 'Action needed'], ['cyndi', 'Pending Cyndi'], ['done', 'Completed']];
+  var STATUS_TEXT = { you: 'Action needed', cyndi: 'Pending Cyndi', completed: 'Completed', closed: 'Closed' };
   var CYNDI_TIP = 'Cyndi is working on this';
-  var STEP_STATE_TEXT = { done: 'done', current: 'your turn', waiting: 'with Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
-  var STEP_SUB = { done: 'Done', current: 'Your turn', waiting: 'With Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
+  var STEP_STATE_TEXT = { done: 'done', current: 'action needed', waiting: 'pending Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
+  var STEP_SUB = { done: 'Done', current: 'Action needed', waiting: 'Pending Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
   var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
 
   function can(c) { return !!S.caps && S.caps.has(c); }
@@ -114,7 +114,7 @@
       list.appendChild(h('li', { class: i > 0 && i <= reach ? 'ps-on' : '' }, item));
     });
     box.appendChild(list);
-    box.appendChild(h('div', { class: 'ps-legend', 'aria-label': 'Legend' }, [['done', 'Done'], ['current', 'Your turn'], ['waiting', 'With Cyndi'], ['locked', 'Not yet']].map(function (k) {
+    box.appendChild(h('div', { class: 'ps-legend', 'aria-label': 'Legend' }, [['done', 'Done'], ['current', 'Action needed'], ['waiting', 'Pending Cyndi'], ['locked', 'Not yet']].map(function (k) {
       return h('span', { class: 'ps-leg ps-leg-' + k[0] }, [h('i', { class: 'ps-leg-dot', 'aria-hidden': 'true' }), k[1]]);
     })));
     T.show(box, true);
@@ -122,7 +122,7 @@
   // ---------- project page panels (the view-project section) ----------
   function panel(title, body) { return h('div', { class: 'section' }, [h('h2', { text: title }), h('div', { class: 'body' }, body)]); }
   // The step whose content a project page shows when no step is in the address (Projects list, attention cards, breadcrumb): the step the project
-  // is at. Your turn -> that step; with Cyndi -> the step she is working on (a first mockup round with no design yet shows the submitted Shortlist
+  // is at. Action needed -> that step; pending Cyndi -> the step she is working on (a first mockup round with no design yet shows the submitted Shortlist
   // read-only, which is what there is to look at); completed or closed -> the last step that is done.
   function currentStepKey(p) {
     var steps = p.steps || [], a = p.nextAction;
@@ -182,7 +182,7 @@
   function mockupsStatusPanel(p, s) {
     var m = p.mockups;
     return [panel('Mockups', [h('p', { class: 'ps-next-title', text: STEP_SUB[s.state] || '' }),
-      h('p', { class: 'hint', text: m ? m.submitted + ' to review · ' + m.withCyndi + ' with Cyndi · ' + m.approved + ' approved' : 'Designs are visible to members with mockup access.' })])];
+      h('p', { class: 'hint', text: m ? m.submitted + ' to review · ' + m.withCyndi + ' pending Cyndi · ' + m.approved + ' approved' : 'Designs are visible to members with mockup access.' })])];
   }
 
   function fillProjectView(nodes) {
@@ -317,7 +317,7 @@
     try { if (global.localStorage && S.userKey) global.localStorage.setItem(VIEW_KEY(), S.view); } catch { /* storage may be off */ }
     renderProjects();
   }
-  var COLUMNS = [['you', 'Your turn'], ['cyndi', 'With Cyndi'], ['done', 'Completed']];
+  var COLUMNS = [['you', 'Action needed'], ['cyndi', 'Pending Cyndi'], ['done', 'Completed']];
   function columnOf(p) { return p.waitingOn === 'you' ? 'you' : p.waitingOn === 'cyndi' ? 'cyndi' : 'done'; }
   function boardCard(p) {
     var open = function () { go(p.projectNo, 'overview'); };
@@ -351,7 +351,7 @@
     if (S.listFailed) sec.appendChild(h('div', { class: 'tb-msg tb-msg-warn', role: 'status', text: 'Could not refresh. Showing the last data.' }));
     var all = S.list.projects || [];
     var tasks = S.list.tasks || [];
-    sec.appendChild(h('h2', { class: 'section-title', text: 'Needs your attention' }));
+    sec.appendChild(h('h2', { class: 'section-title', text: 'Action needed' }));
     if (tasks.length) {
       sec.appendChild(h('div', { class: 'ps-tasks' }, tasks.map(function (t) {
         return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('span', { class: 'ps-task-sub' }, [h('span', { class: 'ps-task-name', text: t.title }), h('span', { class: 'ps-task-no', text: ' \u00b7 ' + t.projectNo })]), h('b', { class: 'ps-task-title', text: t.label })]),
@@ -359,7 +359,7 @@
       })));
     } else {
       var cyndi = all.filter(function (p) { return p.waitingOn === 'cyndi'; }).length;
-      sec.appendChild(T.emptyBox('You are all caught up', cyndi ? cyndi + (cyndi === 1 ? ' project is' : ' projects are') + ' with Cyndi right now.' : 'Nothing needs you right now.'));
+      sec.appendChild(T.emptyBox('You are all caught up', cyndi ? cyndi + (cyndi === 1 ? ' project is' : ' projects are') + ' pending Cyndi right now.' : 'Nothing needs you right now.'));
     }
     sec.appendChild(h('h2', { class: 'section-title', text: 'All projects' }));
     var tabs = h('div', { class: 'ps-tabs', role: 'tablist' }, TABS.map(function (t) {
@@ -384,7 +384,7 @@
     var q = S.q.trim().toLowerCase();
     var board = viewMode() === 'board';
     var list = (S.list.projects || []).filter(function (p) { return (board || matchesTab(p, S.tab)) && (!q || (p.title + ' ' + p.projectNo).toLowerCase().indexOf(q) >= 0); });
-    // Active projects first (Your turn, then With Cyndi), then Completed and Closed; newest first inside each group.
+    // Active projects first (Action needed, then Pending Cyndi), then Completed and Closed; newest first inside each group.
     list.sort(function (a, b) { return (ORDER[a.waitingOn] === undefined ? 9 : ORDER[a.waitingOn]) - (ORDER[b.waitingOn] === undefined ? 9 : ORDER[b.waitingOn]) || String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     var body = S.ui.rows.querySelector('.body');
     T.clear(body);

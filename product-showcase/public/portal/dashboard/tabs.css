@@ -288,7 +288,7 @@ body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #
 @media(max-width:860px){.ps-label{font-size:10.5px}.ps-row,.ps-task{flex-wrap:wrap}.ps-row-next{text-align:left}}
 @media(max-width:520px){.ps-dot{width:26px;height:26px;font-size:11px}.ps-stepper li+li::before{top:12px}.ps-label{font-size:9.5px}}
 
-/* "With Cyndi" has its own colour (the portal's existing blue), so it never looks like a future grey step. */
+/* "Pending Cyndi" has its own colour (the portal's existing blue), so it never looks like a future grey step. */
 .ps-pill-cyndi{color:#1D4ED8;border-color:#BFDBFE;background:#EFF6FF}
 .ps-waiting .ps-dot{background:#EFF6FF;border:2px dashed #1D4ED8;color:#1D4ED8;font-size:16px;line-height:1}
 .ps-waiting .ps-label{color:#1D4ED8;font-weight:600}

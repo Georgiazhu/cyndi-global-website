@@ -8,7 +8,7 @@
  *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
  *   POST /api/client/projects/:no/assets  multipart field "file"          (asset.upload; PNG/JPEG/WebP, 10 MB)
- * Phase 3 layout: ONE workspace per project (one product at a time): on the left ONE product list grouped Your review / With Cyndi / Approved / No longer in your selection,
+ * Phase 3 layout: ONE workspace per project (one product at a time): on the left ONE product list grouped Action needed / Pending Cyndi / Approved / No longer in your selection,
  * the design preview with its set of images in the centre, the decision panel on the right (Approve, Request changes with a comment and pictures,
  * the thread). After Approve or Request changes the workspace moves on to the next pending product. No version compare; waiting states stay greyed.
  * Roles: client_admin approves or returns; client_designer views, comments, uploads brand assets; client_viewer has no tab.
@@ -159,17 +159,17 @@
     return h('details', { class: 'tb-group', open: true }, [summary, body]);
   }
   // ---------- the workspace of one project: progress header + one grouped list | preview | decision panel ----------
-  // Workflow order. submitted = Your review (amber); todo / returned = With Cyndi (blue, one group; the row says which); approved = Approved (green);
+  // Workflow order. submitted = Action needed (amber); todo / returned = Pending Cyndi (blue, one group; the row says which); approved = Approved (green);
   // void = No longer in your selection (grey, collapsed, read-only). Server statuses only; nothing is invented.
   var GROUPS = [
-    ['review', 'Your review', ['submitted'], 'amber'],
-    ['cyndi', 'With Cyndi', ['todo', 'returned'], 'blue'],
+    ['review', 'Action needed', ['submitted'], 'amber'],
+    ['cyndi', 'Pending Cyndi', ['todo', 'returned'], 'blue'],
     ['approved', 'Approved', ['approved'], 'green'],
     ['void', 'No longer in your selection', ['void'], 'grey']
   ];
   var LIVE_KEYS = ['submitted', 'approved', 'returned', 'todo'];
   var COLOR_OF = { submitted: 'amber', todo: 'blue', returned: 'blue', approved: 'green', void: 'grey' };
-  var PILL_OF = { submitted: ['Your review', 'pill wait'], todo: ['With Cyndi', 'pill company'], returned: ['With Cyndi', 'pill company'], approved: ['Approved', 'pill ok'], void: ['Removed', 'pill tb-muted'] };
+  var PILL_OF = { submitted: ['Action needed', 'pill wait'], todo: ['Pending Cyndi', 'pill company'], returned: ['Pending Cyndi', 'pill company'], approved: ['Approved', 'pill ok'], void: ['Removed', 'pill tb-muted'] };
   function pill(status) { var b = PILL_OF[status] || [String(status || ''), 'pill tb-muted']; return h('span', { class: b[1], text: b[0] }); }
   function sameId(a, b) { return String(a) === String(b); }
   function orderOf(cards) {
@@ -177,8 +177,8 @@
     GROUPS.forEach(function (gr) { cards.filter(function (c) { return gr[2].indexOf(c.status) >= 0; }).forEach(function (c) { out.push(c); }); });
     return out;
   }
-  // Which product is open: the one the person chose; after an approval or a change request the next "Your review" product (the first one after it,
-  // else the first one); with none left the product just handled; on the first load the first "Your review" product, else the first of the list.
+  // Which product is open: the one the person chose; after an approval or a change request the next "Action needed" product (the first one after it,
+  // else the first one); with none left the product just handled; on the first load the first "Action needed" product, else the first of the list.
   function chooseSelection(ws, cards, advance) {
     var pending = cards.filter(function (c) { return c.status === 'submitted'; });
     if (advance) {
@@ -226,10 +226,10 @@
     if (v.status === 'approved') return 'Approved' + r;
     return 'No longer in your selection';
   }
-  // Three dots "Design → Your review → Approved": finished steps green, the step the product is at in its group colour, the rest grey.
+  // Three dots "Design → Action needed → Approved": finished steps green, the step the product is at in its group colour, the rest grey.
   function flow(v) {
     var at = v.status === 'approved' ? 3 : v.status === 'submitted' ? 2 : v.status === 'void' ? 0 : 1; // 1-based step of the product
-    var names = ['Design', 'Your review', 'Approved'];
+    var names = ['Design', 'Action needed', 'Approved'];
     var box = h('span', { class: 'mw-flow', title: names.join(' → ') + ': ' + (at ? names[at - 1] : 'removed') });
     names.forEach(function (n, i) {
       var k = i + 1, cls = !at ? 'mw-grey' : k < at || (at === 3 && k === 3) ? 'mw-green' : k === at ? 'mw-' + COLOR_OF[v.status] : 'mw-grey';

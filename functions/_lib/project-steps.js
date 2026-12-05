@@ -80,7 +80,7 @@ export function projectSteps(rawFacts, caps = null) {
     if (submitted > 0) {
       state.mockups = 'current';
       next = { label: countsVisible ? `Review ${plural(submitted, 'mockup', 'mockups')}` : 'Review mockups', step: 'mockups' };
-      if (countsVisible && withCyndi > 0) next.note = `${withCyndi} more with Cyndi`;
+      if (countsVisible && withCyndi > 0) next.note = `${withCyndi} more pending Cyndi`;
     } else {
       mockupsFromCyndi();
     }
@@ -127,8 +127,8 @@ export function projectSteps(rawFacts, caps = null) {
   const active = steps.find((s) => s.state === 'current' || s.state === 'waiting');
   const stage = waitingOn === 'completed' ? 'Completed' : waitingOn === 'closed' ? 'Closed'
     : phase === 'ORDER_CONFIRMED' ? 'Order confirmed' : active ? active.label : 'Brief';
-  const badge = waitingOn === 'you' ? { text: 'Your turn', tone: 'action' }
-    : waitingOn === 'cyndi' ? { text: 'With Cyndi', tone: 'wait' }
+  const badge = waitingOn === 'you' ? { text: 'Action needed', tone: 'action' }
+    : waitingOn === 'cyndi' ? { text: 'Pending Cyndi', tone: 'wait' }
       : waitingOn === 'completed' ? { text: 'Completed', tone: 'done' } : { text: 'Closed', tone: 'closed' };
   return { phase, stage, steps, waitingOn, badge, nextAction, waitingText, progress, closed };
 }

@@ -714,7 +714,7 @@ test('item view: one mockup design is the Portal mockup row; the product card us
   assert.ok(has(c.btn(/^Approve$/, bar), 'btn', 'small') && !c.btn(/^Approve$/, bar).hasClass('gray'));
   assert.ok(has(c.btn(/^Request changes$/, bar), 'btn', 'gray', 'small'));
   click(c.section.querySelectorAll('.mw-item')[1]);
-  assert.ok(c.section.querySelector('.mw-phead .pill.company'), 'With Cyndi pill');
+  assert.ok(c.section.querySelector('.mw-phead .pill.company'), 'Pending Cyndi pill');
   const info = c.section.querySelector('.info.tb-returned');
   assert.equal(info.textContent, 'You requested changes on 2026-11-24 12:00. Reason: Logo too small');
   // client-uploaded asset: same row, "by" line, then the .upload box and a .btn.line.small

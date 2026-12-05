@@ -1,4 +1,4 @@
-// "Waiting for Cyndi" / "Your turn" states of the client Portal: greyed mockup cards, the Projects-tab status line and the greyed Shortlist card.
+// "Waiting for Cyndi" / "Action needed" states of the client Portal: greyed mockup cards, the Projects-tab status line and the greyed Shortlist card.
 // There is no browser here: the real portal scripts run in node:vm against tests/helpers/tabs-dom-stub.mjs. Server refusals are tested in
 // tests/mockup-endpoints.test.mjs, the Shortlist list rule in tests/selection.test.mjs.
 // Run: node --test tests/waiting-states.test.mjs
@@ -51,7 +51,7 @@ test('Mockups tab: a todo mockup is a greyed read-only workspace "Waiting for Cy
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo()])] } });
   const [preview, panel] = panes(c);
   assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'), 'shared waiting class on both panes');
-  assert.match(c.section.textContent, /With Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is making the first design/);
+  assert.match(c.section.textContent, /Pending Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is making the first design/);
   assert.match(panel.textContent, /Waiting for Cyndi: first design in progress/);
   assert.match(preview.textContent, /Hoodie/); assert.match(preview.textContent, /CW-HOOD-01/);
   assert.ok(noActions(panel) && noActions(preview), 'no Approve / Request changes buttons and no comment box');
@@ -61,7 +61,7 @@ test('Mockups tab: a returned mockup is greyed "Waiting for Cyndi: revising afte
   const c = await portal({ open: 'mockups', mockups: { groups: [group([returned()])] } });
   const [preview, panel] = panes(c);
   assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'));
-  assert.match(c.section.textContent, /With Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is revising after your feedback/);
+  assert.match(c.section.textContent, /Pending Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is revising after your feedback/);
   assert.match(panel.textContent, /Waiting for Cyndi: revising after your feedback/);
   assert.match(panel.textContent, /Logo is too small/); assert.match(panel.textContent, /First round/);
   assert.ok(allNodes(panel).some((n) => n.tag === 'img' && /\/api\/client\/mockup-files\/77\?kind=comment/.test(n.attrs.src || '')), 'the return images are still shown');
@@ -73,7 +73,7 @@ test('Mockups tab: a submitted mockup is NOT greyed and keeps Approve / Request 
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo({ id: 10 }), returned({ id: 12 }), mk({ id: 13 })])], counts: { toReview: 1 } } });
   assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [false, false], 'the first pending product opens, not greyed');
   assert.ok(buttonsWithText(c.section, /^Approve$/).length && buttonsWithText(c.section, /^Request changes$/).length);
-  assert.deepEqual(c.section.querySelectorAll('.mw-gh').map((t) => t.textContent), ['Your review (1)', 'With Cyndi (2)']);
+  assert.deepEqual(c.section.querySelectorAll('.mw-gh').map((t) => t.textContent), ['Action needed (1)', 'Pending Cyndi (2)']);
   const rows = c.section.querySelectorAll('.mw-item');
   click(rows[1]);
   assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'todo / returned: greyed');
@@ -82,20 +82,20 @@ test('Mockups tab: a submitted mockup is NOT greyed and keeps Approve / Request 
   assert.match(c.section.textContent, /1 mockup waiting for your approval\./);
 });
 // ---------------------------------------------------------------- Projects tab mapping
-test('Projects tab: projectTurn maps phase and mockup statuses to "Your turn" / "Waiting for Cyndi"; closed projects say nothing', async () => {
+test('Projects tab: projectTurn maps phase and mockup statuses to "Action needed" / "Waiting for Cyndi"; closed projects say nothing', async () => {
   const c = await portal({ open: 'mockups', mockups: { groups: [] } });
   const turn = (p) => { const t = c.T.projectTurn(p); return t ? t.kind + ':' + t.text : null; };
   assert.equal(turn({ phase: 'BRIEF' }), 'wait:Waiting for Cyndi: preparing the project Showcase');
   assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: false }), 'wait:Waiting for Cyndi: preparing the project Showcase');
-  assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: true, sheetStatus: null }), 'your:Your turn: pick products for your Shortlist');
-  assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: true, sheetStatus: 'draft', sheetLines: 0 }), 'your:Your turn: pick products for your Shortlist');
-  assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: true, sheetStatus: 'draft', sheetLines: 3 }), 'your:Your turn: confirm your Shortlist');
+  assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: true, sheetStatus: null }), 'your:Action needed: pick products for your Shortlist');
+  assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: true, sheetStatus: 'draft', sheetLines: 0 }), 'your:Action needed: pick products for your Shortlist');
+  assert.equal(turn({ phase: 'SHOWCASE', showcasePublished: true, sheetStatus: 'draft', sheetLines: 3 }), 'your:Action needed: confirm your Shortlist');
   assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'confirmed', mockupCounts: { todo: 2 } }), 'wait:Waiting for Cyndi: first designs');
   assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'confirmed', mockupCounts: { returned: 1, approved: 1 } }), 'wait:Waiting for Cyndi: revisions after your feedback');
-  assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'confirmed', mockupCounts: { submitted: 2, todo: 1 } }), 'your:Your turn: review 2 mockups');
-  assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'confirmed', mockupCounts: { submitted: 1 } }), 'your:Your turn: review 1 mockup');
-  assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'draft' }), 'your:Your turn: confirm your Shortlist again');
-  assert.equal(turn({ phase: 'MOCKUP_APPROVED' }), 'your:Your turn: create a purchase order');
+  assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'confirmed', mockupCounts: { submitted: 2, todo: 1 } }), 'your:Action needed: review 2 mockups');
+  assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'confirmed', mockupCounts: { submitted: 1 } }), 'your:Action needed: review 1 mockup');
+  assert.equal(turn({ phase: 'SELECTION_CONFIRMED', sheetStatus: 'draft' }), 'your:Action needed: confirm your Shortlist again');
+  assert.equal(turn({ phase: 'MOCKUP_APPROVED' }), 'your:Action needed: create a purchase order');
   assert.equal(turn({ phase: 'COMPLETED', done: true }), null);
   assert.equal(turn({ phase: 'SHOWCASE', closed: true, done: true }), null, 'closed projects keep their Closed badge');
   assert.equal(turn({}), null);

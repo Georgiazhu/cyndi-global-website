@@ -411,9 +411,9 @@
     });
   }
 
-  // ---- "Your turn" / "Waiting for Cyndi" wording, ONE place. The shared CSS class for every waiting element is .tb-waiting (greyed). ----
+  // ---- "Action needed" / "Waiting for Cyndi" wording, ONE place. The shared CSS class for every waiting element is .tb-waiting (greyed). ----
   var WAITING_PREFIX = 'Waiting for Cyndi: ';
-  var TURN_PREFIX = 'Your turn: ';
+  var TURN_PREFIX = 'Action needed: ';
   var WAITING_CLASS = 'tb-waiting';
   // Mockup states in which the client has done their part: todo (first design in progress) and returned (Cyndi is revising).
   function mockupWaitingText(status) {

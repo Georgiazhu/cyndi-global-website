@@ -569,7 +569,7 @@ test('D35 over HTTP: a reopened selection blocks every write (409 GATE1_NOT_CONF
   const ids = mockupIds(w);
   const d1 = await w.design(ids.p1, 1); const d5 = await w.design(ids.p5, 2); const d3 = await w.design(ids.p3, 3);
   assert.equal((await w.approve(ids.p3, d3.round, d3.contentHash)).status, 200);
-  assert.equal((await w.sendBack(ids.p5, d5.round, 'Try another colour')).status, 200);   // p5 is back with Cyndi (returned)
+  assert.equal((await w.sendBack(ids.p5, d5.round, 'Try another colour')).status, 200);   // p5 is back pending Cyndi (returned)
   const snap = () => JSON.stringify(rows(w.sqlite, 'SELECT * FROM mockups ORDER BY id'));
   const before = snap();
   await reopenSheet(w.db, sel(w));

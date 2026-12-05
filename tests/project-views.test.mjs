@@ -90,11 +90,11 @@ const hasHandler = (n) => n.listeners.length > 0;
 test('Projects page: tasks on top, one table below with step boxes and a Status column; waiting rows are grey text, not buttons', async () => {
   const ctx = await page();
   const t = texts(ctx.projects);
-  assert.match(t, /Needs your attention/);
+  assert.ok(allNodes(ctx.projects).some((n) => n.hasClass('section-title') && n.textContent === 'Action needed'), 'the attention section is called Action needed');
   assert.match(t, /Kit one · PRJ-26-001.*Pick products/);
   assert.match(t, /Kit three · PRJ-26-003.*Review 2 mockups/);
   assert.equal(allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).length, 2);
-  assert.ok(t.indexOf('Needs your attention') < t.indexOf('All projects'), 'tasks come first, the table below');
+  assert.ok(t.indexOf('Action needed') < t.indexOf('All projects'), 'tasks come first, the table below');
   const heads = allNodes(ctx.projects).filter((n) => n.tag === 'th').map((n) => n.textContent);
   assert.deepEqual(heads, ['Project', 'Progress', 'Status', 'Updated'], 'Stage and Progress are one column; the column is called Status');
   assert.ok(!/Waiting on|Needs you\b|Hello,/.test(t), 'old wording is gone');
@@ -102,7 +102,7 @@ test('Projects page: tasks on top, one table below with step boxes and a Status 
   const rows = allNodes(ctx.projects).filter((n) => n.hasClass('ps-tr'));
   assert.equal(rows.length, 5);
   const waiting = rows.find((r) => r.textContent.includes('Kit two'));
-  assert.match(waiting.textContent, /With Cyndi/);
+  assert.match(waiting.textContent, /Pending Cyndi/);
   assert.equal(allNodes(waiting).filter((n) => n.tag === 'button').length, 0, 'no button on a waiting row');
   assert.deepEqual(ctx.fetches(), ['/api/client/projects']);
 });
@@ -115,10 +115,10 @@ test('Projects page: Progress is a mini stepper (six dots on a line) with the st
   const one = dots(row('Kit one')); // Brief done, Showcase current, the rest not open
   assert.ok(one[0].hasClass('ps-mdot-done') && one[1].hasClass('ps-mdot-current') && one[2].hasClass('ps-mdot-locked') && one[5].hasClass('ps-mdot-unavailable'));
   assert.ok(one[1].hasClass('ps-mon') && !one[2].hasClass('ps-mon') && !one[0].hasClass('ps-mon'), 'the line is filled up to the current step only');
-  assert.match(one[1].textContent, /Showcase \(your turn\)/);
-  assert.equal(one[1].attrs.title, 'Showcase: your turn');
+  assert.match(one[1].textContent, /Showcase \(action needed\)/);
+  assert.equal(one[1].attrs.title, 'Showcase: action needed');
   const two = dots(row('Kit two'));
-  assert.ok(two[1].hasClass('ps-mdot-waiting') && /\(with Cyndi\)/.test(two[1].textContent) && two[1].hasClass('ps-mon'), 'the waiting step ends the filled line');
+  assert.ok(two[1].hasClass('ps-mdot-waiting') && /\(pending Cyndi\)/.test(two[1].textContent) && two[1].hasClass('ps-mon'), 'the waiting step ends the filled line');
   const txt = (r) => allNodes(r).filter((n) => n.hasClass('ps-prog-stage') || n.hasClass('ps-prog-next')).map((n) => n.textContent);
   assert.deepEqual(txt(row('Kit one')), ['Showcase', 'Pick products']);
   assert.deepEqual(txt(row('Kit three')), ['Mockups', 'Review 2 mockups']);
@@ -142,7 +142,7 @@ test('Projects page: a task button opens the project (the step it is at shows by
   assert.equal(ctx.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-003', 'no step in the address: the project opens on its current step');
   const quiet = await page({ routes: (url) => (url === '/api/client/projects' ? J({ projects: listOf(ADMIN).projects.filter((p) => p.waitingOn === 'cyndi'), tasks: [], truncated: false }) : undefined) });
   assert.match(texts(quiet.projects), /You are all caught up/);
-  assert.match(texts(quiet.projects), /with Cyndi right now/);
+  assert.match(texts(quiet.projects), /pending Cyndi right now/);
 });
 test('Projects page: a role without project access sees a plain note and the list is never requested', async () => {
   const buyer = capsForRole('client_buyer');
@@ -150,15 +150,15 @@ test('Projects page: a role without project access sees a plain note and the lis
   assert.match(texts(ctx.projects), /No projects for your role/);
   assert.deepEqual(ctx.fetches(), []);
 });
-test('Projects page: tabs All / Your turn / With Cyndi / Completed with exclusive counts, search, active first (Your turn, then With Cyndi) then Completed, whole row opens the project', async () => {
+test('Projects page: tabs All / Action needed / Pending Cyndi / Completed with exclusive counts, search, active first (Action needed, then Pending Cyndi) then Completed, whole row opens the project', async () => {
   const c = await page();
   const t = texts(c.projects);
   assert.match(t, /All 5/);
-  assert.match(t, /Your turn 2/);
-  assert.match(t, /With Cyndi 2/);
+  assert.match(t, /Action needed 2/);
+  assert.match(t, /Pending Cyndi 2/);
   assert.match(t, /Completed 1/);
   const rowsOf = () => allNodes(c.projects).filter((n) => n.hasClass('ps-tr'));
-  assert.deepEqual(rowsOf().map((r) => /Kit ([a-z]+)/.exec(r.textContent)[1]), ['three', 'one', 'five', 'two', 'four'], 'Your turn, then With Cyndi, then Completed; newest first inside a group');
+  assert.deepEqual(rowsOf().map((r) => /Kit ([a-z]+)/.exec(r.textContent)[1]), ['three', 'one', 'five', 'two', 'four'], 'Action needed, then Pending Cyndi, then Completed; newest first inside a group');
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
   input.value = 'four'; fire(input, 'input');
   assert.equal(rowsOf().length, 1);
@@ -166,14 +166,14 @@ test('Projects page: tabs All / Your turn / With Cyndi / Completed with exclusiv
   input.value = '003'; fire(input, 'input');
   assert.match(rowsOf()[0].textContent, /Kit three/);
   input.value = ''; fire(input, 'input');
-  click(buttonsWithText(c.projects, /With Cyndi/)[0]);
+  click(buttonsWithText(c.projects, /Pending Cyndi/)[0]);
   assert.equal(rowsOf().length, 2);
-  assert.ok(rowsOf().every((r) => /With Cyndi/.test(r.textContent)));
+  assert.ok(rowsOf().every((r) => /Pending Cyndi/.test(r.textContent)));
   click(rowsOf()[0]);
   await flush();
   assert.match(c.pushed.at(-1), /^\/portal\/dashboard\/\?project=PRJ-26-00[25]$/);
 });
-test('Projects page: rows are keyboard reachable; Status shows Your turn (accent), With Cyndi (blue), Completed (green)', async () => {
+test('Projects page: rows are keyboard reachable; Status shows Action needed (accent), Pending Cyndi (blue), Completed (green)', async () => {
   const c = await page();
   const rows = allNodes(c.projects).filter((n) => n.hasClass('ps-tr'));
   assert.ok(rows.every((r) => r.attrs.tabindex === '0' && r.attrs.role === 'link'));
@@ -181,8 +181,8 @@ test('Projects page: rows are keyboard reachable; Status shows Your turn (accent
   const you = status(rows.find((r) => r.textContent.includes('Kit one')));
   const cyndi = status(rows.find((r) => r.textContent.includes('Kit two')));
   const done = status(rows.find((r) => r.textContent.includes('Kit four')));
-  assert.ok(you.hasClass('orange') && you.textContent === 'Your turn');
-  assert.ok(cyndi.hasClass('ps-pill-cyndi') && cyndi.textContent === 'With Cyndi');
+  assert.ok(you.hasClass('orange') && you.textContent === 'Action needed');
+  assert.ok(cyndi.hasClass('ps-pill-cyndi') && cyndi.textContent === 'Pending Cyndi');
   assert.ok(done.hasClass('green') && done.textContent === 'Completed');
   fire(rows[0], 'keydown', { key: 'Enter' });
   assert.ok(c.pushed.at(-1).startsWith('/portal/dashboard/?project='));
@@ -203,7 +203,7 @@ test('project overview: breadcrumb, header, six steps; done and current steps ar
   assert.match(texts(ctx.header), /PRJ-26-001 · HRT/);
   assert.ok(!/Needed by/.test(texts(ctx.header)));
   assert.match(texts(ctx.header), /Kit one/);
-  assert.match(texts(ctx.header), /Your turn/);
+  assert.match(texts(ctx.header), /Action needed/);
   const items = allNodes(ctx.header).filter((n) => n.hasClass('ps-step'));
   assert.deepEqual(items.map((n) => n.textContent.replace(/[✓\d]/g, '').replace(/ \(.*\)$/, '')), ['Brief', 'Showcase', 'Shortlist', 'Mockups', 'Purchase order', 'Invoice']);
   const brief = step(ctx, 'Brief'), showcase = step(ctx, 'Showcase');
@@ -231,11 +231,11 @@ test('project overview: a project waiting for Cyndi greys the Showcase step and 
   const showcase = step(ctx, 'Showcase');
   assert.equal(showcase.tag, 'span');
   assert.ok(showcase.hasClass('ps-waiting'));
-  assert.match(showcase.textContent, /with Cyndi/);
+  assert.match(showcase.textContent, /pending Cyndi/);
   assert.match(showcase.attrs.title, /Waiting for Cyndi: preparing your showcase/);
   assert.match(texts(ctx.project), /Waiting for Cyndi: preparing your showcase/);
   assert.equal(buttonsWithText(ctx.project, /./).length, 0, 'no button anywhere in the panel');
-  assert.match(texts(ctx.header), /With Cyndi/);
+  assert.match(texts(ctx.header), /Pending Cyndi/);
 });
 test('project overview: no "Your next step" card; the current step shows under the stepper (Mockups for a project to review); a role without mockup access sees a plain note and no button', async () => {
   const seen = [];
@@ -382,7 +382,7 @@ test('Mockups step without mockup.view shows the status only, never the tab', as
   ctx.T.register('mockups', { init() {}, show() { mounted += 1; }, select() { mounted += 1; } });
   ctx.P.start(); await flush();
   assert.equal(mounted, 0);
-  assert.match(texts(ctx.project), /Your turn/);
+  assert.match(texts(ctx.project), /Action needed/);
   assert.match(texts(ctx.project), /Designs are visible to members with mockup access/);
 });
 test('unknown or foreign project: a plain "Project not found" with a way back; a malformed number never asks the server', async () => {
@@ -480,7 +480,7 @@ test('project page: circles joined by a line (filled up to the current step), do
   assert.equal(step(ctx, 'Purchase order').attrs.title, 'Opens after your mockups are approved');
   // the Projects page keeps its tab and search while a project is open
   const c = await page();
-  click(buttonsWithText(c.projects, /With Cyndi/)[0]);
+  click(buttonsWithText(c.projects, /Pending Cyndi/)[0]);
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
   input.value = 'two'; fire(input, 'input');
   c.P.go('PRJ-26-002', 'overview'); await flush();
@@ -493,8 +493,8 @@ test('project page: circles joined by a line (filled up to the current step), do
   assert.equal(allNodes(c.projects).find((n) => n.attrs.id === 'psSearch').value, 'two');
 });
 
-test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in both steppers and the badge; future and unavailable steps stay plain grey; legend under the stepper; no back button, breadcrumb is the way back', async () => {
-  const ctx = await page({ search: '?project=PRJ-26-002' }); // Showcase is with Cyndi, the rest not open
+test('Pending Cyndi has its own look: dashed blue ring, blue label and tooltip in both steppers and the badge; future and unavailable steps stay plain grey; legend under the stepper; no back button, breadcrumb is the way back', async () => {
+  const ctx = await page({ search: '?project=PRJ-26-002' }); // Showcase is pending Cyndi, the rest not open
   const showcase = step(ctx, 'Showcase');
   assert.ok(showcase.hasClass('ps-waiting'));
   assert.equal(allNodes(showcase).find((n) => n.hasClass('ps-dot')).textContent, '◷');
@@ -502,9 +502,9 @@ test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in b
   assert.ok(step(ctx, 'Shortlist').hasClass('ps-locked') && step(ctx, 'Invoice').hasClass('ps-unavailable'), 'future and unavailable stay grey');
   assert.ok(!/Cyndi is working/.test(step(ctx, 'Shortlist').attrs.title || ''));
   const badge = allNodes(ctx.header).find((n) => n.hasClass('ps-pill-cyndi'));
-  assert.equal(badge.textContent, 'With Cyndi');
+  assert.equal(badge.textContent, 'Pending Cyndi');
   const legend = allNodes(ctx.header).find((n) => n.hasClass('ps-legend'));
-  assert.deepEqual(allNodes(legend).filter((n) => n.hasClass('ps-leg')).map((n) => n.textContent), ['Done', 'Your turn', 'With Cyndi', 'Not yet']);
+  assert.deepEqual(allNodes(legend).filter((n) => n.hasClass('ps-leg')).map((n) => n.textContent), ['Done', 'Action needed', 'Pending Cyndi', 'Not yet']);
   const top = allNodes(ctx.header).find((n) => n.hasClass('ps-topbar'));
   assert.deepEqual(top.children.map((n) => n.tag), ['nav'], 'only the breadcrumb row');
   const css = read('portal/dashboard/tabs.css');
@@ -550,7 +550,7 @@ test('Board: List stays the default; the toggle switches and is remembered per u
   assert.ok(!allNodes(c.projects).some((n) => n.hasClass('ps-tr')) && !allNodes(c.projects).some((n) => n.hasClass('ps-tab')), 'no table and no status tabs in the board');
   const cols = () => allNodes(c.projects).filter((n) => n.hasClass('ps-col'));
   const head = (col) => allNodes(col).find((n) => n.hasClass('ps-col-head')).textContent;
-  assert.deepEqual(cols().map(head), ['Your turn2', 'With Cyndi2', 'Completed1']);
+  assert.deepEqual(cols().map(head), ['Action needed2', 'Pending Cyndi2', 'Completed1']);
   const titles = (col) => allNodes(col).filter((n) => n.hasClass('ps-card-title')).map((n) => n.textContent);
   assert.deepEqual(titles(cols()[0]).sort(), ['Kit one', 'Kit three']);
   assert.deepEqual(titles(cols()[1]).sort(), ['Kit five', 'Kit two']);
@@ -561,7 +561,7 @@ test('Board: List stays the default; the toggle switches and is remembered per u
   assert.ok(card.attrs.tabindex === '0' && card.attrs.role === 'link');
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
   input.value = 'five'; fire(input, 'input');
-  assert.deepEqual(cols().map(head), ['Your turn0', 'With Cyndi1', 'Completed0'], 'the search filters the board');
+  assert.deepEqual(cols().map(head), ['Action needed0', 'Pending Cyndi1', 'Completed0'], 'the search filters the board');
   input.value = ''; fire(input, 'input');
   click(allNodes(cols()[0]).find((n) => n.hasClass('ps-card') && n.textContent.includes('Kit one')));
   await flush();
@@ -670,7 +670,7 @@ test('Showcase step: the top window goes to the full-page Showcase (project mode
   assert.equal(allNodes(buyer.project).filter((n) => n.tag === 'iframe').length, 0);
 });
 
-test('project page without a step shows the step the project is at: Shortlist to confirm, Showcase to pick from, order, With Cyndi (read-only plus the grey waiting line), Completed (last done step)', async () => {
+test('project page without a step shows the step the project is at: Shortlist to confirm, Showcase to pick from, order, Pending Cyndi (read-only plus the grey waiting line), Completed (last done step)', async () => {
   const seen = [];
   const open = async (no, kind, routes) => {
     const ctx = await page({ search: '?project=' + no, open: false, routes: (url) => (url === '/api/client/projects/' + no ? J({ ...detailOf('PRJ-26-001', ADMIN), project: proj(no, 'Kit', kind, ADMIN, { brief: 'x', mockups: { submitted: (FACTS[kind].mockups || {}).submitted || 0, withCyndi: (FACTS[kind].mockups || {}).todo || 0, approved: (FACTS[kind].mockups || {}).approved || 0 } }) }) : routes && routes(url)) });
@@ -707,4 +707,19 @@ test('attention cards and list rows open the project without a step; the Shortli
   assert.ok(!/Your next step/.test(code));
   assert.match(read('portal/dashboard/shortlist-tab.js'), /' \\u00b7 revision ' \+ sheet\.revision/);
   assert.match(read('portal/dashboard/index.html'), /id="projectNote"[\s\S]*id="projectDetails"/);
+});
+test('wording: Action needed / Pending Cyndi everywhere a status is named (badges, tabs, board, legend, tooltips, mini steppers); the old labels are gone', () => {
+  for (const f of ['portal/dashboard/project-views.js', 'portal/dashboard/tabs-common.js', 'portal/dashboard/mockups-tab.js', 'portal/dashboard/index.html']) {
+    const code = read(f);
+    assert.ok(!/['"`>]Your turn|['"`>]With Cyndi|['"`>]Your review['"`<]|Needs your attention/.test(code), `${f}: the old status labels are gone`);
+  }
+  const pv = read('portal/dashboard/project-views.js');
+  assert.match(pv, /TABS = \[\['all', 'All'\], \['you', 'Action needed'\], \['cyndi', 'Pending Cyndi'\], \['done', 'Completed'\]\]/);
+  assert.match(pv, /COLUMNS = \[\['you', 'Action needed'\], \['cyndi', 'Pending Cyndi'\], \['done', 'Completed'\]\]/);
+  assert.match(pv, /\['done', 'Done'\], \['current', 'Action needed'\], \['waiting', 'Pending Cyndi'\], \['locked', 'Not yet'\]/, 'legend');
+  assert.match(pv, /current: 'action needed', waiting: 'pending Cyndi'/, 'tooltips and screen-reader text');
+  const steps = readFileSync(new URL('../functions/_lib/project-steps.js', import.meta.url), 'utf8');
+  assert.match(steps, /text: 'Action needed', tone: 'action'/); assert.match(steps, /text: 'Pending Cyndi', tone: 'wait'/);
+  assert.match(read('portal/dashboard/mockups-tab.js'), /\['review', 'Action needed', \['submitted'\], 'amber'\][\s\S]*\['cyndi', 'Pending Cyndi', \['todo', 'returned'\], 'blue'\]/);
+  assert.match(read('portal/dashboard/tabs-common.js'), /WAITING_PREFIX = 'Waiting for Cyndi: '/, 'the detailed waiting texts keep their wording');
 });
