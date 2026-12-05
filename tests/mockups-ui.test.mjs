@@ -811,7 +811,7 @@ test('workspace: no version compare and no history of earlier rounds, no e-mail 
   assert.ok(!/compare|history of|earlier round/i.test(code.replace(/removed\.length|tb-history/g, '')), 'nothing to compare');
   assert.ok(!/e-?mail/i.test(code));
   const css = src('portal/dashboard/tabs.css');
-  assert.match(css, /\.mw\{display:grid;grid-template-columns:minmax\(0,280px\) minmax\(0,1fr\) minmax\(0,300px\)/, 'list | preview (the rest) | panel <= 300'); assert.match(css, /\.wrap:has\(#view-tab-mockups\.active\)\{max-width:1360px\}/, 'the page column grows for this step'); assert.match(css, /\.mw>\*\{min-width:0\}/); assert.match(css, /\.mw-itext b\{display:-webkit-box;-webkit-line-clamp:2/, 'names clamp to 2 lines'); assert.match(css, /\.mw-preview,\.mw-panel\{position:relative;z-index:1;isolation:isolate/, 'own stacking context'); assert.ok(!/\.mw-bar\{/.test(css));
+  assert.match(css, /\.mw\{display:grid;grid-template-columns:minmax\(0,260px\) minmax\(0,1fr\) minmax\(0,280px\)/, 'list 260 | preview (the rest) | panel 280'); assert.ok(!/1360px|#view-tab-mockups\.active\)\{max-width/.test(css), 'the page keeps the normal 1120 px content width'); assert.match(css, /\.mw>\*\{min-width:0\}/); assert.match(css, /\.mw-itext b\{display:-webkit-box;-webkit-line-clamp:2/, 'names clamp to 2 lines'); assert.match(css, /\.mw-preview,\.mw-panel\{position:relative;z-index:1;isolation:isolate/, 'own stacking context'); assert.ok(!/\.mw-bar\{/.test(css));
   assert.match(css, /@media\(max-width:700px\)\{\.mw\{grid-template-columns:minmax\(0,1fr\)\}/, 'stacked on a narrow screen');
   assert.match(css, /body\.in-project #view-tab-mockups \.tb-bar\{display:none\}/, 'inside a project the queue replaces the status filter');
 });
