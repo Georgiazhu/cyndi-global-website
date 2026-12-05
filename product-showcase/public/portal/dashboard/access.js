@@ -16,8 +16,8 @@
 (function () {
   'use strict';
   var NAV_ITEMS = [
-    { key: 'catalog', label: 'Catalog', any: [] },
     { key: 'projects', label: 'Projects', any: ['shortlist.view'] },
+    { key: 'catalog', label: 'Catalog', any: [] },
     { key: 'purchase-orders', label: 'Purchase Orders', any: ['order.view'] },
     { key: 'requisitions', label: 'Requisitions', any: ['redemption.manage', 'delivery.plan'] },
     { key: 'inventory', label: 'Inventory', any: ['inventory.view'] },
