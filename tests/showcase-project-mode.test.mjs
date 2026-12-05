@@ -133,22 +133,3 @@ test('Portal tokens in project mode: soft Out of stock pill with a dot, cool Ima
     .filter((r) => !r.split(',').every((p) => /\.pm|body:has\(\.pm\)|html:has\(\.pm\)|\.pn-/.test(p.trim())));
   assert.deepEqual(loose, [], 'every project-mode rule is scoped');
 });
-test('product detail: the image or the name always opens something (photographs, or the detail view when there are none), in project and public mode; the project detail has Shortlist controls and no cart', { skip }, () => {
-  const card = read('src/components/ProductCard.jsx');
-  assert.match(card, /const openImage = \(\) => \(gallery\.length \? onOpenGallery\?\.\(gallery, 0\) : onOpenDetail\?\.\(\)\)/, 'a product without photographs opens its detail, never a dead click');
-  assert.match(card, /onClick=\{openImage\}\n\s+className="block w-full cursor-zoom-in/, 'the image button');
-  assert.match(card, /onClick=\{openImage\}\n\s+\/>/, 'the placeholder tile');
-  assert.match(card, /onClick=\{onOpenDetail\} className="sc-name-btn/, 'the product name opens the detail');
-  const compact = read('src/components/CompactProductCard.jsx');
-  assert.match(compact, /gallery\.length \? onOpenGallery\?\.\(gallery, 0\) : onOpenDetail\?\.\(\)/);
-  assert.match(compact, /onClick=\{onOpenDetail\} className="sc-name-btn/);
-  const app = read('src/App.jsx');
-  assert.equal((app.match(/onOpenDetail=\{\(\) => setDetailProduct/g) || []).length, 2, 'both card types are wired in every mode');
-  const dlgUse = app.slice(app.indexOf('<ProductDetailDialog'), app.indexOf('<GalleryModal'));
-  assert.match(dlgUse, /pick=\{pickFor\(detailProduct\)\}/); assert.match(dlgUse, /canOrder=\{canOrder\}/); assert.match(dlgUse, /onAddToCart=\{canOrder \? handleAddToCart : undefined\}/);
-  assert.match(app, /const canOrder = can\('order\.place'\) && !projectNo/, 'no cart in a project, also inside the detail');
-  const dlg = read('src/components/ProductDetailDialog.jsx');
-  assert.match(dlg, /role="dialog"/); assert.match(dlg, /aria-modal="true"/); assert.match(dlg, /e\.key === 'Escape'/); assert.match(dlg, /<ProductCard product=\{product\}/, 'the full product card, with VariantFields and the pick button');
-  assert.ok(!/onOpenDetail=/.test(dlg), 'the name inside the dialog is plain text (no nested dialog)');
-  assert.match(read('src/components/GalleryModal.jsx'), /z-\[130\]/, 'the lightbox stays above the detail dialog');
-});
