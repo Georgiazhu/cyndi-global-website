@@ -86,14 +86,18 @@ test('admin tabs: Showcase and Shortlist use the real routes; Shortlist stays re
 const haveShowcase = existsSync(new URL('src/data/selection.js', SHOWCASE));
 const sel = haveShowcase ? await import(new URL('src/data/selection.js', SHOWCASE).href) : null;
 test('showcase app: ?project= and ?return= are read and validated; the back link is the Shortlist tab with the project', { skip: !haveShowcase }, () => {
-  assert.deepEqual(sel.readProjectParams('?project=PRJ-26-001&return=shortlist'), { projectNo: 'PRJ-26-001', invalid: false, returnTo: 'shortlist' });
-  assert.deepEqual(sel.readProjectParams(''), { projectNo: '', invalid: false, returnTo: '' });
+  assert.deepEqual(sel.readProjectParams('?project=PRJ-26-001&return=shortlist'), { projectNo: 'PRJ-26-001', invalid: false, returnTo: 'shortlist', embed: false });
+  assert.deepEqual(sel.readProjectParams(''), { projectNo: '', invalid: false, returnTo: '', embed: false });
+  assert.equal(sel.readProjectParams('?project=PRJ-26-001&embed=1').embed, true, 'embed needs a valid project and embed=1');
+  assert.equal(sel.readProjectParams('?embed=1').embed, false);
+  assert.equal(sel.readProjectParams('?project=nope&embed=1').embed, false);
   for (const bad of ['?project=x', '?project=PRJ-26-1', '?project=<script>', '?project=../etc', '?project=PRJ-26-001%0A']) {
     const r = sel.readProjectParams(bad);
     assert.equal(r.projectNo, '', bad); assert.equal(r.invalid, true, bad);
   }
   assert.equal(sel.readProjectParams('?project=PRJ-26-001&return=//evil.test').returnTo, '');
-  assert.equal(sel.backToShortlistUrl('PRJ-26-001'), '/portal/dashboard/#shortlist?project=PRJ-26-001');
+  assert.equal(sel.backToShortlistUrl('PRJ-26-001'), '/portal/dashboard/?project=PRJ-26-001&step=shortlist');
+  assert.equal(sel.backToProjectUrl('PRJ-26-001'), '/portal/dashboard/?project=PRJ-26-001');
 });
 test('showcase app: an add is one PUT with an add operation, the revision of a draft, and no price or stock', { skip: !haveShowcase }, async () => {
   const calls = [];
@@ -120,7 +124,7 @@ test('showcase app: server refusals map to one plain sentence; a stale or confir
   assert.deepEqual(Object.keys(sel.addErrorMessage(stale)), ['text', 'reload']);
   assert.equal(sel.addErrorMessage(stale).reload, true);
   const confirmed = sel.addErrorMessage(await fail(409, { error: 'x', code: 'NOT_DRAFT' }));
-  assert.match(confirmed.text, /Selection confirmed\. Reopen it in Shortlist to make changes\./);
+  assert.match(confirmed.text, /Submitted to Cyndi\. Reopen it in the Shortlist step to make changes\./);
   assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'NOT_IN_SHOWCASE' })).text, /off the Showcase/);
   assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'DUPLICATE_LINE' })).text, /already on the Shortlist/);
   assert.match(sel.addErrorMessage(await fail(400, { error: 'x', code: 'INVALID_COLOUR' })).text, /Ask Cyndi/);
@@ -139,7 +143,7 @@ test('showcase app: sources have the project bar, the picker, the tray, no raw H
   assert.match(app, /readProjectParams\(window\.location\.search\)/);
   assert.ok(!/projects\.js|addToShortlist|createProject/.test(app), 'the old dashboard-action helpers are not used');
   assert.ok(!existsSync(new URL('src/data/projects.js', SHOWCASE)), 'retired helper file removed');
-  for (const f of ['src/App.jsx', 'src/data/selection.js', 'src/data/picking.js', 'src/components/ProjectBar.jsx', 'src/components/ProjectPickerDialog.jsx', 'src/components/SelectionTray.jsx', 'src/components/PickButton.jsx']) {
+  for (const f of ['src/App.jsx', 'src/data/selection.js', 'src/data/picking.js', 'src/components/ProjectBar.jsx', 'src/components/ProjectPickerDialog.jsx', 'src/components/ShortlistDrawer.jsx', 'src/components/PickButton.jsx']) {
     assert.ok(!/dangerouslySetInnerHTML|innerHTML|eval\(/.test(read(f, SHOWCASE)), f);
   }
   const dialog = read('src/components/PickButton.jsx', SHOWCASE);

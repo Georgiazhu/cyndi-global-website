@@ -270,14 +270,14 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   assert.ok(!unknownMe.btn(/Confirm|Save|Reopen|Pick (more products|products in Showcase)/), 'when capabilities are unknown, no write control is shown');
 });
 
-test('Shortlist: revision label and fingerprint tooltip, no version history, draft-first order', async () => {
+test('Shortlist: fingerprint tooltip on the status chip, no revision label, no version history, draft-first order', async () => {
   const p1 = project(sheet({ revision: 2, status: 'confirmed' }), { projectNo: 'PRJ-26-005', title: 'Older' });
   const p2 = project(sheet(), { projectNo: 'PRJ-26-006', title: 'Has draft' });
   const c = await portal({ shortlist: J({ projects: [p1, p2] }) });
   assert.match(c.html(), /title="Fingerprint a41f09c2"/);
   const names = allNodes(c.section).filter((n) => n.tag === 'h3').map((n) => n.textContent);
   assert.deepEqual(names, ['Has draft', 'Older']);
-  assert.match(c.text(), /revision 2/); assert.match(c.text(), /revision 3/);
+  assert.doesNotMatch(c.text(), /revision \d/, 'the technical revision number is not shown');
   assert.doesNotMatch(c.text(), /History|Superseded|Version history|\bv\d\b|version/i, 'one sheet per project: no history, no version wording');
   assert.equal(allNodes(c.section).filter((n) => n.tag === 'details' && /tb-history/.test(n.attrs.class || '')).length, 0);
   assert.ok(!c.html().includes('value="superseded"'), 'no Superseded status filter');
@@ -896,4 +896,25 @@ test('Shortlist review: lines are grouped by product with stat tiles; a designer
   assert.match(submit.attrs.title, /Only your company admin can submit the Shortlist to Cyndi/);
   assert.ok(designer.btn(/^Save draft$/), 'the designer edits the draft');
   assert.match(designer.text(), /Draft\. You can edit it\. Your company admin submits it to Cyndi\./);
+});
+test('Shortlist review: no technical revision label; a sticky footer shows the live totals and holds the actions', async () => {
+  const lines = [
+    line({ lineNo: 1, productId: 'p1', name: 'Hoodie', colorName: 'Black', size: 'S', qty: 10, unitPrice: 20 }),
+    line({ lineNo: 2, productId: 'p2', name: 'Cap', colorName: 'Navy', size: 'OS', qty: 5, unitPrice: 10 }),
+  ];
+  const c = await portal({ shortlist: J({ projects: [project([sheet({ lines })])] }) });
+  assert.ok(!/revision \d/.test(c.text()), 'the revision number is not shown');
+  const footer = allNodes(c.section).find((n) => n.hasClass('sl-footer'));
+  assert.ok(footer, 'sticky footer');
+  const sum = allNodes(footer).find((n) => n.hasClass('sl-foot-sum'));
+  assert.equal(sum.textContent, '2 products · 15 pcs · est. $250.00');
+  assert.ok(buttonsWithText(footer, /^Submit to Cyndi$/).length === 1 && buttonsWithText(footer, /^Save draft$/).length === 1);
+  const qty = allNodes(c.section).filter((n) => n.tag === 'input' && n.attrs.type === 'number')[0];
+  qty.value = '30'; c.fire(qty, 'input');
+  assert.equal(sum.textContent, '2 products · 35 pcs · est. $650.00', 'the totals follow the quantities on screen');
+  const css = readFileSync(new URL('portal/dashboard/tabs.css', PUBLIC), 'utf8');
+  assert.match(css, /\.sl-footer\{position:sticky;bottom:0/);
+  assert.match(css, /body\.in-project #view-tab-shortlist \.tb-bar\{display:none\}/, 'no Refresh bar inside a project');
+  const viewer = await portal({ caps: CAPS.viewer, shortlist: J({ projects: [project([sheet({ lines })])] }) });
+  assert.ok(!allNodes(viewer.section).some((n) => n.hasClass('sl-footer') && buttonsWithText(n, /Submit/).length), 'a viewer has no Submit button');
 });

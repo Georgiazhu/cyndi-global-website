@@ -642,21 +642,19 @@ test('a search that hides everything says what it searched for and offers Clear 
   }
 });
 
-test('Showcase step mounts the in-portal Showcase (once) when the script is loaded, and falls back to the link page otherwise', async () => {
-  const items = [{ productId: 'tee', sku: 'T-1', name: 'Tee', image: '', note: '', sort: 0, colors: [], sizes: [] }];
-  const routes = (url) => {
-    if (url === '/api/client/projects/PRJ-26-001/showcase') return J({ project: { projectNo: 'PRJ-26-001' }, showcase: { status: 'published' }, items, sheet: null });
-    if (url.startsWith('/api/client/shortlist')) return J({ projects: [] });
-    return undefined;
-  };
-  const ctx = await page({ search: '?project=PRJ-26-001&step=showcase', extraFiles: ['portal/dashboard/showcase-step.js'], routes });
-  await flush();
+test('Showcase step: the Showcase app in project mode for THIS project in a frame under the stepper, mounted once; no frame while the list is not ready', async () => {
+  const ctx = await page({ search: '?project=PRJ-26-001&step=showcase' });
+  const frames = () => allNodes(ctx.project).filter((n) => n.tag === 'iframe');
+  assert.equal(frames().length, 1);
+  assert.equal(frames()[0].attrs.src, '/showcase/?project=PRJ-26-001&embed=1');
+  assert.match(frames()[0].attrs.title, /Showcase for PRJ-26-001/);
+  assert.ok(allNodes(ctx.project).some((n) => n.tag === 'a' && n.attrs.href === '/showcase/?project=PRJ-26-001&return=shortlist'), 'a link to the full page stays');
   assert.equal(ctx.views.at(-1)[0], 'project');
-  assert.match(texts(ctx.project), /Your draft/);
-  assert.ok(allNodes(ctx.project).some((n) => n.hasClass('sc-card')));
-  const before = ctx.fetches().filter((u) => u.includes('/showcase')).length;
   await ctx.T.request('PUT', '/api/client/projects/PRJ-26-001/selection', { lines: [] }); await flush();
-  assert.equal(ctx.fetches().filter((u) => u.includes('/showcase')).length, before, 'a refresh of the project does not mount the Showcase again');
-  const plain = await page({ search: '?project=PRJ-26-001&step=showcase' });
-  assert.ok(allNodes(plain.project).some((n) => n.tag === 'a' && /\/showcase\/\?project=PRJ-26-001/.test(n.attrs.href || '')), 'without the script the link page stays');
+  assert.equal(frames().length, 1, 'a refresh of the project does not reload the frame');
+  const waiting = await page({ search: '?project=PRJ-26-002&step=showcase' });
+  assert.equal(allNodes(waiting.project).filter((n) => n.tag === 'iframe').length, 0);
+  assert.match(texts(waiting.project), /Waiting for Cyndi: preparing your showcase/);
+  const viewer = await page({ search: '?project=PRJ-26-001&step=showcase', caps: capsForRole('client_buyer') });
+  assert.equal(allNodes(viewer.project).filter((n) => n.tag === 'iframe').length, 0, 'a role without shortlist.view gets no project Showcase');
 });

@@ -240,8 +240,7 @@
     var fp = sheet.contentHash ? 'Fingerprint ' + String(sheet.contentHash).slice(0, 8) : null;
     var count = lines.length;
     box.appendChild(h('div', { class: 'tb-sheet-head' }, [
-      h('b', { class: 'tb-ver', title: fp, text: 'revision ' + (sheet.revision == null ? '?' : sheet.revision) }),
-      T.chip(status),
+      h('span', { title: fp || '' }, T.chip(status)),
       h('span', { class: 'tb-sub', text: count + (count === 1 ? ' line · ' : ' lines · ') + lineQty({ lines: lines }) + ' pcs' }),
       sheet.confirmedAt ? h('span', { class: 'tb-sub', text: 'Confirmed ' + T.when(sheet.confirmedAt) + (sheet.confirmedByName ? ' by ' + sheet.confirmedByName : '') }) : null
     ]));
@@ -276,14 +275,10 @@
     } else {
       box.appendChild(renderTable(sheet, lines, editable, wc, function () { updateButtons(); }));
     }
-    var sub = can('price.view') ? (T.money(sheet.priceSubtotal) !== null ? sheet.priceSubtotal : sheet.total) : null;
-    if (can('price.view') && T.money(sub) !== null) {
-      box.appendChild(h('p', { class: 'tb-hint', text: 'Indicative total ' + T.money(sub) + ' (not a quote).' }));
-    }
-
-    // buttons
+    // buttons (the sticky footer: totals on the left, the actions on the right)
     var saveBtn = null, confirmBtn = null, reopenBtn = null;
-    var row = h('div', { class: 'tb-btnrow' });
+    var row = h('div', { class: 'sl-actions' });
+    var sumEl = h('span', { class: 'sl-foot-sum', role: 'status' });
     if (editable) {
       saveBtn = h('button', { type: 'button', class: 'btn line small', text: 'Save draft', onclick: function () { saveDraft(p, sheet, wc, buttons(), showMsg); } });
       if (addBtn && lines.length) row.appendChild(addBtn); // with no lines the same button sits in the empty state above
@@ -304,9 +299,22 @@
       row.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Pick more products', disabled: true, title: 'Reopen to change' }));
       row.appendChild(h('span', { class: 'tb-hint', text: 'Reopen to change' }));
     }
-    if (row.firstChild) box.appendChild(row);
+    if (row.firstChild) box.appendChild(h('div', { class: 'sl-footer' }, [sumEl, row]));
     function buttons() { return [saveBtn, confirmBtn, reopenBtn, addBtn]; }
+    // "2 products · 185 pcs · est. $5,250" follows the quantities on screen; the estimate needs price.view and a unit price on the lines.
+    function drawSum() {
+      var cur = wc ? wc.lines : lines;
+      var prods = {}; cur.forEach(function (l) { prods[l.productId] = true; });
+      var n = Object.keys(prods).length;
+      var text = n + (n === 1 ? ' product' : ' products') + ' · ' + lineQty({ lines: cur }) + ' pcs';
+      if (can('price.view')) {
+        var priced = cur.filter(function (l) { return T.money(l.unitPrice) !== null && Number.isFinite(Number(l.qty)); });
+        if (priced.length) text += ' · est. ' + T.money(priced.reduce(function (a, l) { return a + Number(l.unitPrice) * Number(l.qty); }, 0));
+      }
+      T.clear(sumEl); sumEl.appendChild(global.document.createTextNode(text));
+    }
     function updateButtons() {
+      drawSum();
       var bad = wc ? wc.lines.some(function (l) { return validateLine(l); }) : false;
       if (saveBtn) saveBtn.disabled = !wc.dirty || bad;
       if (confirmBtn) {
@@ -340,7 +348,7 @@
       if (entry.first && entry.group.length > 1 && tr.children[1]) tr.children[1].appendChild(h('div', { class: 'tb-subline', text: lineQty({ lines: entry.group }) + ' pcs in ' + entry.group.length + ' variants' }));
       return tr;
     });
-    var wrap = h('div', null, I.table({ title: 'Selected products', head: I.shortlistHead(showPrice, editable), rows: rows, caption: 'Selection sheet, revision ' + sheet.revision }));
+    var wrap = h('div', null, I.table({ title: 'Selected products', head: I.shortlistHead(showPrice, editable), rows: rows, caption: 'Selection sheet' }));
     if (showPrice) wrap.appendChild(h('div', { class: 'tb-hint', text: 'Prices are indicative, not a quote.' }));
     return wrap;
   }
@@ -421,8 +429,7 @@
     if (!PROJECT_NO.test(no)) return null;
     var url = T.showcaseUrl(no);
     var label = String(p.title || no);
-    var inPortal = !!(global.CyndiPortal && typeof global.CyndiPortal.go === 'function');
-    var open = function () { if (inPortal) global.CyndiPortal.go(no, 'showcase'); else T.navigate(url); };
+    var open = function () { if (global.CyndiPortal && typeof global.CyndiPortal.go === 'function') global.CyndiPortal.go(no, 'showcase'); else T.navigate(url); };
     var btn = h('button', { type: 'button', class: prominent ? 'btn' : 'btn line small', text: prominent ? 'Pick products in Showcase' : 'Pick more products', 'data-href': url, onclick: function () {
       if (T.preview) { var t = 'Preview: this opens the Showcase for project ' + label + ' (' + no + '). The Showcase is not opened from the preview.'; if (showMsg) showMsg(t, 'ok'); else S.ui.live.say(t, 'ok'); return; }
       if (!wc || !wc.dirty) { open(); return; }

@@ -229,7 +229,7 @@
     var mount = null;
     if (step === 'shortlist' && live && can('shortlist.view')) mount = 'shortlist';
     else if (step === 'mockups' && live && can('mockup.view')) mount = 'mockups';
-    else if (step === 'showcase' && live && can('shortlist.view') && global.CyndiShowcaseStep) mount = 'showcase';
+    else if (step === 'showcase' && live && can('shortlist.view')) mount = 'showcase';
     else if (step === 'order' && live) mount = 'order';
     if (mount) {
       if (S.mounted !== key) { S.mounted = key; mountLegacy(mount, p.projectNo); }
@@ -245,14 +245,29 @@
     else nodes = waitingPanel(s);
     fillProjectView(nodes);
   }
+  // The Showcase step: the Showcase app in project mode for THIS project, in a same-origin frame under the stepper (cookies and the Portal
+  // session are shared; the app hides its own header, hero, cart and footer with embed=1 and sends every link to the Portal to the top
+  // window). The frame is as tall as the visible window so the app's own tray, dialogs and gallery stay on screen; it scrolls inside.
+  function frameHeight(frame) {
+    var top = frame.getBoundingClientRect ? frame.getBoundingClientRect().top : 0;
+    var vh = global.innerHeight || 800;
+    return Math.max(520, Math.round(vh - Math.max(0, Math.min(top, vh * 0.35)) - 24));
+  }
+  function mountShowcase(no) {
+    setView('project', { project: no, step: 'showcase' });
+    var frame = h('iframe', { class: 'ps-showcase-frame', title: 'Showcase for ' + no, src: '/showcase/?project=' + enc(no) + '&embed=1', loading: 'eager' });
+    var fit = function () {
+      if (frame.isConnected === false) { if (global.removeEventListener) global.removeEventListener('resize', fit); return; }
+      frame.style.height = frameHeight(frame) + 'px';
+    };
+    frame.style.height = '640px';
+    var full = h('a', { class: 'tb-link ps-showcase-full', href: '/showcase/?project=' + enc(no) + '&return=shortlist', text: 'Open the Showcase in a full page' });
+    fillProjectView([h('div', { class: 'ps-showcase-host' }, [frame, h('p', { class: 'hint' }, full)])]);
+    if (global.addEventListener) global.addEventListener('resize', fit);
+    setTimeout(fit, 0);
+  }
   function mountLegacy(which, no) {
-    if (which === 'showcase') {
-      setView('project', { project: no, step: 'showcase' });
-      var box = h('div', { class: 'sc-host' });
-      fillProjectView([box]);
-      global.CyndiShowcaseStep.mount(box, { projectNo: no, can: can, goStep: function (st) { go(no, st); } });
-      return;
-    }
+    if (which === 'showcase') { mountShowcase(no); return; }
     if (which === 'order') { if (typeof global.openOrderForm === 'function') global.openOrderForm(no); return; }
     var mod = T.modules[which];
     if (mod && mod.select) mod.select(no);

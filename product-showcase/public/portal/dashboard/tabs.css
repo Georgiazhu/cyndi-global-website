@@ -511,66 +511,7 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px #F3F4F6}
 .ps-card .ps-prog-stage,.ps-card .ps-prog-next{white-space:normal}
 .ps-card-foot{margin-top:6px;padding-top:8px;border-top:1px solid #F1F3F6}
 
-/* ======== Phase 2: project Showcase (pick products) and Shortlist review ======== */
-.sc-layout{display:grid;grid-template-columns:minmax(0,1fr) 300px;gap:24px;align-items:start}
-.sc-main{min-width:0}
-.sc-toolbar{display:flex;flex-wrap:wrap;gap:12px;justify-content:space-between;align-items:center;margin:0 0 16px}
-.sc-pills{display:flex;gap:6px;flex-wrap:wrap}
-.sc-pill{display:inline-flex;align-items:center;gap:6px;border:1px solid #E7E9EE;background:#fff;color:#374151;border-radius:999px;padding:6px 8px 6px 14px;font-size:12px;font-weight:500}
-.sc-pill:hover{border-color:#C5CAD3}
-.sc-pill.on{border-color:#111418;color:#111418;font-weight:600}
-.sc-pill:focus-visible,.sc-close:focus-visible,.sc-qty:focus-visible,.sc-card .btn:focus-visible{outline:2px solid #111418;outline-offset:2px}
-.sc-search{min-width:240px}
-.sc-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:16px}
-.sc-card{display:flex;flex-direction:column;background:#fff;border:1px solid #E7E9EE;border-radius:14px;overflow:hidden;box-shadow:0 1px 2px rgba(17,20,24,.04)}
-.sc-card.picked{border-color:#BBF7D0}
-.sc-card:hover{border-color:#D1D5DB;box-shadow:0 2px 8px rgba(17,20,24,.08)}
-.sc-img{aspect-ratio:4/3;background:#F1F3F6;display:grid;place-items:center;overflow:hidden}
-.sc-img img{width:100%;height:100%;object-fit:cover;display:block}
-.sc-noimg{font-weight:700;color:#6B7280;font-size:18px}
-.sc-body{padding:12px 14px 4px;display:flex;flex-direction:column;gap:5px;flex:1}
-.sc-name{font-size:13.5px;font-weight:600;color:#111418;margin:0;line-height:1.3}
-.sc-sub{font-size:11.5px;color:#6B7280}
-.sc-dots{display:flex;gap:4px}
-.sc-dot{display:inline-block;width:12px;height:12px;border-radius:50%;border:1px solid #D9DCE3;background:#F1F3F6;vertical-align:-2px;margin-right:6px}
-.sc-dots .sc-dot{margin-right:0}
-.sc-price{font-size:12px;font-weight:600;color:#111418}
-.sc-note{font-size:11.5px;color:#374151;background:#F9FAFB;border-radius:8px;padding:6px 8px}
-.sc-foot{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 14px 14px}
-.sc-in{font-size:11px}
-.sc-summary{position:sticky;top:16px;background:#fff;border:1px solid #E7E9EE;border-radius:14px;padding:18px;box-shadow:0 1px 2px rgba(17,20,24,.04);display:flex;flex-direction:column;gap:12px}
-.sc-summary h2{font-size:14px;font-weight:600}
-.sc-sum-totals{display:flex;justify-content:space-between;font-size:12.5px}
-.sc-sum-totals span{color:#6B7280}
-.sc-sum-list{list-style:none;margin:0;padding:0;display:grid;gap:8px;max-height:280px;overflow:auto}
-.sc-sum-list li{display:flex;justify-content:space-between;gap:10px;font-size:12px;padding-bottom:8px;border-bottom:1px solid #F1F3F6}
-.sc-sum-name{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.sc-gone{color:#B42318}
-.sc-summary .hint{margin:0}
-/* drawer */
-.sc-overlay{position:fixed;inset:0;z-index:220;display:flex;justify-content:flex-end}
-.sc-backdrop{position:absolute;inset:0;background:rgba(17,20,24,.4)}
-.sc-drawer{position:relative;width:min(580px,100%);height:100%;background:#fff;box-shadow:-12px 0 40px rgba(17,20,24,.18);display:flex;flex-direction:column;outline:none}
-.sc-dr-head{display:flex;gap:14px;align-items:flex-start;padding:20px 20px 14px;border-bottom:1px solid #EEF0F3}
-.sc-dr-img{flex:0 0 64px;width:64px;height:64px;border-radius:12px;background:#F1F3F6;overflow:hidden;display:grid;place-items:center}
-.sc-dr-img img{width:100%;height:100%;object-fit:cover}
-.sc-dr-title{flex:1;min-width:0}
-.sc-dr-title h2{font-size:15px;font-weight:600;margin-bottom:3px}
-.sc-close{border:1px solid #E7E9EE;background:#fff;border-radius:999px;width:32px;height:32px;font-size:20px;line-height:1;color:#374151}
-.sc-dr-body{flex:1;overflow:auto;padding:16px 20px}
-.sc-tablewrap{overflow-x:auto;border:1px solid #E7E9EE;border-radius:12px}
-.sc-matrix{width:100%;border-collapse:collapse;font-size:12px}
-.sc-matrix th{background:#F9FAFB;font-size:11px;font-weight:600;color:#6B7280;padding:10px;text-align:center;border-bottom:1px solid #EEF0F3}
-.sc-matrix th:first-child{text-align:left}
-.sc-matrix td,.sc-matrix .sc-rowhead{padding:8px 10px;border-bottom:1px solid #F4F5F7;text-align:center}
-.sc-matrix tr:last-child td,.sc-matrix tr:last-child .sc-rowhead{border-bottom:0}
-.sc-rowhead{text-align:left!important;font-weight:500;white-space:nowrap}
-.sc-qty{width:60px;padding:7px 6px;border:1px solid #D9DCE3;border-radius:8px;text-align:center;font-size:13px;background:#fff}
-.sc-qty:disabled{background:#F9FAFB;color:#6B7280}
-.sc-dr-foot{padding:14px 20px 18px;border-top:1px solid #EEF0F3;display:grid;gap:10px}
-.sc-dr-actions{display:flex;align-items:center;justify-content:flex-end;gap:10px}
-.sc-dr-sum{margin-right:auto;font-size:12.5px;color:#374151}
-.sc-dr-sum b{color:#111418}
+/* ======== Phase 2: Shortlist review ======== */
 /* Shortlist review: stat tiles, grouped rows */
 .sc-stats{margin:6px 0 14px}
 .tb-table tr.sl-more td:nth-child(-n+3){border-top-color:transparent}
@@ -578,14 +519,23 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px #F3F4F6}
 .tb-table tr.sl-first td{border-top:1px solid #E7E9EE}
 .tb-table tr.sl-first:first-child td{border-top:0}
 .tb-table tr.sl-more td{border-bottom-style:dashed}
-@media(max-width:960px){.sc-layout{grid-template-columns:1fr}.sc-summary{position:static}.sc-search{min-width:0;width:100%}}
-@media(max-width:560px){.sc-drawer{width:100%}.sc-grid{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.sc-qty{width:56px}}
 
 #view-project .btn.line,#view-project .btn.gray{background:#fff;color:#111418;border-color:#D9DCE3}
 #view-project .btn.line:hover,#view-project .btn.gray:hover{background:#F6F7F9;border-color:#C5CAD3}
 
-.sc-imgwrap{display:block;width:100%;height:100%}
 body.in-project #view-tab-shortlist .tb-group>summary{display:none}
 body.in-project #view-tab-shortlist .tb-group{border:0;box-shadow:none;background:transparent;margin-top:0}
 body.in-project #view-tab-shortlist .tb-group-body{border-top:0;padding:0}
 .tb-table tr.sl-more td:nth-child(-n+3){color:transparent}
+
+.ps-showcase-host{margin:0 -4px}
+.ps-showcase-frame{display:block;width:100%;border:1px solid #E7E9EE;border-radius:14px;background:#fff}
+.ps-showcase-host .hint{margin:8px 4px 0;font-size:12px}
+
+/* Shortlist review: sticky footer with the totals and the actions; no technical labels or Refresh inside a project */
+body.in-project #view-tab-shortlist .tb-bar{display:none}
+body.in-project #view-tab-shortlist .tb-group,body.in-project #view-tab-shortlist .tb-sheet{overflow:visible}
+.sl-footer{position:sticky;bottom:0;z-index:30;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 20px;margin:18px 0 0;padding:12px 16px;background:rgba(255,255,255,.96);border:1px solid #E7E9EE;border-radius:14px;box-shadow:0 -4px 18px rgba(17,20,24,.08)}
+.sl-foot-sum{font-size:13px;font-weight:600;color:#111418}
+.sl-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.sl-actions .tb-hint{margin:0}
