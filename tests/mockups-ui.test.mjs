@@ -397,7 +397,7 @@ test('admin Mockups tab: one card per product; images from the admin file route;
   assert.match(body.textContent, /Next: round 2/); assert.match(body.textContent, /Reason: Too small/);
   assert.match(body.textContent, /Nice/);
   assert.ok(!buttonsWithText(body, /Approve|Return|Reply|Push/i).length, 'Cyndi cannot approve or return');
-  assert.ok(buttonsWithText(body, /^Post comment$/).length > 0, 'Cyndi can comment (text and up to 3 images)');
+  assert.ok(buttonsWithText(body, /^Post comment$/).length > 0, 'Cyndi can comment (text and up to 10 images)');
   assert.equal(buttonsWithText(body, /^Upload file$/).length, 2, 'only todo and returned mockups take files');
   assert.equal(buttonsWithText(body, /^Remove$/).length, 1, 'only the file in preparation can be removed');
   assert.match(body.textContent, /No longer in the selection \(1\)/);
@@ -669,20 +669,25 @@ test('gallery: only the newest round counts, a removed or hostile image never br
   assert.ok(!urls.includes('/api/client/mockup-files/500'), 'round 1 is not shown');
   assert.ok(urls.includes('/api/client/mockup-files/9%22%3E%3Cb%3E'), 'the id is URL-encoded inside the route'); assert.ok(!html(c.section).includes('<img src=x'));
 });
-test('comments with images: the picker takes up to 3 PNG / JPEG / WebP files of 10 MB, refuses the rest on the client side, and the post is multipart with the right field names', async () => {
+test('comments with images: the picker takes up to 10 PNG / JPEG / WebP files of 10 MB (25 MB together), refuses the rest on the client side, and the post is multipart with the right field names', async () => {
   const c = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
   const box = c.section.querySelector('.tb-commentbox');
   const input = box.querySelector('input[type=file]');
   assert.equal(input.attrs.accept, 'image/png,image/jpeg,image/webp'); assert.ok(input.hasAttribute('multiple'));
-  assert.match(box.textContent, /Up to 3 images, PNG, JPEG or WebP, 10 MB each/);
+  assert.match(box.textContent, /Up to 10 images, PNG, JPEG or WebP, 10 MB each, 25 MB together/);
   pickFiles(input, [{ name: 'a.svg', type: 'image/svg+xml', size: 10 }]);
-  assert.match(box.textContent, /Up to 3 images, PNG, JPEG or WebP, 10 MB each\./); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 0);
+  assert.match(box.textContent, /Up to 10 images, PNG, JPEG or WebP, 10 MB each, 25 MB together\./); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 0);
   pickFiles(input, [PNG('big.png', 11 * 1024 * 1024)]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 0);
-  const [f1, f2, f3, f4] = [PNG('1.png'), { name: '2.jpg', type: 'image/jpeg', size: 5 }, { name: '3.webp', type: 'image/webp', size: 5 }, PNG('4.png')];
+  const [f1, f2] = [PNG('1.png'), { name: '2.jpg', type: 'image/jpeg', size: 5 }];
   pickFiles(input, [f1, f2]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 2);
-  pickFiles(input, [f3, f4]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 3, 'a 4th image is refused');
-  assert.match(box.querySelector('.tb-msg-err').textContent, /Up to 3 images/);
-  click(buttonsWithText(box, /^Remove$/)[2]); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 2, 'a picked image can be removed again');
+  pickFiles(input, Array.from({ length: 9 }, (_, i) => PNG(`m${i}.png`))); assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 10, 'an 11th image is refused');
+  assert.match(box.querySelector('.tb-msg-err').textContent, /Up to 10 images/);
+  for (let i = 0; i < 8; i += 1) click(buttonsWithText(box, /^Remove$/)[2]);
+  assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 2, 'a picked image can be removed again');
+  pickFiles(input, [PNG('big1.png', 10 * 1024 * 1024), PNG('big2.png', 10 * 1024 * 1024), PNG('big3.png', 10 * 1024 * 1024)]);
+  assert.match(box.querySelector('.tb-msg-err').textContent, /together can be at most 25 MB/);
+  assert.equal(box.querySelectorAll('.tb-pickedlist li').length, 4, 'two 10 MB images fit under 25 MB, the third does not');
+  for (let i = 0; i < 2; i += 1) click(buttonsWithText(box, /^Remove$/)[2]);
   const ta = box.querySelector('textarea'); ta.value = 'See the marks'; fire(ta, 'input');
   click(c.btn(/^Post comment$/)); await flush();
   const post = c.posts()[0];
@@ -698,10 +703,11 @@ test('request changes with images: the panel has the same picker, sends multipar
   const c = await portal({ groups: [group([card({ round: 3 })])], extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
   const form = c.section.querySelector('.mw-change');
   const input = form.querySelector('input[type=file]');
-  assert.ok(input && /Up to 3 images/.test(form.textContent));
-  const [a, b, x, y] = [PNG('a.png'), PNG('b.png'), PNG('c.png'), PNG('d.png')];
-  pickFiles(input, [a, b, x, y]);
-  assert.equal(form.querySelectorAll('.tb-pickedlist li').length, 3, 'the 4th image is refused');
+  assert.ok(input && /Up to 10 images/.test(form.textContent));
+  const [a, b, x] = [PNG('a.png'), PNG('b.png'), PNG('c.png')];
+  pickFiles(input, [a, b, x, ...Array.from({ length: 8 }, (_, i) => PNG(`z${i}.png`))]);
+  assert.equal(form.querySelectorAll('.tb-pickedlist li').length, 10, 'the 11th image is refused');
+  for (let i = 0; i < 7; i += 1) click(buttonsWithText(form, /^Remove$/)[3]);
   const ta = form.querySelector('textarea'); ta.value = 'Make it bigger'; fire(ta, 'input');
   click(c.btn(/^Request changes$/)); await flush();
   const post = c.posts()[0];
@@ -729,7 +735,7 @@ test('images in comments and in the return reason: small thumbnails from the com
   assert.equal(viewerSrc(c), '/api/client/mockup-files/42?kind=comment'); assert.match(viewerOf(c).textContent, /2 \/ 2/);
   keydown(c, 'Escape');
 });
-test('admin: several images are uploaded one request each (up to 6), the 7th is blocked client-side, the first image is labelled Main image, Up / Down post the new order', async () => {
+test('admin: several images are uploaded one request each (up to 12), the 13th is blocked client-side, the first image is labelled Main image, Up / Down post the new order', async () => {
   const prep = [7, 8, 9].map((id, i) => ({ id, label: `Img ${i + 1}`, contentType: 'image/png', size: 100, round: null, uploadedBy: 'ops', position: i + 1 }));
   const c = await admin({ open: 'mockups', routes: (u, m) => (m === 'GET' ? J({ groups: [adminGroup([adminMock({ files: prep })])] }) : J({ ok: true }, 201)) });
   const body = c.body();
@@ -743,20 +749,20 @@ test('admin: several images are uploaded one request each (up to 6), the 7th is 
   // upload: the input takes several files; more than the room left is refused before any request
   const file = allNodes(c.body()).find((n) => n.tag === 'input' && n.attrs.type === 'file');
   assert.ok(file.hasAttribute('multiple'));
-  const [p, q, r, s] = [PNG('p.png'), PNG('q.png'), PNG('r.png'), PNG('s.png')];
-  file.files = [p, q, r, s]; fire(file, 'change');
-  assert.match(c.body().textContent, /A design holds up to 6 images \(3 already uploaded\)\./); assert.equal(buttonsWithText(c.body(), /^Upload file$/)[0].disabled, true);
+  const [p, q] = [PNG('p.png'), PNG('q.png')];
+  file.files = [p, q, ...Array.from({ length: 8 }, (_, i) => PNG(`x${i}.png`))]; fire(file, 'change');
+  assert.match(c.body().textContent, /A design holds up to 12 images \(3 already uploaded\)\./); assert.equal(buttonsWithText(c.body(), /^Upload file$/)[0].disabled, true);
   file.files = [p, q]; fire(file, 'change');
   click(buttonsWithText(c.body(), /^Upload file$/)[0]); await flush();
   const posts = c.writes().filter((x) => x.url === '/api/admin/mockups/303/files');
   assert.equal(posts.length, 2); assert.deepEqual(posts.map((x) => x.body.get('file')), [p, q]);
   assert.match(c.body().textContent, /Submit round 1 to client/); assert.match(c.body().textContent, /replace/);
-  const seventh = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([adminMock({ files: [...prep, ...[10, 11, 12].map((id) => ({ ...prep[0], id }))] })])] }) });
+  const seventh = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([adminMock({ files: [...prep, ...[10, 11, 12, 13, 14, 15, 16, 17, 18].map((id) => ({ ...prep[0], id }))] })])] }) });
   const f6 = allNodes(seventh.body()).find((n) => n.tag === 'input' && n.attrs.type === 'file');
   f6.files = [p]; fire(f6, 'change');
-  assert.match(seventh.body().textContent, /A design holds up to 6 images \(6 already uploaded\)\./);
+  assert.match(seventh.body().textContent, /A design holds up to 12 images \(12 already uploaded\)\./);
 });
-test('admin: the gallery shows the submitted set from the admin route, Cyndi can comment with up to 3 images, comment images use the admin route, nothing else is reachable', async () => {
+test('admin: the gallery shows the submitted set from the admin route, Cyndi can comment with up to 10 images, comment images use the admin route, nothing else is reachable', async () => {
   const sent = setOf(3).map((f) => ({ ...f, uploadedBy: 'ops' }));
   const comments = [{ id: 1, side: 'client', author: 'Fei', at: '2026-11-22T09:00', body: 'Nice', kind: 'comment', images: [{ id: 61, contentType: 'image/png', position: 1 }] }];
   const c = await admin({ open: 'mockups', routes: (u, m) => (m === 'GET' ? J({ groups: [adminGroup([adminMock({ id: 305, status: 'submitted', round: 1, contentHash: HASH, files: sent, comments })])] }) : J({ ok: true })) });

@@ -19,6 +19,7 @@ export const MIGRATIONS_0022 = {
   C: '0022_mockup_images_finish.sql',
   D: '0022b_mockup_images_after_deploy.sql',  // replaces the file-freeze trigger of 0021c (reorder) and guards the comment images
 };
+export const MIGRATIONS_0023 = { A: '0023_mockup_comment_images_limit.sql' }; // comment images 3 -> 10 (table rebuild)
 export const T0 = '2026-03-01T10:00:00.000Z';
 // Accounts of tenancy-fixture: 6 admin-a (client 7), 8 viewer-a (client 7), 10 admin-b (client 8).
 export const A_ADMIN = { kind: 'client_user', id: '6' };

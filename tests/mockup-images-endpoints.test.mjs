@@ -1,5 +1,5 @@
 // HTTP tests of multi-image designs and images in comments / return reasons: POST /api/admin/mockups/:id/files (up to 6), /reorder,
-// /api/admin/mockups/:id/comments, /api/client/mockups/:id/comments and /return (JSON or multipart with up to 3 images), and the access-checked
+// /api/admin/mockups/:id/comments, /api/client/mockups/:id/comments and /return (JSON or multipart with up to 10 images), and the access-checked
 // file routes with ?kind=comment. Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/mockup-images-endpoints.test.mjs
 // The handlers run against the in-memory D1 with the real migrations (0021 + 0022) and an in-memory R2. Every name and id is made up.
 import { test } from 'node:test';
@@ -55,14 +55,14 @@ async function world(opts) {
 }
 const noKeys = (v) => assert.ok(!/mockups\/\d|r2_key|assets\/\d/.test(JSON.stringify(v)), 'no storage key in a response');
 
-test('design images over HTTP: up to 6 images, the 7th is 409 FILE_LIMIT and stores nothing; only Cyndi uploads; a bad file is refused with the same codes as before', async () => {
+test('design images over HTTP: up to 12 images, the 13th is 409 FILE_LIMIT and stores nothing; only Cyndi uploads; a bad file is refused with the same codes as before', async () => {
   const w = await world();
   const id = mockupIds(w).p1;
-  const bodies = [png(1), jpeg(2), webp(3), png(4), jpeg(5), webp(6)];
+  const bodies = [png(1), jpeg(2), webp(3), png(4), jpeg(5), webp(6), png(7), jpeg(8), webp(9), png(10), jpeg(11), webp(12)];
   for (const b of bodies) assert.equal((await w.upload(id, b)).status, 201);
   const keys = w.bucket.keys().length;
-  const seventh = await w.upload(id, png(7));
-  assert.equal(seventh.status, 409); assert.equal((await jsonOf(seventh)).code, 'FILE_LIMIT'); assert.match((await jsonOf(seventh)).error, /up to 6 images/);
+  const seventh = await w.upload(id, png(13));
+  assert.equal(seventh.status, 409); assert.equal((await jsonOf(seventh)).code, 'FILE_LIMIT'); assert.match((await jsonOf(seventh)).error, /up to 12 images/);
   assert.equal(w.bucket.keys().length, keys);
   for (const [bytes, status, code] of [[SVG, 400, 'UNSUPPORTED_FILE_TYPE'], [GIF, 400, 'UNSUPPORTED_FILE_TYPE'], [PDF, 400, 'UNSUPPORTED_FILE_TYPE'], [FAKE_PNG_TEXT, 400, 'UNSUPPORTED_FILE_TYPE'], [mb(10, 1), 413, 'FILE_TOO_LARGE']]) {
     const r = await w.upload(mockupIds(w).p3, bytes);
@@ -70,7 +70,7 @@ test('design images over HTTP: up to 6 images, the 7th is 409 FILE_LIMIT and sto
   }
   for (const who of ['admin', 'designer', 'viewer', 'adminB', undefined]) assert.equal((await w.upload(id, png(9), w.cookies[who] ?? null)).status, 401, `${who} cannot upload a design image`);
   const view = await w.adminView(id);
-  assert.deepEqual(view.files.map((f) => f.position), [1, 2, 3, 4, 5, 6]); noKeys(view);
+  assert.deepEqual(view.files.map((f) => f.position), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]); noKeys(view);
   assert.equal((await w.submit(id)).status, 200);
 });
 test('reorder over HTTP: the whole new order in one request, the first image becomes the main one and what the client gets; refusals leave the order alone', async () => {
@@ -133,13 +133,13 @@ test('comment images over HTTP: client_admin, client_designer and Cyndi send up 
   const audits = rows(w.sqlite, "SELECT after_json FROM audit_log WHERE action = 'mockup.comment'").map((r) => r.after_json).join(' ');
   assert.ok(!/Look at this|mockups\//.test(audits));
 });
-test('comment image limits over HTTP: 4 images, wrong type, wrong magic bytes, over 10 MB, a non-file value: refused, and nothing is stored (no comment, no object)', async () => {
+test('comment image limits over HTTP: 11 images, wrong type, wrong magic bytes, over 10 MB, a non-file value: refused, and nothing is stored (no comment, no object)', async () => {
   const w = await world();
   const id = mockupIds(w).p1;
   await w.design(id);
   const base = w.bucket.keys().length;
   const cases = [
-    [[png(1), png(2), png(3), png(4)], 409, 'FILE_LIMIT'], [[png(1), SVG], 400, 'UNSUPPORTED_FILE_TYPE'], [[GIF], 400, 'UNSUPPORTED_FILE_TYPE'],
+    [Array.from({ length: 11 }, (_, i) => png(i + 1)), 409, 'FILE_LIMIT'], [[png(1), SVG], 400, 'UNSUPPORTED_FILE_TYPE'], [[GIF], 400, 'UNSUPPORTED_FILE_TYPE'],
     [[PDF], 400, 'UNSUPPORTED_FILE_TYPE'], [[FAKE_PNG_TEXT], 400, 'UNSUPPORTED_FILE_TYPE'], [[png(1), mb(10, 1)], 413, 'FILE_TOO_LARGE'], [[png(1), 'not a file'], 400, 'INVALID_INPUT'],
   ];
   for (const [images, status, code] of cases) {
@@ -149,10 +149,16 @@ test('comment image limits over HTTP: 4 images, wrong type, wrong magic bytes, o
     }
   }
   assert.equal(w.bucket.keys().length, base); assert.equal(count(w.sqlite, 'mockup_comments'), 0); assert.equal(count(w.sqlite, 'mockup_comment_images'), 0);
-  // exactly 3 images of exactly 10 MB each are fine
-  const edge = await w.comment(id, 'designer', { body: 'big' }, [mb(10), mb(10), mb(10)]);
-  assert.equal(edge.status, 200);
-  assert.equal(count(w.sqlite, 'mockup_comment_images'), 3);
+  // 10 images are fine; two images of exactly 10 MB plus one of 5 MB are exactly at the 25 MB total; one byte more is refused with a clear message
+  const ten = await w.comment(id, 'designer', { body: 'ten' }, Array.from({ length: 10 }, (_, i) => png(i + 1)));
+  assert.equal(ten.status, 200, JSON.stringify(await jsonOf(ten)));
+  assert.equal(count(w.sqlite, 'mockup_comment_images'), 10);
+  const edge = await w.comment(id, 'designer', { body: 'big' }, [mb(10), mb(10), mb(5)]);
+  assert.equal(edge.status, 200, JSON.stringify(await jsonOf(edge)));
+  assert.equal(count(w.sqlite, 'mockup_comment_images'), 13);
+  const over = await w.comment(id, 'designer', { body: 'too big' }, [mb(10), mb(10), mb(5, 1)]);
+  assert.equal(over.status, 413); assert.equal((await jsonOf(over)).code, 'FILE_TOO_LARGE'); assert.match((await jsonOf(over)).error, /25 MB together/);
+  assert.equal(count(w.sqlite, 'mockup_comment_images'), 13, 'the refused comment stored nothing');
   // a multipart body without a text is refused by the domain like a JSON one
   assert.equal((await w.comment(id, 'designer', {}, [png(1)])).status, 400);
 });
@@ -180,11 +186,11 @@ test('comment endpoints: viewer and buyer are 403, another company is 404, a tod
   const cross = await w.call(cComments.onRequestPost, `/api/client/mockups/${ids.p1}/comments`, { cookie: w.cookies.designer, method: 'POST', params: { id: String(ids.p1) }, form: w.imageForm({ body: 'x' }, [png(1)]), headers: { Origin: 'https://evil.example' } });
   assert.equal(cross.status, 403); assert.equal((await jsonOf(cross)).code, 'CROSS_ORIGIN');
 });
-test('return with images over HTTP: reason and up to 3 images, shown as the decision and as a "return" comment; JSON return still works; 4 images leave the mockup submitted', async () => {
+test('return with images over HTTP: reason and up to 10 images, shown as the decision and as a "return" comment; JSON return still works; 11 images leave the mockup submitted', async () => {
   const w = await world();
   const ids = mockupIds(w);
   const one = await w.design(ids.p1); const two = await w.design(ids.p3);
-  const bad = await w.sendBack(ids.p1, 'admin', { round: one.round, reason: 'Too big', contentHash: one.contentHash }, [png(1), png(2), png(3), png(4)]);
+  const bad = await w.sendBack(ids.p1, 'admin', { round: one.round, reason: 'Too big', contentHash: one.contentHash }, Array.from({ length: 11 }, (_, i) => png(i + 1)));
   assert.equal(bad.status, 409); assert.equal((await jsonOf(bad)).code, 'FILE_LIMIT');
   assert.equal((await w.sendBack(ids.p1, 'admin', { round: one.round, reason: 'Too big' }, [GIF])).status, 400);
   assert.equal(rows(w.sqlite, 'SELECT status FROM mockups WHERE id = ?', ids.p1)[0].status, 'submitted');

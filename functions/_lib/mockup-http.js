@@ -104,13 +104,15 @@ export async function readUpload(request, headers = CLIENT_NO_STORE) {
 
 /**
  * A multipart/form-data body with string fields plus 0..`max` images in the field `images` (comments and return reasons).
- * Returns { fields, images: [Uint8Array] } or { error: Response }. The body is read with a cap of max x 10 MB + overhead; more than
+ * Returns { fields, images: [Uint8Array] } or { error: Response }. The body is read with a cap of min(max x 10 MB, COMMENT_TOTAL_BYTES) + overhead
+ * (the images of one comment are held in memory, a few copies at a time, so the total stays far below the platform's request and memory limits); more than
  * `max` files is a 409 FILE_LIMIT, a non-file value in the field is a 400. Type and content are judged by the domain (leading bytes).
  */
 export async function readImages(request, { max, headers = CLIENT_NO_STORE }) {
   const type = request.headers.get('Content-Type') || '';
-  const raw = await readCappedBytes(request, max * MOCKUP_LIMITS.FILE_BYTES + MULTIPART_OVERHEAD);
-  if (raw.status) return { error: json({ error: raw.status === 413 ? 'The images must be smaller than 10 MB each' : 'A body is required', code: raw.code }, raw.status, headers) };
+  const total = Math.min(max * MOCKUP_LIMITS.FILE_BYTES, MOCKUP_LIMITS.COMMENT_TOTAL_BYTES);
+  const raw = await readCappedBytes(request, total + MULTIPART_OVERHEAD);
+  if (raw.status) return { error: json({ error: raw.status === 413 ? `The images of one comment must be smaller than ${Math.round(total / 1048576)} MB together (10 MB each)` : 'A body is required', code: raw.code }, raw.status, headers) };
   let form;
   try { form = await new Response(raw.bytes, { headers: { 'Content-Type': type } }).formData(); } catch {
     return { error: json({ error: 'Invalid upload', code: 'INVALID_INPUT', field: 'images' }, 400, headers) };
@@ -119,6 +121,7 @@ export async function readImages(request, { max, headers = CLIENT_NO_STORE }) {
   const files = entries.filter((f) => f && typeof f === 'object' && typeof f.arrayBuffer === 'function');
   if (files.length !== entries.length) return { error: json({ error: 'The field "images" takes files only', code: 'INVALID_INPUT', field: 'images' }, 400, headers) };
   if (files.length > max) return { error: json({ error: `At most ${max} images`, code: 'FILE_LIMIT' }, 409, headers) };
+  if (files.reduce((n, f) => n + f.size, 0) > total) return { error: json({ error: `The images of one comment must be smaller than ${Math.round(total / 1048576)} MB together (10 MB each)`, code: 'FILE_TOO_LARGE' }, 413, headers) };
   if (files.some((f) => f.size > MOCKUP_LIMITS.FILE_BYTES)) return { error: json({ error: 'Each image must be smaller than 10 MB', code: 'FILE_TOO_LARGE' }, 413, headers) };
   const fields = {};
   for (const [k, v] of form.entries()) if (k !== 'images' && typeof v === 'string' && !Object.hasOwn(fields, k)) fields[k] = v;
@@ -128,7 +131,7 @@ export async function readImages(request, { max, headers = CLIENT_NO_STORE }) {
 }
 
 /**
- * The input of a comment or a return: JSON (no images) or multipart/form-data (fields + up to 3 `images`). Returns { input, images }
+ * The input of a comment or a return: JSON (no images) or multipart/form-data (fields + up to 10 `images`). Returns { input, images }
  * or { error: Response }. A multipart `round` arrives as a string; the domain accepts digit strings.
  */
 export async function readCommentInput(request, headers = CLIENT_NO_STORE) {

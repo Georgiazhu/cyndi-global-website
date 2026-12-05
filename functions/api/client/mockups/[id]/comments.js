@@ -1,6 +1,6 @@
 // POST /api/client/mockups/:id/comments  { body }  — one comment on a mockup of the caller's company. Capability mockup.comment
 // (client_admin, client_designer). Needs Gate 1; a todo, void or foreign mockup is 404 / 409 as in the domain layer. JSON (text only)
-// or multipart/form-data (field body + up to 3 `images`, PNG / JPEG / WebP, 10 MB each), same origin, rate limited per member.
+// or multipart/form-data (field body + up to 10 `images`, PNG / JPEG / WebP, 10 MB each), same origin, rate limited per member.
 // The comment text never goes into the audit row.
 import { json } from '../../../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../../../_lib/client-auth.js';

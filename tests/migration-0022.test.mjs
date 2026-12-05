@@ -117,9 +117,9 @@ test('0022 D: the replaced trigger allows a position change on a file still in p
     VALUES (?, ?, 7, 1, 'mockups/7/x/1/c/ok.png', 'image/png', 1, ?, 'x')`).run(cid, m, 'a'.repeat(64));
   sqlThrows(w.sqlite, "UPDATE mockup_comment_images SET position = 2", /DOCUMENT_IMMUTABLE/);
   sqlThrows(w.sqlite, 'DELETE FROM mockup_comment_images', /DOCUMENT_IMMUTABLE/);
-  // the table checks: position 1..3, type, size, one image per (comment, position)
+  // the table checks: position 1..10 (0023 / 0022 A), type, size, one image per (comment, position)
   sqlThrows(w.sqlite, `INSERT INTO mockup_comment_images (comment_id, mockup_id, client_id, position, r2_key, content_type, size_bytes, sha256, created_at)
-    VALUES (?, ?, 7, 4, 'k4', 'image/png', 1, ?, 'x')`, /CHECK/, cid, m, 'a'.repeat(64));
+    VALUES (?, ?, 7, 11, 'k11', 'image/png', 1, ?, 'x')`, /CHECK/, cid, m, 'a'.repeat(64));
   sqlThrows(w.sqlite, `INSERT INTO mockup_comment_images (comment_id, mockup_id, client_id, position, r2_key, content_type, size_bytes, sha256, created_at)
     VALUES (?, ?, 7, 2, 'k5', 'image/gif', 1, ?, 'x')`, /CHECK/, cid, m, 'a'.repeat(64));
   sqlThrows(w.sqlite, `INSERT INTO mockup_comment_images (comment_id, mockup_id, client_id, position, r2_key, content_type, size_bytes, sha256, created_at)

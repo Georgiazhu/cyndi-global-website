@@ -1,4 +1,4 @@
-// Tests of multi-image designs (a set of up to 6 images, ordered, replaced as a whole on resubmit) and images in comments / return
+// Tests of multi-image designs (a set of up to 12 images, ordered, replaced as a whole on resubmit) and images in comments / return
 // reasons (up to 3), domain layer functions/_lib/mockups.js. Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/mockup-images.test.mjs
 // Every image below is synthetic bytes from tests/helpers/mockup-fixture.mjs. Every name and id is made up.
 import { test } from 'node:test';
@@ -134,23 +134,23 @@ test('approve and return apply to the whole set: one status change, one decision
   await approveMockup(w.db, { ...asAdminA(), mockupId: last, round: 1, contentHash: subs[last].mockup.contentHash });
   assert.equal(w.sqlite.prepare('SELECT phase FROM client_projects WHERE project_no = ?').get(w.projectNo).phase, 'SELECTION_CONFIRMED', 'the returned one still blocks Gate 2');
 });
-test('a design holds up to 6 images: the 7th is FILE_LIMIT and nothing is stored for it; deleting one frees a place and the order stays', async () => {
+test('a design holds up to 12 images: the 13th is FILE_LIMIT and nothing is stored for it; deleting one frees a place and the order stays', async () => {
   const w = await mockupWorld({ world: { E: true } });
   const m = mockupIds(w).p1;
-  assert.equal(MOCKUP_LIMITS.FILES_PER_ROUND, 6);
+  assert.equal(MOCKUP_LIMITS.FILES_PER_ROUND, 12); assert.equal(MOCKUP_LIMITS.COMMENT_IMAGES, 10); assert.equal(MOCKUP_LIMITS.COMMENT_TOTAL_BYTES, 25 * 1024 * 1024);
   const made = [];
-  for (let i = 1; i <= 6; i += 1) made.push((await up(w, m, png(i))).file.id);
+  for (let i = 1; i <= 12; i += 1) made.push((await up(w, m, png(i))).file.id);
   const before = w.bucket.keys().length;
-  const err = await rejects(up(w, m, png(7)), 'FILE_LIMIT');
-  assert.match(err.message, /up to 6 images/);
+  const err = await rejects(up(w, m, png(13)), 'FILE_LIMIT');
+  assert.match(err.message, /up to 12 images/);
   assert.equal(w.bucket.keys().length, before, 'the rejected image was removed from R2 again');
-  assert.equal(count(w.sqlite, 'mockup_files', 'mockup_id = ?', m), 6);
+  assert.equal(count(w.sqlite, 'mockup_files', 'mockup_id = ?', m), 12);
   await deleteMockupFile(w.db, { ...asCyndi(), bucket: w.bucket, mockupId: m, fileId: made[1] });
   const again = (await up(w, m, png(8))).file.id;
-  assert.deepEqual((await cyndiView(w, m)).files.map((f) => f.id), [made[0], made[2], made[3], made[4], made[5], again], 'the new image goes last; the others keep their order');
+  assert.deepEqual((await cyndiView(w, m)).files.map((f) => f.id), [made[0], ...made.slice(2), again], 'the new image goes last; the others keep their order');
   await reorderMockupFiles(w.db, { ...asCyndi(), mockupId: m, fileIds: [again, ...made.filter((x) => x !== made[1])] });
-  assert.deepEqual((await cyndiView(w, m)).files.map((f) => f.position), [1, 2, 3, 4, 5, 6], 'a reorder renumbers 1..N');
-  assert.equal((await submitMockup(w.db, { ...asCyndi(), mockupId: m })).files, 6);
+  assert.deepEqual((await cyndiView(w, m)).files.map((f) => f.position), [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], 'a reorder renumbers 1..N');
+  assert.equal((await submitMockup(w.db, { ...asCyndi(), mockupId: m })).files, 12);
 });
 test('design image validation: SVG, GIF, PDF, text named .png, empty and over 10 MB are refused; PNG, JPEG and WebP are stored with the sniffed type', async () => {
   const w = await mockupWorld({ world: { E: true } });
@@ -163,7 +163,7 @@ test('design image validation: SVG, GIF, PDF, text named .png, empty and over 10
   const ok = [await up(w, m, png(1)), await up(w, m, jpeg(1)), await up(w, m, webp(1)), await up(w, m, mb(10))];
   assert.deepEqual(ok.map((r) => r.file.contentType), ['image/png', 'image/jpeg', 'image/webp', 'image/png']);
 });
-test('comment images: client_admin, client_designer and Cyndi attach 1..3 images; the view lists ids only; the audit row holds counts, never text or keys', async () => {
+test('comment images: client_admin, client_designer and Cyndi attach 1..10 images; the view lists ids only; the audit row holds counts, never text or keys', async () => {
   const w = await mockupWorld({ world: { E: true } });
   const m = mockupIds(w).p1;
   await up(w, m, png(1)); await submitMockup(w.db, { ...asCyndi(), mockupId: m });
@@ -193,7 +193,8 @@ test('comment images: 4 images, wrong type, wrong magic bytes, too big and "one 
   await up(w, m, png(1)); await submitMockup(w.db, { ...asCyndi(), mockupId: m });
   const base = w.bucket.keys().length;
   const post = (images, who = asAdminA()) => addComment(w.db, { ...who, mockupId: m, body: 'x', images, bucket: w.bucket });
-  await rejects(post([png(1), png(2), png(3), png(4)]), 'FILE_LIMIT');
+  const eleven = Array.from({ length: 11 }, (_, i) => png(i + 1));
+  await rejects(post(eleven), 'FILE_LIMIT');
   await rejects(post([png(1), png(2), SVG]), 'UNSUPPORTED_FILE_TYPE');
   await rejects(post([GIF]), 'UNSUPPORTED_FILE_TYPE');
   await rejects(post([PDF]), 'UNSUPPORTED_FILE_TYPE');
@@ -201,7 +202,7 @@ test('comment images: 4 images, wrong type, wrong magic bytes, too big and "one 
   await rejects(post([png(1), new Uint8Array(0)]), 'INVALID_INPUT');
   await rejects(post([png(1), mb(10, 1)]), 'FILE_TOO_LARGE');
   await rejects(post('nope'), 'INVALID_INPUT');
-  await rejects(post([png(1), png(2), png(3), png(4)], asCyndi()), 'FILE_LIMIT');
+  await rejects(post(eleven, asCyndi()), 'FILE_LIMIT');
   assert.equal(w.bucket.keys().length, base, 'a refused request stored nothing');
   await post([png(1)], asCyndi());
   assert.equal(w.bucket.keys().length, base + 1, 'only the one valid Cyndi comment stored its image');
@@ -229,7 +230,7 @@ test('return with images: the reason is stored as the decision AND as a "return"
   const w = await mockupWorld({ world: { E: true } });
   const ids = mockupIds(w);
   for (const id of [ids.p1, ids.p3]) { await up(w, id, png(id)); await submitMockup(w.db, { ...asCyndi(), mockupId: id }); }
-  await rejects(returnMockup(w.db, { ...asAdminA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1), png(2), png(3), png(4)], bucket: w.bucket }), 'FILE_LIMIT');
+  await rejects(returnMockup(w.db, { ...asAdminA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: Array.from({ length: 11 }, (_, i) => png(i + 1)), bucket: w.bucket }), 'FILE_LIMIT');
   await rejects(returnMockup(w.db, { ...asAdminA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1), GIF], bucket: w.bucket }), 'UNSUPPORTED_FILE_TYPE');
   await rejects(returnMockup(w.db, { ...asDesignerA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1)], bucket: w.bucket }), 'NO_CAPABILITY');
   await rejects(returnMockup(w.db, { ...asAdminB(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1)], bucket: w.bucket }), 'NOT_FOUND');

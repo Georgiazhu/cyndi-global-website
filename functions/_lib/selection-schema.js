@@ -157,7 +157,7 @@ export const MOCKUP_IMAGES_DDL = [
     comment_id   INTEGER NOT NULL REFERENCES mockup_comments(id),
     mockup_id    INTEGER NOT NULL REFERENCES mockups(id),
     client_id    INTEGER NOT NULL REFERENCES clients(id),
-    position     INTEGER NOT NULL CHECK (position BETWEEN 1 AND 3),
+    position     INTEGER NOT NULL CHECK (position BETWEEN 1 AND 10),
     r2_key       TEXT NOT NULL UNIQUE,
     content_type TEXT NOT NULL CHECK (content_type IN ('image/png','image/jpeg','image/webp')),
     size_bytes   INTEGER NOT NULL CHECK (size_bytes > 0 AND size_bytes <= 10485760),

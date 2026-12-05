@@ -33,7 +33,7 @@
 //        Cyndi: everything incl. todo and files still in preparation
 //   getMockup(db, {actor, mockupId, clientId?, caps?}) -> mockup view (same visibility rules)
 //   uploadMockupFile(db, {actor:cyndi, bucket, mockupId, bytes, label?, clientId?, now?}) -> {file, mockup}
-//        a design is a SET of 1..6 images (MOCKUP_LIMITS.FILES_PER_ROUND); `position` orders them, the first one is the main image
+//        a design is a SET of 1..12 images (MOCKUP_LIMITS.FILES_PER_ROUND); `position` orders them, the first one is the main image
 //   deleteMockupFile(db, {actor:cyndi, bucket?, mockupId, fileId, clientId?, now?}) -> {deleted:true}   only a file of the round in preparation
 //   reorderMockupFiles(db, {actor:cyndi, mockupId, fileIds, clientId?, now?}) -> {order:[fileId...]}   the whole set of the round in preparation
 //   submitMockup(db, {actor:cyndi, mockupId, note?, clientId?, now?}) -> {mockup, files}
@@ -41,8 +41,8 @@
 //        never shown or served again; approve / return always apply to the whole set)
 //   approveMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash, ipHash?, now?}) -> {mockup, project, gate2}
 //   returnMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash?, reason, images?, bucket?, ipHash?, now?}) -> {mockup, project}
-//        also records the reason as a comment (kind 'return') with up to 3 images
-//   addComment(db, {actor, caps?, clientId?, mockupId, body, images?, bucket?, now?}) -> {comment}   up to 3 images (bytes) per comment
+//        also records the reason as a comment (kind 'return') with up to 10 images
+//   addComment(db, {actor, caps?, clientId?, mockupId, body, images?, bucket?, now?}) -> {comment}   up to 10 images (bytes, 25 MB together) per comment
 //   uploadAsset(db, {actor:client, caps, clientId, bucket, projectNo, bytes, fileName?, now?}) -> {asset}
 //   listAssets(db, {actor, caps?, clientId?, projectNo}) -> {assets}
 //   getFileForRead(db, {actor, kind:'mockup'|'asset'|'comment', fileId, clientId?, caps?}) -> {key, contentType, size, sha256, fileName?}
@@ -61,7 +61,7 @@ import { sniffImageType } from './upload-sniff.js';
 
 export { gate2ConditionSql };
 export const MOCKUP_LIMITS = Object.freeze({
-  FILE_BYTES: 10 * 1024 * 1024, FILES_PER_ROUND: 6, COMMENT_IMAGES: 3, ASSETS_PER_PROJECT: 50, LABEL: 80, NOTE: 600, REASON: 600, COMMENT: 2000,
+  FILE_BYTES: 10 * 1024 * 1024, FILES_PER_ROUND: 12, COMMENT_IMAGES: 10, COMMENT_TOTAL_BYTES: 25 * 1024 * 1024, ASSETS_PER_PROJECT: 50, LABEL: 80, NOTE: 600, REASON: 600, COMMENT: 2000,
   COMMENTS_PER_MOCKUP: 300, FILE_NAME: 120, MAX_GROUPS: 100, TODO_ITEMS: 200,
 });
 const CHUNK = 90; // D1 allows 100 bound values per statement
@@ -157,7 +157,11 @@ function mapDbError(e) {
   return e;
 }
 async function runBatch(db, statements) {
-  try { return await db.batch(statements); } catch (e) { throw mapDbError(e); }
+  try { return await db.batch(statements); } catch (e) {
+    // a database that still has the 0022 CHECK (position BETWEEN 1 AND 3) refuses the 4th image of a comment: say which file to paste
+    if (/CHECK constraint failed: position BETWEEN 1 AND 3/i.test(String(e?.message || e))) throw fail('SCHEMA_OUTDATED', 'More than 3 images per comment needs migration 0023 (0023_mockup_comment_images_limit.sql)');
+    throw mapDbError(e);
+  }
 }
 const sha256Hex = async (bytes) => [...new Uint8Array(await globalThis.crypto.subtle.digest('SHA-256', bytes))]
   .map((b) => b.toString(16).padStart(2, '0')).join('');

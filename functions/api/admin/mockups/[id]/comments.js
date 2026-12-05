@@ -1,5 +1,5 @@
 // POST /api/admin/mockups/:id/comments  { body }  — Cyndi writes a comment on a mockup (any live mockup, also a todo one).
-// JSON (text only) or multipart/form-data (field body + up to 3 `images`, PNG / JPEG / WebP, 10 MB each). Admin cookie only,
+// JSON (text only) or multipart/form-data (field body + up to 10 `images`, PNG / JPEG / WebP, 10 MB each). Admin cookie only,
 // same origin, rate limited. The comment text never goes into the audit row. No e-mail is sent.
 import { json } from '../../../../_lib/auth.js';
 import { authErrorResponse, requireCyndiAdmin } from '../../../../_lib/client-auth.js';

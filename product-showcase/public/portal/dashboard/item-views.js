@@ -101,7 +101,7 @@
     if (state && key) d.addEventListener('toggle', function () { state[key] = d.open; });
     return d;
   }
-  // ---------- the latest design: a SET of up to 6 images ----------
+  // ---------- the latest design: a SET of up to 12 images ----------
   // The current set = the files of the highest submitted round, in the order the server sends them (position; the first is the main image).
   // Falls back to latestFile when a response carries no files list.
   function currentSet(m) {
@@ -226,9 +226,10 @@
   var PICK_MAX_BYTES = 10 * 1024 * 1024;
   function imagePicker(o) {
     o = o || {};
-    var max = o.max || 3;
+    var max = o.max || 10;
+    var maxTotal = o.maxTotal || 0;
     var chosen = [];
-    var hint = 'Up to ' + max + ' images, PNG, JPEG or WebP, 10 MB each';
+    var hint = 'Up to ' + max + ' images, PNG, JPEG or WebP, 10 MB each' + (maxTotal ? ', ' + Math.round(maxTotal / 1048576) + ' MB together' : '');
     var input = h('input', { type: 'file', accept: PICK_TYPES.join(','), multiple: true, id: o.id || null, 'aria-label': o.label || 'Attach images' });
     var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
     var list = h('ul', { class: 'tb-pickedlist' });
@@ -252,6 +253,7 @@
       picked.forEach(function (f) {
         if (PICK_TYPES.indexOf(f.type) < 0 || f.size > PICK_MAX_BYTES) { bad = hint + '.'; return; }
         if (chosen.length >= max) { bad = hint + '.'; return; }
+        if (maxTotal && chosen.reduce(function (n, x) { return n + x.size; }, 0) + f.size > maxTotal) { bad = 'The images together can be at most ' + Math.round(maxTotal / 1048576) + ' MB.'; return; }
         chosen.push(f);
       });
       input.value = ''; // the same file can be picked again after it was removed

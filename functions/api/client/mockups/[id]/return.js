@@ -1,7 +1,7 @@
 // POST /api/client/mockups/:id/return  { round, reason, contentHash? }  — the client sends ONE mockup back to Cyndi.
 // Capability mockup.approve (client_admin only). `reason` is required (<= 600 characters). The mockup goes back on Cyndi's to do list
 // and the other mockups stay approvable (D34). Same origin, rate limited per member. Body: JSON, or multipart/form-data (fields round,
-// reason, contentHash? + up to 3 `images` that go with the reason).
+// reason, contentHash? + up to 10 `images` that go with the reason).
 import { json } from '../../../../_lib/auth.js';
 import { requestIpHash } from '../../../../_lib/client-audit.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../../../_lib/client-auth.js';

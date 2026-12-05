@@ -4,8 +4,8 @@
  *                                                          mockups (ONE card per product, each with image = product thumbnail and latestFile = the latest design), removed, assets }, counts.toReview (approvers only)
  *   GET  /api/client/mockup-files/:id[?kind=asset]         image bytes, signed-in route only (never /api/media)
  *   POST /api/client/mockups/:id/approve  { round, contentHash }          (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
- *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve); multipart with up to 3 `images` when the client attaches pictures
- *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 3 `images` when the client attaches pictures
+ *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
+ *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
  *   POST /api/client/projects/:no/assets  multipart field "file"          (asset.upload; PNG/JPEG/WebP, 10 MB)
  * Phase 3 layout: ONE workspace per project (one product at a time): on the left ONE product list grouped Your review / With Cyndi / Approved / No longer in your selection,
@@ -23,7 +23,7 @@
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
   var STATUSES = [['', 'All'], ['submitted', 'Needs review'], ['approved', 'Approved'], ['returned', 'Returned'], ['void', 'Removed']];
   var ASSET_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-  var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 3;
+  var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 10, MAX_IMAGES_TOTAL = 25 * 1024 * 1024;
   var FILE_ROUTE = '/api/client/mockup-files/';
 
   var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {}, ws: {}, advance: null };
@@ -276,7 +276,7 @@
     box.appendChild(I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } }));
     return box;
   }
-  // The decision panel: waiting note, decision record, Approve, Request changes (comment + up to 3 pictures), the thread and the comment box.
+  // The decision panel: waiting note, decision record, Approve, Request changes (comment + up to 10 pictures), the thread and the comment box.
   function renderPanel(g, v) {
     var canAct = g.selectionConfirmed === true && v.status === 'submitted';
     var waitText = T.mockupWaitingText(v.status);
@@ -310,13 +310,13 @@
     if (v.status !== 'todo') box.appendChild(renderThread(v, showMsg, canAct, true));
     return box;
   }
-  // Approve (asks to confirm) and Request changes (a reason is required; up to 3 pictures show the change).
+  // Approve (asks to confirm) and Request changes (a reason is required; up to 10 pictures show the change).
   function decisionControls(g, v, showMsg) {
     var id = 'mw' + String(v.id == null ? '' : v.id).replace(/[^A-Za-z0-9_-]/g, '');
     var approve = I.button('Approve', '');
     var ta = h('textarea', { id: id + 'r', maxlength: MAX_REASON, rows: 3, 'aria-required': 'true' });
     var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
-    var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request', compact: true });
+    var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request', compact: true, maxTotal: MAX_IMAGES_TOTAL });
     var ret = I.button('Request changes', 'gray');
     ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; ta.removeAttribute('aria-invalid'); });
     approve.addEventListener('click', function () { approveDialog(g, v, [approve, ret], showMsg); });
@@ -372,7 +372,7 @@
       var ta = h('textarea', { id: id, maxlength: MAX_COMMENT, rows: 2 });
       var post = h('button', { type: 'button', class: 'btn line small', text: 'Post comment', disabled: true });
       ta.addEventListener('input', function () { post.disabled = !ta.value.trim(); });
-      var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to the comment', compact: plain });
+      var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to the comment', compact: plain, maxTotal: MAX_IMAGES_TOTAL });
       post.addEventListener('click', function () {
         var body = ta.value.trim();
         if (!body) return;

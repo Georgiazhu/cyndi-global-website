@@ -260,13 +260,13 @@
 
   // ---------- Mockups ----------
   // Real endpoints: GET /api/admin/mockups?projectNo= (one group; every status incl. todo and the files of the round in preparation),
-  // POST /api/admin/mockups/ensure {projectNo}, POST|DELETE /api/admin/mockups/:id/files (multipart file,label; a design holds up to 6 images),
-  // POST /api/admin/mockups/:id/reorder {fileIds} (the first image is the main one), POST /api/admin/mockups/:id/comments (JSON or multipart with up to 3 images),
+  // POST /api/admin/mockups/ensure {projectNo}, POST|DELETE /api/admin/mockups/:id/files (multipart file,label; a design holds up to 12 images),
+  // POST /api/admin/mockups/:id/reorder {fileIds} (the first image is the main one), POST /api/admin/mockups/:id/comments (JSON or multipart with up to 10 images),
   // POST /api/admin/mockups/:id/submit,
   // GET /api/admin/mockup-files/:id[?kind=asset] (images). ONE card per product (D32). There is no approve, return or reply on this side.
   var ADMIN_FILE = '/api/admin/mockup-files/';
   function adminFileUrl(id, kind) { return id == null || id === '' ? '' : ADMIN_FILE + enc(String(id)) + (kind === 'asset' ? '?kind=asset' : kind === 'comment' ? '?kind=comment' : ''); }
-  var MAX_IMAGES_PER_DESIGN = 6, MAX_COMMENT_IMAGES = 3;
+  var MAX_IMAGES_PER_DESIGN = 12, MAX_COMMENT_IMAGES = 10, MAX_COMMENT_BYTES = 25 * 1024 * 1024;
   function withImages(fields, files) {
     if (!files.length) return fields;
     var fd = new FormData();
@@ -282,7 +282,7 @@
   function badgeRefresh() { try { if (global.CyndiMockupBadge && global.CyndiMockupBadge.refresh) global.CyndiMockupBadge.refresh(); } catch { /* the badge is optional */ } }
 
   function mockupsPanel(holder, proj) {
-    var f = frame(holder, 'Mockups', 'One design per product (up to 6 images, the first one is the main image). Upload the images, then submit the round to the client. Submitting again replaces the whole set. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
+    var f = frame(holder, 'Mockups', 'One design per product (up to 12 images, the first one is the main image). Upload the images, then submit the round to the client. Submitting again replaces the whole set. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
     function load(flash) {
       return fetchInto(f, '/api/admin/mockups?projectNo=' + enc(proj.no), render, function () { load(); }).then(function () { if (typeof flash === 'string' && flash) f.live.say(flash, 'ok'); badgeRefresh(); });
     }
@@ -367,11 +367,11 @@
       if (kids.length) card.appendChild(I.commentsBlock(comments.length, kids));
       return card;
     }
-    // Cyndi's own comment: text plus up to 3 images, to the same thread the client sees (the client sees it on a submitted / decided mockup).
+    // Cyndi's own comment: text plus up to 10 images, to the same thread the client sees (the client sees it on a submitted / decided mockup).
     function commentForm(m) {
       var id = 'tbAc' + String(m.id).replace(/[^A-Za-z0-9]/g, '');
       var ta = h('textarea', { id: id, maxlength: 2000, rows: 2 });
-      var pick = I.imagePicker({ max: MAX_COMMENT_IMAGES, id: id + 'i', label: 'Attach images to the comment' });
+      var pick = I.imagePicker({ max: MAX_COMMENT_IMAGES, id: id + 'i', label: 'Attach images to the comment', maxTotal: MAX_COMMENT_BYTES });
       var post = h('button', { type: 'button', class: 'line sm', text: 'Post comment', disabled: true });
       ta.addEventListener('input', function () { post.disabled = !ta.value.trim(); });
       post.addEventListener('click', function () {
