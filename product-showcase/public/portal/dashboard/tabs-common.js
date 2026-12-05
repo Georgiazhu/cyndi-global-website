@@ -109,8 +109,17 @@
     return previewLoading;
   }
 
-  // One entry point for every call. In preview mode nothing goes to the network.
+  // Listeners told after every successful write (any non-GET call). The project page uses it to refetch its stepper and next action.
+  var writeListeners = [];
+  function onWrite(fn) { if (typeof fn === 'function') writeListeners.push(fn); }
   function request(method, url, body) {
+    return rawRequest(method, url, body).then(function (r) {
+      if (r && r.ok && String(method).toUpperCase() !== 'GET') writeListeners.forEach(function (fn) { try { fn(method, url); } catch { /* a listener never breaks the caller */ } });
+      return r;
+    });
+  }
+  // One entry point for every call. In preview mode nothing goes to the network.
+  function rawRequest(method, url, body) {
     if (preview) {
       return loadPreview().then(function (P) {
         if (!P) return result(0, false, null);
@@ -359,7 +368,7 @@
   }
 
   function bootstrap() {
-    if (!doc.getElementById('navTabShortlist')) return; // other pages (admin) only borrow the helpers
+    if (!doc.getElementById('view-tab-shortlist')) return; // other pages (admin) only borrow the helpers
     var wrap = doc.querySelector('.wrap');
     if (preview && wrap && wrap.parentNode) wrap.parentNode.insertBefore(previewBanner(), wrap);
     getMe().then(function (me) {
@@ -389,6 +398,8 @@
         if (!n) return;
         var s = sections[hsh.name];
         if (!s || !s.visible) { if (hsh.name) switchView('projects'); return; }
+        // Old links (#shortlist?project=PRJ-..) open the same step inside the project page; the page decides what the step may show.
+        if (hsh.project && global.CyndiPortal && typeof global.CyndiPortal.openProject === 'function') { global.CyndiPortal.openProject(hsh.project, hsh.name); return; }
         if (hsh.project && modules[hsh.name] && modules[hsh.name].select) modules[hsh.name].select(hsh.project);
         switchView(n.view);
         if (modules[hsh.name]) modules[hsh.name].show();
@@ -436,7 +447,7 @@
     WAITING_CLASS: WAITING_CLASS, mockupWaitingText: mockupWaitingText, projectTurn: projectTurn, WAITING_PREFIX: WAITING_PREFIX,
     preview: preview, esc: esc, safeUrl: safeUrl, h: h, add: add, clear: clear, show: show,
     when: when, money: money, bytes: bytes, initials: initials,
-    request: request, getMe: getMe, goLogin: goLogin, setAuthHandler: setAuthHandler, previewBanner: previewBanner, classify: classify,
+    request: request, onWrite: onWrite, getMe: getMe, goLogin: goLogin, setAuthHandler: setAuthHandler, previewBanner: previewBanner, classify: classify,
     chip: chip, isAdmin: isAdmin, skeleton: skeleton, stateBox: stateBox, emptyBox: emptyBox, field: field, selectEl: selectEl,
     liveRegion: liveRegion, openModal: openModal, actionMessage: actionMessage, runAction: runAction,
     register: register, bootstrap: bootstrap, modules: modules, params: search,

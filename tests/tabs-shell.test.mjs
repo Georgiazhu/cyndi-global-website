@@ -8,7 +8,7 @@ import { readFileSync } from 'node:fs';
 import { boot, click, fire, flush, html, allNodes, buttonsWithText, src } from './helpers/tabs-dom-stub.mjs';
 
 const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
-const NEW_JS = ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'portal/dashboard/shortlist-tab.js', 'portal/dashboard/mockups-tab.js', 'portal/dashboard/preview-data.js', 'admin/project-tabs.js'];
+const NEW_JS = ['portal/dashboard/tabs-common.js', 'portal/dashboard/project-views.js', 'portal/dashboard/item-views.js', 'portal/dashboard/shortlist-tab.js', 'portal/dashboard/mockups-tab.js', 'portal/dashboard/preview-data.js', 'admin/project-tabs.js'];
 
 const CAPS = {
   admin: ['catalog.view', 'price.view', 'inventory.view', 'shortlist.view', 'project.create', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve'],
@@ -108,15 +108,14 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   const nav = page.match(/<nav>([\s\S]*?)<\/nav>/)[1];
   const labels = [...nav.matchAll(/<(?:a|button)[^>]*>([^<]+)<\/(?:a|button)>/g)].map((m) => m[1]);
   // 'Team' (P3) is the last item and starts hidden: team-tab.js shows it only for users.manage. It is not one of the D25 tabs.
-  assert.deepEqual(labels, ['Showcase', 'Projects', 'Shortlist', 'Mockups', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team']);
+  assert.deepEqual(labels, ['Showcase', 'Dashboard', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team']);
+  assert.doesNotMatch(nav, /Shortlist|Mockups/, 'Shortlist and Mockups are project steps, not top-level tabs');
   assert.match(nav, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
   assert.match(nav, /<a href="\/showcase\/">Showcase<\/a>/);
-  assert.match(page, /id="navTabShortlist" class="hidden"/);
-  assert.match(page, /id="navTabMockups" class="hidden"/);
   assert.match(page, /<section class="view" id="view-tab-shortlist"/);
   assert.match(page, /<section class="view" id="view-tab-mockups"/);
   assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css(\?v=\w+)?"/);
-  for (const f of ['tabs-common.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
+  for (const f of ['tabs-common.js', 'project-views.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
   assert.ok(!/preview-data/.test(page), 'preview data must not be referenced by the page');
   const admin = readFileSync(new URL('admin/projects.html', PUBLIC), 'utf8');
   assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js"><\/script>/);

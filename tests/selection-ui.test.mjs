@@ -17,42 +17,26 @@ const tab = read('portal/dashboard/shortlist-tab.js');
 const stripComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1');
 
 // ---------------------------------------------------------------- D: Portal
-test('portal: the old per-project Shortlist page and its picker are gone; the project card opens the Shortlist tab', () => {
+const views = read('portal/dashboard/project-views.js');
+test('portal: the old per-project Shortlist page and its picker are gone; a project step mounts the Shortlist tab', () => {
   assert.ok(!/id="view-shortlist"/.test(portal), 'old view removed');
   assert.ok(!/slPicker|slRows|slMeta|renderShortlistPicker|addPickedShortlist|removeShortlist|confirmShortlist/.test(portal), 'old picker code removed');
-  assert.match(portal, /function openShortlist\(id\)\{[\s\S]*?'#shortlist\?project='\+encodeURIComponent\(id\)/);
+  assert.ok(!/openShortlist|openMockup/.test(portal), 'no per-project card buttons any more');
   assert.match(portal, /<section class="view" id="view-tab-shortlist"/);
-  assert.match(portal, /data-act="\$\{fn\}"/, 'the project card button still uses a data attribute, not an inline handler');
+  assert.match(views, /setView\(which === 'shortlist' \? 'tab-shortlist' : 'tab-mockups', \{ project: no, step: which \}\)/, 'the step page mounts the existing tab under the project header');
 });
-test('portal: the new-project form has the step 1 fields and posts to POST /api/client/projects', () => {
-  for (const id of ['npTitle', 'npBrief', 'npCategories', 'npQty', 'npNeededBy', 'npBudget', 'npCity']) assert.match(portal, new RegExp(`id="${id}"`), id);
-  assert.match(portal, /id="npNeededBy" type="date"/);
-  assert.match(portal, /fetch\('\/api\/client\/projects',\{method:'POST'/);
-  const create = portal.slice(portal.indexOf('async function createProject()'), portal.indexOf('async function createProject()') + 2600);
-  assert.match(create, /body\.qtyEstimate=n/);
-  assert.match(create, /body\.neededBy=neededBy/);
-  assert.match(create, /body\.budgetNote=budgetNote/);
-  assert.match(create, /body\.categories=categories/);
-  assert.ok(!/action:'createProject'/.test(create), 'the legacy dashboard action is no longer used by the form');
-  assert.ok(!/clientId|phase/.test(create), 'the company and the phase are never sent');
-  // category checkboxes are built with the DOM API (text nodes), not with innerHTML
-  const cats = portal.slice(portal.indexOf('async function loadNewProjectCategories'), portal.indexOf('function projectCard'));
-  assert.ok(!/innerHTML/.test(cats));
-  assert.match(cats, /createTextNode\(String\(c\.name\|\|id\)\)/);
-});
-test('portal: after creating a project a "Start picking products" prompt opens the Showcase with that project (DOM API only)', () => {
-  assert.match(portal, /id="startPicking"/);
-  const fn = portal.slice(portal.indexOf('function showStartPicking'), portal.indexOf('function highlightProject'));
-  assert.match(fn, /Start picking products/);
-  assert.match(fn, /'\/showcase\/\?project='\+encodeURIComponent\(projectNo\)\+'&return=shortlist'/);
-  assert.ok(!/innerHTML/.test(fn), 'the project number is never put into markup');
-  assert.match(fn, /\^PRJ-\\d\{2\}-\\d\{3,\}\$/, 'only a valid project number is used');
-  assert.match(portal, /showStartPicking\(r\.projectNo\)/);
-  assert.match(portal, /You then pick products from it in the Showcase\./);
-  assert.ok(!/pick products from it in the Shortlist tab/.test(portal), 'the old hint is gone');
+test('portal: clients cannot create projects: no new-project form, no create call, a note says Cyndi sets them up', () => {
+  for (const id of ['npTitle', 'npBrief', 'npCategories', 'npQty', 'npNeededBy', 'npBudget', 'npCity', 'startPicking']) assert.doesNotMatch(portal, new RegExp(`id="${id}"`), id);
+  assert.doesNotMatch(portal, /Start a new project|New project|createProject|postProject|showStartPicking/);
+  assert.doesNotMatch(views, /method: 'POST'|'POST'/, 'the project pages only read');
+  assert.match(views, /Projects are set up by Cyndi Global/);
   assert.match(tab, /Pick products in Showcase/);
   assert.match(tab, /Pick more products/);
   assert.match(tab, /Check colour, size and quantity on every line/);
+});
+test('portal: the Showcase step links to the Showcase with that project (the list stays Cyndi-curated; the app enforces it)', () => {
+  assert.match(views, /T\.showcaseUrl\(p\.projectNo\)/);
+  assert.doesNotMatch(views, /\/showcase\/\?(?!project)/, 'always with the project');
 });
 test('portal: the Shortlist tab uses the real endpoints and the real field names', () => {
   const code = stripComments(tab);
@@ -84,11 +68,12 @@ test('admin: the old 01 Shortlist pane, its picker and the customer pool editor 
   assert.match(adminPage, /Earlier designs \(read-only history\)/);
   assert.match(adminPage, /updateOrderPricing/);
 });
-test('admin: the create form has the step 1 fields and saves them through the project edit route', () => {
+test('admin: the create form (the only way to create a project) has the step 1 fields and sends them with the create call', () => {
   for (const id of ['newQty', 'newNeededBy', 'newBudget', 'newCats', 'newCity', 'newBrief']) assert.match(adminPage, new RegExp(`id="${id}"`), id);
-  assert.match(adminPage, /method:'PATCH'/);
-  assert.match(adminPage, /'\/api\/admin\/projects\/'\+encodeURIComponent\(r\.projectNo\)/);
+  assert.match(adminPage, /post\(\{action:'createProject',customerId,title,brief,deliveryCity,\.\.\.extra\}\)/);
+  assert.doesNotMatch(adminPage, /method:'PATCH'/, 'no second write after the create');
   assert.match(adminPage, /qtyEstimate=n/);
+  assert.match(adminPage, /Next: build its Showcase list/);
 });
 test('admin tabs: Showcase and Shortlist use the real routes; Shortlist stays read-only', () => {
   for (const needle of ["'/showcase'", "'/showcase/items'", "'/showcase/publish'", "'/showcase/unpublish'", "'/showcase/from-legacy'", "'/selection'", '/api/admin/shortlists?']) assert.ok(adminTabs.includes(needle), needle);

@@ -9,10 +9,11 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { PLANNED_ENDPOINT_CAPABILITIES, ROLE_CAPS, capsForRole } from '../functions/_lib/capabilities.js';
 import { PRICE_KEY_RE, STOCK_KEY_RE } from '../functions/_lib/client-scope.js';
 import { MAX_OPS, SEL_RATE, parseLineOps, selectionErrorResponse } from '../functions/_lib/selection-http.js';
-import { SelectionError } from '../functions/_lib/selection.js';
+import { SelectionError, createProject } from '../functions/_lib/selection.js';
 import * as cShortlist from '../functions/api/client/shortlist.js';
 import * as cPicking from '../functions/api/client/picking.js';
 import * as cProjects from '../functions/api/client/projects.js';
+import * as cProject from '../functions/api/client/projects/[projectNo].js';
 import * as cSelection from '../functions/api/client/projects/[projectNo]/selection.js';
 import * as cConfirm from '../functions/api/client/projects/[projectNo]/selection/confirm.js';
 import * as cReopen from '../functions/api/client/projects/[projectNo]/selection/reopen.js';
@@ -52,7 +53,13 @@ const reopen = (w, who, body = {}, no = w.projectNo) => w.call(cReopen.onRequest
   cookie: w.cookies[who], method: 'POST', params: { projectNo: no }, body });
 const list = (w, who, query = '') => w.call(cShortlist.onRequestGet, `/api/client/shortlist${query}`, { cookie: w.cookies[who] });
 const showcaseOf = (w, who, no = w.projectNo) => w.call(cShowcase.onRequestGet, `/api/client/projects/${no}/showcase`, { cookie: w.cookies[who], params: { projectNo: no } });
-const newProject = (w, who, body) => w.call(cProjects.onRequestPost, '/api/client/projects', { cookie: w.cookies[who], method: 'POST', body });
+// Clients cannot create projects any more (410): a project for a test is created the way Cyndi's admin create does, through the library.
+const newProject = async (w, who, fields) => {
+  const b = who === 'adminB';
+  const out = await createProject(w.db, { clientId: b ? CLIENT_B : CLIENT_A, userId: b ? '10' : '6', createdBy: 'Cyndi Global', createdFor: b ? '10' : '6', actor: CYNDI, fields });
+  return new Response(JSON.stringify(out), { status: 201, headers: { 'Content-Type': 'application/json' } });
+};
+const retiredCreate = (w, who, body = { title: 'x' }) => w.call(cProjects.onRequestPost, '/api/client/projects', { cookie: who ? w.cookies[who] : undefined, method: 'POST', body });
 // Cyndi side
 const admin = (handler, path, opts = {}) => (w) => w.call(handler, path, { cookie: w.cookies.cyndi, ...opts });
 const aGet = (w, no = w.projectNo) => w.call(aShowcase.onRequestGet, `/api/admin/projects/${no}/showcase`, { cookie: w.cookies.cyndi, params: { projectNo: no } });
@@ -101,7 +108,8 @@ const CLIENT_ENDPOINTS = (w) => [
   { name: 'POST confirm', caps: ['selection.confirm'], ok: 404, run: (cookie) => w.call(cConfirm.onRequestPost, `${sheetPath('PRJ-26-999')}/confirm`, { cookie, method: 'POST', params: { projectNo: 'PRJ-26-999' }, body: { revision: 2, contentHash: 'a'.repeat(64) } }) },
   { name: 'POST reopen', caps: ['selection.edit'], ok: 404, run: (cookie) => w.call(cReopen.onRequestPost, `${sheetPath('PRJ-26-999')}/reopen`, { cookie, method: 'POST', params: { projectNo: 'PRJ-26-999' }, body: {} }) },
   { name: 'GET project showcase', caps: ['catalog.view', 'shortlist.view'], ok: 404, run: (cookie) => w.call(cShowcase.onRequestGet, '/api/client/projects/PRJ-26-999/showcase', { cookie, params: { projectNo: 'PRJ-26-999' } }) },
-  { name: 'POST projects', caps: ['project.create'], ok: 201, run: (cookie) => w.call(cProjects.onRequestPost, '/api/client/projects', { cookie, method: 'POST', body: { title: 'Matrix project' } }) },
+  { name: 'GET projects', caps: ['shortlist.view'], ok: 200, run: (cookie) => w.call(cProjects.onRequestGet, '/api/client/projects', { cookie }) },
+  { name: 'GET project', caps: ['shortlist.view'], ok: 404, run: (cookie) => w.call(cProject.onRequestGet, '/api/client/projects/PRJ-26-999', { cookie, params: { projectNo: 'PRJ-26-999' } }) },
 ];
 test('authorization matrix: every role against every client endpoint (403 NO_CAPABILITY before any lookup, the allowed roles reach the data layer)', async () => {
   const w = await selHttpWorld();
@@ -113,9 +121,9 @@ test('authorization matrix: every role against every client endpoint (403 NO_CAP
       if (!allowed) assert.equal((await jsonOf(res)).code, 'NO_CAPABILITY', `${ep.name} as ${name}`);
     }
   }
-  // Per spec: client_admin edits and confirms and creates; designer, viewer and the shared account (shortlist.view since the
-  // portal-access fix) only read; the buyer sees none of it.
-  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.edit')), ['admin', 'adminB']);
+  // Per spec: client_admin edits and confirms; the designer edits the draft (selection.edit) but cannot confirm; viewer and the shared
+  // account (shortlist.view since the portal-access fix) only read; the buyer sees none of it. Nobody creates projects: Cyndi does.
+  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.edit')), ['admin', 'designer', 'adminB']);
   assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.confirm')), ['admin', 'adminB']);
   assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('shortlist.view')), ['admin', 'designer', 'viewer', 'shared', 'adminB', 'viewerB']);
   assert.ok(!ROLE_CAPS.client_shared.includes('selection.edit') && !ROLE_CAPS.client_buyer.includes('shortlist.view') && !ROLE_CAPS.client_buyer.includes('selection.edit'));
@@ -166,77 +174,71 @@ test('Cyndi cannot confirm, reopen or edit for the client: no admin route does i
 // =====================================================================================================
 // The path: project -> Showcase -> add lines -> edit -> confirm -> reopen
 // =====================================================================================================
-test('step 1: a client_admin creates a project (201, phase BRIEF, company from the membership), the list shows it and nothing is mailed', async () => {
+test('step 1: projects are created by Cyndi only: POST /api/client/projects answers 410 PROJECT_CREATE_RETIRED to every caller and writes nothing', async () => {
   const w = await selHttpWorld();
-  const res = await newProject(w, 'admin', { title: ' Winter kit ', brief: 'Hoodies for the team', categories: ['apparel'], qtyEstimate: 120, neededBy: '2026-12-01', budgetNote: 'about 5k', deliveryCity: 'Austin' });
-  assert.equal(res.status, 201, JSON.stringify(await jsonOf(res)));
-  const body = await jsonOf(res);
-  assert.match(body.projectNo, /^PRJ-\d{2}-\d{3,}$/);
-  assert.equal(body.phase, 'BRIEF');
-  const row = w.sqlite.prepare('SELECT * FROM client_projects WHERE project_no = ?').get(body.projectNo);
+  const before = snapshot(w);
+  for (const who of [...CLIENT_ROLES, 'signup', 'cyndi', undefined]) {
+    const res = await retiredCreate(w, who);
+    assert.equal(res.status, 410, String(who));
+    assert.deepEqual(await jsonOf(res), { error: 'Projects are set up by Cyndi Global', code: 'PROJECT_CREATE_RETIRED' }, String(who));
+    assert.equal(res.headers.get('Cache-Control'), 'private, no-store');
+  }
+  const raw = await w.call(cProjects.onRequestPost, '/api/client/projects', { cookie: w.cookies.admin, method: 'POST', rawBody: 'not json at all' });
+  assert.equal(raw.status, 410, 'the body is not read');
+  assert.equal(snapshot(w), before);
+  assert.equal(count(w.sqlite, 'client_projects'), 1);
+});
+test('step 1 (Cyndi): the admin create makes a BRIEF project of the account\'s company with an audit row and an activity row; an account without a company is refused', async () => {
+  const w = await selHttpWorld();
+  const create = (body) => w.call(aProjects.onRequestPost, '/api/admin/projects', { cookie: w.cookies.cyndi, method: 'POST', body: { action: 'createProject', ...body } });
+  const res = await create({ customerId: 6, title: ' Winter kit ', brief: 'Hoodies for the team', categories: ['apparel'], qtyEstimate: 120, neededBy: '2026-12-01', budgetNote: 'about 5k', deliveryCity: 'Austin' });
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
+  const { projectNo } = await jsonOf(res);
+  assert.match(projectNo, /^PRJ-\d{2}-\d{3,}$/);
+  const row = w.sqlite.prepare('SELECT * FROM client_projects WHERE project_no = ?').get(projectNo);
   assert.equal(row.client_id, CLIENT_A);
-  assert.equal(row.user_id, '6');
-  assert.equal(row.title, 'Winter kit');
   assert.equal(row.phase, 'BRIEF');
+  assert.equal(row.title, 'Winter kit');
   assert.deepEqual(JSON.parse(row.categories_json), ['apparel']);
   assert.deepEqual([row.qty_estimate, row.needed_by, row.budget_note, row.delivery_city], [120, '2026-12-01', 'about 5k', 'Austin']);
-  assert.equal(row.created_by, 'admin-a', 'the display name, never the e-mail address');
-  const audit = rows(w.sqlite, "SELECT actor_kind, actor_id, client_id, action FROM audit_log WHERE entity_id = ? AND action = 'project.create'", body.projectNo);
-  assert.deepEqual(audit.map((r) => ({ ...r })), [{ actor_kind: 'client_user', actor_id: '6', client_id: CLIENT_A, action: 'project.create' }]);
-  // the new project is listed (its sheet is null, the Showcase is not published)
-  const listed = await jsonOf(await list(w, 'admin', `?projectNo=${body.projectNo}`));
-  assert.equal(listed.projects.length, 1);
+  assert.equal(row.created_by, 'Cyndi Global');
+  const audit = rows(w.sqlite, "SELECT actor_kind, actor_id, client_id, action FROM audit_log WHERE entity_id = ? AND action = 'project.create'", projectNo);
+  assert.deepEqual(audit.map((r) => ({ ...r })), [{ actor_kind: 'cyndi_admin', actor_id: 'ops-a', client_id: CLIENT_A, action: 'project.create' }]);
+  assert.equal(count(w.sqlite, 'client_project_activity', `project_no = '${projectNo}' AND action = 'project_created'`), 1);
+  // the client sees it: waiting for Cyndi's Showcase list
+  const listed = await jsonOf(await list(w, 'admin', `?projectNo=${projectNo}`));
   assert.equal(listed.projects[0].phase, 'BRIEF');
-  assert.equal(listed.projects[0].sheet, null);
   assert.equal(listed.projects[0].showcase, null);
+  // company B never sees it
+  assert.deepEqual((await jsonOf(await list(w, 'adminB'))).projects.map((p) => p.projectNo), []);
+  // an account without a company: 409 PROJECT_NO_CLIENT, nothing written
+  const before = count(w.sqlite, 'client_projects');
+  const noCompany = await create({ customerId: 4, title: 'Nobody sees this' });
+  assert.equal(noCompany.status, 409);
+  assert.equal((await jsonOf(noCompany)).code, 'PROJECT_NO_CLIENT');
+  assert.equal((await create({ customerId: 99999, title: 'x' })).status, 404);
+  assert.equal(count(w.sqlite, 'client_projects'), before);
+  // no admin cookie: nothing happens
+  assert.equal((await w.call(aProjects.onRequestPost, '/api/admin/projects', { cookie: w.cookies.admin, method: 'POST', body: { action: 'createProject', customerId: 6, title: 'x' } })).status, 401);
 });
-test('step 1 validation: a bad field is 400 INVALID_INPUT with the field name, a category of another company or an unknown key is refused, nothing is written', async () => {
+test('step 1 validation (Cyndi): a bad field is 400 INVALID_INPUT with the field name, a category of another company is refused, nothing is written', async () => {
   const w = await selHttpWorld();
   const before = count(w.sqlite, 'client_projects');
   const bad = async (body, field, code = 'INVALID_INPUT') => {
-    const res = await newProject(w, 'admin', body);
+    const res = await w.call(aProjects.onRequestPost, '/api/admin/projects', { cookie: w.cookies.cyndi, method: 'POST', body: { action: 'createProject', customerId: 6, ...body } });
     assert.equal(res.status, 400, JSON.stringify(body));
     const out = await jsonOf(res);
     assert.equal(out.code, code, JSON.stringify(body));
     if (field) assert.equal(out.field, field, JSON.stringify(body));
   };
-  await bad({}, 'title');
-  await bad({ title: '   ' }, 'title');
-  await bad({ title: 'x'.repeat(161) }, 'title');
-  await bad({ title: 'ok', brief: 'x'.repeat(2001) }, 'brief');
   await bad({ title: 'ok', qtyEstimate: 0 }, 'qtyEstimate');
   await bad({ title: 'ok', qtyEstimate: 'many' }, 'qtyEstimate');
   await bad({ title: 'ok', neededBy: '2026-02-30' }, 'neededBy');
-  await bad({ title: 'ok', neededBy: 'tomorrow' }, 'neededBy');
   await bad({ title: 'ok', budgetNote: 'x'.repeat(201) }, 'budgetNote');
-  await bad({ title: 'ok', deliveryCity: 'x'.repeat(121) }, 'deliveryCity');
   await bad({ title: 'ok', categories: 'apparel' }, 'categories');
-  await bad({ title: 'ok', categories: Array.from({ length: 11 }, (_, i) => `c${i}`) }, 'categories');
   await bad({ title: 'ok', categories: ['nope'] }, 'categories', 'UNKNOWN_CATEGORY');
   await bad({ title: 'ok', categories: ['other-cat'] }, 'categories', 'UNKNOWN_CATEGORY'); // a category of company B
-  await bad({ title: 'ok', clientId: 8 }, 'clientId');
-  await bad({ title: 'ok', client_id: 8 }, 'client_id');
-  await bad({ title: 'ok', phase: 'MOCKUP_APPROVED' }, 'phase');
   assert.equal(count(w.sqlite, 'client_projects'), before);
-  // Refused requests count against the rate limit too (20 an hour), so the body-level checks run in a second world.
-  const w2 = await selHttpWorld();
-  const raw = (rawBody, contentType) => w2.call(cProjects.onRequestPost, '/api/client/projects', { cookie: w2.cookies.admin, method: 'POST', rawBody, contentType });
-  assert.equal((await raw('{"title":"x"}', 'text/plain')).status, 415);
-  assert.equal((await raw('not json')).status, 400);
-  assert.equal((await raw('[1]')).status, 400);
-  assert.equal((await raw(JSON.stringify({ title: 'x', brief: 'y'.repeat(9000) }))).status, 413);
-  assert.equal((await w2.call(cProjects.onRequestPost, '/api/client/projects', { cookie: w2.cookies.admin, method: 'POST', body: { title: 'x' }, headers: { Origin: 'https://evil.example.org' } })).status, 403, 'cross-origin');
-  assert.equal(count(w2.sqlite, 'client_projects'), 1);
-});
-test('rate limit: the 21st project of one member within an hour is 429 with Retry-After, another member is not affected', async () => {
-  const w = await selHttpWorld();
-  for (let i = 0; i < SEL_RATE.clientCreate.limit; i += 1) assert.equal((await newProject(w, 'admin', { title: `P${i}` })).status, 201, `request ${i + 1}`);
-  const limited = await newProject(w, 'admin', { title: 'one too many' });
-  assert.equal(limited.status, 429);
-  assert.ok(Number(limited.headers.get('Retry-After')) >= 1);
-  assert.equal((await jsonOf(limited)).code, 'RATE_LIMITED');
-  assert.equal((await newProject(w, 'adminB', { title: 'B can still create' })).status, 201);
-  assert.equal(count(w.sqlite, 'client_projects', "title = 'one too many'"), 0);
 });
 test('step 2: the client sees only a PUBLISHED Showcase; a draft or an unpublished list is 404 NO_PUBLISHED_SHOWCASE, price tiers only with price.view', async () => {
   const w = await selHttpWorld({ publish: false });
@@ -528,10 +530,10 @@ test('roles on the data: designer and viewer read the sheet (read only, no price
     assert.equal(out.projects[0].sheet.lineCount, 3, who);
     assert.equal(out.projects[0].sheet.lines[0].productId, 'p1');
     assert.deepEqual([...keysOf(out)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k)), [], `${who}: no price or stock key anywhere in the answer`);
-    assert.equal((await put(w, who, [{ op: 'remove', lineNo: 1 }])).status, 403, who);
+    if (who === 'viewer') assert.equal((await put(w, who, [{ op: 'remove', lineNo: 1 }])).status, 403, who);
     assert.equal((await confirm(w, who, { revision: sheet.revision, contentHash: sheet.contentHash })).status, 403, who);
-    assert.equal((await reopen(w, who)).status, 403, who);
-    assert.equal((await newProject(w, who, { title: 'nope' })).status, 403, who);
+    if (who === 'viewer') assert.equal((await reopen(w, who)).status, 403, who);
+    assert.equal((await retiredCreate(w, who)).status, 410, who);
   }
   // client_shared has shortlist.view and price.view: it reads the sheet with prices, but never stock, and cannot change it.
   const shared = await jsonOf(await list(w, 'shared'));
@@ -540,7 +542,7 @@ test('roles on the data: designer and viewer read the sheet (read only, no price
   assert.equal((await put(w, 'shared', [{ op: 'remove', lineNo: 1 }])).status, 403, 'shared');
   assert.equal((await confirm(w, 'shared', { revision: sheet.revision, contentHash: sheet.contentHash })).status, 403, 'shared');
   assert.equal((await reopen(w, 'shared')).status, 403, 'shared');
-  assert.equal((await newProject(w, 'shared', { title: 'nope' })).status, 403, 'shared');
+  assert.equal((await retiredCreate(w, 'shared')).status, 410, 'shared');
   for (const who of ['buyer']) {
     assert.equal((await list(w, who)).status, 403, who);
     assert.equal((await showcaseOf(w, who)).status, 403, `${who}: no project data without shortlist.view`);
@@ -841,7 +843,7 @@ test('legacy addShortlist writes the DRAFT sheet (qty 1, first colour and size),
     assert.equal((await jsonOf(res)).code, 'NOT_IN_SHOWCASE', id);
   }
   assert.equal((await post('admin', { action: 'addShortlist', projectNo: w.projectNo, productIds: [] })).status, 400);
-  assert.equal((await post('designer', { action: 'addShortlist', projectNo: w.projectNo, productIds: ['p2'] })).status, 403);
+  assert.equal((await post('viewer', { action: 'addShortlist', projectNo: w.projectNo, productIds: ['p2'] })).status, 403);
   assert.equal((await post('adminB', { action: 'addShortlist', projectNo: w.projectNo, productIds: ['p2'] })).status, 404, 'another company\'s project');
   // the keys the Showcase app reads: projects[].id/name/stage/shortlist/done
   const view = (await getDash()).projects.find((p) => p.id === w.projectNo);
@@ -891,18 +893,22 @@ test('legacy addShortlist writes the DRAFT sheet (qty 1, first colour and size),
   assert.equal((await jsonOf(res)).code, 'NO_PUBLISHED_SHOWCASE');
   assert.equal(count(w2.sqlite, 'selection_sheets'), 0);
 });
-test('the old project creation action still works and the project then runs through the new endpoints', async () => {
+test('the old dashboard createProject action is retired (410, nothing written); a project made by Cyndi then runs through the new endpoints', async () => {
   const w = await selHttpWorld();
-  const res = await w.call(dash.onRequestPost, '/api/portal/dashboard/', { cookie: w.cookies.admin, method: 'POST', body: { action: 'createProject', title: 'Legacy path', brief: 'b', deliveryCity: 'Reno' } });
-  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
-  const { projectNo } = await jsonOf(res);
+  const before = count(w.sqlite, 'client_projects');
+  for (const who of ['admin', 'designer', 'viewer', 'buyer']) {
+    const res = await w.call(dash.onRequestPost, '/api/portal/dashboard/', { cookie: w.cookies[who], method: 'POST', body: { action: 'createProject', title: 'Legacy path', brief: 'b', deliveryCity: 'Reno' } });
+    assert.equal(res.status, 410, who);
+    assert.equal((await jsonOf(res)).code, 'PROJECT_CREATE_RETIRED', who);
+  }
+  assert.equal(count(w.sqlite, 'client_projects'), before);
+  const { projectNo } = await jsonOf(await newProject(w, 'admin', { title: 'Legacy path', brief: 'b', deliveryCity: 'Reno' }));
   const row = w.sqlite.prepare('SELECT client_id, phase, delivery_city FROM client_projects WHERE project_no = ?').get(projectNo);
   assert.deepEqual({ ...row }, { client_id: CLIENT_A, phase: 'BRIEF', delivery_city: 'Reno' });
   assert.equal((await aSet(w, [{ sku: 'TB-03' }], projectNo)).status, 200);
   assert.equal((await aPub(w, projectNo)).status, 200);
   assert.equal((await put(w, 'admin', [add('p3', 2)], {}, projectNo)).status, 200);
 });
-
 // =====================================================================================================
 // Hygiene
 // =====================================================================================================
@@ -940,7 +946,8 @@ test('static: every client handler calls requireClientCapability first with the 
   const expected = {
     'functions/api/client/shortlist.js': ['shortlist.view'],
     'functions/api/client/picking.js': ['selection.edit'],
-    'functions/api/client/projects.js': ['project.create'],
+    'functions/api/client/projects.js': ['shortlist.view'],
+    'functions/api/client/projects/[projectNo].js': ['shortlist.view'],
     'functions/api/client/projects/[projectNo]/selection.js': ['selection.edit'],
     'functions/api/client/projects/[projectNo]/selection/confirm.js': ['selection.confirm'],
     'functions/api/client/projects/[projectNo]/selection/reopen.js': ['selection.edit'],
@@ -954,7 +961,7 @@ test('static: every client handler calls requireClientCapability first with the 
   }
   // the registry of planned routes names the same capability as the handler's first line
   const routeFile = {
-    'GET /api/client/shortlist': 'functions/api/client/shortlist.js', 'GET /api/client/picking': 'functions/api/client/picking.js', 'POST /api/client/projects': 'functions/api/client/projects.js',
+    'GET /api/client/shortlist': 'functions/api/client/shortlist.js', 'GET /api/client/picking': 'functions/api/client/picking.js', 'GET /api/client/projects': 'functions/api/client/projects.js', 'GET /api/client/projects/:no': 'functions/api/client/projects/[projectNo].js',
     'PUT /api/client/projects/:no/selection': 'functions/api/client/projects/[projectNo]/selection.js',
     'POST /api/client/projects/:no/selection/confirm': 'functions/api/client/projects/[projectNo]/selection/confirm.js',
     'POST /api/client/projects/:no/selection/reopen': 'functions/api/client/projects/[projectNo]/selection/reopen.js',

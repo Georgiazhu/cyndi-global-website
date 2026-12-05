@@ -75,8 +75,7 @@ const MATRIX = {
   'price.view': ['client_admin', 'client_buyer', 'client_shared'],
   'inventory.view': ['client_admin', 'client_buyer', 'client_shared'],
   'shortlist.view': ['client_admin', 'client_designer', 'client_viewer', 'client_shared'],
-  'project.create': ['client_admin'],
-  'selection.edit': ['client_admin'],
+  'selection.edit': ['client_admin', 'client_designer'],
   'selection.confirm': ['client_admin'],
   'mockup.view': ['client_admin', 'client_designer'],
   'mockup.comment': ['client_admin', 'client_designer'],
@@ -91,9 +90,9 @@ const MATRIX = {
   'reports.view': ['client_admin'],
   'users.manage': ['client_admin'],
 };
-test('capabilities: exactly 20, five roles, the role table equals the spec matrix cell by cell', () => {
-  assert.equal(CAPABILITIES.length, 20);
-  assert.equal(new Set(CAPABILITIES).size, 20);
+test('capabilities: exactly 19, five roles, the role table equals the spec matrix cell by cell', () => {
+  assert.equal(CAPABILITIES.length, 19);
+  assert.equal(new Set(CAPABILITIES).size, 19);
   assert.deepEqual([...ROLES].sort(), ['client_admin', 'client_buyer', 'client_designer', 'client_shared', 'client_viewer']);
   assert.deepEqual(Object.keys(MATRIX).sort(), [...CAPABILITIES].sort());
   for (const cap of CAPABILITIES) {
@@ -172,7 +171,7 @@ test('requireClientCapability: the result carries clientId, role and caps from t
   assert.equal(ctx.role, 'client_admin');
   assert.equal(ctx.customer.id, MEMBERS.adminB[0]);
   assert.equal(ctx.shared, false);
-  assert.ok(ctx.caps instanceof Set && ctx.caps.size === 20);
+  assert.ok(ctx.caps instanceof Set && ctx.caps.size === 19);
   const viewer = await requireClientCapability(req('/api/client/x', { cookie: await customerCookie(env, MEMBERS.viewerB[0]) }), env, 'shortlist.view');
   assert.equal(viewer.clientId, 8);
   assert.equal(viewer.caps.has('price.view'), false);
@@ -427,6 +426,12 @@ test('T13 (P1): every handler under functions/api/client calls requireClientCapa
       const start = h.index;
       const next = src.indexOf('export async function', start + 10);
       const body = src.slice(start, next < 0 ? src.length : next);
+      // The one exception: the retired client project create answers 410 to everybody and touches neither the database nor the body.
+      if (f === 'functions/api/client/projects.js' && h[1] === 'onRequestPost') {
+        assert.match(body, /PROJECT_CREATE_RETIRED/);
+        assert.doesNotMatch(body, /env\.DB|\.prepare\(|request\./);
+        continue;
+      }
       const guard = body.indexOf('requireClientCapability(');
       assert.ok(guard > 0, `${f} ${h[1]} calls requireClientCapability`);
       const before = body.slice(0, guard);
@@ -812,7 +817,7 @@ const SWITCHED = [
   ['GET /api/showcase/orders', 'order.place', (env, c) => callOf(scOrdersGet, env)('/api/showcase/orders', { cookie: c })],
   ['POST /api/showcase/orders', 'order.place', (env, c) => callOf(scOrdersPost, env)('/api/showcase/orders', { cookie: c, method: 'POST', body: { contact: CONTACT, items: [{ productId: 'pa2', quantity: 1 }] } })],
   // GET /api/portal/dashboard needs only a membership (any member); see tests/portal-access.test.mjs for its role matrix.
-  ['POST /api/portal/dashboard createProject', 'project.create', (env, c) => callOf(dashPost, env)('/api/portal/dashboard/', { cookie: c, method: 'POST', body: { action: 'createProject', title: 'T' } })],
+  ['POST /api/portal/dashboard confirmOrder', 'order.confirm', (env, c) => callOf(dashPost, env)('/api/portal/dashboard/', { cookie: c, method: 'POST', body: { action: 'confirmOrder', projectNo: 'PRJ-26-999' } })],
   ['GET /api/portal/portals', 'redemption.manage', (env, c) => callOf(portalsGet, env)('/api/portal/portals/', { cookie: c })],
   ['POST /api/portal/portals listInvites', 'redemption.manage', (env, c) => callOf(portalsPost, env)('/api/portal/portals/', { cookie: c, method: 'POST', body: { action: 'listInvites', portalId: 'nope' } })],
   ['POST /api/portal/portals pendingApprovals', 'redemption.approve', (env, c) => callOf(portalsPost, env)('/api/portal/portals/', { cookie: c, method: 'POST', body: { action: 'pendingApprovals' } })],
@@ -1126,7 +1131,7 @@ test('T6 (P2): the admin cookie is nothing on the switched endpoints, the custom
   const dash = await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: both });
   assert.equal(dash.status, 200);
   assert.equal((await jsonOf(dash)).user.id, 7, 'the customer endpoint answers as the customer (designer), not as an admin');
-  assert.equal((await callOf(dashPost, w.env)('/api/portal/dashboard/', { cookie: both, method: 'POST', body: { action: 'createProject' } })).status, 403, 'the designer\'s capabilities apply, not "admin"');
+  assert.equal((await callOf(dashPost, w.env)('/api/portal/dashboard/', { cookie: both, method: 'POST', body: { action: 'confirmOrder' } })).status, 403, 'the designer\'s capabilities apply, not "admin"');
 });
 test('T16 (P2): after sessions_valid_after moves, every switched endpoint answers 401 to the old cookie; a cookie issued afterwards works; other accounts are untouched', async () => {
   const w = await p2World();
@@ -1310,6 +1315,12 @@ test('T13 (P2): every handler of a switched endpoint starts with the capability 
     for (const h of handlers) {
       const next = src.indexOf('export async function', h.index + 10);
       const body = src.slice(h.index, next < 0 ? src.length : next);
+      // The one exception: the retired client project create answers 410 to everybody and touches neither the database nor the body.
+      if (f === 'functions/api/client/projects.js' && h[1] === 'onRequestPost') {
+        assert.match(body, /PROJECT_CREATE_RETIRED/);
+        assert.doesNotMatch(body, /env\.DB|\.prepare\(|request\./);
+        continue;
+      }
       const guard = body.indexOf('requireClientCapability(');
       assert.ok(guard > 0, `${f} ${h[1]} calls requireClientCapability`);
       assert.doesNotMatch(body.slice(0, guard), /env\.DB|\.prepare\(|request\.(json|text|formData|arrayBuffer)\(|new URL\(request/, `${f} ${h[1]}: nothing before the check`);
@@ -1333,7 +1344,7 @@ test('T13 (P2): the capability named in each handler is the one of the spec tabl
     for (const n of needles) assert.ok(src.includes(n), `${f} mentions ${n}`);
   }
   assert.deepEqual(DASHBOARD_ACTION_CAPS, {
-    createProject: 'project.create', addShortlist: 'selection.edit', removeShortlist: 'selection.edit', confirmShortlist: 'selection.confirm',
+    addShortlist: 'selection.edit', removeShortlist: 'selection.edit', confirmShortlist: 'selection.confirm',
     confirmOrder: 'order.confirm',
   });
   for (const cap of Object.values(DASHBOARD_ACTION_CAPS)) assert.ok(isCapability(cap), cap);
@@ -1407,7 +1418,7 @@ test('dashboard: every member of the client sees the same projects; actions need
   assert.equal((await post('designer', { action: 'uploadMockup', projectNo: 'PRJ-26-001', fileName: 'x.png', imageUrl: '/api/media?key=warehouse%2Fx.png' })).status, 410);
   assert.equal((await post('designer', { action: 'confirmMockup', projectNo: 'PRJ-26-001' })).status, 410);
   assert.equal((await post('designer', { action: 'confirmShortlist', projectNo: 'PRJ-26-001' })).status, 403);
-  assert.equal((await post('designer', { action: 'createProject', title: 'x' })).status, 403);
+  assert.equal((await post('designer', { action: 'createProject', title: 'x' })).status, 410, 'projects are set up by Cyndi: retired for every role');
   // admin: acts on a project a colleague started; the client_id of a new project comes from the membership
   // S3a: confirmShortlist is retired for everybody (the Shortlist tab confirms with revision + hash): 410 and the stage does not move.
   assert.equal((await post('admin', { action: 'confirmShortlist', projectNo: 'PRJ-26-003' })).status, 410);
@@ -1415,8 +1426,10 @@ test('dashboard: every member of the client sees the same projects; actions need
   assert.equal(retired.status, 410);
   assert.equal((await jsonOf(retired)).code, 'USE_SELECTION_CONFIRM');
   assert.equal(w.sqlite.prepare("SELECT stage FROM client_projects WHERE project_no = 'PRJ-26-001'").get().stage, 1);
-  const created = await jsonOf(await post('admin', { action: 'createProject', title: 'Fresh', clientId: 8 }));
-  assert.equal(w.sqlite.prepare('SELECT client_id, user_id FROM client_projects WHERE project_no = ?').get(created.projectNo).client_id, 7);
+  const retiredCreate = await post('admin', { action: 'createProject', title: 'Fresh', clientId: 8 });
+  assert.equal(retiredCreate.status, 410);
+  assert.equal((await jsonOf(retiredCreate)).code, 'PROJECT_CREATE_RETIRED');
+  assert.equal(w.sqlite.prepare("SELECT COUNT(*) AS n FROM client_projects WHERE title = 'Fresh'").get().n, 0);
   // addShortlist writes the draft selection sheet and needs a published Showcase of the project (S3a): without one it is a 409.
   assert.equal((await post('adminB', { action: 'addShortlist', projectNo: 'PRJ-26-002', productId: 'pb1' })).status, 409);
   const cyndi = { kind: 'cyndi_admin', id: 'ops-a' };
@@ -1463,11 +1476,12 @@ test('admin side keeps the catalogue visible: rows Cyndi creates get the client 
   assert.equal(await tagClient(w.db, 'nope_table', 'x', 7), false);
   const made = await adminCreateProject(w.db, { id: 7, email: 'designer-a@example.com' }, { title: 'By Cyndi' }, 'Cyndi Global');
   assert.equal(w.sqlite.prepare('SELECT client_id FROM client_projects WHERE project_no = ?').get(made.projectNo).client_id, 7);
-  const lone = await adminCreateProject(w.db, { id: 4, email: 'signup@example.com' }, { title: 'No member' }, 'Cyndi Global');
-  assert.equal(w.sqlite.prepare('SELECT client_id FROM client_projects WHERE project_no = ?').get(lone.projectNo).client_id, null, 'no membership: stays unassigned and invisible');
+  const before = w.sqlite.prepare('SELECT COUNT(*) AS n FROM client_projects').get().n;
+  await assert.rejects(() => adminCreateProject(w.db, { id: 4, email: 'signup@example.com' }, { title: 'No member' }, 'Cyndi Global'),
+    (e) => e.status === 409 && e.code === 'PROJECT_NO_CLIENT');
+  assert.equal(w.sqlite.prepare('SELECT COUNT(*) AS n FROM client_projects').get().n, before, 'no membership: no project is written');
   const seen = await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies.viewer }));
   assert.ok(seen.projects.some((p) => p.id === made.projectNo));
-  assert.ok(!seen.projects.some((p) => p.id === lone.projectNo));
 });
 test('migration replay (P2): the run-time column code and migration 0020 B agree in either order, both are replay safe, and an unfinished catalogue retries', async () => {
   // Code first (no migration pasted yet), then the owner pastes A, B (one by one), C: only duplicate-column errors, state intact.
@@ -2335,7 +2349,7 @@ test('GET /api/client/users: names, roles and masked addresses of the caller\'s 
   const v = adminList.members.find((m) => m.customerId === 8);
   assert.deepEqual([v.email, v.role, v.state], ['viewer-a@example.com', 'client_designer', 'active']);
   assert.deepEqual(v.capabilities, [...capsForRole('client_designer')].sort());
-  assert.equal(adminList.capabilityCatalog.length, 20);
+  assert.equal(adminList.capabilityCatalog.length, 19);
   assert.deepEqual(adminList.roles, [...ASSIGNABLE_ROLES]);
   assert.deepEqual(adminList.clients.map((c) => c.code), ['HRT', 'OTH']);
   assert.equal(adminList.invites[0].email, 'listed@example.com');
@@ -2656,7 +2670,7 @@ test('admin Client users page: lists the selected company only, shows what each 
   // effective capabilities: viewer
   domClick(buttonsWithText(p.$('members'), /What can they do\?/)[1]); await domFlush();
   const caps = p.$('dCaps').children.map((n) => n.textContent);
-  assert.equal(caps.length, 20);
+  assert.equal(caps.length, 19);
   assert.deepEqual(caps.filter((c) => c.startsWith('✔')), ['✔ catalog.view', '✔ shortlist.view']);
   assert.ok(caps.includes('✘ price.view'));
   assert.ok(!p.$('drawer').hasClass('hidden'));

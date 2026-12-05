@@ -48,7 +48,7 @@ function makeContext() {
     querySelectorAll: () => [],
     addEventListener: (type, fn) => { if (type === 'click') clickHandlers.push(fn); },
     createElement: (tag) => { const el = makeEl(`created:${tag}`); el.tag = tag; created.push(el); return el; },
-    body: { appendChild() {} },
+    body: { appendChild() {}, classList: { toggle() {}, add() {}, remove() {} } },
     execCommand: () => true,
   };
   const sandbox = {
@@ -127,7 +127,7 @@ function runHostile() {
       { id: ${JSON.stringify(b)}, name: ${JSON.stringify(c)}, email: ${JSON.stringify(a)}, redeemed: false, emailStatus: ${JSON.stringify(a)} }]);
     activePortal = portalData.portals[0];
     openPortalDetail(${JSON.stringify(a)});
-    for (const p of projects) { openShortlist(p.id); openMockup(p.id); openOrderForm(p.id); }
+    for (const p of projects) openOrderForm(p.id);
   `, env.ctx);
   return env;
 }
@@ -143,7 +143,7 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
   const { written } = runHostile();
   assert.ok(written.length >= 12, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
-  for (const id of ['activeProjects', 'pastProjects', 'ofMeta', 'ofRows',
+  for (const id of ['ofMeta', 'ofRows',
     'orderRows', 'idInfo', 'reqPending', 'reqRows', 'invRows', 'portalRows', 'portalPending', 'ptItems',
     'ptInviteRows', 'ptDetailLinks']) {
     assert.ok(targets.has(id), `${id} was rendered`);
@@ -165,17 +165,14 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
       assert.ok(!/\s(onerror|onload|onmouseover)\s*=/i.test(tag.replace(/"[^"]*"|'[^']*'/g, '""')), `${id}: injected handler in ${tag}`);
     }
   }
-  // Not vacuous: the payload is shown as text, in escaped form.
-  const projectsHtml = written.filter((w) => w.id === 'activeProjects').map((w) => w.html).join('');
+  // Not vacuous: the payload is shown as text, in escaped form (the order screen is the project data this page still draws with innerHTML).
+  const projectsHtml = written.filter((w) => w.id === 'ofMeta' || w.id === 'ofRows').map((w) => w.html).join('');
   assert.ok(projectsHtml.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(projectsHtml.includes('&quot;&gt;&lt;svg onload=alert(1)&gt;'));
-  assert.ok(projectsHtml.includes('&#39; onmouseover=&#39;alert(1)'));
 });
 
 test('dashboard page: server ids travel in escaped data-* attributes, not inline handlers', () => {
   const { written } = runHostile();
-  const html1 = written.filter((w) => w.id === 'activeProjects').map((w) => w.html).join('');
-  assert.match(html1, /data-act="openShortlist" data-id="&lt;img src=x onerror=alert\(1\)&gt;"/);
   const portals = written.filter((w) => w.id === 'portalRows').map((w) => w.html).join('');
   assert.match(portals, /data-act="openPortalDetail" data-id="&lt;img/);
   const pending = written.filter((w) => w.id === 'reqPending').map((w) => w.html).join('');
@@ -197,7 +194,7 @@ test('dashboard page: delegated click handler only dispatches allow-listed actio
   click({ '[data-review]': { dataset: { review: 'eval', order: 'RDM-00001' } } });
   assert.equal(vm.runInContext('currentProject', env.ctx), null, 'nothing was dispatched');
   assert.equal(env.calls.fetch.length, 0);
-  click({ '[data-act]': { dataset: { act: 'openShortlist', id: 'PRJ-1' } } });
+  click({ '[data-act]': { dataset: { act: 'openOrderForm', id: 'PRJ-1' } } });
   assert.equal(vm.runInContext('currentProject', env.ctx), 'PRJ-1', 'allow-listed action ran with the data-id');
   click({ '[data-review]': { dataset: { review: 'approve', order: 'RDM-00001' } } });
   assert.equal(env.calls.fetch.length, 1);
@@ -234,7 +231,9 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   const sites = (html.match(/innerHTML\s*=/g) || []).length;
   // S3a: 22 -> 19, the three sites of the retired per-project Shortlist page (slMeta, slRows, slPicker) are gone.
   // close-legacy-gates: 19 -> 16 (the old Mockup page, the editable order lines and the order-form total are gone: mkMeta, mkRows, ofRows lines).
-  assert.equal(sites, 16, 'innerHTML assignments across the page (re-classify if this changes)');
+  // portal-redesign: 16 -> 13 (the project cards and the Projects and Past Projects lists moved to project-views.js, which builds DOM nodes only;
+  // the new-project form and its start-picking prompt are gone).
+  assert.equal(sites, 13, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still

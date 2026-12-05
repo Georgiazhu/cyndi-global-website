@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { d1 } from './helpers/d1.mjs';
+import { insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import {
   ensureRedemptionSchema, createPortal, setPortalItems, getPublicRedemption, submitRedemption,
   CREATABLE_PORTAL_TYPES,
@@ -224,8 +225,8 @@ test('S0a-6: only ORD- orders can be repriced', async () => {
 
 test('S0a-6: a project with orders cannot be deleted; one without can', async () => {
   const { db, sqlite, customer } = await fixture();
-  const withOrder = (await mutateDashboard(db, customer, { action: 'createProject', title: 'Has orders' })).projectNo;
-  const empty = (await mutateDashboard(db, customer, { action: 'createProject', title: 'Empty' })).projectNo;
+  const withOrder = (await insertLegacyProject(db, { user: customer, title: 'Has orders' })).projectNo;
+  const empty = (await insertLegacyProject(db, { user: customer, title: 'Empty' })).projectNo;
   insertOrder(sqlite, 'ORD-26-001-01', 'PROJECT', { projectNo: withOrder });
 
   await assert.rejects(() => adminDeleteProject(db, withOrder, 'admin'), (e) => e.status === 409);

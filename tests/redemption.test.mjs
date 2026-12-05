@@ -8,7 +8,7 @@ import {
   listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, shippingCountries, updatePortal,
 } from '../functions/_lib/redemption.js';
 import { mutateDashboard, loadDashboard } from '../functions/_lib/dashboard.js';
-import { insertLegacyOrder } from './helpers/legacy-order-fixture.mjs';
+import { insertLegacyOrder, insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import { allowedNextStatuses } from '../functions/_lib/order-channels.js';
 import { fixture, addr, idem, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
 
@@ -156,7 +156,7 @@ test('M4 approve does not double-deduct stock; paused portals reject submissions
 // so the tests of the dashboard readers put the ORD- rows in by SQL (tests/helpers/legacy-order-fixture.mjs).
 test('company orders are M1/M2: pre-approved, no recipient approval', async () => {
   const { db, customer } = await fixture();
-  const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Channels' });
+  const created = await insertLegacyProject(db, { user: customer, title: 'Channels' });
   const projectNo = created.projectNo;
   const first = await insertLegacyOrder(db, { orderNo: 'ORD-26-901-01', projectNo, user: customer, channel: 'M1', items: [{ name: 'Hoodie', sku: 'HD-01', quantity: 2, color: 'Black', size: 'S' }] });
   const second = await insertLegacyOrder(db, { orderNo: 'ORD-26-901-02', projectNo, user: customer, channel: 'M2', items: [{ name: 'Hoodie', sku: 'HD-01', quantity: 1, color: 'Black', size: 'M' }] });
@@ -258,7 +258,7 @@ test('M3 approval can be switched on; M4 approval cannot be switched off', async
 
 test('dashboard inventory nets purchase orders in and requisitions out', async () => {
   const { db, customer } = await fixture();
-  const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Stock flow' });
+  const created = await insertLegacyProject(db, { user: customer, title: 'Stock flow' });
   const projectNo = created.projectNo;
   await insertLegacyOrder(db, { orderNo: 'ORD-26-902-01', projectNo, user: customer, channel: 'M1', items: [{ name: 'Hoodie', sku: 'HD-01', quantity: 2, color: 'Black', size: 'S' }] });
 

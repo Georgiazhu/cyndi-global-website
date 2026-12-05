@@ -1,0 +1,98 @@
+// Read side of the Portal project pages: the facts of a company's projects, batched, run through projectSteps().
+//
+//   listClientProjects(db, { clientId, caps, companyName })           -> { projects[], tasks[], truncated }
+//   getClientProject(db, { clientId, caps, companyName, projectNo })  -> { project, summary, activity }   (null: not this company's)
+//
+// The company is always the caller's (clientId comes from the membership row). Every query is scoped by client_id and runs ONCE for the
+// whole list (no per-project query). Prices are never part of the payload; mockup counts and file data only with mockup.view.
+import { ensureSelectionSchema } from './selection-schema.js';
+import { listActivity } from './project-activity.js';
+import { projectSteps, projectTasks } from './project-steps.js';
+
+export const MAX_PROJECTS = 200;
+const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
+const PROJECT_SQL = `SELECT project_no, title, phase, status, created_by, created_at, updated_at, brief, delivery_city, needed_by, qty_estimate
+  FROM client_projects WHERE client_id = ?1`;
+// Activity lines whose text carries an amount ("$123.00 · 600 pcs") are dropped without price.view and order.view.
+const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
+
+async function rows(db, sql, ...binds) {
+  const res = await db.prepare(sql).bind(...binds).all();
+  return res.results || [];
+}
+
+/** The facts of the given projects (a Map project_no -> facts). Four statements for the whole list. */
+async function loadFacts(db, clientId, projectRows) {
+  const facts = new Map();
+  for (const r of projectRows) {
+    facts.set(r.project_no, { phase: r.phase || 'BRIEF', status: r.status || 'active', showcase: { published: false, itemCount: 0 }, sheet: null, mockups: {}, order: false });
+  }
+  const each = (list, fn) => { for (const r of list) { const f = facts.get(r.project_no); if (f) fn(f, r); } };
+  each(await rows(db, `SELECT ps.project_no, (SELECT COUNT(*) FROM project_showcase_items i WHERE i.project_no = ps.project_no AND i.client_id = ps.client_id) AS n
+    FROM project_showcases ps WHERE ps.client_id = ?1 AND ps.status = 'published'`, clientId),
+  (f, r) => { f.showcase = { published: true, itemCount: Number(r.n) || 0 }; });
+  each(await rows(db, `SELECT s.project_no, s.status, s.revision,
+      (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS lines,
+      (SELECT COALESCE(SUM(l.qty), 0) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS units
+    FROM selection_sheets s WHERE s.client_id = ?1`, clientId),
+  (f, r) => { f.sheet = { status: r.status, revision: Number(r.revision) || 0, lines: Number(r.lines) || 0, units: Number(r.units) || 0 }; });
+  each(await rows(db, 'SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE client_id = ?1 GROUP BY project_no, status', clientId),
+    (f, r) => { f.mockups[r.status] = Number(r.n) || 0; });
+  try {
+    each(await rows(db, "SELECT DISTINCT project_no FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%'", clientId),
+      (f) => { f.order = true; });
+  } catch (e) {
+    if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: no project has an order
+  }
+  return facts;
+}
+
+function shapeProject(r, facts, caps, companyName) {
+  const steps = projectSteps(facts, caps);
+  const project = {
+    projectNo: r.project_no, title: r.title, company: companyName || '', phase: steps.phase, stage: steps.stage,
+    createdAt: r.created_at, updatedAt: r.updated_at, neededBy: r.needed_by || null,
+    steps: steps.steps, waitingOn: steps.waitingOn, badge: steps.badge, nextAction: steps.nextAction, waitingText: steps.waitingText,
+    progress: steps.progress, closed: steps.closed,
+  };
+  // Counts of mockups are part of the payload only with mockup.view; the stepper state itself carries only the status.
+  if (caps.has('mockup.view')) project.mockups = { submitted: facts.mockups.submitted || 0, withCyndi: (facts.mockups.todo || 0) + (facts.mockups.returned || 0), approved: facts.mockups.approved || 0 };
+  return project;
+}
+
+async function ready(db) { await ensureSelectionSchema(db); }
+
+export async function listClientProjects(db, { clientId, caps, companyName }) {
+  await ready(db);
+  const cid = Number(clientId);
+  const projectRows = await rows(db, `${PROJECT_SQL} ORDER BY updated_at DESC, project_no DESC LIMIT ?2`, cid, MAX_PROJECTS + 1);
+  const truncated = projectRows.length > MAX_PROJECTS;
+  const page = projectRows.slice(0, MAX_PROJECTS);
+  const facts = await loadFacts(db, cid, page);
+  const projects = page.map((r) => shapeProject(r, facts.get(r.project_no), caps, companyName));
+  const tasks = projects.flatMap((p) => projectTasks(p));
+  return { projects, tasks, truncated };
+}
+
+export async function getClientProject(db, { clientId, caps, companyName, projectNo }) {
+  if (!PROJECT_NO_RE.test(String(projectNo || ''))) return null;
+  await ready(db);
+  const cid = Number(clientId);
+  const r = (await rows(db, `${PROJECT_SQL} AND project_no = ?2`, cid, String(projectNo)))[0];
+  if (!r) return null;
+  const facts = (await loadFacts(db, cid, [r])).get(r.project_no);
+  const project = shapeProject(r, facts, caps, companyName);
+  project.brief = String(r.brief || '').slice(0, 600);
+  project.deliveryCity = String(r.delivery_city || '').slice(0, 120);
+  const sheet = facts.sheet;
+  const summary = { products: 0, units: sheet ? sheet.units : 0, lines: sheet ? sheet.lines : 0, deliveryTarget: r.needed_by || null, deliveryCity: project.deliveryCity };
+  if (sheet && sheet.lines) {
+    const p = (await rows(db, 'SELECT COUNT(DISTINCT product_id) AS n FROM selection_sheet_lines WHERE project_no = ?1', r.project_no))[0];
+    summary.products = Number(p && p.n) || 0;
+  }
+  const priced = caps.has('price.view') && caps.has('order.view');
+  const activity = (await listActivity(db, [r.project_no], 8))
+    .filter((a) => priced || !PRICED_ACTIVITY.has(a.action))
+    .map((a) => ({ actor: String(a.actor || '').startsWith('admin') ? 'Cyndi Global' : a.actor, action: a.action, detail: a.detail, at: a.at }));
+  return { project, summary, activity };
+}

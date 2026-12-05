@@ -187,18 +187,17 @@ test('client project Showcase: a published list that still holds a hidden produc
   unhide(w, 'p2');
   assert.equal((await jsonOf(await showcaseOf(w, 'admin'))).items.length, 4, 'visible again: back on the client list');
 });
-test('client add: a hidden product that is still on the published list cannot be added (409 NOT_IN_SHOWCASE), nothing is written; designer and viewer stay 403', async () => {
+test('client add: a hidden product that is still on the published list cannot be added (409 NOT_IN_SHOWCASE), nothing is written; the viewer stays 403', async () => {
   const w = await selHttpWorld();
   hide(w, 'p2');
   const res = await put(w, 'admin', [add('p2', 3)]);
   assert.equal(res.status, 409);
   assert.equal((await jsonOf(res)).code, 'NOT_IN_SHOWCASE');
   assert.equal(count(w.sqlite, 'selection_sheet_lines'), 0);
-  for (const who of ['designer', 'viewer']) {
-    const r = await put(w, who, [add('p2', 3)]);
-    assert.equal(r.status, 403, who);
-    assert.equal((await jsonOf(r)).code, 'NO_CAPABILITY');
-  }
+  assert.equal((await put(w, 'designer', [add('p2', 3)])).status, 409, 'the designer edits the draft too, with the same rules');
+  const viewer = await put(w, 'viewer', [add('p2', 3)]);
+  assert.equal(viewer.status, 403);
+  assert.equal((await jsonOf(viewer)).code, 'NO_CAPABILITY');
   assert.equal((await put(w, 'admin', [add('p1', 1, { colorId: 'blk', size: 'S' })])).status, 200, 'a visible product is still fine');
   await assert.rejects(addLine(w.db, lib(w, { productId: 'p2', qty: 1 })), (e) => e.code === 'NOT_IN_SHOWCASE');
   await assert.rejects(legacyAddToDraft(w.db, lib(w, { productId: 'p2' })), (e) => e.code === 'NOT_IN_SHOWCASE');

@@ -10,7 +10,6 @@ export const CAPABILITIES = Object.freeze([
   'price.view',          // prices, tier prices, extra charges, order amounts
   'inventory.view',      // stock numbers (available, reserved, thresholds)
   'shortlist.view',      // projects, Showcase, selection sheets (read only, no price)
-  'project.create',      // step 1
   'selection.edit',      // step 3 draft
   'selection.confirm',   // step 3 Gate 1
   'mockup.view',         // mockups, client assets, and reading their files
@@ -43,9 +42,10 @@ export const ROLE_CAPS = Object.freeze({
   client_admin: Object.freeze([...CAPABILITIES]),
   // Shopping-cart buyer: price and stock, no steps 1-6, no approvals.
   client_buyer: Object.freeze([...BASE, 'price.view', 'inventory.view', 'order.place']),
-  // Designer: shortlist (read only), mockups, comments, assets. No price, no stock.
+  // Designer: browses the project Showcase and edits the draft Shortlist (selection.edit), mockups, comments, assets. Submitting the
+  // Shortlist (selection.confirm) stays with client_admin. No price, no stock.
   client_designer: Object.freeze([
-    ...BASE, 'catalog.download', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload',
+    ...BASE, 'catalog.download', 'shortlist.view', 'selection.edit', 'mockup.view', 'mockup.comment', 'asset.upload',
   ]),
   // Viewer: only the shortlist (D23: no mockups). No price, no stock.
   client_viewer: Object.freeze([...BASE, 'shortlist.view']),
@@ -94,9 +94,11 @@ export const PLANNED_ENDPOINT_CAPABILITIES = Object.freeze({
   'PUT /api/client/projects/:no/selection': 'selection.edit',
   'POST /api/client/projects/:no/selection/confirm': 'selection.confirm',
   'POST /api/client/projects/:no/selection/reopen': 'selection.edit',
-  // S3a wiring: the project Showcase read also needs shortlist.view (checked in the handler); project creation is step 1.
+  // S3a wiring: the project Showcase read also needs shortlist.view (checked in the handler). Projects are created by Cyndi only:
+  // POST /api/client/projects answers 410 and needs no capability.
   'GET /api/client/projects/:no/showcase': 'catalog.view',
-  'POST /api/client/projects': 'project.create',
+  'GET /api/client/projects': 'shortlist.view',
+  'GET /api/client/projects/:no': 'shortlist.view',
   'GET /api/client/mockups': 'mockup.view',
   'GET /api/client/mockup-files/:id': 'mockup.view',
   'POST /api/client/mockups/:id/comments': 'mockup.comment',

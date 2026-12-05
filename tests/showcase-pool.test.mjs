@@ -4,11 +4,11 @@ import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import {
   ensureDashboardSchema, loadDashboard, mutateDashboard,
-  adminCreateProject, adminUpdateOrderPricing,
+  adminUpdateOrderPricing,
   adminUpdateProject, listAdminProjects,
 } from '../functions/_lib/dashboard.js';
 import * as dashboard from '../functions/_lib/dashboard.js';
-import { insertLegacyOrder } from './helpers/legacy-order-fixture.mjs';
+import { insertLegacyOrder, insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import { ensureClientShowcaseSchema } from '../functions/_lib/client-showcase.js';
 // Minimal D1-compatible wrapper over node:sqlite so the real SQL runs in tests.
 function d1(sqlite) {
@@ -62,9 +62,9 @@ test('a leftover pool row changes nothing: the old catalogue stays whole, the ol
   assert.equal(dashboard.adminSetStage, undefined, 'the stage follows the phase');
   assert.equal(sqlite.prepare('SELECT product_ids_json FROM client_showcase_pools').get().product_ids_json, '["p1","p3"]');
 });
-test('legacy order and pricing flow on the old columns, delivery city on both project creation paths', async () => {
+test('legacy order and pricing flow on the old columns, delivery city on the project row', async () => {
   const { db, sqlite, alice } = await fixture();
-  const clientProject = await mutateDashboard(db, alice, { action: 'createProject', title: 'Client project' });
+  const clientProject = await insertLegacyProject(db, { user: alice, title: 'Client project' });
   assert.ok(clientProject.projectNo.startsWith('PRJ-'));
   // The old confirmOrder path is closed (tests/legacy-gates.test.mjs); the readers and the repricing run on an ORD- row put in by SQL.
   const order = await insertLegacyOrder(db, { orderNo: 'ORD-26-901-01', projectNo: clientProject.projectNo, user: alice, items: [
@@ -88,15 +88,13 @@ test('legacy order and pricing flow on the old columns, delivery city on both pr
   assert.equal(repriced.items[0][7], 50);
   assert.equal(repriced.items[0][8], 1.5);
   // Delivery City is stored on the project, returned to client/admin, and editable.
-  const clientCity = await mutateDashboard(db, alice, {
-    action: 'createProject', title: 'Delivery test', brief: 'event', deliveryCity: 'Singapore',
-  });
+  const clientCity = await insertLegacyProject(db, { user: alice, title: 'Delivery test', deliveryCity: 'Singapore' });
   assert.equal((await loadDashboard(db, alice)).projects.find((p) => p.id === clientCity.projectNo).deliveryCity, 'Singapore');
   const rawCity = await db.prepare('SELECT delivery_city FROM client_projects WHERE project_no = ?1').bind(clientCity.projectNo).first();
   assert.equal(rawCity.delivery_city, 'Singapore');
-  const adminCity = await adminCreateProject(
-    db, { id: 1, email: alice.email }, { title: 'Admin delivery', deliveryCity: 'London' }, 'Cyndi Global',
-  );
+  // Cyndi's create needs the account's company (tests/user-permission.test.mjs and tests/selection-endpoints.test.mjs cover it); this
+  // database has no companies, so the second project is a plain row and the admin list and edit are what is under test.
+  const adminCity = await insertLegacyProject(db, { user: alice, title: 'Admin delivery', deliveryCity: 'London' });
   assert.equal((await listAdminProjects(db)).find((p) => p.id === adminCity.projectNo).deliveryCity, 'London');
   await adminUpdateProject(db, adminCity.projectNo, { deliveryCity: 'Dubai' }, 'Cyndi Global');
   assert.equal((await loadDashboard(db, alice)).projects.find((p) => p.id === adminCity.projectNo).deliveryCity, 'Dubai');

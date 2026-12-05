@@ -57,7 +57,7 @@ test('useDefaults is strict: no colour or size with it, only the value true, no 
 });
 test('server rules for the Showcase add: only selection.edit, own company, draft sheet, product on the list, not hidden', async () => {
   const w = await selHttpWorld();
-  for (const who of ['designer', 'viewer', 'buyer', 'shared']) {
+  for (const who of ['viewer', 'buyer', 'shared']) {
     const res = await put(w, who, [pick('p3')]);
     assert.equal(res.status, 403, who);
     assert.equal((await jsonOf(res)).code, 'NO_CAPABILITY', who);
@@ -151,9 +151,10 @@ test('picking list with productId keeps only projects whose list holds that visi
   const long = await picking(w, 'admin', `?productId=${'x'.repeat(90)}`);
   assert.equal(long.status, 400);
 });
-test('picking list capability: only client_admin; others 403, no cookie 401, company B never sees company A', async () => {
+test('picking list capability: client_admin and designer (selection.edit); others 403, no cookie 401, company B never sees company A', async () => {
   const w = await selHttpWorld();
-  for (const who of ['designer', 'viewer', 'buyer', 'shared', 'viewerB']) assert.equal((await picking(w, who)).status, 403, who);
+  for (const who of ['viewer', 'buyer', 'shared', 'viewerB']) assert.equal((await picking(w, who)).status, 403, who);
+  assert.equal((await picking(w, 'designer')).status, 200, 'the designer edits the draft Shortlist');
   assert.equal((await w.call(cPicking.onRequestGet, '/api/client/picking')).status, 401);
   assert.deepEqual((await jsonOf(await picking(w, 'adminB'))).projects, []);
 });

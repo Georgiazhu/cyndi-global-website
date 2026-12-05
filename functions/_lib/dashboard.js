@@ -11,14 +11,14 @@
 
 import { runOnce } from './ready-once.js';
 import { logActivity, listActivity } from './project-activity.js';
-import { legacyAddToDraft, removeLine, syncLegacyStage, assertGate1, phaseStmt, phaseAuditStmt } from './selection.js';
+import { createProject, legacyAddToDraft, removeLine, syncLegacyStage, assertGate1, phaseStmt, phaseAuditStmt } from './selection.js';
 import { assertGate2 } from './mockups.js';
 import { gate2ConditionSql } from './mockup-sql.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { auditStatement } from './audit.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { schemaPresent } from './schema-probe.js';
-import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly, tagClient } from './client-scope.js';
+import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly } from './client-scope.js';
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, channelLabel, orderKind,
 } from './order-channels.js';
@@ -208,7 +208,6 @@ async function showcaseForDashboard(db, customerId, scope = null) {
 // Capability each client-tier action needs (user-permission-design.md §5.4). Enforced inside mutateDashboard
 // when a scope is passed, so no caller can skip it; unknown actions are a plain 400.
 export const DASHBOARD_ACTION_CAPS = Object.freeze({
-  createProject: 'project.create',
   addShortlist: 'selection.edit',
   removeShortlist: 'selection.edit',
   confirmShortlist: 'selection.confirm',
@@ -218,6 +217,7 @@ export const DASHBOARD_ACTION_CAPS = Object.freeze({
 // the design step lives in the Mockups tab (authenticated mockup routes, one row per product, Gate 1 and Gate 2 enforced by the server).
 // The old column client_projects.mockups_json is read-only history now.
 export const RETIRED_DASHBOARD_ACTIONS = Object.freeze({
+  createProject: 'PROJECT_CREATE_RETIRED', // projects are set up by Cyndi in the admin (adminCreateProject); a client cannot create one
   uploadMockup: 'USE_MOCKUPS_TAB',
   removeMockup: 'USE_MOCKUPS_TAB',
   returnMockup: 'USE_MOCKUPS_TAB',
@@ -225,7 +225,10 @@ export const RETIRED_DASHBOARD_ACTIONS = Object.freeze({
 });
 export function retiredActionError(action) {
   const code = Object.prototype.hasOwnProperty.call(RETIRED_DASHBOARD_ACTIONS, action) ? RETIRED_DASHBOARD_ACTIONS[action] : null;
-  return code ? Object.assign(new Error('This action has moved: upload, review and approve designs in the Mockups tab'), { status: 410, code }) : null;
+  if (!code) return null;
+  const message = code === 'PROJECT_CREATE_RETIRED' ? 'Projects are set up by Cyndi Global'
+    : 'This action has moved: upload, review and approve designs in the Mockups tab';
+  return Object.assign(new Error(message), { status: 410, code });
 }
 // Activity lines whose text carries an amount ("$123.00 · 600 pcs").
 const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
@@ -508,23 +511,6 @@ export async function mutateDashboard(db, user, body, scope = null) {
     if (!need) throw Object.assign(new Error('Unknown action'), { status: 400 });
     if (!scope.caps.has(need)) throw Object.assign(new Error('You do not have permission to do this'), { status: 403, code: 'NO_CAPABILITY' });
   }
-  // Clients can start a project themselves; it starts empty and the first step
-  // is picking products from the project's Showcase (Cyndi publishes it).
-  if (action === 'createProject') {
-    const title = text(body?.title, 160) || 'New SWAG Project';
-    const brief = text(body?.brief, 600);
-    const deliveryCity = text(body?.deliveryCity ?? body?.delivery_city, 120);
-    const no = await nextProjectNo(db);
-    const at = now();
-    await db.prepare(`INSERT INTO client_projects
-      (project_no,user_id,title,created_by,created_at,stage,status,shortlist_json,mockups_json,brief,delivery_city,updated_at${scope ? ',client_id' : ''})
-      VALUES (?1,?2,?3,?4,?5,1,'active','[]','[]',?6,?7,?8${scope ? ',?9' : ''})`).bind(
-      no, uid(user), title, uname(user), at, brief, deliveryCity, at, ...(scope ? [Number(scope.clientId)] : [])
-    ).run();
-    await logActivity(db, no, uname(user), 'project_created', `Client created project ${title}`, 'client');
-    return { ok: true, projectNo: no, message: `${no} created · pick products from your showcase` };
-  }
-
   const projectNo = text(body?.projectNo, 40);
   const row = await getProject(db, user, projectNo, scope);
   const ts = now();
@@ -803,18 +789,6 @@ async function onBehalfMarkers(db, clientId = null) {
 // portal immediately (with an activity entry as the "latest action").
 // ---------------------------------------------------------------------------
 
-function nextProjectNo(db) {
-  return (async () => {
-    const rows = await db.prepare("SELECT project_no FROM client_projects WHERE project_no LIKE 'PRJ-%'").all();
-    let max = 0;
-    for (const r of rows.results || []) {
-      const n = int(String(r.project_no || '').split('-').pop(), 0);
-      if (n > max) max = n;
-    }
-    return `PRJ-26-${String(max + 1).padStart(3, '0')}`;
-  })();
-}
-
 /** All projects across customers, joined with the owner, for the admin console. */
 export async function listAdminProjects(db) {
   await ensureDashboardSchema(db);
@@ -871,23 +845,29 @@ export async function listAdminProjects(db) {
   }));
 }
 
-export async function adminCreateProject(db, customer, data, adminName) {
+/**
+ * Cyndi creates a project for a client account: the ONLY way a project comes into being. The project belongs to the account's company
+ * (membership row), starts in phase BRIEF, and is written with its audit row and activity entry by createProject() of selection.js.
+ * An account without a company is refused (409 PROJECT_NO_CLIENT): no client could see the project. Optional fields: categories,
+ * qtyEstimate, neededBy, budgetNote, deliveryCity. `actorId` = the admin login, recorded in the audit row.
+ */
+export async function adminCreateProject(db, customer, data, adminName, actorId = 'admin') {
   await ensureDashboardSchema(db);
-  const title = text(data?.title, 160) || 'New SWAG Project';
-  const brief = text(data?.brief, 600);
-  const deliveryCity = text(data?.deliveryCity ?? data?.delivery_city, 120);
-  const projectNo = await nextProjectNo(db);
-  const ts = now();
-  await db.prepare(`INSERT INTO client_projects
-    (project_no,user_id,title,created_by,created_at,stage,status,shortlist_json,mockups_json,brief,delivery_city,updated_at)
-    VALUES (?1,?2,?3,?4,?5,1,'active','[]','[]',?6,?7,?8)`).bind(
-    projectNo, String(customer.id), title, adminName, ts, brief, deliveryCity, ts
-  ).run();
-  // The project belongs to the company of the account it is created for (membership row); without one it
-  // stays unassigned and no client sees it until Cyndi assigns it.
-  await tagClient(db, 'client_projects', projectNo, await clientIdOfMember(db, customer.id));
-  await logActivity(db, projectNo, adminName, 'project_created', `Project created for ${customer.email || 'customer'}`, 'admin');
-  return { ok: true, projectNo };
+  const clientId = await clientIdOfMember(db, customer.id);
+  if (clientId == null) {
+    throw Object.assign(new Error('This account has no company yet; add it to a company before creating a project'), { status: 409, code: 'PROJECT_NO_CLIENT' });
+  }
+  const fields = {
+    title: text(data?.title, 160) || 'New SWAG Project',
+    brief: text(data?.brief, 600),
+    deliveryCity: text(data?.deliveryCity ?? data?.delivery_city, 120),
+  };
+  for (const k of ['categories', 'qtyEstimate', 'neededBy', 'budgetNote']) if (data && data[k] !== undefined && data[k] !== '') fields[k] = data[k];
+  const out = await createProject(db, {
+    clientId, userId: String(customer.id), createdBy: adminName, createdFor: String(customer.id),
+    actor: { kind: 'cyndi_admin', id: String(actorId || 'admin').slice(0, 60) }, fields,
+  });
+  return { ok: true, projectNo: out.projectNo };
 }
 
 export async function adminUpdateProject(db, projectNo, data, adminName) {

@@ -1,7 +1,8 @@
 // /api/admin/projects — Admin console for the customer-facing client_projects.
 //  GET  -> { projects, customers, showcase:{categories,products} }
 //  POST -> { action, ... } actions:
-//     createProject         { customerId, title, brief }
+//     createProject         { customerId, title, brief, deliveryCity?, categories?, qtyEstimate?, neededBy?, budgetNote? }  the ONLY way a project is created
+//                           (phase BRIEF, company of the account; 409 PROJECT_NO_CLIENT when the account has no company)
 //     publishMockups        retired, always 410 USE_MOCKUPS_TAB (the Mockups tab replaces it)
 //     createOrder           retired, always 410 USE_CLIENT_CONFIRM (the old free-form create stays impossible)
 //     previewClientOrder    read-only: can the order be created now, and its lines (confirmed selection)
@@ -112,7 +113,7 @@ export async function onRequestPost({ request, env }) {
       case 'createProject': {
         const cust = await env.DB.prepare('SELECT id, email FROM customers WHERE id = ?1').bind(Number(body.customerId) || 0).first();
         if (!cust) return reply({ error: 'Customer not found' }, 404);
-        out = await adminCreateProject(env.DB, cust, body, who);
+        out = await adminCreateProject(env.DB, cust, body, who, sessionUser);
         break;
       }
       case 'publishMockups': {
@@ -159,6 +160,6 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     const status = Number(e?.status) || 500;
     if (status >= 500) console.error('admin projects POST:', e?.message);
-    return reply({ error: e?.message || 'Could not save change', code: e?.code || undefined }, status);
+    return reply({ error: e?.message || 'Could not save change', code: e?.code || undefined, ...(typeof e?.details?.field === 'string' ? { field: e.details.field.slice(0, 40) } : {}) }, status);
   }
 }

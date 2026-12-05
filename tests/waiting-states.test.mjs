@@ -94,14 +94,14 @@ test('Projects tab: projectTurn maps phase and mockup statuses to "Your turn" / 
   assert.equal(turn({ phase: 'SHOWCASE', closed: true, done: true }), null, 'closed projects keep their Closed badge');
   assert.equal(turn({}), null);
 });
-test('Projects tab page: the card prints the status line from CyndiTabs.projectTurn with the shared waiting class; scripts stay cache-busted', () => {
+test('Portal page: the project pages draw the waiting state with the shared greyed classes; scripts stay cache-busted', () => {
   const page = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
-  assert.match(page, /CyndiTabs\.projectTurn\(p\)/);
-  assert.match(page, /class="'\+\(turn\.kind==='wait'\?'tb-waiting':'tb-yourturn'\)/);
-  assert.match(page, /<span class="pid">Closed<\/span>/);
-  for (const f of ['tabs-common.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js', 'team-tab.js']) assert.match(page, new RegExp(`/portal/dashboard/${f.replace('.', '\\.')}\\?v=\\w+"`), f);
+  for (const f of ['tabs-common.js', 'project-views.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js', 'team-tab.js']) assert.match(page, new RegExp(`/portal/dashboard/${f.replace('.', '\\.')}\\?v=\\w+"`), f);
   assert.match(page, /tabs\.css\?v=\w+/);
-  assert.match(readFileSync(new URL('portal/dashboard/tabs.css', PUBLIC), 'utf8'), /\.tb-waiting\{opacity/);
+  const css = readFileSync(new URL('portal/dashboard/tabs.css', PUBLIC), 'utf8');
+  assert.match(css, /\.tb-waiting\{opacity/);
+  assert.match(css, /\.ps-waiting,\.ps-locked,\.ps-unavailable\{opacity/);
+  assert.match(readFileSync(new URL('portal/dashboard/project-views.js', PUBLIC), 'utf8'), /class: 'tb-waiting ps-wait'/);
 });
 // ---------------------------------------------------------------- Shortlist tab
 const proj = (extra = {}) => ({ projectNo: 'PRJ-26-007', title: 'Spring kit', phase: 'BRIEF', createdBy: 'Mia', showcase: null, sheet: null, awaitingShowcase: true, ...extra });

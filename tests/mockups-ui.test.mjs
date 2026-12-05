@@ -570,20 +570,24 @@ test('Mockups tab: every card has the product thumbnail (placeholder without ima
 test('portal dashboard: the address bar follows the tab on screen (?view=), so a reload or a shared link opens the same tab', async () => {
   const vm = await import('node:vm');
   const page = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
-  const from = page.indexOf('function syncViewUrl(v){');
+  const from = page.indexOf('function syncViewUrl(v,project,step){');
   const fn = page.slice(from, page.indexOf('\n}\n', from) + 3);
-  assert.match(page, /syncViewUrl\(v\);\s*window\.scrollTo/, 'setView calls it');
-  const run = (start, v) => {
+  assert.match(page, /syncViewUrl\(v,project,step\);\s*window\.scrollTo/, 'setView calls it');
+  const run = (start, v, project, step) => {
     const loc = { href: start };
     const ctx = { URL, location: { get href() { return loc.href; } }, history: { replaceState(_s, _t, u) { loc.href = new URL(u, 'http://x').href; } } };
-    vm.runInNewContext(`${fn}; syncViewUrl(${JSON.stringify(v)});`, ctx);
+    vm.runInNewContext(`${fn}; syncViewUrl(${JSON.stringify(v)}, ${JSON.stringify(project || '')}, ${JSON.stringify(step || '')});`, ctx);
     return new URL(loc.href).search + new URL(loc.href).hash;
   };
   const base = 'http://x/portal/dashboard/';
   assert.equal(run(base + '?view=purchase-orders', 'tab-mockups'), '?view=tab-mockups', 'the reported case: Mockups tab with a purchase-orders URL');
   assert.equal(run(base + '?view=purchase-orders#mockups', 'orders'), '?view=purchase-orders', 'a stale tab hash is dropped when another tab opens');
   assert.equal(run(base + '#mockups?project=PRJ-26-005', 'tab-mockups'), '?view=tab-mockups#mockups?project=PRJ-26-005', 'its own hash stays');
-  assert.equal(run(base + '?view=inventory', 'projects'), '');
+  assert.equal(run(base + '?view=inventory', 'dashboard'), '', 'the Dashboard is the default screen: no parameter');
+  assert.equal(run(base + '?view=inventory', 'projects'), '?view=projects');
+  assert.equal(run(base + '?view=projects', 'project', 'PRJ-26-003', 'shortlist'), '?project=PRJ-26-003&step=shortlist', 'a project page replaces ?view=');
+  assert.equal(run(base + '?project=PRJ-26-003&step=mockups', 'project', 'PRJ-26-003', 'overview'), '?project=PRJ-26-003', 'the overview has no step');
+  assert.equal(run(base + '?project=PRJ-26-003&step=mockups', 'orders'), '?view=purchase-orders', 'leaving a project drops project and step');
   assert.equal(run(base, 'portals'), '?view=requisitions');
 });
 // ---------------------------------------------------------------- multi-image designs and images in comments

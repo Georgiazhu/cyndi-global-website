@@ -191,7 +191,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261205a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261206a" />
 </head>
 <body>
 
@@ -199,9 +199,8 @@ tr:last-child td{border-bottom:0}
   <a class="logo" href="/portal/login/" aria-label="Cyndi — back to homepage" onclick="portalExit(event)"><img src="https://www.cyndiglobal.com/cyndi-logo-mark-v5.png" alt="Cyndi" /><img src="https://www.cyndiglobal.com/cyndi-logo-word-v5.png" alt="Cyndiglobal" /></a>
   <nav>
     <a href="/showcase/">Showcase</a>
-    <button data-view="projects" class="active">Projects</button>
-    <button data-view="tab-shortlist" id="navTabShortlist" class="hidden">Shortlist</button>
-    <button data-view="tab-mockups" id="navTabMockups" class="hidden">Mockups</button>
+    <button data-view="dashboard" class="active">Dashboard</button>
+    <button data-view="projects">Projects</button>
     <button data-view="purchase-orders">Purchase Orders</button>
     <button data-view="requisitions">Requisitions</button>
     <button data-view="inventory">Inventory</button>
@@ -212,40 +211,13 @@ tr:last-child td{border-bottom:0}
 
 <div class="wrap">
 
-<!-- PROJECTS -->
-<section class="view active" id="view-projects">
-  <div class="band"><h1>Projects</h1><div class="meta">Every project moves through three steps: <b>Shortlist → Mockup → Purchase Order</b>. A project may end without a purchase order, or create several.</div></div>
-  <div class="project-block start-block">
-    <div class="section">
-      <button type="button" class="section-toggle" id="newProjectToggle" aria-expanded="false" aria-controls="newProjectBody" onclick="toggleNewProject()">
-        <span>Start a new project</span><span class="toggle-icon" id="newProjectIcon" aria-hidden="true">+</span>
-      </button>
-      <div class="body" id="newProjectBody" hidden>
-        <div class="field"><label>Project name</label><input id="npTitle" placeholder="e.g. Q1 Onboarding Kit" /></div>
-        <div class="field" style="margin-top:8px"><label>Brief (optional)</label><textarea id="npBrief" placeholder="Categories, quantities, event date…"></textarea></div>
-        <div class="field" style="margin-top:8px" id="npCatsField"><label>Categories (optional)</label><div id="npCategories" role="group" aria-label="Categories"></div></div>
-        <div class="field" style="margin-top:8px"><label for="npQty">Expected quantity (optional)</label><input id="npQty" type="number" min="1" max="1000000" step="1" placeholder="e.g. 500" /></div>
-        <div class="field" style="margin-top:8px"><label for="npNeededBy">Needed by (optional)</label><input id="npNeededBy" type="date" /></div>
-        <div class="field" style="margin-top:8px"><label for="npBudget">Budget note (optional)</label><input id="npBudget" maxlength="200" placeholder="e.g. around $5k, flexible" /></div>
-        <div class="field" style="margin-top:8px"><label>Delivery City</label><input id="npCity" placeholder="e.g. Singapore" /></div>
-        <button class="btn small" id="npCreateBtn" style="margin-top:10px" onclick="createProject()">Create project</button>
-        <span class="note" style="margin-left:10px">Cyndi prepares a Showcase for your project. You then pick products from it in the Showcase.</span>
-        <div class="np-error hidden" id="npError"></div>
-      </div>
-    </div>
-  </div>
+<!-- PROJECT HEADER: breadcrumb, title and the six-step stepper, shown on every project page (filled by project-views.js) -->
+<div id="projectHeader" class="hidden" aria-label="Project"></div>
 
-  <div class="project-block current-block">
-    <h2 class="section-title">Current Projects</h2>
-    <div id="startPicking" class="section hidden" role="status"></div>
-    <div id="activeProjects"></div>
-  </div>
-
-  <div class="project-block past-block">
-    <h2 class="section-title">Past Projects</h2>
-    <div id="pastProjects"></div>
-  </div>
-</section>
+<!-- DASHBOARD / PROJECTS / PROJECT PAGE (filled by project-views.js) -->
+<section class="view active" id="view-dashboard" aria-label="Dashboard"></section>
+<section class="view" id="view-projects" aria-label="Projects"></section>
+<section class="view" id="view-project" aria-label="Project"></section>
 
 <!-- GO TO ORDER -->
 <section class="view" id="view-orderform">
@@ -405,7 +377,6 @@ const DEMO={
  portals:['New Hire Kits (/newhire-welcome)','Employee Swag (/employeeswag)','Client Gifts (/clientgifts)','EMEA Portal (/emea)']
 };
 let projects=[],orders=[],inventory=[],showcases=[],showcase=[],portals=[],currentProject=null,live=false;
-const labels=['Shortlist','Mockup','Purchase Order'];
 const $ = id=>document.getElementById(id);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Server-supplied URLs used in href/src: http(s) or a relative/same-origin path only, never javascript:/data:/protocol-relative.
@@ -422,6 +393,7 @@ function apply(d){
   live=!!d.user;
   $('ordersMeta').textContent=(live?'Live D1 data · ':'Preview data · ')+'Company purchase orders from projects. Confirming one adds units to your stock; requisitions are under Requisitions.';
   renderAll();
+  if(pendingOrder&&projects.some(x=>x.id===pendingOrder))openOrderForm(pendingOrder);
 }
 async function load(){
   try{
@@ -440,21 +412,14 @@ async function load(){
     if(location.protocol==='file:'){apply(DEMO);return;}
     console.warn('Dashboard API unavailable:',e.message);
     if(/not signed in|401/i.test(String(e.message||''))){location.replace('/portal/login/?next=/portal/dashboard/');return;}
-    if(projects.length||live){const t=$('activeProjects');if(t&&!t.children.length)t.textContent='Could not refresh your projects. Please reload the page.';return;}
-    document.querySelector('.wrap').innerHTML='<div class="section"><div class="body"><b>Could not load your projects.</b><div class="hint">'+esc(e.message||'The dashboard service did not respond.')+' <button class="btn line small" onclick="location.reload()">Refresh</button></div></div></div>';
+    // The project pages load their own data (project-views.js); only the order, requisition and stock screens depend on this payload.
+    if(projects.length||live)return;
+    toast('Could not load some of your data. Please refresh the page.');
   }
 }
 async function post(body){
   const r=await fetch('/api/portal/dashboard/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
   const d=await r.json().catch(()=>({}));
-  if(!r.ok||d.error)throw new Error(d.error||('HTTP '+r.status));
-  return d;
-}
-// POST /api/client/projects (capability project.create): step 1 of the workflow. The company comes from the session.
-async function postProject(body){
-  const r=await fetch('/api/client/projects',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json',Accept:'application/json'},body:JSON.stringify(body)});
-  const d=await r.json().catch(()=>({}));
-  if(r.status===401){location.replace('/portal/login/?next=/portal/dashboard/');throw new Error('Please sign in again');}
   if(!r.ok||d.error)throw new Error(d.error||('HTTP '+r.status));
   return d;
 }
@@ -467,24 +432,37 @@ async function act(body,after){
   }catch(e){toast('Error: '+e.message);}
 }
 
-function setView(v){
+function setView(v,opts){
   // New labels use purchase-orders / requisitions; keep old deep links working.
   v=v==='purchase-orders'?'orders':v==='requisitions'?'portals':v;
+  const project=opts&&opts.project||'',step=opts&&opts.step||'';
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+v));
-  document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===v));
-  syncViewUrl(v);
+  // A project page belongs under Projects in the top navigation.
+  const navView=project?'projects':v;
+  document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===navView));
+  document.body.classList.toggle('in-project',!!project);
+  if(!project&&window.CyndiPortal)window.CyndiPortal.leaveProject();
+  syncViewUrl(v,project,step);
   window.scrollTo(0,0);
 }
-// Keep the address bar equal to the tab on screen, so a reload or a shared link opens the same tab. ?view= uses the public names
-// (purchase-orders, requisitions); Projects has no parameter. A #shortlist / #mockups hash belongs to its own tab only.
-function syncViewUrl(v){
+// Keep the address bar equal to the screen, so a reload or a shared link opens the same screen. ?view= uses the public names
+// (purchase-orders, requisitions); the Dashboard has no parameter; a project page is ?project=PRJ-..&step=.. (no step = overview).
+// A #shortlist / #mockups hash belongs to its own tab only.
+function syncViewUrl(v,project,step){
   try{
     const u=new URL(location.href);
     const pub=v==='orders'?'purchase-orders':v==='portals'?'requisitions':v;
-    if(v==='projects')u.searchParams.delete('view');else u.searchParams.set('view',pub);
-    const own={'tab-shortlist':'#shortlist','tab-mockups':'#mockups'}[v]||'';
-    const h=u.hash.split('?')[0];
-    if((h==='#shortlist'||h==='#mockups')&&h!==own)u.hash='';
+    if(project){
+      u.searchParams.delete('view');u.searchParams.set('project',project);
+      if(step&&step!=='overview')u.searchParams.set('step',step);else u.searchParams.delete('step');
+      u.hash='';
+    }else{
+      u.searchParams.delete('project');u.searchParams.delete('step');
+      if(v==='dashboard')u.searchParams.delete('view');else u.searchParams.set('view',pub);
+      const own={'tab-shortlist':'#shortlist','tab-mockups':'#mockups'}[v]||'';
+      const h=u.hash.split('?')[0];
+      if((h==='#shortlist'||h==='#mockups')&&h!==own)u.hash='';
+    }
     if(u.href!==location.href)history.replaceState(null,'',u.pathname+u.search+u.hash);
   }catch(_){}
 }
@@ -496,157 +474,15 @@ async function portalExit(e){
   location.replace('/portal/login/');
 }
 
-function toggleNewProject(force){
-  const body=$('newProjectBody'),btn=$('newProjectToggle'),icon=$('newProjectIcon');
-  if(!body||!btn||!icon)return;
-  const open=typeof force==='boolean'?force:body.hidden;
-  body.hidden=!open;
-  btn.setAttribute('aria-expanded',open?'true':'false');
-  icon.textContent=open?'−':'+';
-  if(open){loadNewProjectCategories();setTimeout(()=>$('npTitle')?.focus(),0);}
-}
-// Category choices of the new-project form: the categories of the company's catalogue (GET /api/showcase), built as DOM text.
-let npCatsState='';
-async function loadNewProjectCategories(){
-  if(npCatsState)return;
-  npCatsState='loading';
-  const box=$('npCategories');
-  try{
-    const r=await fetch('/api/showcase',{cache:'no-store',credentials:'same-origin',headers:{Accept:'application/json'}});
-    const d=await r.json().catch(()=>null);
-    const cats=r.ok&&d&&Array.isArray(d.categories)?d.categories:[];
-    cats.forEach(c=>{
-      const id=String(c&&c.id||'');
-      if(!/^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/.test(id))return;
-      const label=document.createElement('label');
-      label.style.cssText='display:inline-flex;gap:5px;align-items:center;margin:0 14px 6px 0;font-size:12px;font-weight:500';
-      const cb=document.createElement('input');cb.type='checkbox';cb.value=id;cb.style.width='auto';
-      label.appendChild(cb);label.appendChild(document.createTextNode(String(c.name||id)));
-      box.appendChild(label);
-    });
-    if(!box.firstChild)$('npCatsField').hidden=true;
-    npCatsState='done';
-  }catch(e){npCatsState='';}
-}
-
-function projectCard(p){
-  const done=p.done;
-  const prog=labels.map((l,i)=>{
-    const fin=done || i < p.stage-1, cur=!done && i===p.stage-1;
-    return '<div class="pstep '+(fin?'done':cur?'current':'')+'"><span class="dot">'+(fin?'✓':'')+'</span><span class="lbl">'+l+'</span></div>';
-  }).join('');
-  // Every stage is viewable regardless of status — status is only a badge,
-  // never a lock. Done / Current / Open all open the same detail views.
-  const acts=labels.map((l,i)=>{
-    const step=i+1;
-    const cur=step===p.stage && !done, fin=step<p.stage || done;
-    const fn=['openShortlist','openMockup','openOrderForm'][i];
-    const text=fin?'Completed':cur?({1:'View Shortlist',2:'Open Mockups tab',3:'Go To Purchase Order'})[step]:'Available to view';
-    const detail=(step===3&&done)?(esc(Number(p.orderCount)||0)+' purchase order(s) created'):text;
-    const pillClass=fin?'green':cur?'orange':'';
-    const pillText=fin?'Done':cur?'Current':'Open';
-    const linkText=(step===3&&done)?'New / view purchase orders →':'View details →';
-    return `<button type="button" class="act ${cur?'current':fin?'done':''}" data-act="${fn}" data-id="${esc(p.id)}" aria-label="Open ${l} for ${esc(p.id)}"><b>0${step} ${l}</b><span>${detail}</span><span class="act-foot"><span class="pill ${pillClass}">${pillText}</span><span class="view-link">${linkText}</span></span></button>`;
-  }).join('');
-  let latest='';
-  if(p.latest){
-    const who=String(p.latest.actor||'').startsWith('admin')?'Cyndi Global':(p.latest.actor||'Cyndi Global');
-    const detail=esc(p.latest.detail||p.latest.action.replace(/_/g,' '));
-    latest='<div class="latest"><span class="newdot"></span><b>Latest action</b> · '+esc(who)+' — '+detail+' <span class="when">'+esc((p.latest.at||'').slice(0,16).replace('T',' '))+'</span></div>';
-  }
-  const city=p.deliveryCity?' · Delivery City: <b>'+esc(p.deliveryCity)+'</b>':'';
-  // "Your turn: ..." / "Waiting for Cyndi: ..." (wording and the shared greyed class live in tabs-common.js)
-  const turn=window.CyndiTabs&&window.CyndiTabs.projectTurn?window.CyndiTabs.projectTurn(p):null;
-  const turnHtml=turn?'<div class="pturn"><span class="'+(turn.kind==='wait'?'tb-waiting':'tb-yourturn')+'">'+esc(turn.text)+'</span></div>':'';
-  return '<div class="pcard '+(done?'past':'')+'"><div class="phead"><h3>'+esc(p.name)+'</h3><span class="pid">'+esc(p.id)+'</span>'+(p.closed?'<span class="pid">Closed</span>':'')+'</div><div class="pmeta">Created by <b>'+esc(p.creator)+'</b> · '+esc(p.created)+city+'</div>'+turnHtml+latest+'<div class="pbody"><div class="progress">'+prog+'</div><div class="acts3">'+acts+'</div></div></div>';
-}
-function renderProjects(){
-  $('activeProjects').innerHTML=projects.filter(p=>!p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No current projects.</div></div>';
-  $('pastProjects').innerHTML=projects.filter(p=>p.done).map(projectCard).join('')||'<div class="section"><div class="body" style="color:var(--muted)">No completed projects yet.</div></div>';
-}
-// After "Create project": offer to open the Showcase with the new project chosen. Built with the DOM API (text nodes only).
-function showStartPicking(projectNo){
-  const box=$('startPicking');
-  if(!box||!/^PRJ-\d{2}-\d{3,}$/.test(String(projectNo||'')))return;
-  box.textContent='';
-  const body=document.createElement('div');body.className='body';
-  const msg=document.createElement('p');msg.style.margin='0 0 10px';
-  msg.appendChild(document.createTextNode('Project '+projectNo+' created. Cyndi prepares its Showcase list; you can pick products as soon as it is published.'));
-  const go=document.createElement('a');go.className='btn small';go.textContent='Start picking products';
-  go.href='/showcase/?project='+encodeURIComponent(projectNo)+'&return=shortlist';
-  const later=document.createElement('button');later.type='button';later.className='btn line small';later.style.marginLeft='8px';later.textContent='Later';
-  later.addEventListener('click',()=>box.classList.add('hidden'));
-  body.appendChild(msg);body.appendChild(go);body.appendChild(later);
-  box.appendChild(body);box.classList.remove('hidden');
-}
-function highlightProject(id){
-  if(!id)return;
-  const card=[...document.querySelectorAll('.pcard')].find(el=>el.textContent.includes(id));
-  if(!card)return;
-  card.scrollIntoView({behavior:'smooth',block:'center'});
-  card.classList.add('flash');
-  setTimeout(()=>card.classList.remove('flash'),2400);
-}
-async function createProject(){
-  const title=($('npTitle').value||'').trim(),brief=($('npBrief').value||'').trim(),deliveryCity=($('npCity').value||'').trim();
-  const qtyRaw=($('npQty').value||'').trim(),neededBy=($('npNeededBy').value||'').trim(),budgetNote=($('npBudget').value||'').trim();
-  const categories=[...document.querySelectorAll('#npCategories input')].filter(cb=>cb.checked).map(cb=>cb.value);
-  const err=$('npError'),btn=$('npCreateBtn');
-  if(err){err.textContent='';err.classList.add('hidden');}
-  if(!title){
-    if(err){err.textContent='Enter a project name.';err.classList.remove('hidden');}
-    else toast('Enter a project name');
-    return;
-  }
-  const body={title};
-  if(brief)body.brief=brief;
-  if(deliveryCity)body.deliveryCity=deliveryCity;
-  if(categories.length)body.categories=categories;
-  if(budgetNote)body.budgetNote=budgetNote;
-  if(neededBy)body.neededBy=neededBy;
-  if(qtyRaw){
-    const n=Number(qtyRaw);
-    if(!Number.isInteger(n)||n<1){err.textContent='Expected quantity must be a whole number of 1 or more.';err.classList.remove('hidden');return;}
-    body.qtyEstimate=n;
-  }
-  const label=btn?btn.textContent:'';
-  if(btn){btn.disabled=true;btn.textContent='Creating…';}
-  try{
-    const r=await postProject(body);
-    $('npTitle').value='';$('npBrief').value='';$('npCity').value='';$('npQty').value='';$('npNeededBy').value='';$('npBudget').value='';
-    document.querySelectorAll('#npCategories input').forEach(cb=>{cb.checked=false;});
-    await load();
-    toggleNewProject(false);
-    setView('projects');
-    toast(r.message||((r.projectNo||'Project')+' created'));
-    showStartPicking(r.projectNo);
-    highlightProject(r.projectNo);
-  }catch(e){
-    const msg=e?.message||'Could not create project';
-    if(err){err.textContent='Could not create project: '+msg;err.classList.remove('hidden');}
-    toast('Error: '+msg);
-  }finally{
-    if(btn){btn.disabled=false;btn.textContent=label;}
-  }
-}
-// The old per-project Shortlist page and its product picker are retired (S3a). The Shortlist tab shows the project's selection sheet
-// and products are added on the Showcase page (D41); the project card's Shortlist button opens that tab with the project selected.
-function openShortlist(id){
-  currentProject=id;
-  const target='#shortlist?project='+encodeURIComponent(id);
-  if(location.hash===target)window.dispatchEvent(new Event('hashchange'));
-  else location.hash=target;
-}
-// The old Mockup page (upload, remove, send back, confirm on the old JSON list) is retired: designs are reviewed and approved in the Mockups tab.
-function openMockup(id){
-  currentProject=id;
-  const target='#mockups?project='+encodeURIComponent(id);
-  if(location.hash===target)window.dispatchEvent(new Event('hashchange'));
-  else location.hash=target;
-}
 // Read-only: the server builds the order from the confirmed Shortlist and refuses it unless every design is approved (Gate 1 and Gate 2).
+let pendingOrder=null;
 function openOrderForm(id){
-  currentProject=id;const p=projects.find(x=>x.id===id);if(!p)return;
+  currentProject=id;
+  setView('orderform',{project:id,step:'order'});
+  const p=projects.find(x=>x.id===id);
+  // The dashboard payload may still be on its way when the project page asks for this screen: draw it as soon as it arrives (apply()).
+  if(!p){pendingOrder=id;$('ofMeta').textContent='Loading…';$('ofNote').textContent='';$('ofConfirm').disabled=true;$('ofRows').textContent='';return;}
+  pendingOrder=null;
   $('ofMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · this will be order #'+esc((Number(p.orderCount)||0)+1);
   const ready=!p.done&&Number(p.stage)>=3;
   $('ofNote').textContent=ready?'Quantities and prices are fixed from your confirmed Shortlist.':(p.done?'This project already has a purchase order.':'Approve every design in the Mockups tab first.');
@@ -655,7 +491,6 @@ function openOrderForm(id){
     const image=s[3]||'';
     return '<tr><td>'+(image?'<img class="thumb" src="'+esc(safeUrl(image))+'" alt="">':'<span class="thumb">'+esc(String(s[1]||'').slice(0,2))+'</span>')+'</td><td><b>'+esc(s[0]||'Product')+'</b></td><td>'+esc(s[1]||'')+'</td></tr>';
   }).join('')||'<tr><td colspan="3" style="color:var(--muted)">No products in this shortlist.</td></tr>';
-  setView('orderform');
 }
 function confirmOrder(){
   const p=projects.find(x=>x.id===currentProject);if(!p)return;
@@ -981,11 +816,11 @@ async function reviewOrder(orderNo,decision){
 }
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-function renderAll(){safeRender(renderProjects,'projects');safeRender(renderOrders,'purchase-orders');safeRender(renderRequisitions,'requisitions');safeRender(renderInventory,'inventory');safeRender(renderPortals,'portals');loadPortals();}
+function renderAll(){safeRender(renderOrders,'purchase-orders');safeRender(renderRequisitions,'requisitions');safeRender(renderInventory,'inventory');safeRender(renderPortals,'portals');loadPortals();}
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
-const CLICK_ACTIONS={openShortlist,openMockup,openOrderForm,openPortalDetail,editPortal,copyInviteLink,portalState,clearTest,rotateLink};
+const CLICK_ACTIONS={openOrderForm,openPortalDetail,editPortal,copyInviteLink,portalState,clearTest,rotateLink};
 document.addEventListener('click',e=>{
   const t=e.target&&e.target.closest?e.target:null;if(!t)return;
   const act=t.closest('[data-act]');
@@ -996,10 +831,12 @@ document.addEventListener('click',e=>{
 // Keep admin pushes visible without a manual refresh.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
 setInterval(()=>{if(!document.hidden)load()},30000);
-// Deep links: ?view=purchase-orders|requisitions|inventory (old orders/portals still work).
-(function(){const v=new URLSearchParams(location.search).get('view');
-  if(v==='showcase'){location.replace('/showcase/');return;}
-  if(v && document.getElementById('view-'+v))setView(v);})();
+// Deep links: ?view=purchase-orders|requisitions|inventory|team|projects (old orders/portals still work). A project page (?project=) and the
+// old ?view=tab-shortlist|tab-mockups|showcase links are opened by project-views.js (route()); here the project screen only replaces the Dashboard
+// so nothing flashes.
+(function(){const q=new URLSearchParams(location.search),v=q.get('view');
+  if(q.get('project')!==null){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-project'));return;}
+  if(v&&!['showcase','project','orderform'].includes(v)&&!/^tab-/.test(v)&&document.getElementById('view-'+v))setView(v);})();
 </script>
 <script>
 /* Portal session guard: this dashboard is only available after sign-in. */
@@ -1015,11 +852,12 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261205a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261205a"></script>
-<script src="/portal/dashboard/item-views.js?v=20261205a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261205a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261205a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261205a"></script>
+<script src="/portal/dashboard/access.js?v=20261206a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261206a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261206a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261206a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261206a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261206a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261206a"></script>
 </body>
 </html>

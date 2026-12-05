@@ -322,17 +322,12 @@ $('createBtn').addEventListener('click',async()=>{
   if(neededBy)extra.neededBy=neededBy;
   if(qtyRaw){const n=Number(qtyRaw);if(!Number.isInteger(n)||n<1){msg('Expected quantity must be a whole number of 1 or more',false);return}extra.qtyEstimate=n}
   try{
-    const r=await post({action:'createProject',customerId,title,brief,deliveryCity});
-    let note='';
-    // The new step 1 fields go in with the project edit route (validated like the client form; Cyndi's edit is audited).
-    if(Object.keys(extra).length){
-      try{await api('/api/admin/projects/'+encodeURIComponent(r.projectNo),{method:'PATCH',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(extra)})}
-      catch(e2){note=' (extra details were not saved: '+e2.message+')'}
-    }
+    // The optional step 1 fields go in with the create call: one project row, one audit row, one activity entry (the account must belong to a company).
+    const r=await post({action:'createProject',customerId,title,brief,deliveryCity,...extra});
     ['newTitle','newBrief','newCity','newQty','newNeededBy','newBudget'].forEach(id=>{$(id).value=''});
     document.querySelectorAll('#newCats input').forEach(cb=>{cb.checked=false});
     state.current=r.projectNo;state.tab=1;state.poolCust=String(customerId);await refresh(state.poolCust);
-    msg('Project '+r.projectNo+' created'+note+' · open the Showcase tab to build its product list',!note);
+    msg('Project '+r.projectNo+' created. Next: build its Showcase list (tab Showcase) and publish it; the client sees "Cyndi is preparing your showcase" until then.',true);
   }catch(e){msg(e.message,false)}
 });
 $('poolCust').addEventListener('change',()=>{
