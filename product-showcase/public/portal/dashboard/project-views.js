@@ -91,6 +91,13 @@
     return h('span', { class: 'tb-waiting ps-wait', text: p.waitingText || p.badge.text });
   }
 
+  // "Mark as completed": a project-level action in the header, next to the status pill. Needs the order data of the project (the server says canComplete).
+  function completeButton(p) {
+    var os = S.orders[p.projectNo], data = os && os.data;
+    if (!data || !data.ordering || !data.ordering.canComplete) return null;
+    var icon = h('span', { class: 'ps-check', 'aria-hidden': 'true', text: '\u2713' });
+    return h('button', { type: 'button', class: 'btn gray small ps-complete', onclick: function () { completeDialog(p, data); } }, [icon, 'Mark as completed']);
+  }
   // ---------- project header: breadcrumb + title + stepper ----------
   function renderHeader(p, step, viewKey) {
     var box = nodeOf('projectHeader');
@@ -106,7 +113,7 @@
       })())]));
     var meta = [p.projectNo, p.company, p.neededBy ? 'Delivery target ' + p.neededBy : ''].filter(Boolean).join(' \u00b7 ');
     box.appendChild(h('div', { class: 'ps-head' }, [h('span', { class: 'ps-avatar', 'aria-hidden': 'true', text: T.initials(p.title) }), h('div', { class: 'ps-head-main' }, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta }),
-      p.orderProgress && p.orderProgress.label ? h('div', { class: 'ps-order-progress' }, [h('span', { class: 'ps-vh', text: 'Orders: ' }), h('span', { class: 'pill ps-pill-cyndi', text: p.orderProgress.label })]) : null]), statusBadge(p)]));
+      p.orderProgress && p.orderProgress.label ? h('div', { class: 'ps-order-progress' }, [h('span', { class: 'ps-vh', text: 'Orders: ' }), h('span', { class: 'pill ps-pill-cyndi', text: p.orderProgress.label })]) : null]), h('div', { class: 'ps-head-side' }, [statusBadge(p), completeButton(p)])]));
     var steps = p.steps || [], reach = reachedIndex(steps);
     var list = h('ol', { class: 'ps-stepper' });
     steps.forEach(function (s, i) {
@@ -254,7 +261,6 @@
       acts.push(btn);
       if (st.disabled) acts.push(h('span', { class: 'hint ps-why', id: reasonId, text: st.reason }));
     }
-    if (ord.canComplete) acts.push(h('button', { type: 'button', class: 'btn gray small', text: 'Mark project as completed', onclick: function () { completeDialog(p, data); } }));
     if (acts.length) kids.push(h('div', { class: 'ps-prog-actions' }, acts));
     return h('div', { class: 'ps-progress' }, kids);
   }
@@ -386,7 +392,7 @@
   }
   function completeDialog(p, data) {
     var left = ((data.ordering && data.ordering.lines) || []).reduce(function (n, l) { return n + l.remaining; }, 0);
-    var kids = [h('p', { text: 'Mark ' + (p.title || p.projectNo) + ' as completed? No further orders can be placed afterwards. This cannot be undone here.' })];
+    var kids = [h('p', { text: 'Mark this project as completed? You can still view everything, but no new orders can be placed.' })];
     if (left > 0) kids.push(h('p', { class: 'tb-hint', text: left + (left === 1 ? ' piece' : ' pieces') + ' of your Shortlist ' + (left === 1 ? 'has' : 'have') + ' not been ordered.' }));
     T.openModal({
       title: 'Mark project as completed', confirmLabel: 'Mark as completed', body: h('div', null, kids),
@@ -520,6 +526,7 @@
   function draw(d) {
     if (!S.cur || S.cur.no !== d.project.projectNo) return;
     var p = d.project, asked = S.cur.step;
+    if (asked !== 'order' && !S.orders[p.projectNo] && can('order.confirm') && p.orderProgress && p.orderProgress.active > 0) loadOrders(p.projectNo); // the header button needs to know if the project can be completed
     var step = asked === 'overview' ? currentStepKey(p) : asked; // no step in the address: show the step the project is at, right under the stepper
     renderHeader(p, asked, step);
     var s = stepOf(p, step);

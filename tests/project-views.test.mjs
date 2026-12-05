@@ -32,6 +32,7 @@ const proj = (no, title, kind, caps, extra = {}) => {
 const KINDS = [['PRJ-26-001', 'Kit one', 'pick'], ['PRJ-26-002', 'Kit two', 'wait'], ['PRJ-26-003', 'Kit three', 'review'], ['PRJ-26-004', 'Kit four', 'done'], ['PRJ-26-005', 'Kit five', 'prep']];
 const ADMIN = capsForRole('client_admin');
 const VIEWER = capsForRole('client_viewer');
+const DESIGNER = capsForRole('client_designer');
 const listOf = (caps) => {
   const projects = KINDS.map(([no, t, k]) => proj(no, t, k, caps));
   return { projects, tasks: projects.flatMap((p) => projectTasks(p)), truncated: false };
@@ -826,13 +827,30 @@ test('Purchase order step with batches: progress "Ordered 40 / 50 pcs", the quan
   assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [{ lineNo: 1, qty: 4 }] }]);
   assert.ok(!drawerOf(ctx), 'the drawer closes after the order is placed');
   // close the project: dialog first, then the action
-  assert.equal(buttonsWithText(ctx.project, /Mark project as completed/).length, 1);
-  click(buttonsWithText(ctx.project, /Mark project as completed/)[0]); await flush();
+  assert.equal(buttonsWithText(ctx.project, /Mark (project )?as completed/).length, 0, 'not in the Purchase order card');
+  assert.equal(buttonsWithText(ctx.header, /Mark as completed/).length, 1, 'it sits in the project header');
+  click(buttonsWithText(ctx.header, /Mark as completed/)[0]); await flush();
   assert.equal(posts(ctx).length, 1);
-  const done = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Mark as completed');
+  assert.match(texts(ctx.doc.body), /Mark this project as completed\? You can still view everything, but no new orders can be placed\./);
+  const done = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Mark as completed' && !ctx.header.contains?.(n) && !allNodes(ctx.header).includes(n));
   assert.equal(done.length, 1);
   click(done[0]); await flush();
   assert.deepEqual(posts(ctx).map((c) => c.body.action), ['confirmOrder', 'completeProject']);
+});
+test('Mark as completed sits in the project header next to the status pill: client admin with a live order only; hidden for designer/viewer, with no order, when completed', async () => {
+  const side = (ctx) => allNodes(ctx.header).filter((n) => n.hasClass('ps-head-side'))[0];
+  const shown = await orderPage(ADMIN, BATCHES());
+  const btn = buttonsWithText(shown.header, /Mark as completed/);
+  assert.equal(btn.length, 1);
+  assert.ok(side(shown) && allNodes(side(shown)).some((n) => n.hasClass('ps-st')) && allNodes(side(shown)).includes(btn[0]), 'in the header, beside the status pill');
+  assert.ok(btn[0].hasClass('gray') && btn[0].hasClass('small'), 'small secondary button');
+  assert.ok(allNodes(btn[0]).some((n) => n.hasClass('ps-check')), 'check icon');
+  assert.equal(buttonsWithText(shown.project, /Mark (project )?as completed/).length, 0);
+  const none = (ctx) => assert.equal(buttonsWithText(ctx.header, /Mark (project )?as completed/).length, 0);
+  none(await orderPage(DESIGNER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } })));
+  none(await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } })));
+  none(await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, canComplete: false } })));
+  none(await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, lines: BATCHES().ordering.lines } })));
 });
 test('New order drawer: Esc closes it and gives focus back to the New order button; Tab stays inside; the close button and the overlay close it', async () => {
   const ctx = await orderPage(ADMIN, BATCHES());
@@ -860,13 +878,13 @@ test('Purchase order step: nothing left disables New order with the reason; a co
   assert.equal(nb[0].getAttribute('aria-describedby'), allNodes(all.project).filter((n) => n.hasClass('ps-why'))[0].attrs.id);
   click(nb[0]); await flush();
   assert.ok(!drawerOf(all), 'a disabled button opens nothing');
-  assert.equal(buttonsWithText(all.project, /Mark project as completed/).length, 1);
+  assert.equal(buttonsWithText(all.header, /Mark as completed/).length, 1);
   const closed = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, lines: BATCHES().ordering.lines } }));
   assert.match(texts(closed.project), /This project is completed\. No further orders can be placed/);
   assert.match(texts(closed.project), /Completed/);
-  assert.equal(buttonsWithText(closed.project, /New order|Mark project as completed/).length, 0);
+  assert.equal(buttonsWithText(closed.project, /New order|Mark (project )?as completed/).length, 0);
   const viewer = await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } }));
-  assert.equal(buttonsWithText(viewer.project, /New order|Mark project as completed/).length, 0);
+  assert.equal(buttonsWithText(viewer.project, /New order|Mark (project )?as completed/).length, 0);
   const empty = await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, lines: BATCHES().ordering.lines.map((l) => ({ ...l, ordered: 0, remaining: l.confirmed, orders: [] })) } }));
   assert.match(texts(empty.project), /No orders yet \u00b7 50 pcs to order/);
   const emptyViewer = await orderPage(VIEWER, ORDERS({ orders: [], access: { lines: false, money: false }, ordering: { phase: 'MOCKUP_APPROVED', completed: false, canOrder: false, canComplete: false, pieces: { confirmed: 150, ordered: 0, left: 150 } } }));
