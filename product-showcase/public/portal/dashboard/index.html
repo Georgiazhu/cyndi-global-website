@@ -30,6 +30,7 @@ a.logo:hover{opacity:.82}
 .mainnav nav{display:flex;gap:26px;align-items:center;height:100%}
 .mainnav nav button,.mainnav nav a{border:0;background:none;height:100%;padding:0;font-size:13.7px;font-weight:500;color:#111418;border-bottom:2px solid transparent;text-decoration:none;display:inline-flex;align-items:center}
 .mainnav nav button:hover,.mainnav nav button.active,.mainnav nav a:hover,.mainnav nav a.active{color:#111418;border-bottom-color:var(--accent)}
+.mainnav nav.nav-pending{visibility:hidden}
 .mainnav .right{margin-left:auto;display:flex;align-items:center;gap:8px}
 .avatar{width:28px;height:28px;border-radius:50%;background:var(--muted);color:#fff;display:grid;place-items:center;font-size:10.5px;font-weight:700}
 .user-meta{font-size:10.5px;line-height:1.25;color:var(--ink2)}
@@ -191,14 +192,14 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261207l" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261208c" />
 </head>
 <body>
 
 <div class="mainnav">
   <a class="logo" href="/portal/login/" aria-label="Cyndi — back to homepage" onclick="portalExit(event)"><img src="https://www.cyndiglobal.com/cyndi-logo-mark-v5.png" alt="Cyndi" /><img src="https://www.cyndiglobal.com/cyndi-logo-word-v5.png" alt="Cyndiglobal" /></a>
-  <nav>
-    <a href="/showcase/">Showcase</a>
+  <nav class="nav-pending" aria-label="Portal">
+    <a href="/showcase/" data-nav="catalog">Catalog</a>
     <button data-view="projects" class="active">Projects</button>
     <button data-view="purchase-orders">Purchase Orders</button>
     <button data-view="requisitions">Requisitions</button>
@@ -434,14 +435,19 @@ async function act(body,after){
   }catch(e){toast('Error: '+e.message);}
 }
 
+function navKeyOf(v,project){
+  if(project)return 'projects';
+  return {orders:'purchase-orders',portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
+}
 function setView(v,opts){
   // New labels use purchase-orders / requisitions; keep old deep links working.
   v=v==='purchase-orders'?'orders':v==='requisitions'?'portals':v==='dashboard'?'projects':v; // the old Dashboard is part of Projects
   const project=opts&&opts.project||'',step=opts&&opts.step||'';
   document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-'+v));
-  // A project page belongs under Projects in the top navigation.
-  const navView=project?'projects':v;
-  document.querySelectorAll('[data-view]').forEach(x=>x.classList.toggle('active',x.dataset.view===navView));
+  // The top navigation item of the screen (navKeyOf): the nav buttons use the public names (purchase-orders, requisitions), the screens
+  // the old ones (orders, portals); a project page and its steps belong under Projects.
+  const navView=navKeyOf(v,project);
+  document.querySelectorAll('.mainnav [data-view]').forEach(x=>{const on=x.dataset.view===navView;x.classList.toggle('active',on);if(on)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');});
   document.body.classList.toggle('in-project',!!project);
   if(!project&&window.CyndiPortal)window.CyndiPortal.leaveProject();
   syncViewUrl(v,project,step);
@@ -468,7 +474,7 @@ function syncViewUrl(v,project,step){
     if(u.href!==location.href)history.replaceState(null,'',u.pathname+u.search+u.hash);
   }catch(_){}
 }
-document.querySelectorAll('[data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
+document.querySelectorAll('.mainnav [data-view]').forEach(b=>b.addEventListener('click',()=>setView(b.dataset.view)));
 function backToProjects(){ setView('projects'); }
 async function portalExit(e){
   if(e)e.preventDefault();
@@ -855,12 +861,12 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261207l"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261207l"></script>
-<script src="/portal/dashboard/project-views.js?v=20261207l"></script>
-<script src="/portal/dashboard/item-views.js?v=20261207l"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261207l"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261207l"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261207l"></script>
+<script src="/portal/dashboard/access.js?v=20261208c"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261208c"></script>
+<script src="/portal/dashboard/project-views.js?v=20261208c"></script>
+<script src="/portal/dashboard/item-views.js?v=20261208c"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261208c"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261208c"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261208c"></script>
 </body>
 </html>

@@ -105,20 +105,20 @@ test('esc() and safeUrl() in tabs-common.js behave exactly like the dashboard ve
 
 test('dashboard markup: nav order, containers and script/link tags are in place', () => {
   const page = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
-  const nav = page.match(/<nav>([\s\S]*?)<\/nav>/)[1];
+  const nav = page.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   const labels = [...nav.matchAll(/<(?:a|button)[^>]*>([^<]+)<\/(?:a|button)>/g)].map((m) => m[1]);
-  // 'Team' (P3) is the last item and starts hidden: team-tab.js shows it only for users.manage. It is not one of the D25 tabs.
-  assert.deepEqual(labels, ['Showcase', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team']);
+  // 'Team' (P3) is the last item and starts hidden: access.js shows it only for users.manage. It is not one of the D25 tabs.
+  assert.deepEqual(labels, ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team']);
   assert.doesNotMatch(nav, /Shortlist|Mockups/, 'Shortlist and Mockups are project steps, not top-level tabs');
   assert.match(nav, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
-  assert.match(nav, /<a href="\/showcase\/">Showcase<\/a>/);
+  assert.match(nav, /<a href="\/showcase\/" data-nav="catalog">Catalog<\/a>/);
   assert.match(page, /<section class="view" id="view-tab-shortlist"/);
   assert.match(page, /<section class="view" id="view-tab-mockups"/);
   assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css(\?v=\w+)?"/);
   for (const f of ['tabs-common.js', 'project-views.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
   assert.ok(!/preview-data/.test(page), 'preview data must not be referenced by the page');
   const admin = readFileSync(new URL('admin/projects.html', PUBLIC), 'utf8');
-  assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js"><\/script>/);
+  assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js(\?v=\w+)?"><\/script>/);
   assert.ok(!/preview-data/.test(admin));
 });
 

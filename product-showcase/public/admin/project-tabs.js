@@ -13,6 +13,10 @@
  *   Mockups : WIRED (phase P3) to the real endpoints: GET /api/admin/mockups?projectNo=, POST /api/admin/mockups/ensure, POST|DELETE /api/admin/mockups/:id/files,
  *             POST /api/admin/mockups/:id/submit, GET /api/admin/mockup-files/:id[?kind=asset], and the to do list GET /api/admin/mockup-todos (card above the project list).
  *             One card per product; no approve, return or reply on the Cyndi side; no e-mail (D31).
+ * Product requests ("Ask Cyndi to add to a project" from the client's Catalog): listed at the top of the Showcase tab,
+ *             GET /api/admin/projects/:no/product-requests, POST .../product-requests/:id {action:'add'|'dismiss'} ('add' puts the product
+ *             on this project's Showcase list). Pending counts (GET /api/admin/product-requests) show as a badge in the project list and on
+ *             the Showcase tab. No e-mail (D31).
  * Shortlist is read-only on purpose: Cyndi cannot confirm or edit for the client. Mockups has no approve or return.
  * Shortlist: ONE selection sheet per project, no version history (D27): GET .../selection -> { sheet:{revision,status,contentHash,confirmedAt,confirmedBy,lines}|null },
  *             GET /api/admin/shortlists -> { projects:[{projectNo,name,sheet|null}] }.
@@ -54,6 +58,7 @@
     if (r.code === 'EMPTY_SHOWCASE') return 'Add at least one product before publishing.';
     if (r.code === 'UNKNOWN_PRODUCT') return 'One of the products is not in this company\'s catalogue.';
     if (r.code === 'PROJECT_CLOSED') return 'This project is closed, so its Showcase cannot change.';
+    if (r.code === 'REQUEST_NOT_PENDING') return 'This request was already handled. The list was refreshed.';
     if (r.code === 'PROJECT_NO_CLIENT') return 'This project has no client yet. Assign a client first.';
     // upload problems (type, size, storage, rate limit) already carry a plain sentence from the server
     if (r.message && (r.status === 413 || r.status === 415 || r.status === 429 || r.status === 503 || r.code === 'UNSUPPORTED_FILE_TYPE' || r.code === 'FILE_LIMIT' || r.code === 'WRONG_STATUS')) return r.message;
@@ -74,6 +79,7 @@
     if (tabs.querySelector('[data-ptab]')) return;
     TABS.forEach(function (t) {
       var b = h('button', { type: 'button', 'data-ptab': t[0], role: 'tab', 'aria-selected': 'false' }, [t[1], h('span', { class: 'tb-newtag', text: 'NEW' })]);
+      if (t[0] === 'showcase') { var rb = h('span', { class: 'mk-badge tb-reqbadge', 'data-req-tab': '' }); rb.hidden = true; b.appendChild(rb); }
       b.addEventListener('click', function () { X.tab = t[0]; activate(); });
       tabs.appendChild(b);
     });
@@ -84,6 +90,40 @@
       if (b && !b.hasAttribute('data-ptab')) X.tab = null;
     }, true);
     if (X.tab) activate();
+    paintCounts();
+  }
+  // ---------- product request counts (badges in the project list and on the Showcase tab) ----------
+  var RQ = { counts: {}, seq: 0 };
+  function badgeStyle() {
+    if (doc.getElementById('mkBadgeStyle')) return;
+    var st = doc.createElement('style');
+    st.setAttribute('id', 'mkBadgeStyle');
+    st.textContent = '.mk-badge{display:inline-block;min-width:18px;margin-left:6px;padding:1px 6px;border-radius:9px;background:#e07a3a;color:#fff;font-size:11px;font-weight:700;line-height:16px;text-align:center}.mk-badge[hidden]{display:none}';
+    (doc.head || doc.documentElement).appendChild(st);
+  }
+  function paintCounts() {
+    badgeStyle();
+    var items = doc.querySelectorAll('#projList .proj[data-id]');
+    for (var i = 0; i < items.length; i++) {
+      var n = RQ.counts[items[i].getAttribute('data-id')] || 0;
+      var badge = items[i].querySelector('[data-req-count]');
+      if (!n) { if (badge) badge.parentNode.removeChild(badge); continue; }
+      if (!badge) { badge = h('span', { class: 'mk-badge', 'data-req-count': '' }); var b = items[i].querySelector('b'); (b || items[i]).appendChild(badge); }
+      badge.textContent = String(n > 99 ? '99+' : n);
+      badge.setAttribute('title', n + (n === 1 ? ' product request' : ' product requests') + ' from the client');
+    }
+    var proj = currentProject(), tb = detail && detail.querySelector('[data-req-tab]');
+    if (tb) { var c = proj ? RQ.counts[proj.no] || 0 : 0; tb.textContent = c ? String(c) : ''; tb.hidden = !c; tb.setAttribute('title', c ? c + ' product request' + (c === 1 ? '' : 's') : ''); }
+  }
+  function refreshCounts() {
+    var my = ++RQ.seq;
+    return T.request('GET', '/api/admin/product-requests').then(function (r) {
+      if (my !== RQ.seq || r.kind !== 'ok') return;
+      var next = {};
+      (r.data && Array.isArray(r.data.projects) ? r.data.projects : []).forEach(function (x) { if (x && x.projectNo) next[String(x.projectNo)] = Number(x.count) || 0; });
+      RQ.counts = next;
+      paintCounts();
+    });
   }
   function schedule() { if (!queued) { queued = true; Promise.resolve().then(sync); } }
 
@@ -146,7 +186,40 @@
   // One list per project (D26): Draft = hidden from the client, Published = visible. Edits are live at once, also while published.
   function showcasePanel(holder, proj) {
     var f = frame(holder, 'Showcase', 'Your recommended list for this project. Draft: the client cannot see it. Published: the client can pick from it. Changes to a published list are live at once.', false, 'showcase', load);
-    function load() { fetchInto(f, aurl(proj, '/showcase'), render, load); }
+    var reqBox = h('div', { class: 'tb-requests' });
+    holder.insertBefore(reqBox, holder.children[2] || null);
+    function load() { fetchInto(f, aurl(proj, '/showcase'), render, load); loadRequests(); }
+    // "Ask Cyndi to add to a project" from the client's Catalog: pending requests of this project, oldest first.
+    function loadRequests() {
+      return T.request('GET', aurl(proj, '/product-requests')).then(function (r) {
+        T.clear(reqBox);
+        if (r.kind === 'auth') { T.goLogin(); return; }
+        if (r.kind !== 'ok') return;
+        var list = objs(r.data && r.data.requests);
+        refreshCounts();
+        if (!list.length) return;
+        var tbody = h('tbody');
+        list.forEach(function (q) {
+          var addB = btn('Add to project Showcase', 'primary sm', function () {
+            act(f, [addB, disB], function () { return T.request('POST', aurl(proj, '/product-requests/' + enc(String(q.id))), { action: 'add' }); }, (q.productName || q.productId) + ' added to the Showcase.', load, 'add the product', function () { loadRequests(); });
+          });
+          var disB = btn('Dismiss', 'line sm', function () {
+            act(f, [addB, disB], function () { return T.request('POST', aurl(proj, '/product-requests/' + enc(String(q.id))), { action: 'dismiss' }); }, 'Request dismissed.', loadRequests, 'dismiss the request', function () { loadRequests(); });
+          });
+          addB.setAttribute('aria-label', 'Add ' + (q.productName || q.productId) + ' to the project Showcase');
+          disB.setAttribute('aria-label', 'Dismiss the request for ' + (q.productName || q.productId));
+          tbody.appendChild(h('tr', null, [
+            h('td', { 'data-label': 'Product' }, h('b', { text: q.productName || q.productId })),
+            h('td', { 'data-label': 'Requested by' }, q.requester || ''),
+            h('td', { 'data-label': 'Note' }, q.note || ''),
+            h('td', { 'data-label': 'Date' }, T.when(q.createdAt)),
+            h('td', { 'data-label': '' }, h('div', { class: 'row' }, [addB, disB]))
+          ]));
+        });
+        T.add(reqBox, [h('h3', { text: 'Product requests (' + list.length + ')' }), h('p', { class: 'hint', text: 'The client asked for these Catalog products for this project. "Add to project Showcase" puts the product on the list below; no e-mail is sent.' }),
+          h('div', { class: 'tb-tablewrap' }, h('table', { class: 'tb-table' }, [h('thead', null, h('tr', null, ['Product', 'Requested by', 'Note', 'Date', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), tbody]))]);
+      });
+    }
     function render(d) {
       var sc = d && d.showcase && typeof d.showcase === 'object' ? d.showcase : { status: 'draft' };
       var published = sc.status === 'published';
@@ -555,6 +628,12 @@
   if (detail && typeof global.MutationObserver === 'function') {
     new global.MutationObserver(schedule).observe(detail, { childList: true });
     schedule();
+  }
+  var listEl = doc.getElementById('projList');
+  if (listEl && !T.preview) {
+    if (typeof global.MutationObserver === 'function') new global.MutationObserver(function () { paintCounts(); }).observe(listEl, { childList: true });
+    refreshCounts();
+    if (typeof global.setInterval === 'function') global.setInterval(function () { if (!doc.hidden) refreshCounts(); }, 60000);
   }
   T._adminTabs = { sync: sync, state: X };
 })(typeof window !== 'undefined' ? window : globalThis);

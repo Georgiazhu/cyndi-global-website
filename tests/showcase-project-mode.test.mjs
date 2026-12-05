@@ -26,14 +26,14 @@ test('setLineQty: one update of one line with the draft revision; bad numbers ne
 });
 test('project mode has no cart: no cart, order or checkout controls, the Shortlist button and drawer take their place', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /const canOrder = can\('order\.place'\) && !projectNo/, 'no Add to cart, Cart or Orders button in a project');
-  assert.match(app, /const view = projectNo \? 'catalogue' : viewState/, 'the cart, order and orders pages cannot open in a project');
-  assert.match(app, /shortlist=\{projectNo && projectCtx\?\.status === 'ready'/);
+  assert.match(app, /const canSeeOrders = can\('order\.place'\) && !projectNo/, 'no Orders button in a project');
+  assert.match(app, /const view = projectNo \? 'catalogue' : viewState/, 'the order pages cannot open in a project');
+  assert.match(app, /\{projectNo && \(\s*<ProjectBar/); assert.match(app, /shortlist=\{projectCtx\?\.status === 'ready' \?/);
   assert.match(app, /panel\?\.type === 'shortlist' && projectNo && projectCtx\?\.status === 'ready'/);
   assert.match(app, /editable=\{editor && !confirmed\}/, 'viewers and a submitted sheet get the read-only drawer');
   const nav = read('src/components/ShowcaseNav.jsx');
   assert.match(read('src/components/ProjectBar.jsx'), /Shortlist \(\{shortlist\.count\}\)/);
-  assert.match(nav, /\{canOrder && \(/, 'the cart button of the public page is unchanged');
+  assert.ok(!/Cart|onOpenCart|cartCount/.test(nav), 'no cart button anywhere (the Catalog is browse-only)'); assert.match(nav, /\{canSeeOrders && \(/);
   const drawer = read('src/components/ShortlistDrawer.jsx');
   assert.match(drawer, /Shortlist · \{projectNo\}/);
   assert.match(drawer, /Review &amp; submit/);
@@ -62,7 +62,7 @@ test('project cards: all the product information of the normal card, one button,
   assert.match(app, /import ProjectProductCard/); assert.match(app, /<ProjectProductCard/);
   assert.ok(!/variantFromChoice|VariantFields|doAdd\b/.test(app), 'the card-variant logic is gone');
   assert.ok(!existsSync(new URL('src/components/VariantFields.jsx', SHOWCASE)));
-  assert.match(read('src/components/ProductCard.jsx'), /<PickButton pick=\{pick\}/, 'public mode keeps its cards');
+  assert.match(read('src/components/ProductCard.jsx'), /<AskCyndiButton ask=\{ask\} \/>/, 'the Catalog cards keep their layout, with Ask Cyndi instead of Add');
 });
 test('add drawer wiring: one right panel at a time; Confirm sends the difference with the draft revision; a stale draft asks for a new review', { skip }, () => {
   const app = read('src/App.jsx');
@@ -131,7 +131,7 @@ test('full-page project mode: a header bar with Back to PRJ-.., the title and nu
   const bar = read('src/components/ProjectBar.jsx');
   assert.match(bar, /<ProjectHeaderBar projectNo=\{projectNo\} title=\{ctx\.title\} steps=\{ctx\.steps\} backUrl=\{backUrl\} \/>/, 'read-only branch');
   assert.ok(!/Adding to:/.test(bar), 'no ADDING TO label');
-  assert.match(bar, /const menu = projectNo \? null :/, 'no project switcher in project mode');
+  assert.ok(!/aria-haspopup="menu"|onChoose|pickable/.test(bar), 'no project switcher at all (the project is chosen in the Portal)');
   assert.match(bar, /aria-label=\{`Back to \$\{projectNo\}`\}>← \{projectNo\}/, 'the way back is also there while the project loads or is not published');
   const head = read('src/components/ProjectHeaderBar.jsx');
   assert.match(head, /← \{projectNo\}/); assert.ok(!/pm-headno/.test(head)); assert.match(head, /backUrl \|\| backToProjectUrl\(projectNo\)/);
@@ -146,7 +146,7 @@ test('full-page project mode: a header bar with Back to PRJ-.., the title and nu
   assert.match(read('src/components/ShortlistDrawer.jsx'), /editable && !canSubmit && /, 'the "only your company admin submits" note is for users who cannot submit');
   assert.match(app, /canSubmit=\{can\('selection\.confirm'\)\}/);
 });
-test('Portal style is scoped to project mode (.pm) so the public browse page keeps its look', { skip }, () => {
+test('Portal style (.pm) covers the Catalog and project mode alike; every rule is scoped to .pm', { skip }, () => {
   const css = read('src/index.css');
   const start = css.indexOf('/* ======== Project mode');
   const pm = css.slice(start, css.indexOf('/* ======== The Portal\'s top navigation')) + css.slice(css.indexOf('/* ======== Project mode: the project\'s own cover'));
@@ -155,30 +155,30 @@ test('Portal style is scoped to project mode (.pm) so the public browse page kee
   const rules = pm.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '').split('}').map((r) => r.split('{')[0].trim()).filter(Boolean);
   const loose = rules.filter((r) => !/(^|,\s*)(\.pm|body:has\(\.pm-embed\)|\.pm-embed|html:has\(\.pm\))/.test(r) && !r.split(',').every((p) => /\.pm|body:has\(\.pm-embed\)|html:has\(\.pm\)/.test(p)));
   assert.deepEqual(loose, [], 'every project-mode rule starts with .pm');
-  assert.match(read('src/App.jsx'), /\$\{projectNo \? ' pm' : ''\}`\}>/);
+  assert.match(read('src/App.jsx'), /<div className="pm min-h-screen bg-\[#faf9f6\]">/, 'the Catalog uses the same cool tokens as project mode');
 });
 test('top navigation: the Portal items in the Portal order for the role, line icons, ink underline on the current item, the Portal user block', { skip }, async () => {
   const nav = await import(new URL('src/components/PortalNav.jsx', SHOWCASE).href).catch(() => null);
   const src = read('src/components/PortalNav.jsx');
   const items = [...src.matchAll(/key: '([\w-]+)', label: '([^']+)', href: '([^']+)', icon: '(\w+)', any: \[([^\]]*)\]/g)].map((m) => [m[1], m[2], m[3], m[4], m[5]]);
-  assert.deepEqual(items.map((i) => i[1]), ['Showcase', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'], 'same items, same order as the Portal');
+  assert.deepEqual(items.map((i) => i[1]), ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'], 'same items, same order as the Portal');
   assert.deepEqual(items.map((i) => i[2]), ['/showcase/', '/portal/dashboard/', '/portal/dashboard/?view=purchase-orders', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
   assert.deepEqual(items.map((i) => i[3]), ['grid', 'folder', 'file', 'clip', 'box', 'users'], 'the Portal icons');
   assert.match(items[1][4], /shortlist\.view/); assert.match(items[2][4], /order\.view/); assert.match(items[3][4], /redemption\.manage.*delivery\.plan/); assert.match(items[4][4], /inventory\.view/); assert.match(items[5][4], /users\.manage/);
-  assert.match(read('src/components/ShowcaseNav.jsx'), /<PortalNav caps=\{caps\} user=\{user\} onLogout=\{onLogout\} \/>/);
+  assert.match(read('src/components/ShowcaseNav.jsx'), /<PortalNav caps=\{caps\} user=\{user\} onLogout=\{onLogout\} current=\{projectMode \? 'projects' : 'catalog'\} \/>/, 'Catalog is current on the Catalog, Projects in a project');
   const css = read('src/index.css');
   assert.match(css, /\.pn-item:hover, \.pn-item\.pn-active \{ border-bottom-color: #111418; \}/, 'thin ink underline, no orange');
   assert.ok(!/#C4763B|#e07a3a/i.test(css.slice(css.indexOf('/* ======== The Portal\'s top navigation'), css.indexOf('/* ======== Project mode: the project\'s own cover'))), 'no orange in the nav styles');
   assert.match(src, /Logout/); assert.match(src, /aria-current/);
   if (nav) {
-    assert.deepEqual(nav.visibleItems(['shortlist.view', 'order.view']).map((i) => i.label), ['Showcase', 'Projects', 'Purchase Orders']);
-    assert.deepEqual(nav.visibleItems([]).map((i) => i.label), ['Showcase']);
-    assert.deepEqual(nav.visibleItems(['users.manage', 'inventory.view']).map((i) => i.label), ['Showcase', 'Inventory', 'Team']);
+    assert.deepEqual(nav.visibleItems(['shortlist.view', 'order.view']).map((i) => i.label), ['Catalog', 'Projects', 'Purchase Orders']);
+    assert.deepEqual(nav.visibleItems([]).map((i) => i.label), ['Catalog']);
+    assert.deepEqual(nav.visibleItems(['users.manage', 'inventory.view']).map((i) => i.label), ['Catalog', 'Inventory', 'Team']);
   }
 });
 test('project summary line: one muted line instead of the cover (no eyebrow, big title or tiles); the pills and the slim price notice stay', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /<ProjectHero left=\{summaryLeft\} right=\{summaryRight\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\) : \(\s*<ShowcaseHeader/, 'the old cover is the fallback outside project mode');
+  assert.match(app, /<ProjectHero left=\{summaryLeft\} right=\{summaryRight\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\) : \(\s*<CatalogHeader/, 'the Catalog has its own slim header');
   assert.match(app, /Delivery target \$\{projectCtx\.neededBy\}/); assert.match(app, /Curated by Cyndi \$\{String\(projectCtx\.publishedAt\)\.slice\(0, 10\)\}/);
   assert.match(app, /Your Shortlist: \$\{plural\(draftProducts, 'product'\)\} · \$\{draftPcs\.toLocaleString\('en-US'\)\} pcs/);
   const hero = read('src/components/ProjectHero.jsx');
@@ -236,7 +236,7 @@ test('one project bar: back link + title + mini stepper on the left, search and 
   assert.match(bar, /const actions = \(/); assert.match(bar, /type="search"/); assert.match(bar, /onClick=\{shortlist\.onOpen\}/);
   assert.match(nav, /projectMode = false/); assert.match(nav, /currentView === 'catalogue' && !projectMode && \(\s*<div className="sc-catrow/, 'no category row in the sticky header in project mode');
   assert.ok(!/search|shortlist/.test(nav.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')), 'the Portal nav header no longer carries the search or the Shortlist button');
-  assert.match(app, /projectMode=\{!!projectNo\}/); assert.match(app, /search=\{projectNo && projectCtx\?\.status === 'ready'/);
+  assert.match(app, /projectMode=\{!!projectNo\}/); assert.match(app, /search=\{projectCtx\?\.status === 'ready'/);
   const hero = read('src/components/ProjectHero.jsx');
   assert.match(hero, /export function CategoryPills/); assert.match(hero, /href=\{`#\$\{c\.id\}`\}/);
   const css = read('src/index.css');

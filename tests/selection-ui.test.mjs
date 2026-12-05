@@ -140,19 +140,19 @@ test('showcase app: server refusals map to one plain sentence; a stale or confir
 test('showcase app: sources have the project bar, the picker, the tray, no raw HTML sinks and no retired helpers', { skip: !haveShowcase }, () => {
   const app = read('src/App.jsx', SHOWCASE);
   const bar = read('src/components/ProjectBar.jsx', SHOWCASE);
-  assert.ok(!/Adding to:/.test(bar), 'no ADDING TO label'); assert.match(bar, /Go to Shortlist/); assert.match(bar, /Choose a project to start picking|CHOOSE_PROJECT_TEXT/);
+  assert.ok(!/Adding to:/.test(bar), 'no ADDING TO label'); assert.ok(!/Choose a project to start picking|CHOOSE_PROJECT_TEXT/.test(bar), 'no project picking on the Catalog');
   assert.ok(!existsSync(new URL('src/components/AddToShortlistDialog.jsx', SHOWCASE)), 'the colour / quantity dialog is gone');
   assert.ok(!existsSync(new URL('src/components/ProjectBanner.jsx', SHOWCASE)), 'the old banner is gone');
   assert.match(app, /readProjectParams\(window\.location\.search\)/);
   assert.ok(!/projects\.js|addToShortlist|createProject/.test(app), 'the old dashboard-action helpers are not used');
   assert.ok(!existsSync(new URL('src/data/projects.js', SHOWCASE)), 'retired helper file removed');
-  for (const f of ['src/App.jsx', 'src/data/selection.js', 'src/data/picking.js', 'src/components/ProjectBar.jsx', 'src/components/ProjectPickerDialog.jsx', 'src/components/ShortlistDrawer.jsx', 'src/components/PickButton.jsx']) {
+  for (const f of ['src/App.jsx', 'src/data/selection.js', 'src/data/picking.js', 'src/components/ProjectBar.jsx', 'src/components/AskCyndiDialog.jsx', 'src/components/ShortlistDrawer.jsx', 'src/components/AskCyndiButton.jsx', 'src/data/requests.js']) {
     assert.ok(!/dangerouslySetInnerHTML|innerHTML|eval\(/.test(read(f, SHOWCASE)), f);
   }
-  const dialog = read('src/components/PickButton.jsx', SHOWCASE);
-  // no price or stock in the dialog (the Shortlist holds a purchase quantity)
+  const dialog = read('src/components/AskCyndiDialog.jsx', SHOWCASE);
+  // no price or stock in the request dialog
   assert.ok(!/stock|unitPrice|formatAmount/i.test(dialog.replace(/\/\*[\s\S]*?\*\//g, '')));
-  // the cart and the order views are still wired (shared storefront account behaviour unchanged)
-  assert.match(app, /canOrder = can\('order\.place'\)/);
-  assert.match(app, /onAddToCart=\{canOrder \? handleAddToCart : undefined\}/);
+  // the Catalog is browse-only: no cart; orders placed earlier stay readable for the roles that placed them
+  assert.match(app, /canSeeOrders = can\('order\.place'\)/);
+  assert.ok(!/onAddToCart|handleAddToCart|CartView/.test(app));
 });

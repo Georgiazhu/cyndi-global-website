@@ -92,6 +92,8 @@ export const PLANNED_ENDPOINT_CAPABILITIES = Object.freeze({
   'GET /api/client/shortlist': 'shortlist.view',
   'GET /api/client/picking': 'selection.edit', // the Showcase bar / project picker: draft projects whose list is published
   'PUT /api/client/projects/:no/selection': 'selection.edit',
+  'GET /api/client/product-requests': 'selection.edit', // Catalog: open projects and pending "Ask Cyndi to add to a project" requests
+  'POST /api/client/product-requests': 'selection.edit',
   'POST /api/client/projects/:no/selection/confirm': 'selection.confirm',
   'POST /api/client/projects/:no/selection/reopen': 'selection.edit',
   // S3a wiring: the project Showcase read also needs shortlist.view (checked in the handler). Projects are created by Cyndi only:

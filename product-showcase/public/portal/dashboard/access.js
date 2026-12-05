@@ -5,18 +5,36 @@
  *
  *   401                              -> nothing here (the dashboard sends the visitor to the sign-in page)
  *   403 NO_MEMBERSHIP / MEMBER_DISABLED -> /portal/no-access/ (public sign-ups land here: no company, no data)
- *   200                              -> hide Projects / Purchase Orders / Requisitions / Inventory without their capability
- * Any other answer (network error, unexpected body) leaves the page as it is: the server decides, never this file.
+ *   200                              -> hide Projects / Purchase Orders / Requisitions / Inventory / Team without their capability
+ * Any other answer (network error, unexpected body) shows the nav as it is (Team stays hidden): the server decides, never this file.
+ *
+ * NAV_ITEMS is THE list of the Portal navigation: keys, labels, order and capabilities. The markup in index.html has the same items in
+ * the same order, and the Catalog app's PortalNav.jsx (PORTAL_ITEMS) the same list; tests/portal-nav.test.mjs compares all three.
+ * The nav is rendered hidden (.nav-pending) and shown once, after the visibility is decided, so no item appears and then vanishes.
  * No innerHTML, no server value is written into the page.
  */
 (function () {
   'use strict';
+  var NAV_ITEMS = [
+    { key: 'catalog', label: 'Catalog', any: [] },
+    { key: 'projects', label: 'Projects', any: ['shortlist.view'] },
+    { key: 'purchase-orders', label: 'Purchase Orders', any: ['order.view'] },
+    { key: 'requisitions', label: 'Requisitions', any: ['redemption.manage', 'delivery.plan'] },
+    { key: 'inventory', label: 'Inventory', any: ['inventory.view'] },
+    { key: 'team', label: 'Team', any: ['users.manage'] },
+  ];
   var TABS = {
     projects: ['shortlist.view'],
     'purchase-orders': ['order.view'],
     requisitions: ['redemption.manage', 'delivery.plan'],
     inventory: ['inventory.view'],
+    team: ['users.manage'],
   };
+  if (typeof window !== 'undefined') window.CyndiNav = { items: NAV_ITEMS };
+  function reveal() {
+    var nav = document.querySelector('.mainnav nav');
+    if (nav) nav.classList.remove('nav-pending');
+  }
   function has(caps, any) { return any.some(function (c) { return caps.indexOf(c) !== -1; }); }
   fetch('/api/client/me', { cache: 'no-store', credentials: 'same-origin' })
     .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; }); })
@@ -26,7 +44,7 @@
         location.replace('/portal/no-access/' + (code === 'MEMBER_DISABLED' ? '?reason=disabled' : ''));
         return;
       }
-      if (x.status !== 200 || !Array.isArray(x.data.capabilities)) return;
+      if (x.status !== 200 || !Array.isArray(x.data.capabilities)) { reveal(); return; }
       var caps = x.data.capabilities;
       // Transitional shared login (user-permission-design.md §4.5 step 5): a banner with the end date. textContent only.
       if (x.data.shared && x.data.expiresAt && document.body) {
@@ -41,7 +59,13 @@
       Object.keys(TABS).forEach(function (view) {
         var btn = document.querySelector('.mainnav [data-view="' + view + '"]');
         if (!btn) return;
-        if (has(caps, TABS[view])) { if (!firstVisible) firstVisible = btn; return; }
+        if (has(caps, TABS[view])) {
+          btn.classList.remove('hidden');
+          btn.removeAttribute('aria-hidden');
+          btn.disabled = false;
+          if (!firstVisible) firstVisible = btn;
+          return;
+        }
         btn.classList.add('hidden');
         btn.setAttribute('aria-hidden', 'true');
         btn.disabled = true;
@@ -49,6 +73,7 @@
       // The page opens on Projects; if that tab is gone, open the first tab that is left.
       var active = document.querySelector('.mainnav [data-view].active');
       if (active && active.classList.contains('hidden') && firstVisible) firstVisible.click();
+      reveal();
     })
-    .catch(function () { /* leave the page as it is */ });
+    .catch(function () { reveal(); /* leave the page as it is */ });
 })();

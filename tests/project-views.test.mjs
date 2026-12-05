@@ -453,7 +453,7 @@ test('static: the page scripts build DOM only (no innerHTML), only read from the
 });
 test('static: index.html has one Projects item (no Dashboard), no Shortlist or Mockups tab, no New project, the header and the project sections', () => {
   const page = read('portal/dashboard/index.html');
-  const nav = page.match(/<nav>([\s\S]*?)<\/nav>/)[1];
+  const nav = page.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   assert.match(nav, /<button data-view="projects" class="active">Projects<\/button>/);
   assert.doesNotMatch(nav, /data-view="dashboard"|>Dashboard</);
   assert.doesNotMatch(nav, /data-view="tab-shortlist"|data-view="tab-mockups"/);
