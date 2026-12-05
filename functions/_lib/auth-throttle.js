@@ -5,6 +5,7 @@
 // Failure mode: when the counter cannot be written the request is refused with 503 (fail closed), the
 // same rule S1 applies to POSTs on the public redemption endpoint.
 import { runOnce } from './ready-once.js';
+import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 import { RDX_TABLES_DDL } from './redemption-schema.js';
 import { clientIp, ipKey, throttleHit } from './public-guard.js';
 
@@ -30,8 +31,11 @@ export const AUTH_LIMITS = Object.freeze({
 
 const THROTTLE_DDL = RDX_TABLES_DDL.filter((sql) => /redemption_throttle|idx_throttle_window/.test(sql));
 const throttleDone = new WeakSet();
-async function ensureThrottleTable(db) {
-  return runOnce(throttleDone, db, async () => { for (const sql of THROTTLE_DDL) await db.prepare(sql).run(); });
+export async function ensureThrottleTable(db) {
+  return runOnce(throttleDone, db, async () => {
+    if (await schemaPresent(db, { objects: ddlObjectNames(THROTTLE_DDL) })) return; // one read, no DDL
+    for (const sql of THROTTLE_DDL) await db.prepare(sql).run();
+  });
 }
 
 /**

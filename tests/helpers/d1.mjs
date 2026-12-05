@@ -20,6 +20,10 @@ export function d1(sqlite) {
       sqlite.exec('BEGIN');
       try {
         for (const s of stmts) {
+          if (/^\s*(SELECT|WITH)\b/i.test(s.sql)) { // a read in a batch returns its rows, as D1 does
+            results.push({ success: true, results: sqlite.prepare(s.sql).all(...s.args), meta: { changes: 0 } });
+            continue;
+          }
           const r = sqlite.prepare(s.sql).run(...s.args);
           results.push({ success: true, meta: { changes: Number(r.changes || 0) } });
         }

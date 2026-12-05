@@ -1,9 +1,11 @@
 import { json } from '../_lib/auth.js';
+import { withDbTiming } from '../_lib/db-timing.js';
 import { runOnce } from '../_lib/ready-once.js';
+import { ddlObjectNames, schemaPresent } from '../_lib/schema-probe.js';
 import { showcaseSeed } from '../_lib/showcaseSeed.js';
 import { authErrorResponse, requireClientCapability } from '../_lib/client-auth.js';
 import { invClassifyError } from '../_lib/inventory.js';
-import { catalogClientId, hasPrice, hasStock, loadClientCatalog, priceOnly } from '../_lib/client-scope.js';
+import { catalogClientId, catalogStatements, hasPrice, hasStock, priceOnly } from '../_lib/client-scope.js';
 import { ensureTenancyColumns } from '../_lib/tenancy-schema.js';
 
 const parse = (raw, fallback) => {
@@ -61,11 +63,18 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN compact INTEGER NOT NULL DEFAULT 0`,
 ];
 
+// Fast path: one read tells whether every table, index and migrated column exists; then no DDL runs.
+// Only a settled result is cached per binding (ready-once.js), never an in-flight promise.
+const PROBE = {
+  objects: ddlObjectNames(SCHEMA),
+  columns: MIGRATIONS.map((m) => /ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(m)).map((m) => `${m[1]}.${m[2]}`),
+};
 const schemaDone = new WeakSet();
 
 // Exported so functions/api/showcase/orders.js reuses the same DDL instead of duplicating it.
 export async function ensureSchema(env) {
   return runOnce(schemaDone, env.DB, async () => {
+    if (await schemaPresent(env.DB, PROBE)) return;
     for (const stmt of SCHEMA) {
       try { await env.DB.prepare(stmt).run(); }
       catch (e) { console.error('showcase schema:', e?.message); }
@@ -80,13 +89,18 @@ export async function ensureSchema(env) {
 
 // Seeds D1 on first access so the page is never blank with an empty admin console.
 // If the admin has saved anything (meta or products), the seed is skipped and the database wins.
-async function seedIfEmpty(env) {
+// The emptiness check runs once per isolate and binding (settled result only); a failed check is retried next time.
+const seedChecked = new WeakSet();
+function seedIfEmpty(env) {
+  return runOnce(seedChecked, env.DB, () => seedIfEmptyNow(env));
+}
+async function seedIfEmptyNow(env) {
   try {
     const countRow = await env.DB.prepare('SELECT COUNT(*) AS n FROM showcase_products').first();
-    if ((countRow?.n ?? 0) > 0) return false;
+    if ((countRow?.n ?? 0) > 0) return true;
 
     const metaRow = await env.DB.prepare('SELECT data_json FROM showcase_meta WHERE id = 1').first();
-    if (metaRow?.data_json) return false;
+    if (metaRow?.data_json) return true;
 
     const ts = new Date().toISOString();
     const statements = [];
@@ -137,7 +151,7 @@ async function seedIfEmpty(env) {
     return true;
   } catch (e) {
     console.error('showcase seed:', e?.message);
-    return false;
+    return false; // not settled: check again on the next request
   }
 }
 
@@ -154,7 +168,10 @@ const SHOWCASE_HEADERS = {
 // Settings are per client (showcase_meta_client, read with the member's client_id; spec §5.4). A client without a
 // row gets meta: null. Only these keys leave the server; recipients are cut down to name and company (no e-mail).
 const META_KEYS = ['title', 'subtitle', 'projectName', 'date'];
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, handleGet);
+}
+async function handleGet({ request, env }) {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'catalog.view');
@@ -165,25 +182,36 @@ export async function onRequestGet({ request, env }) {
     await ensureSchema(env);
     await ensureTenancyColumns(env.DB);
     await seedIfEmpty(env);
-    const { categories: catRows, products } = await loadClientCatalog(env.DB, ctx,
+    // One round trip: categories, products, this client's stock rows (only for roles that see stock) and the settings.
+    const wantStock = hasStock(ctx.caps);
+    // ORDER BY rowid keeps the row order of the old full-table read (the variants of a product keep their order).
+    const stockStmt = () => env.DB.prepare(
+      'SELECT product_id, color_id, size, available FROM inventory WHERE product_id IN (SELECT id FROM showcase_products WHERE client_id = ?1) ORDER BY rowid')
+      .bind(Number(ctx.clientId));
+    const metaStmt = env.DB.prepare('SELECT data_json FROM showcase_meta_client WHERE client_id = ?1').bind(Number(ctx.clientId));
+    const base = catalogStatements(env.DB, ctx,
       `id, category_id, sku, name, description, features_json, materials,
        image, gallery_json, colors_json, sizes_json, pricing_json,
        price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort, compact`);
     // Customer-visible stock: only `available` per tracked variant (no sku, reserved,
-    // incoming, damaged or threshold). Any failure degrades to "no stock" (untracked).
-    // Only read at all for a role that may see stock.
+    // incoming, damaged or threshold). A failing stock read degrades to "no stock" (untracked).
     const stockByProduct = new Map();
-    if (hasStock(ctx.caps)) {
+    let results;
+    if (wantStock) {
       try {
-        const stockRows = await env.DB.prepare('SELECT product_id, color_id, size, available FROM inventory').all();
-        for (const r of stockRows.results || []) {
-          if (!stockByProduct.has(r.product_id)) stockByProduct.set(r.product_id, []);
-          stockByProduct.get(r.product_id).push({ colorId: r.color_id, size: r.size, available: r.available });
-        }
+        results = await env.DB.batch([...base, metaStmt, stockStmt()]);
       } catch (e) {
-        stockByProduct.clear();
+        // inventory table missing (or unreadable): same result as before, no stock, the rest still loads
         if (invClassifyError(e) !== 'missing_table') console.error('showcase: stock lookup', e?.message);
       }
+    }
+    if (!results) results = await env.DB.batch([...base, metaStmt]);
+    const [catRes, prodRes, metaRes, stockRes] = results;
+    const catRows = catRes.results || [];
+    const products = prodRes.results || [];
+    for (const r of stockRes?.results || []) {
+      if (!stockByProduct.has(r.product_id)) stockByProduct.set(r.product_id, []);
+      stockByProduct.get(r.product_id).push({ colorId: r.color_id, size: r.size, available: r.available });
     }
     const byCategory = {};
     for (const p of products) {
@@ -219,8 +247,7 @@ export async function onRequestGet({ request, env }) {
       products: byCategory[c.id] || [],
     })).filter((c) => c.products.length > 0);
     let meta = null;
-    const metaRow = await env.DB.prepare('SELECT data_json FROM showcase_meta_client WHERE client_id = ?1')
-      .bind(Number(ctx.clientId)).first();
+    const metaRow = metaRes.results?.[0] ?? null;
     const rawMeta = metaRow?.data_json ? parse(metaRow.data_json, null) : null;
     if (rawMeta && typeof rawMeta === 'object') {
       meta = {};

@@ -36,12 +36,17 @@ export function withoutLinePrices(item) {
  * code by the caller, never request data. Rows of other clients and rows without a client are never read.
  * Hidden products (hidden = 1) are never offered to a client, so they are left out here and in loadClientProductsById.
  */
-export async function loadClientCatalog(db, ctx, productColumns) {
+export function catalogStatements(db, ctx, productColumns) {
   const clientId = Number(ctx.clientId);
-  const cats = await db.prepare('SELECT id, name, sort FROM showcase_categories WHERE client_id = ?1 ORDER BY sort ASC, name ASC')
-    .bind(clientId).all();
-  const prods = await db.prepare(`SELECT ${productColumns} FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0 ORDER BY sort ASC, name ASC`)
-    .bind(clientId).all();
+  return [
+    db.prepare('SELECT id, name, sort FROM showcase_categories WHERE client_id = ?1 ORDER BY sort ASC, name ASC').bind(clientId),
+    db.prepare(`SELECT ${productColumns} FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0 ORDER BY sort ASC, name ASC`).bind(clientId),
+  ];
+}
+export async function loadClientCatalog(db, ctx, productColumns) {
+  const [catStmt, prodStmt] = catalogStatements(db, ctx, productColumns);
+  const cats = await catStmt.all();
+  const prods = await prodStmt.all();
   return { categories: cats.results || [], products: prods.results || [] };
 }
 

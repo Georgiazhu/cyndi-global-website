@@ -19,6 +19,7 @@
 //     is NOT_FOUND (404), never 403.
 //   - No personal data in audit rows (ids, roles, states only; invitations only as ids).
 import { runOnce } from './ready-once.js';
+import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 import { AUTH_LIMITS, authThrottle } from './auth-throttle.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { ASSIGNABLE_ROLES, CAPABILITIES, ROLE_LABELS, capsForRole, isAssignableRole } from './capabilities.js';
@@ -73,6 +74,7 @@ const supportDone = new WeakSet();
 export function ensureUserSupport(db) {
   return runOnce(supportDone, db, async () => {
       await ensureTenancySchema(db);
+      if (await schemaPresent(db, { objects: ddlObjectNames(SUPPORT_DDL) })) return; // one read, no DDL
       for (const sql of SUPPORT_DDL) await db.prepare(sql).run();
   });
 }

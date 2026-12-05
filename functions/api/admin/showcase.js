@@ -1,5 +1,6 @@
 import { getAdminSecret, isAuthenticated, json } from '../../_lib/auth.js';
 import { runOnce } from '../../_lib/ready-once.js';
+import { ddlObjectNames, schemaPresent } from '../../_lib/schema-probe.js';
 import { repricePendingShowcaseOrders } from '../../_lib/showcase-order-pricing.js';
 import { catalogClientId, tagClient } from '../../_lib/client-scope.js';
 import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
@@ -64,9 +65,15 @@ const MIGRATIONS = [
   `ALTER TABLE showcase_products ADD COLUMN compact INTEGER NOT NULL DEFAULT 0`,
 ];
 
+// Fast path: one read tells whether every table, index and migrated column exists; then no DDL runs.
+const PROBE = {
+  objects: ddlObjectNames(SCHEMA),
+  columns: MIGRATIONS.map((m) => /ALTER TABLE (\w+) ADD COLUMN (\w+)/.exec(m)).map((m) => `${m[1]}.${m[2]}`),
+};
 const schemaDone = new WeakSet();
 async function ensureSchema(env) {
   return runOnce(schemaDone, env.DB, async () => {
+    if (await schemaPresent(env.DB, PROBE)) return;
     for (const stmt of SCHEMA) {
       try { await env.DB.prepare(stmt).run(); } catch (e) { console.error('showcase schema:', e?.message); }
     }
