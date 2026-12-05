@@ -7,7 +7,8 @@ import {
   importInvites, getInviteTokens, getPublicRedemption, submitRedemption,
   listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, shippingCountries, updatePortal,
 } from '../functions/_lib/redemption.js';
-import { mutateDashboard, adminPublishMockups, loadDashboard } from '../functions/_lib/dashboard.js';
+import { mutateDashboard, loadDashboard } from '../functions/_lib/dashboard.js';
+import { insertLegacyOrder } from './helpers/legacy-order-fixture.mjs';
 import { allowedNextStatuses } from '../functions/_lib/order-channels.js';
 import { fixture, addr, idem, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
 
@@ -151,30 +152,14 @@ test('M4 approve does not double-deduct stock; paused portals reject submissions
   assert.ok(shippingCountries().some((c) => c.code === 'US'));
 });
 
-// S3a: addShortlist now writes the selection sheet (and needs a published Showcase of the project's company), while the old
-// confirmOrder still reads shortlist_json until the later order slice. These order tests only need an old-style shortlist on the project.
-async function legacyShortlist(db, projectNo, productIds) {
-  const rows = [];
-  for (const id of productIds) {
-    const p = await db.prepare('SELECT name, sku, image FROM showcase_products WHERE id = ?1').bind(id).first();
-    rows.push([p.name, p.sku || id, 0, p.image || '']);
-  }
-  await db.prepare('UPDATE client_projects SET shortlist_json = ?1 WHERE project_no = ?2').bind(JSON.stringify(rows), projectNo).run();
-}
+// The old confirmOrder / adminCreateOrder paths are closed (Gate 1 and Gate 2; the gated path is tested in tests/legacy-gates.test.mjs),
+// so the tests of the dashboard readers put the ORD- rows in by SQL (tests/helpers/legacy-order-fixture.mjs).
 test('company orders are M1/M2: pre-approved, no recipient approval', async () => {
   const { db, customer } = await fixture();
   const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Channels' });
   const projectNo = created.projectNo;
-  await legacyShortlist(db, projectNo, ['p1']);
-  await adminPublishMockups(db, projectNo, [{ label: 'mockup' }], 'admin', true);
-  const first = await mutateDashboard(db, customer, {
-    action: 'confirmOrder', projectNo, channel: 'M1',
-    items: [{ productIndex: 0, qty: 2, color: 'Black', size: 'S' }],
-  });
-  const second = await mutateDashboard(db, customer, {
-    action: 'confirmOrder', projectNo, channel: 'M2',
-    items: [{ productIndex: 0, qty: 1, color: 'Black', size: 'M' }],
-  });
+  const first = await insertLegacyOrder(db, { orderNo: 'ORD-26-901-01', projectNo, user: customer, channel: 'M1', items: [{ name: 'Hoodie', sku: 'HD-01', quantity: 2, color: 'Black', size: 'S' }] });
+  const second = await insertLegacyOrder(db, { orderNo: 'ORD-26-901-02', projectNo, user: customer, channel: 'M2', items: [{ name: 'Hoodie', sku: 'HD-01', quantity: 1, color: 'Black', size: 'M' }] });
   const rows = await db.prepare('SELECT order_no, order_channel, origin_type, source_type, approval_status FROM orders ORDER BY order_no').all();
   const byNo = new Map(rows.results.map((r) => [r.order_no, r]));
   assert.equal(byNo.get(first.orderNo).order_channel, 'M1');
@@ -275,12 +260,7 @@ test('dashboard inventory nets purchase orders in and requisitions out', async (
   const { db, customer } = await fixture();
   const created = await mutateDashboard(db, customer, { action: 'createProject', title: 'Stock flow' });
   const projectNo = created.projectNo;
-  await legacyShortlist(db, projectNo, ['p1']);
-  await adminPublishMockups(db, projectNo, [{ label: 'mockup' }], 'admin', true);
-  await mutateDashboard(db, customer, {
-    action: 'confirmOrder', projectNo, channel: 'M1',
-    items: [{ productIndex: 0, qty: 2, color: 'Black', size: 'S' }],
-  });
+  await insertLegacyOrder(db, { orderNo: 'ORD-26-902-01', projectNo, user: customer, channel: 'M1', items: [{ name: 'Hoodie', sku: 'HD-01', quantity: 2, color: 'Black', size: 'S' }] });
 
   const portal = await makeChannel(db, customer, { name: 'Req', items: [{ productId: 'p1', maxQty: 1 }] });
   await submitRedemption(db, {}, {

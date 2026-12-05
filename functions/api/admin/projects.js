@@ -2,8 +2,10 @@
 //  GET  -> { projects, customers, showcase:{categories,products} }
 //  POST -> { action, ... } actions:
 //     createProject         { customerId, title, brief }
-//     publishMockups        { projectNo, mockups:[{label,image}], confirm? }
-//     createOrder           { projectNo, items:[{productIndex,color,size,qty,setupFee,printFee,decoration}] }
+//     publishMockups        retired, always 410 USE_MOCKUPS_TAB (the Mockups tab replaces it)
+//     createOrder           retired, always 410 USE_CLIENT_CONFIRM (the old free-form create stays impossible)
+//     previewClientOrder    read-only: can the order be created now, and its lines (confirmed selection)
+//     createOrderForClient  Cyndi creates the order on behalf of the client under Gate 1 and Gate 2 (same path as the client's confirm)
 //     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}] }
 //     deleteProject         { projectNo }
 // Everything published here is written to the same rows the client portal reads.
@@ -13,8 +15,8 @@
 // company (never another company's); `pool` is always null. The table client_showcase_pools and its rows are not touched.
 import { getAdminSecret, isAuthenticated, json, readSession } from '../../_lib/auth.js';
 import {
-  listAdminProjects, adminCreateProject, adminPublishMockups,
-  adminCreateOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
+  listAdminProjects, adminCreateProject,
+  adminCreateOrder, adminCreateOrderForClient, adminPreviewClientOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
 } from '../../_lib/dashboard.js';
 import { clientIdOfMember } from '../../_lib/client-scope.js';
 
@@ -114,9 +116,8 @@ export async function onRequestPost({ request, env }) {
         break;
       }
       case 'publishMockups': {
-        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
-        out = await adminPublishMockups(env.DB, body.projectNo, body.mockups, who, !!body.confirm);
-        break;
+        // Retired: designs are uploaded and submitted in the Mockups tab (/api/admin/mockups/:id/files, /submit); the client approves there.
+        return reply({ error: 'Designs are uploaded in the Mockups tab now', code: 'USE_MOCKUPS_TAB' }, 410);
       }
       case 'updateProject': {
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
@@ -126,6 +127,18 @@ export async function onRequestPost({ request, env }) {
       case 'createOrder': {
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
         out = await adminCreateOrder(env.DB, body.projectNo, body.items, who, body.channel);
+        break;
+      }
+      case 'previewClientOrder': {
+        // Read-only: the checks of the order step (Gate 1, Gate 2, phase) and the lines of the confirmed selection for the admin dialog.
+        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
+        out = await adminPreviewClientOrder(env.DB, body.projectNo);
+        break;
+      }
+      case 'createOrderForClient': {
+        // Cyndi creates the order on behalf of the client: the same gated path as the client's confirmOrder. Only projectNo and the unit prices are read.
+        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
+        out = await adminCreateOrderForClient(env.DB, body.projectNo, body.unitPrices, sessionUser);
         break;
       }
       case 'updateOrderPricing': {
@@ -146,6 +159,6 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     const status = Number(e?.status) || 500;
     if (status >= 500) console.error('admin projects POST:', e?.message);
-    return reply({ error: e?.message || 'Could not save change' }, status);
+    return reply({ error: e?.message || 'Could not save change', code: e?.code || undefined }, status);
   }
 }

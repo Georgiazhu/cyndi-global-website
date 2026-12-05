@@ -76,10 +76,13 @@ test('admin: the old 01 Shortlist pane, its picker and the customer pool editor 
   assert.ok(!/id="pushSL"|id="saveSL"|id="picker"|pickerFilter|Pick from/.test(adminPage));
   assert.ok(!/action:'publishShortlist'/.test(adminPage));
   assert.match(adminPage, /id="poolCard" hidden aria-hidden="true"/, 'pool editor hidden (D30)');
-  // the old 02 Mockup and 03 Order panes are untouched
+  // close-legacy-gates: the old 02 Mockup pane is read-only history that points to the Mockups tab; the 03 pane keeps only the fee editor
+  // of existing orders (no "Create order", no "Confirm & push to client").
   assert.match(adminPage, /data-tab="2"[^>]*>02 Mockup</);
   assert.match(adminPage, /data-tab="3"[^>]*>03 Order & Activity</);
-  assert.match(adminPage, /Design mockups for client review/);
+  assert.ok(!/publishMockups|action:'createOrder'|id="saveMK"|id="pushMK"|Design mockups for client review|Create order(?! for client)|id="orderBtn"/.test(adminPage));
+  assert.match(adminPage, /Earlier designs \(read-only history\)/);
+  assert.match(adminPage, /updateOrderPricing/);
 });
 test('admin: the create form has the step 1 fields and saves them through the project edit route', () => {
   for (const id of ['newQty', 'newNeededBy', 'newBudget', 'newCats', 'newCity', 'newBrief']) assert.match(adminPage, new RegExp(`id="${id}"`), id);

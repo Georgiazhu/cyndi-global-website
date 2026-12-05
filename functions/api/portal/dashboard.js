@@ -10,7 +10,7 @@ import { json } from '../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { ANY_MEMBER } from '../../_lib/capabilities.js';
 import { sameOriginOk } from '../../_lib/public-guard.js';
-import { DASHBOARD_ACTION_CAPS, loadDashboard, mutateDashboard } from '../../_lib/dashboard.js';
+import { DASHBOARD_ACTION_CAPS, loadDashboard, mutateDashboard, retiredActionError } from '../../_lib/dashboard.js';
 const MAX_BODY_BYTES = 128 * 1024;
 export async function onRequestGet({ request, env }) {
   let ctx;
@@ -43,6 +43,9 @@ export async function onRequestPost({ request, env }) {
   let body;
   try { body = JSON.parse(raw); } catch { return json({ error: 'Invalid JSON body' }, 400, CLIENT_NO_STORE); }
   if (!body || typeof body !== 'object' || Array.isArray(body)) return json({ error: 'Invalid JSON body' }, 400, CLIENT_NO_STORE);
+  // Retired actions answer 410 to every member before any capability or project lookup; nothing is written.
+  const gone = retiredActionError(String(body.action || ''));
+  if (gone) return json({ error: gone.message, code: gone.code }, 410, CLIENT_NO_STORE);
   const need = DASHBOARD_ACTION_CAPS[String(body.action || '')];
   if (!need) return json({ error: 'Unknown action' }, 400, CLIENT_NO_STORE);
   if (!ctx.caps.has(need)) return json({ error: 'You do not have permission to do this', code: 'NO_CAPABILITY' }, 403, CLIENT_NO_STORE);
@@ -51,6 +54,6 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     const status = Number(e?.status) || 500;
     if (status >= 500) console.error('portal dashboard POST:', String(e?.message || e).slice(0, 160));
-    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined }, status, CLIENT_NO_STORE);
+    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined, ...(e?.code === 'ALREADY_CONFIRMED' && e?.orderNo ? { orderNo: e.orderNo } : {}) }, status, CLIENT_NO_STORE);
   }
 }
