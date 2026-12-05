@@ -93,7 +93,6 @@
     T.clear(box);
     var toList = function (e) { e.preventDefault(); leaveToProjects(); };
     box.appendChild(h('div', { class: 'ps-topbar' }, [
-      h('a', { href: listUrl(), class: 'ps-back', text: 'Back to projects', onclick: toList }),
       h('nav', { class: 'ps-crumbs', 'aria-label': 'Breadcrumb' }, (function () {
         var c = [h('a', { href: listUrl(), class: 'ps-crumb', text: 'Projects', onclick: toList }), ' / '];
         if (step && step !== 'overview') c.push(h('a', { href: stepUrl(p.projectNo), class: 'ps-crumb', text: p.projectNo, onclick: function (e) { e.preventDefault(); go(p.projectNo, 'overview'); } }), ' / ', h('span', { class: 'ps-crumb-now', text: stepLabel(p, step) }));

@@ -230,8 +230,6 @@ span.tb-waiting{display:inline-block;font-size:11px;font-weight:600;background:#
 .ps-head .meta{font-size:11.6px;color:var(--muted,#6B7280)}
 .ps-topbar{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:14px}
 .ps-topbar .ps-crumbs{margin:0}
-.ps-back{display:inline-block;font-size:11.6px;font-weight:600;color:var(--accent,#111418);border:1px solid var(--line,#E7E9EE);background:#fff;border-radius:999px;padding:5px 12px;text-decoration:none}
-.ps-back:hover{border-color:var(--accent,#111418);background:var(--accent-soft,#F3F4F6)}
 .ps-stepper{list-style:none;margin:6px 0 26px;padding:0;display:flex}
 .ps-stepper li{position:relative;flex:1 1 0;min-width:0;text-align:center}
 .ps-stepper li+li::before{content:"";position:absolute;top:15px;left:-50%;width:100%;height:2px;background:#D9DCE3}
@@ -315,7 +313,7 @@ body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #
   --i-arrow:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M19 12H5M11 6l-6 6 6 6'/%3E%3C/svg%3E");
   --i-dot:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M12 8v4l3 2M21 12a9 9 0 1 1-18 0 9 9 0 0 1 18 0z'/%3E%3C/svg%3E");
 }
-.ico::before,.mainnav nav [data-view]::before,.mainnav nav a[href="/showcase/"]::before,.ps-crumbs>a.ps-crumb:first-child::before,.ps-back::before,.ps-search-icon::before{content:"";display:inline-block;width:15px;height:15px;margin-right:7px;background-color:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat;flex:0 0 15px}
+.ico::before,.mainnav nav [data-view]::before,.mainnav nav a[href="/showcase/"]::before,.ps-crumbs>a.ps-crumb:first-child::before,.ps-search-icon::before{content:"";display:inline-block;width:15px;height:15px;margin-right:7px;background-color:currentColor;-webkit-mask:var(--ico) center/contain no-repeat;mask:var(--ico) center/contain no-repeat;flex:0 0 15px}
 .mainnav nav a[href="/showcase/"]::before{--ico:var(--i-grid)}
 .mainnav nav [data-view=projects]::before{--ico:var(--i-folder)}
 .mainnav nav [data-view=purchase-orders]::before{--ico:var(--i-file)}
@@ -324,7 +322,6 @@ body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #
 .mainnav nav [data-view=team]::before{--ico:var(--i-users)}
 .mainnav nav [data-view]::before,.mainnav nav a::before{opacity:.7}
 .ps-crumbs>a.ps-crumb:first-child::before{--ico:var(--i-home);width:13px;height:13px;margin-right:5px;vertical-align:-2px}
-.ps-back::before{--ico:var(--i-arrow);width:13px;height:13px;margin-right:6px;vertical-align:-2px}
 body{font-size:13px;background:#F6F7F9}
 .band h1,.ps-head h1{font-size:21px;font-weight:600}
 .band{border-bottom:0;padding-bottom:6px;margin-bottom:18px}
@@ -356,7 +353,7 @@ body{font-size:13px;background:#F6F7F9}
 .ps-count{min-width:20px;height:20px;padding:0 6px;border-radius:999px;background:#E6E1D9;color:var(--ink2);font-size:11px;font-weight:600;display:inline-grid;place-items:center;line-height:1}
 .ps-tab.on .ps-count{background:var(--accent-soft);color:var(--accent-d)}
 .ps-search{min-width:260px;padding:8px 14px 8px 38px;border:1px solid #E1E4EA;border-radius:999px;background:#fff var(--i-search) 14px center/15px no-repeat;font-size:12.5px}
-.ps-search:focus-visible,.ps-tab:focus-visible,.ps-back:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.ps-search:focus-visible,.ps-tab:focus-visible,.btn:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 #view-projects .section{margin-top:0}
 #view-projects th{background:#F9FAFB;font-size:11px;font-weight:600;color:var(--muted);padding:12px 16px;border-bottom:1px solid #EEF0F3}
 #view-projects td{padding:16px;border-bottom:1px solid #EEF0F3;font-size:12.5px}
@@ -376,8 +373,6 @@ body{font-size:13px;background:#F6F7F9}
 /* Project page */
 #projectHeader{padding-top:24px}
 .ps-topbar{gap:12px;margin-bottom:18px}
-.ps-back{font-size:12px;font-weight:500;color:var(--ink2);border-color:#E1E4EA;padding:6px 14px;display:inline-flex;align-items:center}
-.ps-back:hover{color:var(--accent-d)}
 .ps-crumbs{font-size:12px;display:flex;align-items:center;flex-wrap:wrap;gap:6px}
 .ps-crumb{text-decoration:none}
 .ps-crumb:hover{text-decoration:underline}
@@ -416,8 +411,8 @@ body{background:#F6F7F9}
 /* buttons: primary = ink pill, secondary = white pill with a grey hairline */
 .btn,.btn:hover{background:#111418;border-color:#111418;color:#fff}
 .btn:hover{background:#2B3038;border-color:#2B3038;box-shadow:none}
-.btn.line,.btn.gray,.back-btn,.ps-back{background:#fff;color:#111418;border-color:#D9DCE3}
-.btn.line:hover,.btn.gray:hover,.back-btn:hover,.ps-back:hover{background:#F6F7F9;color:#111418;border-color:#C5CAD3;box-shadow:none}
+.btn.line,.btn.gray,.back-btn{background:#fff;color:#111418;border-color:#D9DCE3}
+.btn.line:hover,.btn.gray:hover,.back-btn:hover{background:#F6F7F9;color:#111418;border-color:#C5CAD3;box-shadow:none}
 .btn:disabled,#view-project .btn:disabled,#view-project .ps-greyed{background:#F3F4F6;border-color:#E7E9EE;color:#9CA3AF}
 .mainnav nav button:hover,.mainnav nav button.active,.mainnav nav a:hover,.mainnav nav a.active{border-bottom-color:#111418}
 .mainnav nav [data-view].active::before,.mainnav nav [data-view]:hover::before{opacity:1}
@@ -468,7 +463,7 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px #F3F4F6}
 .toggle-icon{background:#F3F4F6;color:#111418}
 .ps-avatar{background:#F1F3F6;color:#374151;border-color:#E1E4EA}
 .ps-tab.on .ps-count{background:#F1F3F6;color:#111418}
-.ps-tab:focus-visible,.ps-search:focus-visible,.ps-back:focus-visible,.btn:focus-visible,.ps-vt:focus-visible,.ps-card:focus-visible,.ps-tr:focus-visible{outline:2px solid #111418;outline-offset:2px}
+.ps-tab:focus-visible,.ps-search:focus-visible,.btn:focus-visible,.ps-vt:focus-visible,.ps-card:focus-visible,.ps-tr:focus-visible{outline:2px solid #111418;outline-offset:2px}
 .ps-tr:hover,.ps-tr:focus-visible{background:#F9FAFB}
 #view-projects th,.ps-kv{background:#F9FAFB}
 #view-projects th{color:#6B7280}

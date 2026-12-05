@@ -197,8 +197,7 @@ test('project overview: breadcrumb, header, six steps; done and current steps ar
   assert.deepEqual(ctx.views[0][1], { project: 'PRJ-26-001', step: 'overview' });
   assert.ok(!ctx.header.hasClass('hidden'));
   assert.match(texts(ctx.header), /Projects \/ PRJ-26-001/);
-  const back = allNodes(ctx.header).find((n) => n.hasClass('ps-back'));
-  assert.equal(back.textContent, 'Back to projects');
+  assert.ok(!allNodes(ctx.header).some((n) => n.hasClass('ps-back')) && !/Back to projects/.test(texts(ctx.header)), 'no separate back button: the breadcrumb is the way back');
   assert.match(texts(ctx.header), /PRJ-26-001 · HRT/);
   assert.ok(!/Needed by/.test(texts(ctx.header)));
   assert.match(texts(ctx.header), /Kit one/);
@@ -465,7 +464,7 @@ test('static: index.html has one Projects item (no Dashboard), no Shortlist or M
   // the tabs-common route() hands #shortlist?project= to the project page
   assert.match(read('portal/dashboard/tabs-common.js'), /global\.CyndiPortal\.openProject\(hsh\.project, hsh\.name/);
 });
-test('project page: circles joined by a line (filled up to the current step), done circle has a check, current has its number, grey circles are not links; Back to projects keeps the tab and search', async () => {
+test('project page: circles joined by a line (filled up to the current step), done circle has a check, current has its number, grey circles are not links; the Projects crumb keeps the tab, search and List/Board choice', async () => {
   const ctx = await page({ search: '?project=PRJ-26-003' }); // Mockups is the current step
   const lis = allNodes(ctx.header).filter((n) => n.tag === 'li');
   assert.deepEqual(lis.map((n) => n.hasClass('ps-on')), [false, true, true, true, false, false], 'line filled from Brief up to the current step, grey after it');
@@ -482,7 +481,7 @@ test('project page: circles joined by a line (filled up to the current step), do
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
   input.value = 'two'; fire(input, 'input');
   c.P.go('PRJ-26-002', 'overview'); await flush();
-  click(allNodes(c.header).find((n) => n.hasClass('ps-back')));
+  click(allNodes(c.header).find((n) => n.hasClass('ps-crumb') && n.textContent === 'Projects'));
   await flush();
   assert.equal(c.views.at(-1)[0], 'projects');
   const rows = allNodes(c.projects).filter((n) => n.hasClass('ps-tr'));
@@ -491,7 +490,7 @@ test('project page: circles joined by a line (filled up to the current step), do
   assert.equal(allNodes(c.projects).find((n) => n.attrs.id === 'psSearch').value, 'two');
 });
 
-test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in both steppers and the badge; future and unavailable steps stay plain grey; legend under the stepper; back link and breadcrumb on two lines', async () => {
+test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in both steppers and the badge; future and unavailable steps stay plain grey; legend under the stepper; no back button, breadcrumb is the way back', async () => {
   const ctx = await page({ search: '?project=PRJ-26-002' }); // Showcase is with Cyndi, the rest not open
   const showcase = step(ctx, 'Showcase');
   assert.ok(showcase.hasClass('ps-waiting'));
@@ -504,7 +503,7 @@ test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in b
   const legend = allNodes(ctx.header).find((n) => n.hasClass('ps-legend'));
   assert.deepEqual(allNodes(legend).filter((n) => n.hasClass('ps-leg')).map((n) => n.textContent), ['Done', 'Your turn', 'With Cyndi', 'Not yet']);
   const top = allNodes(ctx.header).find((n) => n.hasClass('ps-topbar'));
-  assert.deepEqual(top.children.map((n) => n.hasClass('ps-back') ? 'back' : n.tag), ['back', 'nav']);
+  assert.deepEqual(top.children.map((n) => n.tag), ['nav'], 'only the breadcrumb row');
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-topbar\{display:flex;flex-direction:column;align-items:flex-start/);
   assert.match(css, /\.ps-waiting \.ps-dot\{[^}]*dashed #1D4ED8/);
@@ -617,4 +616,15 @@ test('Board cards stack vertically (stepper on its own row, text below, footer w
     if (/class="btn"/.test(page)) assert.match(style, /border-radius:999px;background:var\(--ink\)/, dir + ': ink pill button');
     assert.ok(/cyndi-logo/.test(page), dir + ': logo kept');
   }
+});
+
+test('the Projects crumb returns to the Projects page and keeps the List/Board choice', async () => {
+  const c = await page({ storage: { 'cyndi.projectsView.mia@example.com': 'board' } });
+  c.P.go('PRJ-26-002', 'overview'); await flush();
+  assert.ok(!allNodes(c.header).some((n) => n.hasClass('ps-back')), 'no back button');
+  const crumb = allNodes(c.header).find((n) => n.hasClass('ps-crumb') && n.textContent === 'Projects');
+  assert.ok(allNodes(crumb.parentNode || c.header).length > 0);
+  click(crumb); await flush();
+  assert.equal(c.views.at(-1)[0], 'projects');
+  assert.ok(allNodes(c.projects).some((n) => n.hasClass('ps-board')), 'still the board');
 });
