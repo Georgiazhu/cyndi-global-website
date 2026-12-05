@@ -15,6 +15,11 @@ export function isShowcaseOrderNo(orderNo) {
 
 // Redemption (outbound) orders from M1-M4 channels: RDM-00001, legacy RDM-PL-/RDM-OP- prefixes.
 // Same rule as the admin orders list; keep both on this one constant.
+// Project purchase order, e.g. ORD-26-012-01 (see orderNoForProject in dashboard.js).
+export const PROJECT_ORDER_NO_RE = /^ORD-\d{2}-\d{3,}-\d{2,}$/;
+export function isProjectOrderNo(orderNo) {
+  return PROJECT_ORDER_NO_RE.test(String(orderNo || ''));
+}
 export const REDEMPTION_ORDER_NO_RE = /^RDM-(?:PL-|OP-)?\d{4,}$/;
 export function isRedemptionOrderNo(orderNo) {
   return REDEMPTION_ORDER_NO_RE.test(String(orderNo || ''));

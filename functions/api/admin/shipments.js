@@ -1,5 +1,5 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
-import { SHOWCASE_ORDER_NO_RE, isRedemptionOrderNo } from '../../_lib/orders.js';
+import { SHOWCASE_ORDER_NO_RE, isProjectOrderNo, isRedemptionOrderNo } from '../../_lib/orders.js';
 import { ensureOrderChannelSchema } from '../../_lib/order-channels.js';
 import { statusLabel } from '../../_lib/order-status.js';
 import { shipmentStatusOptions } from '../../_lib/shipment-status.js';
@@ -22,8 +22,8 @@ import {
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const SW_ORDER_NO_RE = /^SW-\d{8}-[A-Z0-9]{1,12}$/;
-// RDM- (outbound delivery orders from M1-M4 channels) can have shipments; ORD- purchase orders cannot.
-const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no) || isRedemptionOrderNo(no);
+// RDM- (outbound delivery orders) and ORD- (project purchase orders: factory to warehouse) can have shipments.
+const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no) || isRedemptionOrderNo(no) || isProjectOrderNo(no);
 const MAX_BODY_BYTES = 16 * 1024;
 
 const reply = (data, status = 200) => json(data, status, NO_STORE);

@@ -825,3 +825,23 @@ test('static: the order step builds DOM only, keeps no promise at module level, 
   assert.doesNotMatch(read('portal/dashboard/index.html'), /data-view="purchase-orders"/);
   assert.doesNotMatch(read('portal/dashboard/access.js'), /purchase-orders/);
 });
+
+test('Purchase order step: shipment cards with status, carrier, tracking link, timeline and photos; an order without shipments says so; hostile text stays text', async () => {
+  const o = ORDERS();
+  o.orders[1].shipments = [{ id: 1, index: 1, carrier: 'DHL <i>x</i>', trackingNo: 'TRK123', trackingUrl: 'https://track.example.test/TRK123', status: 'in_transit', statusLabel: 'In transit',
+    origin: 'Factory', destination: 'Warehouse', shippedAt: '2026-03-06T08:00:00Z', eta: '2026-03-12', note: null, updatedAt: 't',
+    events: [{ id: 2, time: '2026-03-07T09:00:00Z', status: 'in_transit', statusLabel: 'In transit', title: 'Departed hub', description: null, location: 'Shenzhen' }],
+    photos: [{ id: 9, url: '/api/orders/shipment-photo?orderNo=ORD-26-004-02&id=9', caption: 'Pallet' }] }];
+  const ctx = await orderPage(ADMIN, o);
+  ctx.P.go('PRJ-26-004', 'order'); await flush();
+  const t = texts(ctx.project);
+  assert.match(t, /ShipmentsShipment 1In transit/);
+  assert.match(t, /CarrierDHL <i>x<\/i>.*Tracking numberTRK123.*Shipped2026-03-06.*Expected2026-03-12.*RouteFactory \u2192 Warehouse/);
+  assert.match(t, /Departed hub.*2026-03-07 \u00b7 Shenzhen \u00b7 In transit/);
+  const a = allNodes(ctx.project).filter((n) => n.tag === 'a' && n.textContent === 'TRK123')[0];
+  assert.equal(a.getAttribute('href'), 'https://track.example.test/TRK123');
+  assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'img' && /shipment-photo/.test(n.getAttribute('src') || '')).length, 1);
+  assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'i').length, 0);
+  click(allNodes(ctx.project).filter((n) => n.hasClass('ps-order-row'))[0]); await flush();
+  assert.match(texts(ctx.project), /No shipment has been recorded for this order yet/);
+});

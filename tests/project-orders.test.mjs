@@ -4,6 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
+import { onRequestGet as photoGet } from '../functions/api/orders/shipment-photo.js';
 import { PRICE_KEY_RE } from '../functions/_lib/client-scope.js';
 import { capsForRole } from '../functions/_lib/capabilities.js';
 import { auditWrite } from '../functions/_lib/audit.js';
@@ -131,4 +132,30 @@ test('the endpoint is registered with its capability and the order libs keep no 
     const src = readFileSync(new URL('../functions/_lib/' + f, import.meta.url), 'utf8');
     assert.doesNotMatch(src, /^(let|var|const)\s+\w+\s*=.*(Promise|fetch\(|\.all\(|\.first\()/m, f + ': nothing in flight is cached at module level');
   }
+});
+
+test('shipments of a project order: carrier tracking and photos for order.view, none for other roles; the photo proxy needs order.view of the same company', async () => {
+  const w = await world();
+  w.sqlite.exec(readFileSync(new URL('../migrations/0012_shipments.sql', import.meta.url), 'utf8'));
+  w.sqlite.exec(`INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, origin, destination, created_at, updated_at)
+      VALUES ('ORD-26-001-02', 'DHL', 'TRK123', 'https://track.example.test/TRK123', 'in_transit', 'Factory', 'Warehouse', 't', 't');
+    INSERT INTO shipment_events (shipment_id, event_time, status, title, created_at, updated_at) VALUES (1, '2026-03-06T08:00:00Z', 'in_transit', 'Left the factory', 't', 't');
+    INSERT INTO shipment_photos (shipment_id, r2_key, content_type, size_bytes, created_at) VALUES (1, 'shipments/x.jpg', 'image/jpeg', 10, 't')`);
+  const body = await jsonOf(await get(w, 'admin', w.projectNo));
+  assert.deepEqual(body.orders[0].shipments, []);
+  const sh = body.orders[1].shipments[0];
+  assert.equal(sh.carrier, 'DHL'); assert.equal(sh.trackingNo, 'TRK123'); assert.equal(sh.trackingUrl, 'https://track.example.test/TRK123');
+  assert.equal(sh.status, 'in_transit'); assert.equal(sh.events[0].title, 'Left the factory');
+  assert.equal(sh.photos[0].url, '/api/orders/shipment-photo?orderNo=ORD-26-001-02&id=1');
+  assert.ok(!JSON.stringify(body).includes('shipments/x.jpg') && !('internalNote' in sh), 'no storage key, no admin field');
+  for (const who of ['designer', 'viewer', 'shared']) {
+    assert.deepEqual((await jsonOf(await get(w, who, w.projectNo))).orders[1].shipments, [], who);
+  }
+  const env = { MEDIA: { async get() { return { body: 'jpegbytes' }; } } };
+  const photo = (cookie) => w.call(photoGet, '/api/orders/shipment-photo?orderNo=ORD-26-001-02&id=1', { cookie, envOver: env });
+  assert.equal((await photo(w.cookies.admin)).status, 200);
+  assert.equal((await photo(w.cookies.cyndi)).status, 200);
+  assert.equal((await photo(w.cookies.adminB)).status, 404, 'another company');
+  assert.equal((await photo(w.cookies.viewer)).status, 404, 'no order.view');
+  assert.equal((await photo(undefined)).status, 404, 'anonymous');
 });

@@ -415,13 +415,14 @@ test('admin orders: deleting a cancelled RDM order also deletes its claim, so th
   assert.equal(await count(db, 'redemption_claims'), 0);
 });
 
-test('shipments admin route: accepts RDM- orders, refuses ORD- orders, TEST orders and orders not approved', async () => {
+test('shipments admin route: accepts RDM- and ORD- orders, refuses malformed numbers, TEST orders and orders not approved', async () => {
   const { db, sqlite, customer, req, ctx } = await adminFx();
   const o = await liveOrder(db, customer);
   const create = (orderNo) => shipmentsPost(ctx(req('/api/admin/shipments', { op: 'create', orderNo, status: 'pending', carrier: 'DHL' })));
   assert.equal((await create(o.orderNo)).status, 200);
   assert.equal(await count(db, 'shipments'), 1);
-  assert.equal((await create('ORD-26-001-01')).status, 400, 'purchase orders do not ship');
+  assert.equal((await create('ORD-bad')).status, 400, 'malformed purchase order numbers are refused');
+  assert.equal((await create('ORD-26-001-01')).status, 404, 'a project order is accepted by the route (404 only because it is not in this test database)');
   sqlite.prepare("UPDATE orders SET is_test = 1 WHERE order_no = ?").run(o.orderNo);
   assert.equal((await create(o.orderNo)).status, 409);
   sqlite.prepare("UPDATE orders SET is_test = 0, approval_status = 'PENDING' WHERE order_no = ?").run(o.orderNo);

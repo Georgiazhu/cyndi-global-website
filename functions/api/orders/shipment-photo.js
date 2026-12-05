@@ -1,13 +1,14 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
 import { clientContextOrNull } from '../../_lib/client-auth.js';
 import { ensureTenancyColumns } from '../../_lib/tenancy-schema.js';
-import { isShowcaseOrderNo } from '../../_lib/orders.js';
+import { isProjectOrderNo, isShowcaseOrderNo } from '../../_lib/orders.js';
 import { SHP_IMAGE_TYPES, shpId } from '../../_lib/shipments.js';
 
 // GET /api/orders/shipment-photo?orderNo=<no>&id=<photoId> —— 物流照片字节代理
 // Same ownership rule as GET /api/orders:
 //  - admin session -> allowed
 //  - SW- -> public to whoever knows the order number
+//  - ORD- (project purchase order) -> only a live company member of the order's client with order.view
 //  - SHOWCASE- / legacy SC- -> only a live company member of the order's client (orders.client_id): the member
 //    who placed it (order.place) or a role with order.view (the client's whole list); nobody else
 // Every denial is a 404 indistinguishable from "not found". Requiring orderNo stops id enumeration.
@@ -19,7 +20,7 @@ export async function onRequestGet({ request, env }) {
 
   const params = new URL(request.url).searchParams;
   const orderNo = (params.get('orderNo') || '').trim();
-  const type = orderNo.startsWith('SW-') ? 'SW' : isShowcaseOrderNo(orderNo) ? 'SC' : null;
+  const type = orderNo.startsWith('SW-') ? 'SW' : isShowcaseOrderNo(orderNo) ? 'SC' : isProjectOrderNo(orderNo) ? 'ORD' : null;
   if (!type) return notFound();
   const idRes = shpId(params.get('id') || '');
   if (idRes.error) return notFound();
@@ -41,6 +42,10 @@ export async function onRequestGet({ request, env }) {
   if (!row) return notFound();
 
   const admin = await readSession(request, await getAdminSecret(env));
+  if (!admin && type === 'ORD') {
+    const ctx = await clientContextOrNull(request, env);
+    if (!ctx || row.client_id == null || Number(row.client_id) !== Number(ctx.clientId) || !ctx.caps.has('order.view')) return notFound();
+  }
   if (!admin && type === 'SC') {
     const ctx = await clientContextOrNull(request, env);
     if (!ctx || row.client_id == null || Number(row.client_id) !== Number(ctx.clientId)) return notFound();

@@ -225,8 +225,40 @@
       h('p', { class: 'hint', text: 'Orders Cyndi produces for this project. Each order is made from your confirmed Shortlist.' }),
       h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])])];
     if (!(data.access && data.access.lines)) nodes.push(h('p', { class: 'hint', text: 'Products and amounts are visible to your company admin.' }));
-    else nodes.push(orderDetailPanel(sel, money));
+    else { nodes.push(orderDetailPanel(sel, money)); nodes.push(shipmentsPanel(sel)); }
     return nodes;
+  }
+  // Shipments of an order (factory to warehouse): status, carrier, tracking number / link, status timeline (newest first), photos. Text only goes in as text; URLs go through h() / safeUrl.
+  var SHIP_PILL = { delivered: 'pill green', exception: 'pill tb-muted' };
+  function dayOf(v) { return String(v || '').slice(0, 10); }
+  function shipmentCard(sh) {
+    var kv = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), (v && typeof v === 'object') ? v : h('b', { text: v })]); };
+    var info = [kv('Carrier', sh.carrier || '\u2014')];
+    if (sh.trackingNo) info.push(kv('Tracking number', sh.trackingUrl ? h('a', { href: sh.trackingUrl, target: '_blank', rel: 'noopener noreferrer', text: sh.trackingNo }) : sh.trackingNo));
+    if (sh.shippedAt) info.push(kv('Shipped', dayOf(sh.shippedAt)));
+    if (sh.deliveredAt) info.push(kv('Delivered', dayOf(sh.deliveredAt)));
+    else if (sh.eta) info.push(kv('Expected', dayOf(sh.eta)));
+    if (sh.origin || sh.destination) info.push(kv('Route', [sh.origin, sh.destination].filter(Boolean).join(' \u2192 ')));
+    var kids = [h('div', { class: 'ps-ship-head' }, [h('b', { text: 'Shipment ' + sh.index }), h('span', { class: 'ps-st ' + (SHIP_PILL[sh.status] || 'pill ps-pill-cyndi'), text: sh.statusLabel || sh.status })]),
+      h('div', { class: 'ps-kvs' }, info)];
+    if (sh.note) kids.push(h('p', { class: 'hint', text: sh.note }));
+    if (sh.events && sh.events.length) {
+      kids.push(h('ol', { class: 'ps-ship-tl' }, sh.events.map(function (e) {
+        return h('li', null, [h('b', { text: e.title }), h('span', { class: 'ps-row-sub', text: [dayOf(e.time), e.location, e.statusLabel].filter(Boolean).join(' \u00b7 ') }),
+          e.description ? h('span', { class: 'hint', text: e.description }) : null]);
+      })));
+    }
+    if (sh.photos && sh.photos.length) {
+      kids.push(h('div', { class: 'ps-ship-photos' }, sh.photos.map(function (ph) {
+        var img = h('img', { src: ph.url, alt: ph.caption || 'Shipment photo', loading: 'lazy' });
+        return h('a', { href: ph.url, target: '_blank', rel: 'noopener noreferrer', title: ph.caption || 'Shipment photo' }, img);
+      })));
+    }
+    return h('div', { class: 'ps-ship' }, kids);
+  }
+  function shipmentsPanel(o) {
+    var list = o.shipments || [];
+    return panel('Shipments', list.length ? list.map(shipmentCard) : [h('p', { class: 'hint', text: 'No shipment has been recorded for this order yet.' })]);
   }
   function orderDetailPanel(o, money) {
     var cols = ['Product', 'Colour', 'Size', 'Qty'].concat(money ? ['Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'] : []);

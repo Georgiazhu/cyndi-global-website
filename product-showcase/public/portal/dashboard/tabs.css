@@ -621,3 +621,11 @@ details.mw-group>summary.mw-gh{cursor:pointer}
 .ps-order-row{cursor:pointer}
 .ps-order-row.ps-order-on{background:#F3F6FA}
 .ps-order-totals{margin-top:12px}
+/* Purchase order step: shipment cards (status, carrier, tracking, timeline, photos) */
+.ps-ship{border:1px solid #EEF0F3;border-radius:12px;padding:14px;margin-top:12px;display:flex;flex-direction:column;gap:10px}
+.ps-ship:first-child{margin-top:0}
+.ps-ship-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.ps-ship-tl{list-style:none;margin:0;padding:0 0 0 14px;border-left:2px solid #E5E7EB;display:flex;flex-direction:column;gap:10px}
+.ps-ship-tl li{display:flex;flex-direction:column;gap:2px;font-size:13px}
+.ps-ship-photos{display:flex;flex-wrap:wrap;gap:8px}
+.ps-ship-photos img{width:88px;height:88px;object-fit:cover;border-radius:10px;border:1px solid #EEF0F3;display:block}

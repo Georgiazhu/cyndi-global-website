@@ -5,11 +5,12 @@
 //
 // Who sees what (the caller's capabilities decide, the server never trusts the page):
 //   every member with project access (shortlist.view): order number, status, date, pieces, who placed it
-//   order.view:                                          + lines (product, colour, size, quantity), delivery address
+//   order.view:                                          + lines (product, colour, size, quantity), delivery address, shipments with carrier tracking and photos
 //   order.view AND price.view:                           + unit price, per-line fees (setup, print per piece, additional), line totals, order totals
 // Scope: the caller's company (client_id) and the project's ORD- orders only. Cancelled orders are listed (status Cancelled).
 import { onBehalfMarkers } from './dashboard.js';
 import { ORDER_STATUS_LABEL as STATUS_LABEL, lowerStatus, orderProgress } from './order-progress.js';
+import { shpLoadForOrderSafe } from './shipments.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 
 const MAX_ORDERS = 200;
@@ -48,14 +49,14 @@ function shapeLine(l, amounts) {
   return out;
 }
 
-function shapeOrder(r, behalf, detail, amounts) {
+function shapeOrder(r, behalf, detail, amounts, shipments) {
   const lines = parseLines(r.items_json);
   const pieces = lines.reduce((n, l) => n + l.qty, 0) || Number(r.item_count) || 0;
   const status = lower(r.status) || 'confirmed';
   const order = {
     orderNo: r.order_no, status, statusLabel: STATUS_LABEL[status] || 'Confirmed', createdAt: day(r.created_at), updatedAt: day(r.status_updated_at),
     pieces, placedBy: behalf.has(r.order_no) ? { by: 'cyndi', name: 'Cyndi Global' } : { by: 'client', name: String(r.customer_name || '') },
-    shipments: [], // tracking of project orders arrives with phase C
+    shipments, // factory to warehouse shipments with carrier tracking; [] without order.view
   };
   if (detail) {
     order.lines = lines.map((l) => shapeLine(l, amounts));
@@ -94,7 +95,8 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
     if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: the project has none
   }
   const behalf = rows.length ? await onBehalfMarkers(db, cid) : new Map();
-  const orders = rows.map((r) => shapeOrder(r, behalf, detail, amounts));
+  const ships = detail ? await Promise.all(rows.map((r) => shpLoadForOrderSafe(db, r.order_no))) : rows.map(() => []);
+  const orders = rows.map((r, i) => shapeOrder(r, behalf, detail, amounts, ships[i]));
   const byStatus = {};
   for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
   return {
