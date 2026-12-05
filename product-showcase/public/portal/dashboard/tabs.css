@@ -594,7 +594,9 @@ body.in-project #view-tab-mockups .tb-pending .btn{display:none}
 .mw-gh{margin:0;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#6B7280);cursor:default}
 details.mw-group>summary.mw-gh{cursor:pointer}
 .mw-g-amber>.mw-gh{color:#B45309}.mw-g-blue>.mw-gh{color:#1D4ED8}.mw-g-green>.mw-gh{color:#15803D}
-.mw-flow{display:inline-flex;align-items:center;margin-top:3px;flex:none}
-.mw-fdot{display:inline-block;width:9px;height:9px;border-radius:50%;box-sizing:border-box}
-.mw-fline{display:inline-block;width:14px;height:2px;background:#D9DCE3}
+.mw-green{background:#15803D}.mw-amber{background:#F59E0B}.mw-blue{background:#3B82F6}.mw-grey{background:#C5CAD3}
+.mw-flow{display:flex;align-items:center;flex:none;width:max-content;max-width:none;margin-top:4px;overflow:visible}
+.mw-fdot{display:inline-block;flex:none;width:10px;height:10px;border-radius:50%;box-sizing:border-box}
+.mw-fline{display:inline-block;flex:none;width:16px;height:2px;background:#C5CAD3}
 .mw-fline.mw-green{background:#15803D}
+.mw-itext>.mw-flow{overflow:visible;flex:none}

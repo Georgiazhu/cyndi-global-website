@@ -826,3 +826,20 @@ test('workspace rows: the full name and subtitle are tooltips; the panel has App
   assert.equal(c.section.querySelector('.mw-change textarea').attrs.rows, '3');
   assert.ok(c.btn(/^Add images$/, c.section.querySelector('.mw-change')), 'a small Add images button');
 });
+test('workspace rows: every row shows the three-dot flow under the name and subtitle, with visible colours, outside any clipped single-line container', async () => {
+  const c = await portal({ groups: [group([card({ id: 11 }), card({ id: 12, productId: 'p2', productName: 'Cap', status: 'todo', round: 0, files: [], latestFile: null }), card({ id: 13, productId: 'p3', productName: 'Mug', status: 'approved' })])] });
+  const rows = c.section.querySelectorAll('.mw-item');
+  assert.equal(rows.length, 3);
+  rows.forEach((r) => {
+    const f = r.querySelector('.mw-flow');
+    assert.ok(f, 'the flow is in every row');
+    assert.equal(f.querySelectorAll('.mw-fdot').length, 3);
+    const kids = r.querySelector('.mw-itext').children.map((n) => n.className);
+    assert.ok(kids.indexOf('mw-flow') > kids.findIndex((k) => /mw-isub/.test(k)), 'the flow comes after the subtitle');
+    for (let p = f.parentNode; p && p !== r; p = p.parentNode) assert.ok(!/\bmw-isub\b|\btb-sub\b/.test(p.className), 'the flow is not inside a single-line ellipsis text element');
+  });
+  const css = src('portal/dashboard/tabs.css');
+  for (const col of ['green:#15803D', 'amber:#F59E0B', 'blue:#3B82F6', 'grey:#C5CAD3']) { const [n, v] = col.split(':'); assert.match(css, new RegExp(`\\.mw-${n}\\{background:${v}\\}`), `the dot colour .mw-${n} is defined`); }
+  assert.match(css, /\.mw-flow\{display:flex;[^}]*overflow:visible/, 'the flow itself is never clipped');
+  assert.match(css, /\.mw-fdot\{[^}]*width:10px;height:10px/);
+});
