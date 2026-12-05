@@ -628,3 +628,16 @@ test('the Projects crumb returns to the Projects page and keeps the List/Board c
   assert.equal(c.views.at(-1)[0], 'projects');
   assert.ok(allNodes(c.projects).some((n) => n.hasClass('ps-board')), 'still the board');
 });
+
+test('a search that hides everything says what it searched for and offers Clear search (list and board)', async () => {
+  for (const mode of ['list', 'board']) {
+    const c = await page({ storage: { 'cyndi.projectsView.mia@example.com': mode } });
+    const input = () => allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
+    input().value = 'zzz'; fire(input(), 'input');
+    const msg = allNodes(c.projects).find((n) => n.hasClass('ps-nomatch'));
+    assert.match(msg.textContent, /No projects match “zzz”\. Clear search/, mode);
+    click(allNodes(msg).find((n) => n.hasClass('ps-clear')));
+    assert.equal(input().value, '', mode + ': the search box is cleared');
+    assert.ok(allNodes(c.projects).some((n) => n.hasClass(mode === 'board' ? 'ps-card' : 'ps-tr')), mode + ': the projects are back');
+  }
+});

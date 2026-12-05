@@ -352,7 +352,13 @@
     list.sort(function (a, b) { return (ORDER[a.waitingOn] === undefined ? 9 : ORDER[a.waitingOn]) - (ORDER[b.waitingOn] === undefined ? 9 : ORDER[b.waitingOn]) || String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     var body = S.ui.rows.querySelector('.body');
     T.clear(body);
-    if (!list.length) { body.appendChild(h('p', { class: 'hint ps-empty', text: (S.list.projects || []).length ? 'No project matches.' : 'No projects yet. Cyndi Global sets up your projects.' })); return; }
+    if (!list.length) {
+      if (q) {
+        var term = S.q.trim().slice(0, 60);
+        body.appendChild(h('p', { class: 'hint ps-empty ps-nomatch' }, ['No projects match \u201c' + term + '\u201d. ', h('a', { href: '#', class: 'ps-clear', text: 'Clear search', onclick: function (e) { e.preventDefault(); S.q = ''; renderProjects(); } })]));
+      } else body.appendChild(h('p', { class: 'hint ps-empty', text: (S.list.projects || []).length ? 'No project matches.' : 'No projects yet. Cyndi Global sets up your projects.' }));
+      return;
+    }
     if (board) { renderBoard(body, list); return; }
     var head = h('tr', null, ['Project', 'Progress', 'Status', 'Updated'].map(function (t) { return h('th', { text: t }); }));
     var trs = list.map(function (p) {
