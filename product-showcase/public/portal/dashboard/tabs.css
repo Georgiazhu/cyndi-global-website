@@ -228,7 +228,7 @@ span.tb-waiting{display:inline-block;font-size:11px;font-weight:600;background:#
 .ps-head{display:flex;justify-content:space-between;align-items:flex-start;gap:14px 24px;margin-bottom:18px}
 .ps-head h1{font-size:23.1px;font-weight:600;margin-bottom:4px}
 .ps-head .meta{font-size:11.6px;color:var(--muted,#8C7B66)}
-.ps-topbar{display:flex;flex-wrap:wrap;align-items:center;gap:6px 20px;margin-bottom:14px}
+.ps-topbar{display:flex;flex-direction:column;align-items:flex-start;gap:8px;margin-bottom:14px}
 .ps-topbar .ps-crumbs{margin:0}
 .ps-back{display:inline-block;font-size:11.6px;font-weight:600;color:var(--accent,#C4763B);border:1px solid var(--line,#E7E3DC);background:#fff;border-radius:999px;padding:5px 12px;text-decoration:none}
 .ps-back:hover{border-color:var(--accent,#C4763B);background:var(--accent-soft,#FBF0E6)}
@@ -260,16 +260,17 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px var(--accent-soft,#FBF0E6)}
 .ps-row-title{font-size:13.7px;font-weight:600;color:var(--ink,#1C1917)}
 .ps-row-wait{background:#FCFBF9}
 .ps-row-next{min-width:150px;text-align:right}
-.ps-prog{display:flex;align-items:center;gap:12px 24px;flex-wrap:wrap}
+.ps-prog{display:flex;align-items:center;gap:12px 28px;flex-wrap:wrap}
+.ps-tr td{padding-top:15px;padding-bottom:15px}
 .ps-mini{display:inline-flex;align-items:center;flex:0 0 auto}
-.ps-mdot{position:relative;width:11px;height:11px;box-sizing:border-box;border-radius:50%;background:#fff;border:2px solid #CFC8BD;margin-left:12px}
+.ps-mdot{position:relative;width:11px;height:11px;box-sizing:border-box;border-radius:50%;background:#fff;border:2px solid #CFC8BD;margin-left:18px}
 .ps-mdot:first-child{margin-left:0}
-.ps-mdot::before{content:"";position:absolute;top:50%;right:100%;width:12px;height:2px;margin-top:-1px;background:#DCD6CE}
+.ps-mdot::before{content:"";position:absolute;top:50%;right:100%;width:18px;height:2px;margin-top:-1px;background:#DCD6CE}
 .ps-mdot:first-child::before{display:none}
 .ps-mdot.ps-mon::before{background:var(--green,#1E7040)}
 .ps-mdot-done{background:var(--green,#1E7040);border-color:var(--green,#1E7040)}
 .ps-mdot-current{background:var(--accent,#C4763B);border-color:var(--accent,#C4763B);box-shadow:0 0 0 2px var(--accent-soft,#FBF0E6)}
-.ps-prog-txt{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:2px;min-width:110px;flex:1 1 110px}
+.ps-prog-txt{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:4px;min-width:110px;flex:1 1 110px}
 .ps-prog-stage{font-size:11.6px;font-weight:600;color:var(--ink,#1C1917)}
 .ps-prog-next{font-size:10.5px;color:var(--muted,#8C7B66)}
 .ps-vh{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
@@ -288,3 +289,15 @@ body.in-project #view-tab-shortlist .tb-field:has(#tbSlProject),body.in-project 
 body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #view-orderform>.backbar{display:none}
 @media(max-width:860px){.ps-label{font-size:10.5px}.ps-row,.ps-task{flex-wrap:wrap}.ps-row-next{text-align:left}}
 @media(max-width:520px){.ps-dot{width:26px;height:26px;font-size:11px}.ps-stepper li+li::before{top:12px}.ps-label{font-size:9.5px}}
+
+/* "With Cyndi" has its own colour (the portal's existing blue), so it never looks like a future grey step. */
+.ps-pill-cyndi{color:#1D4F9A;border-color:#B9D0EF;background:#EEF5FF}
+.ps-waiting .ps-dot{background:#EEF5FF;border:2px dashed #1D4F9A;color:#1D4F9A;font-size:16px;line-height:1}
+.ps-waiting .ps-label{color:#1D4F9A;font-weight:600}
+.ps-mdot-waiting{background:#BFD6F2;border:2px solid #1D4F9A}
+.ps-legend{display:flex;flex-wrap:wrap;gap:6px 18px;justify-content:center;margin:-12px 0 22px;font-size:10.5px;color:var(--muted,#8C7B66)}
+.ps-leg{display:inline-flex;align-items:center;gap:6px}
+.ps-leg-dot{display:inline-block;width:10px;height:10px;box-sizing:border-box;border-radius:50%;border:2px solid #CFC8BD;background:#fff}
+.ps-leg-done .ps-leg-dot{background:var(--green,#1E7040);border-color:var(--green,#1E7040)}
+.ps-leg-current .ps-leg-dot{background:var(--accent,#C4763B);border-color:var(--accent,#C4763B)}
+.ps-leg-waiting .ps-leg-dot{background:#BFD6F2;border:2px solid #1D4F9A}

@@ -25,6 +25,7 @@
   var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order', 'invoice'];
   var TABS = [['all', 'All'], ['you', 'Your turn'], ['cyndi', 'With Cyndi'], ['done', 'Completed']];
   var STATUS_TEXT = { you: 'Your turn', cyndi: 'With Cyndi', completed: 'Completed', closed: 'Closed' };
+  var CYNDI_TIP = 'Cyndi is working on this';
   var STEP_STATE_TEXT = { done: 'done', current: 'your turn', waiting: 'with Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
   var STEP_SUB = { done: 'Done', current: 'Your turn', waiting: 'With Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
   var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', detail: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
@@ -40,12 +41,12 @@
   // ---------- pieces ----------
   function statusPill(p) {
     var w = p.waitingOn;
-    var cls = w === 'you' ? 'pill orange' : w === 'completed' ? 'pill green' : 'pill tb-muted';
+    var cls = w === 'you' ? 'pill orange' : w === 'completed' ? 'pill green' : w === 'cyndi' ? 'pill ps-pill-cyndi' : 'pill tb-muted';
     return h('span', { class: cls, text: STATUS_TEXT[w] || 'Closed' });
   }
   function statusBadge(p) {
     var b = p.badge || { text: '', tone: '' };
-    return h('span', { class: 'pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : 'tb-muted'), text: b.text });
+    return h('span', { class: 'pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : b.tone === 'wait' ? 'ps-pill-cyndi' : 'tb-muted'), text: b.text });
   }
   // Index of the step the line is filled up to: the first step that is not done (not counting Invoice, which is never open yet), else the last done one.
   function reachedIndex(steps) {
@@ -70,7 +71,7 @@
     var dots = h('span', { class: 'ps-mini', role: 'img', 'aria-label': 'Progress: ' + (p.stage || '') });
     steps.forEach(function (s, i) {
       var txt = STEP_STATE_TEXT[s.state] || '';
-      dots.appendChild(h('span', { class: 'ps-mdot ps-mdot-' + s.state + (i > 0 && i <= reach ? ' ps-mon' : ''), title: s.label + ': ' + txt }, h('span', { class: 'ps-vh', text: s.label + ' (' + txt + ')' })));
+      dots.appendChild(h('span', { class: 'ps-mdot ps-mdot-' + s.state + (i > 0 && i <= reach ? ' ps-mon' : ''), title: s.label + ': ' + (s.state === 'waiting' ? CYNDI_TIP : txt) }, h('span', { class: 'ps-vh', text: s.label + ' (' + txt + ')' })));
     });
     var nt = nextText(p);
     return h('div', { class: 'ps-prog' }, [dots, h('div', { class: 'ps-prog-txt' }, [h('b', { class: 'ps-prog-stage', text: p.stage || '' }), nt ? h('span', { class: 'ps-prog-next', text: nt }) : null])]);
@@ -105,15 +106,18 @@
     var list = h('ol', { class: 'ps-stepper' });
     steps.forEach(function (s, i) {
       var live = s.state === 'done' || s.state === 'current';
-      var kids = [h('span', { class: 'ps-dot', text: s.state === 'done' ? '\u2713' : String(i + 1) }), h('span', { class: 'ps-label', text: s.label }),
+      var kids = [h('span', { class: 'ps-dot', text: s.state === 'done' ? '\u2713' : s.state === 'waiting' ? '\u25F7' : String(i + 1) }), h('span', { class: 'ps-label', text: s.label }),
         h('span', { class: 'ps-vh', text: ' (' + (s.state === 'current' && !s.canAct ? 'in progress' : STEP_STATE_TEXT[s.state] || '') + ')' })];
       var cls = 'ps-step ps-' + s.state + (step === s.key ? ' ps-viewing' : '');
       var item = live
         ? h('a', { class: cls, href: stepUrl(p.projectNo, s.key), title: s.label, 'aria-current': s.state === 'current' ? 'step' : null, onclick: function (e) { e.preventDefault(); go(p.projectNo, s.key); } }, kids)
-        : h('span', { class: cls, 'aria-disabled': 'true', title: s.reason || '' }, kids);
+        : h('span', { class: cls, 'aria-disabled': 'true', title: s.state === 'waiting' ? CYNDI_TIP + (s.reason ? '. ' + s.reason : '') : s.reason || '' }, kids);
       list.appendChild(h('li', { class: i > 0 && i <= reach ? 'ps-on' : '' }, item));
     });
     box.appendChild(list);
+    box.appendChild(h('div', { class: 'ps-legend', 'aria-label': 'Legend' }, [['done', 'Done'], ['current', 'Your turn'], ['waiting', 'With Cyndi'], ['locked', 'Not yet']].map(function (k) {
+      return h('span', { class: 'ps-leg ps-leg-' + k[0] }, [h('i', { class: 'ps-leg-dot', 'aria-hidden': 'true' }), k[1]]);
+    })));
     T.show(box, true);
   }
   // ---------- project page panels (the view-project section) ----------

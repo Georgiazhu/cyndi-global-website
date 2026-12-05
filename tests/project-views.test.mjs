@@ -125,7 +125,9 @@ test('Projects page: Progress is a mini stepper (six dots on a line) with the st
   assert.ok(!rows.some((r) => allNodes(r).some((n) => n.hasClass('ps-seg') || n.hasClass('ps-pill'))), 'the segmented bar and the boxes are gone');
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-mdot\{[^}]*width:11px;height:11px/);
-  assert.match(css, /\.ps-prog\{[^}]*gap:12px 24px;flex-wrap:wrap/, 'space between the dots and the text, wraps on narrow screens');
+  assert.match(css, /\.ps-prog\{[^}]*gap:12px 28px;flex-wrap:wrap/, 'space between the dots and the text, wraps on narrow screens');
+  assert.match(css, /margin-left:18px\}\n\.ps-mdot:first-child/, 'connector of 18px');
+  assert.match(css, /\.ps-tr td\{padding-top:15px;padding-bottom:15px\}/);
   assert.match(css, /\.ps-prog-txt\{[^}]*text-align:left/);
   assert.match(css, /\.ps-mdot-done\{[^}]*green/);
 });
@@ -168,7 +170,7 @@ test('Projects page: tabs All / Your turn / With Cyndi / Completed with exclusiv
   await flush();
   assert.match(c.pushed.at(-1), /^\/portal\/dashboard\/\?project=PRJ-26-00[25]$/);
 });
-test('Projects page: rows are keyboard reachable; Status shows Your turn (accent), With Cyndi (grey), Completed (green)', async () => {
+test('Projects page: rows are keyboard reachable; Status shows Your turn (accent), With Cyndi (blue), Completed (green)', async () => {
   const c = await page();
   const rows = allNodes(c.projects).filter((n) => n.hasClass('ps-tr'));
   assert.ok(rows.every((r) => r.attrs.tabindex === '0' && r.attrs.role === 'link'));
@@ -177,7 +179,7 @@ test('Projects page: rows are keyboard reachable; Status shows Your turn (accent
   const cyndi = status(rows.find((r) => r.textContent.includes('Kit two')));
   const done = status(rows.find((r) => r.textContent.includes('Kit four')));
   assert.ok(you.hasClass('orange') && you.textContent === 'Your turn');
-  assert.ok(cyndi.hasClass('tb-muted') && cyndi.textContent === 'With Cyndi');
+  assert.ok(cyndi.hasClass('ps-pill-cyndi') && cyndi.textContent === 'With Cyndi');
   assert.ok(done.hasClass('green') && done.textContent === 'Completed');
   fire(rows[0], 'keydown', { key: 'Enter' });
   assert.ok(c.pushed.at(-1).startsWith('/portal/dashboard/?project='));
@@ -486,4 +488,32 @@ test('project page: circles joined by a line (filled up to the current step), do
   assert.equal(rows.length, 1);
   assert.match(rows[0].textContent, /Kit two/);
   assert.equal(allNodes(c.projects).find((n) => n.attrs.id === 'psSearch').value, 'two');
+});
+
+test('With Cyndi has its own look: dashed blue ring, blue label and tooltip in both steppers and the badge; future and unavailable steps stay plain grey; legend under the stepper; back link and breadcrumb on two lines', async () => {
+  const ctx = await page({ search: '?project=PRJ-26-002' }); // Showcase is with Cyndi, the rest not open
+  const showcase = step(ctx, 'Showcase');
+  assert.ok(showcase.hasClass('ps-waiting'));
+  assert.equal(allNodes(showcase).find((n) => n.hasClass('ps-dot')).textContent, '◷');
+  assert.match(showcase.attrs.title, /^Cyndi is working on this\. Waiting for Cyndi/);
+  assert.ok(step(ctx, 'Shortlist').hasClass('ps-locked') && step(ctx, 'Invoice').hasClass('ps-unavailable'), 'future and unavailable stay grey');
+  assert.ok(!/Cyndi is working/.test(step(ctx, 'Shortlist').attrs.title || ''));
+  const badge = allNodes(ctx.header).find((n) => n.hasClass('ps-pill-cyndi'));
+  assert.equal(badge.textContent, 'With Cyndi');
+  const legend = allNodes(ctx.header).find((n) => n.hasClass('ps-legend'));
+  assert.deepEqual(allNodes(legend).filter((n) => n.hasClass('ps-leg')).map((n) => n.textContent), ['Done', 'Your turn', 'With Cyndi', 'Not yet']);
+  const top = allNodes(ctx.header).find((n) => n.hasClass('ps-topbar'));
+  assert.deepEqual(top.children.map((n) => n.hasClass('ps-back') ? 'back' : n.tag), ['back', 'nav']);
+  const css = read('portal/dashboard/tabs.css');
+  assert.match(css, /\.ps-topbar\{display:flex;flex-direction:column;align-items:flex-start/);
+  assert.match(css, /\.ps-waiting \.ps-dot\{[^}]*dashed #1D4F9A/);
+  assert.match(css, /\.ps-mdot-waiting\{[^}]*solid #1D4F9A/);
+  assert.match(css, /\.ps-pill-cyndi\{color:#1D4F9A/);
+  const list = await page();
+  const rows = allNodes(list.projects).filter((n) => n.hasClass('ps-tr'));
+  const two = rows.find((r) => r.textContent.includes('Kit two'));
+  assert.ok(allNodes(two).some((n) => n.hasClass('ps-pill-cyndi')), 'the Status badge matches');
+  const wd = allNodes(two).filter((n) => n.hasClass('ps-mdot'))[1];
+  assert.equal(wd.attrs.title, 'Showcase: Cyndi is working on this');
+  assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[2].attrs.title, 'Shortlist: not open yet');
 });
