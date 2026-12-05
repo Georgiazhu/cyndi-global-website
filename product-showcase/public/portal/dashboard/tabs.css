@@ -260,12 +260,12 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px var(--accent-soft,#FBF0E6)}
 .ps-row-title{font-size:13.7px;font-weight:600;color:var(--ink,#1C1917)}
 .ps-row-wait{background:#FCFBF9}
 .ps-row-next{min-width:150px;text-align:right}
-.ps-prog{display:flex;align-items:center;gap:12px 28px;flex-wrap:wrap}
+.ps-prog{display:flex;align-items:center;gap:12px 40px;flex-wrap:wrap}
 .ps-tr td{padding-top:15px;padding-bottom:15px}
-.ps-mini{display:inline-flex;align-items:center;flex:0 0 auto}
-.ps-mdot{position:relative;width:11px;height:11px;box-sizing:border-box;border-radius:50%;background:#fff;border:2px solid #CFC8BD;margin-left:18px}
+.ps-mini{display:inline-flex;align-items:center;flex:0 0 126px;width:126px}
+.ps-mdot{position:relative;width:11px;height:11px;box-sizing:border-box;border-radius:50%;background:#fff;border:2px solid #CFC8BD;margin-left:12px}
 .ps-mdot:first-child{margin-left:0}
-.ps-mdot::before{content:"";position:absolute;top:50%;right:100%;width:18px;height:2px;margin-top:-1px;background:#DCD6CE}
+.ps-mdot::before{content:"";position:absolute;top:50%;right:100%;width:12px;height:2px;margin-top:-1px;background:#DCD6CE}
 .ps-mdot:first-child::before{display:none}
 .ps-mdot.ps-mon::before{background:var(--green,#1E7040)}
 .ps-mdot-done{background:var(--green,#1E7040);border-color:var(--green,#1E7040)}

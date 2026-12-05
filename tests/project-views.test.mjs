@@ -125,8 +125,9 @@ test('Projects page: Progress is a mini stepper (six dots on a line) with the st
   assert.ok(!rows.some((r) => allNodes(r).some((n) => n.hasClass('ps-seg') || n.hasClass('ps-pill'))), 'the segmented bar and the boxes are gone');
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-mdot\{[^}]*width:11px;height:11px/);
-  assert.match(css, /\.ps-prog\{[^}]*gap:12px 28px;flex-wrap:wrap/, 'space between the dots and the text, wraps on narrow screens');
-  assert.match(css, /margin-left:18px\}\n\.ps-mdot:first-child/, 'connector of 18px');
+  assert.match(css, /\.ps-prog\{[^}]*gap:12px 40px;flex-wrap:wrap/, 'about 40px between the stepper and the text, wraps on narrow screens');
+  assert.match(css, /margin-left:12px\}\n\.ps-mdot:first-child/, 'connector length unchanged (12px)');
+  assert.match(css, /\.ps-mini\{[^}]*flex:0 0 126px;width:126px/, 'fixed-width stepper block');
   assert.match(css, /\.ps-tr td\{padding-top:15px;padding-bottom:15px\}/);
   assert.match(css, /\.ps-prog-txt\{[^}]*text-align:left/);
   assert.match(css, /\.ps-mdot-done\{[^}]*green/);
