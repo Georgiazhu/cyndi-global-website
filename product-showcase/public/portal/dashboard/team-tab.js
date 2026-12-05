@@ -85,7 +85,7 @@
     var roleCell;
     if (m.shared) {
       roleCell = h('span', { class: 'pill company', text: 'Shared login' });
-      acts.appendChild(h('span', { class: 'meta', style: 'color:#8C7B66', text: 'Transitional login, managed by Cyndi' + (m.expiresAt ? ' · ends ' + when(m.expiresAt).slice(0, 10) : '') }));
+      acts.appendChild(h('span', { class: 'meta', style: 'color:#6B7280', text: 'Transitional login, managed by Cyndi' + (m.expiresAt ? ' · ends ' + when(m.expiresAt).slice(0, 10) : '') }));
     } else {
       var sel = h('select', { 'aria-label': 'Role of ' + (m.displayName || 'user'), disabled: !!m.lastAdmin || state.busy, title: m.lastAdmin ? 'Keep at least one administrator' : null });
       ROLES.forEach(function (r) { sel.appendChild(h('option', { value: r, text: roleName(r) })); });
@@ -132,7 +132,7 @@
   }
   function table(head, rows, emptyText) {
     var tbody = h('tbody');
-    if (!rows.length) tbody.appendChild(h('tr', null, h('td', { colspan: String(head.length), style: 'color:#8C7B66;padding:16px', text: emptyText })));
+    if (!rows.length) tbody.appendChild(h('tr', null, h('td', { colspan: String(head.length), style: 'color:#6B7280;padding:16px', text: emptyText })));
     rows.forEach(function (r) { tbody.appendChild(r); });
     return h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { scope: 'col', text: t }); }))), tbody]);
   }
@@ -141,7 +141,7 @@
     var name = h('input', { type: 'text', maxlength: '60', autocomplete: 'off', id: 'teamName', style: 'width:100%;padding:7px 9px' });
     var role = h('select', { id: 'teamRole', style: 'width:100%;padding:7px 9px' }, ROLES.map(function (r) { return h('option', { value: r, text: roleName(r) }); }));
     role.value = 'client_viewer';
-    var field = function (label, id, control) { return h('div', { style: 'flex:1 1 200px;min-width:160px' }, [h('label', { for: id, style: 'display:block;font-size:10.5px;color:#8C7B66;margin-bottom:4px', text: label }), control]); };
+    var field = function (label, id, control) { return h('div', { style: 'flex:1 1 200px;min-width:160px' }, [h('label', { for: id, style: 'display:block;font-size:10.5px;color:#6B7280;margin-bottom:4px', text: label }), control]); };
     var f = h('form', { style: 'display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end', novalidate: true }, [
       field('Email', 'teamEmail', email), field('Name (optional)', 'teamName', name), field('Role', 'teamRole', role),
       h('button', { type: 'submit', class: 'btn', disabled: state.busy, text: 'Send invitation' }),

@@ -28,7 +28,7 @@
   var CYNDI_TIP = 'Cyndi is working on this';
   var STEP_STATE_TEXT = { done: 'done', current: 'your turn', waiting: 'with Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
   var STEP_SUB = { done: 'Done', current: 'Your turn', waiting: 'With Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
-  var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', detail: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
+  var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
 
   function can(c) { return !!S.caps && S.caps.has(c); }
   function nodeOf(id) { return doc.getElementById(id); }
@@ -269,6 +269,42 @@
 
   // ---------- Projects page: tasks on top, the project table below ----------
   function matchesTab(p, tab) { return tab === 'all' || (tab === 'done' ? p.waitingOn === 'completed' || p.waitingOn === 'closed' : p.waitingOn === tab); }
+  var VIEW_KEY = function () { return 'cyndi.projectsView.' + S.userKey; };
+  function viewMode() {
+    if (S.view) return S.view;
+    var v = '';
+    try { v = global.localStorage && S.userKey ? global.localStorage.getItem(VIEW_KEY()) : ''; } catch { /* storage may be off */ }
+    S.view = v === 'board' ? 'board' : 'list';
+    return S.view;
+  }
+  function setViewMode(v) {
+    S.view = v === 'board' ? 'board' : 'list';
+    try { if (global.localStorage && S.userKey) global.localStorage.setItem(VIEW_KEY(), S.view); } catch { /* storage may be off */ }
+    renderProjects();
+  }
+  var COLUMNS = [['you', 'Your turn'], ['cyndi', 'With Cyndi'], ['done', 'Completed']];
+  function columnOf(p) { return p.waitingOn === 'you' ? 'you' : p.waitingOn === 'cyndi' ? 'cyndi' : 'done'; }
+  function boardCard(p) {
+    var open = function () { go(p.projectNo, 'overview'); };
+    var card = h('div', { class: 'ps-card', tabindex: '0', role: 'link', 'aria-label': 'Open ' + p.title }, [
+      h('div', { class: 'ps-card-title', text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo }),
+      miniProgress(p),
+      h('div', { class: 'ps-card-foot' }, [p.waitingOn === 'closed' ? statusPill(p) : null, h('span', { class: 'ps-card-date', text: 'Updated ' + dateOf(p.updatedAt) })])]);
+    card.addEventListener('click', open);
+    card.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
+    return card;
+  }
+  function renderBoard(body, list) {
+    var cols = h('div', { class: 'ps-board', role: 'group', 'aria-label': 'Projects by status' });
+    COLUMNS.forEach(function (c) {
+      var items = list.filter(function (p) { return columnOf(p) === c[0]; });
+      var kids = items.length ? items.map(boardCard) : [h('p', { class: 'hint ps-empty', text: 'Nothing here' })];
+      cols.appendChild(h('section', { class: 'ps-col ps-col-' + c[0], 'aria-label': c[1] }, [
+        h('header', { class: 'ps-col-head' }, [h('i', { class: 'ps-col-dot', 'aria-hidden': 'true' }), h('b', { text: c[1] }), h('span', { class: 'ps-count', text: String(items.length) })]),
+        h('div', { class: 'ps-col-body' }, kids)]));
+    });
+    body.appendChild(cols);
+  }
   var ORDER = { you: 0, cyndi: 1, completed: 2, closed: 3 };
   function renderProjects() {
     var sec = nodeOf('view-projects');
@@ -283,7 +319,7 @@
     sec.appendChild(h('h2', { class: 'section-title', text: 'Needs your attention' }));
     if (tasks.length) {
       sec.appendChild(h('div', { class: 'ps-tasks' }, tasks.map(function (t) {
-        return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('span', { class: 'ps-task-sub', text: t.title + ' \u00b7 ' + t.projectNo }), h('b', { text: t.label })]),
+        return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('span', { class: 'ps-task-sub' }, [h('span', { class: 'ps-task-name', text: t.title }), h('span', { class: 'ps-task-no', text: ' \u00b7 ' + t.projectNo })]), h('b', { class: 'ps-task-title', text: t.label })]),
           h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, t.step); } })]);
       })));
     } else {
@@ -297,8 +333,13 @@
     }));
     var search = h('input', { type: 'search', id: 'psSearch', class: 'ps-search', placeholder: 'Search by name or number', 'aria-label': 'Search projects', value: S.q });
     search.addEventListener('input', function () { S.q = search.value; renderProjectRows(); });
-    sec.appendChild(h('div', { class: 'ps-toolbar' }, [tabs, search]));
-    S.ui.rows = h('div', { class: 'section' }, h('div', { class: 'body tight' }));
+    var mode = viewMode();
+    var toggle = h('div', { class: 'ps-vtoggle', role: 'group', 'aria-label': 'View' }, [['list', 'List'], ['board', 'Board']].map(function (v) {
+      return h('button', { type: 'button', class: 'ps-vt ps-vt-' + v[0] + (mode === v[0] ? ' on' : ''), 'aria-pressed': mode === v[0] ? 'true' : 'false', text: v[1], onclick: function () { if (S.view !== v[0]) setViewMode(v[0]); } });
+    }));
+    // The board already groups by status, so the status tabs are only shown in the list.
+    sec.appendChild(h('div', { class: 'ps-toolbar' }, [mode === 'list' ? tabs : h('span', { class: 'ps-toolbar-gap' }), h('div', { class: 'ps-toolbar-right' }, [toggle, search])]));
+    S.ui.rows = h('div', { class: mode === 'board' ? 'ps-board-wrap' : 'section' }, h('div', { class: 'body tight' }));
     sec.appendChild(S.ui.rows);
     if (S.list.truncated) sec.appendChild(h('p', { class: 'hint', text: 'Showing your 200 newest projects.' }));
     renderProjectRows();
@@ -306,12 +347,14 @@
   function renderProjectRows() {
     if (!S.ui.rows) return;
     var q = S.q.trim().toLowerCase();
-    var list = (S.list.projects || []).filter(function (p) { return matchesTab(p, S.tab) && (!q || (p.title + ' ' + p.projectNo).toLowerCase().indexOf(q) >= 0); });
+    var board = viewMode() === 'board';
+    var list = (S.list.projects || []).filter(function (p) { return (board || matchesTab(p, S.tab)) && (!q || (p.title + ' ' + p.projectNo).toLowerCase().indexOf(q) >= 0); });
     // Active projects first (Your turn, then With Cyndi), then Completed and Closed; newest first inside each group.
     list.sort(function (a, b) { return (ORDER[a.waitingOn] === undefined ? 9 : ORDER[a.waitingOn]) - (ORDER[b.waitingOn] === undefined ? 9 : ORDER[b.waitingOn]) || String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     var body = S.ui.rows.querySelector('.body');
     T.clear(body);
     if (!list.length) { body.appendChild(h('p', { class: 'hint ps-empty', text: (S.list.projects || []).length ? 'No project matches.' : 'No projects yet. Cyndi Global sets up your projects.' })); return; }
+    if (board) { renderBoard(body, list); return; }
     var head = h('tr', null, ['Project', 'Progress', 'Status', 'Updated'].map(function (t) { return h('th', { text: t }); }));
     var trs = list.map(function (p) {
       var open = function () { go(p.projectNo, 'overview'); };
