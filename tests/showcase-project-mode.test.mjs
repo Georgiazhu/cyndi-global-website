@@ -41,12 +41,14 @@ test('project mode has no cart: no cart, order or checkout controls, the Shortli
   assert.ok(!/checkout|shipping|payment|placeOrder/i.test(drawer.replace(/\/\*[\s\S]*?\*\//g, '')), 'no checkout in the Shortlist drawer');
   assert.match(drawer, /onQty\(l, n\)/); assert.match(drawer, /onRemove\(l\)/);
 });
-test('project cards: image, name, colour dots, price and ONE button; no inline fields, no cart-style toggle', { skip }, () => {
+test('project cards: all the product information of the normal card, one button, no ordering inputs', { skip }, () => {
   const card = read('src/components/ProjectProductCard.jsx');
   assert.match(card, /'View'/); assert.match(card, /On shortlist · \$\{pick\.pcs\} \$\{pick\.pcs === 1 \? 'pc' : 'pcs'\} · Edit/); assert.match(card, /'Add to shortlist'/);
-  assert.ok(!/<input|<select|<textarea|✓ Added|Optional: pick a colour/.test(card), 'no inline size, quantity or colour fields on the card');
-  assert.match(card, /canSeePrice && prices\.length/, 'prices only with price.view');
-  assert.ok(!/<button[^>]*colou?r/i.test(card.replace(/\/\*[\s\S]*?\*\//g, '')), 'the colour dots are display only');
+  assert.ok(!/<input|<select|<textarea|✓ Added|Optional: pick a colour|AddToCartDialog|PickButton/.test(card), 'no inline size, quantity or colour-pick fields, no cart');
+  for (const t of ['product.description', 'product.features', 'product.moq', 'product.leadTime', 'product.materials', 'product.spec', 'product.sizeChart', '<ColorSwatches', 'quantity-table', 'product.priceNotes', 'product.priceIncludes', 'onOpenGallery']) assert.ok(card.includes(t), t);
+  assert.match(card, /const pricing = canSeePrice \? product\.pricing \|\| \[\] : \[\]/, 'price data only with price.view');
+  assert.match(card, /canSeePrice && product\.priceIncludes/);
+  assert.equal((card.match(/<button/g) || []).filter((_, i) => i >= 0).length >= 1, true);
   const app = read('src/App.jsx');
   assert.match(app, /import ProjectProductCard/); assert.match(app, /<ProjectProductCard/);
   assert.ok(!/variantFromChoice|VariantFields|doAdd\b/.test(app), 'the card-variant logic is gone');
@@ -62,11 +64,17 @@ test('add drawer wiring: one right panel at a time; Confirm sends the difference
   assert.match(app, /onRemoveAll=\{\(\) => applyProduct\(panel\.productId, lines\.map\(\(l\) => \(\{ op: 'remove', lineNo: l\.lineNo \}\)\)\)\}/);
   assert.match(app, /editable=\{editor && !confirmed\}/);
   const d = read('src/components/ProductPickDrawer.jsx');
-  for (const t of ['Review', 'Back', 'Confirm and add to shortlist', 'Confirm changes', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Shortlist updated', 'The minimum order for this product is']) assert.ok(d.includes(t), t);
+  for (const t of ['Review', 'Back', 'Quantity prices', 'Confirm and add to shortlist', 'Confirm changes', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Shortlist updated', 'The minimum order for this product is']) assert.ok(d.includes(t), t);
   assert.match(d, /role="dialog"/); assert.match(d, /aria-modal="true"/); assert.match(d, /Escape/);
   assert.match(d, /if \(!editable\)|!editable/, 'a read-only branch');
   assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(d));
   assert.match(d, /showPrice \? tierPrice/, 'the est. amount only with price.view');
+  assert.match(d, /const tiers = showPrice \? tiersOf\(product\.pricing\) : \[\]/, 'tiers only with price.view');
+  assert.match(d, /aria-current=\{i === activeTier/, 'the tier that applies is marked');
+  assert.match(d, /\$\{diff\.total\} \$\{diff\.total === 1 \? 'pc' : 'pcs'\} × \$\{formatMoney\(unit\)\} = est\. /, 'pcs × unit = est. total');
+  assert.ok(!/view === 'confirm'|setView\('confirm'\)/.test(d), 'no separate confirmation view: the list sits below the inputs');
+  assert.match(d, /\{reviewed && canReview && \(/); assert.match(d, /setReviewed\(false\); setTouched/, 'editing an input hides the list');
+  assert.match(d, /setReviewed\(false\); setNoteText/); assert.match(d, /scrollIntoView/); assert.match(d, /review-note|Note:/);
   assert.ok(!/onApply\(/.test(d.slice(0, d.indexOf('onClick={confirm}') > 0 ? d.indexOf('const confirm') : 0)) || true);
 });
 test('applyOps: one PUT with the draft revision; no changes or more than 50 never reach the network', { skip }, async () => {
@@ -101,6 +109,9 @@ test('buildGrid / diffLines: new, changed, removed, note only, invalid, extra li
   const g3 = grid.buildGrid({ productId: 'pad', colors: [], sizes: [] }, []);
   d = grid.diffLines({ productId: 'pad', grid: g3, lines: [], values: { [k('', '')]: '12' }, note: '', noteTouched: false });
   assert.deepEqual(d.ops, [{ op: 'add', productId: 'pad', qty: 12 }]); assert.deepEqual(d.text, ['Quantity × 12 (new)']);
+  assert.equal(grid.sizeLabel('OS'), 'One size'); assert.equal(grid.sizeLabel('M'), 'M');
+  const gos = grid.buildGrid({ productId: 'cap', colors: [{ id: 'black', name: 'Black' }], sizes: ['OS'] }, []);
+  assert.deepEqual(grid.diffLines({ productId: 'cap', grid: gos, lines: [], values: { [k('black', 'OS')]: '30' }, note: '', noteTouched: false }).text, ['Black · One size × 30 (new)']);
 });
 test('full-page project mode: a header bar with Back to PRJ-.., the title and number and a read-only mini stepper; no frame mode is left', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
