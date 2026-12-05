@@ -78,7 +78,8 @@ test('full-page project mode: a header bar with Back to PRJ-.., the title and nu
 });
 test('Portal style is scoped to project mode (.pm) so the public browse page keeps its look', { skip }, () => {
   const css = read('src/index.css');
-  const pm = css.slice(css.indexOf('/* ======== Project mode'));
+  const start = css.indexOf('/* ======== Project mode');
+  const pm = css.slice(start, css.indexOf('/* ======== The Portal\'s top navigation'));
   assert.match(pm, /background-color: #f6f7f9/);
   assert.match(pm, /--color-stone-900: #111418/);
   assert.match(pm, /\.pm \.pick-btn\.pick-on \{ background-color: #111418/);
@@ -86,4 +87,49 @@ test('Portal style is scoped to project mode (.pm) so the public browse page kee
   const loose = rules.filter((r) => !/(^|,\s*)(\.pm|body:has\(\.pm-embed\)|\.pm-embed|html:has\(\.pm\))/.test(r) && !r.split(',').every((p) => /\.pm|body:has\(\.pm-embed\)|html:has\(\.pm\)/.test(p)));
   assert.deepEqual(loose, [], 'every project-mode rule starts with .pm');
   assert.match(read('src/App.jsx'), /\$\{projectNo \? ' pm' : ''\}`\}>/);
+});
+test('top navigation: the Portal items in the Portal order for the role, line icons, ink underline on the current item, the Portal user block', { skip }, async () => {
+  const nav = await import(new URL('src/components/PortalNav.jsx', SHOWCASE).href).catch(() => null);
+  const src = read('src/components/PortalNav.jsx');
+  const items = [...src.matchAll(/key: '([\w-]+)', label: '([^']+)', href: '([^']+)', icon: '(\w+)', any: \[([^\]]*)\]/g)].map((m) => [m[1], m[2], m[3], m[4], m[5]]);
+  assert.deepEqual(items.map((i) => i[1]), ['Showcase', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'], 'same items, same order as the Portal');
+  assert.deepEqual(items.map((i) => i[2]), ['/showcase/', '/portal/dashboard/', '/portal/dashboard/?view=purchase-orders', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
+  assert.deepEqual(items.map((i) => i[3]), ['grid', 'folder', 'file', 'clip', 'box', 'users'], 'the Portal icons');
+  assert.match(items[1][4], /shortlist\.view/); assert.match(items[2][4], /order\.view/); assert.match(items[3][4], /redemption\.manage.*delivery\.plan/); assert.match(items[4][4], /inventory\.view/); assert.match(items[5][4], /users\.manage/);
+  assert.match(read('src/components/ShowcaseNav.jsx'), /<PortalNav caps=\{caps\} user=\{user\} onLogout=\{onLogout\} \/>/);
+  const css = read('src/index.css');
+  assert.match(css, /\.pn-item:hover, \.pn-item\.pn-active \{ border-bottom-color: #111418; \}/, 'thin ink underline, no orange');
+  assert.ok(!/#C4763B|#e07a3a/i.test(css.slice(css.indexOf('/* ======== The Portal\'s top navigation'), css.indexOf('/* ======== Project mode: the project\'s own cover'))), 'no orange in the nav styles');
+  assert.match(src, /Logout/); assert.match(src, /aria-current/);
+  if (nav) {
+    assert.deepEqual(nav.visibleItems(['shortlist.view', 'order.view']).map((i) => i.label), ['Showcase', 'Projects', 'Purchase Orders']);
+    assert.deepEqual(nav.visibleItems([]).map((i) => i.label), ['Showcase']);
+    assert.deepEqual(nav.visibleItems(['users.manage', 'inventory.view']).map((i) => i.label), ['Showcase', 'Inventory', 'Team']);
+  }
+});
+test('project cover: the project\'s own information replaces the company cover; the original cover stays outside project mode; slim price notice', { skip }, () => {
+  const app = read('src/App.jsx');
+  assert.match(app, /projectNo && projectCtx\?\.status === 'ready' \? \(\s*<ProjectHero title=\{projectCtx\.title\} projectNo=\{projectNo\} company=\{projectCtx\.company\} stats=\{heroStats\} \/>\s*\) : \(\s*<ShowcaseHeader/, 'the old cover is the fallback outside project mode');
+  for (const label of ['Delivery target', 'Products in this showcase', 'Categories', 'Your Shortlist', 'Curated by Cyndi']) assert.match(app, new RegExp(`label: '${label}'`), label);
+  assert.match(app, /projectCtx\?\.publishedAt/); assert.match(app, /projectCtx\?\.neededBy/);
+  const hero = read('src/components/ProjectHero.jsx');
+  assert.match(hero, /Project Showcase/); assert.match(hero, /\[projectNo, company\]\.filter\(Boolean\)\.join\(' · '\)/); assert.match(hero, /s\.value\)/, 'empty tiles are left out');
+  assert.match(hero, /Prices are indicative unit prices, pre-tax and pre-shipping, and may change without notice\./);
+  assert.match(app, /<PriceNotice \/>/);
+  assert.match(read('src/data/selection.js'), /neededBy: data\.project\.neededBy/);
+});
+test('Portal tokens in project mode: soft Out of stock pill with a dot, cool Image pending tile, no old warm colours left in the cards', { skip }, () => {
+  const css = read('src/index.css');
+  const pm = css.slice(css.indexOf('/* ======== Project mode: the project\'s own cover'));
+  assert.match(pm, /\.pm \.sc-oos \{[^}]*background: #fef3f2; color: #b42318;[^}]*text-transform: none;/);
+  assert.match(pm, /\.pm \.sc-oos::before \{[^}]*border-radius: 50%/);
+  assert.match(pm, /\.pm \.sc-noimg \{ background-color: #f3f4f6;/);
+  assert.match(read('src/components/ProductCard.jsx'), /className="sc-oos /);
+  assert.match(read('src/components/ProductImage.jsx'), /sc-noimg/);
+  assert.ok(!/Image pending[\s\S]{0,80}Image pending/.test(read('src/components/ProductImage.jsx')), 'the placeholder text is not doubled');
+  assert.match(pm, /\.pm span\[class\*="bg-\[#e07a3a\]"\] \{ background-color: #9ca3af; \}/, 'feature bullets are grey');
+  assert.match(pm, /\.pm button\[class\*="text-\[#b7410e\]"\]/, 'size-chart links are ink');
+  const loose = pm.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '').split('}').map((r) => r.split('{')[0].trim()).filter(Boolean)
+    .filter((r) => !r.split(',').every((p) => /\.pm|body:has\(\.pm\)|html:has\(\.pm\)|\.pn-/.test(p.trim())));
+  assert.deepEqual(loose, [], 'every project-mode rule is scoped');
 });
