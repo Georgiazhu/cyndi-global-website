@@ -19,7 +19,7 @@ const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const day = (v) => String(v || '').slice(0, 10);
 const lower = lowerStatus;
 
-function parseLines(raw) {
+export function parseLines(raw) {
   let list = [];
   try { const v = JSON.parse(raw || '[]'); if (Array.isArray(v)) list = v; } catch { list = []; }
   return list.map((it) => {

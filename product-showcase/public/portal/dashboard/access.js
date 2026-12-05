@@ -10,6 +10,7 @@
  *
  * NAV_ITEMS is THE list of the Portal navigation: keys, labels, order and capabilities. The markup in index.html has the same items in
  * the same order, and the Catalog app's PortalNav.jsx (PORTAL_ITEMS) the same list; tests/portal-nav.test.mjs compares all three.
+ * MENU_ITEMS is the user menu's list (Order history); the Catalog app's PortalNav.jsx has the same entry. Logout is always shown.
  * The nav is rendered hidden (.nav-pending) and shown once, after the visibility is decided, so no item appears and then vanishes.
  * No innerHTML, no server value is written into the page.
  */
@@ -22,13 +23,17 @@
     { key: 'inventory', label: 'Inventory', any: ['inventory.view'] },
     { key: 'team', label: 'Team', any: ['users.manage'] },
   ];
+  // The user menu (top right) is not part of the navigation: Logout is always there, Order history needs order.view (client_admin).
+  var MENU_ITEMS = [
+    { key: 'order-history', label: 'Order history', any: ['order.view'] },
+  ];
   var TABS = {
     projects: ['shortlist.view'],
     requisitions: ['redemption.manage', 'delivery.plan'],
     inventory: ['inventory.view'],
     team: ['users.manage'],
   };
-  if (typeof window !== 'undefined') window.CyndiNav = { items: NAV_ITEMS };
+  if (typeof window !== 'undefined') window.CyndiNav = { items: NAV_ITEMS, menu: MENU_ITEMS };
   function reveal() {
     var nav = document.querySelector('.mainnav nav');
     if (nav) nav.classList.remove('nav-pending');
@@ -67,6 +72,13 @@
         btn.classList.add('hidden');
         btn.setAttribute('aria-hidden', 'true');
         btn.disabled = true;
+      });
+      MENU_ITEMS.forEach(function (m) {
+        var el = document.querySelector('.usermenu [data-menu="' + m.key + '"]');
+        if (!el) return;
+        var on = has(caps, m.any);
+        el.classList.toggle('hidden', !on);
+        if (on) el.removeAttribute('aria-hidden'); else el.setAttribute('aria-hidden', 'true');
       });
       // The page opens on Projects; if that tab is gone, open the first tab that is left.
       var active = document.querySelector('.mainnav [data-view].active');

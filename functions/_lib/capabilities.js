@@ -102,6 +102,7 @@ export const PLANNED_ENDPOINT_CAPABILITIES = Object.freeze({
   'GET /api/client/projects': 'shortlist.view',
   'GET /api/client/projects/:no': 'shortlist.view',
   'GET /api/client/projects/:no/orders': 'shortlist.view', // status for every member; lines with order.view; amounts with order.view + price.view
+  'GET /api/client/order-history': 'order.view', // the user menu Order history: legacy Catalog orders of the company; amounts also need price.view
   'GET /api/client/mockups': 'mockup.view',
   'GET /api/client/mockup-files/:id': 'mockup.view',
   'POST /api/client/mockups/:id/comments': 'mockup.comment',

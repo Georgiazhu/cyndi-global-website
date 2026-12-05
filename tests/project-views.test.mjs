@@ -807,8 +807,16 @@ test('legacy ?view=purchase-orders and ?view=orders open Projects; ?order=ORD-..
   assert.equal(hit.P.state.ui.order.orderNo, 'ORD-26-004-02', 'that order is the selected one');
   const miss = await page({ search: '?view=purchase-orders&order=ORD-26-777-01' });
   assert.deepEqual(miss.views.at(-1), ['projects', null], 'no such project in this company');
-  const cat = await page({ search: '?view=orders&order=SHOWCASE-20260101-001' });
-  assert.deepEqual(cat.views.at(-1), ['projects', null], 'a Catalog order has no project: Projects until Order history exists');
+  for (const no of ['SHOWCASE-20260101-001', 'SC-20260202-ABC123']) {
+    const cat = await page({ search: `?view=orders&order=${no}` });
+    assert.deepEqual(cat.views.at(-1), ['order-history', null], `a Catalog order (${no}) has no project: it opens Order history`);
+  }
+  const plain = await page({ search: '?view=order-history' });
+  assert.deepEqual(plain.views.at(-1), ['order-history', null], 'the menu address opens Order history for order.view');
+  for (const search of ['?view=order-history', '?view=orders&order=SC-20260202-ABC123']) {
+    const denied = await page({ search, caps: VIEWER });
+    assert.deepEqual(denied.views.at(-1), ['projects', null], `no order.view: ${search} opens Projects`);
+  }
 });
 test('static: the order step builds DOM only, keeps no promise at module level, and the nav has no Purchase Orders item', () => {
   const pv = read('portal/dashboard/project-views.js');

@@ -508,13 +508,19 @@
     }
     if (v === 'purchase-orders' || v === 'orders') { legacyOrderLink(q.get('order') || q.get('orderNo') || ''); return; } // the Purchase Orders tab is gone
     var target = v === 'requisitions' ? 'portals' : v;
-    var screens = { projects: 1, portals: 1, inventory: 1, team: 1 };
+    if (v === 'order-history' && S.known && !can('order.view')) { setView('projects'); return; } // the server refuses it too
+    var screens = { projects: 1, portals: 1, inventory: 1, team: 1, 'order-history': 1 };
     setView(Object.prototype.hasOwnProperty.call(screens, target) ? target : 'projects'); // the old Dashboard address opens Projects
   }
   // Old ?view=purchase-orders / ?view=orders links open Projects. A link to one order (?order=ORD-26-012-01) opens that order's project when the
-  // company has it (the order number ends with the project's last digits); anything else (a Catalog order, an unknown number) opens Projects,
-  // until Order history exists.
+  // company has it (the order number ends with the project's last digits). A Catalog order (SHOWCASE- / SC-, it has no project) opens Order history
+  // for members who may see it; anything else (an unknown number, no order number) opens Projects.
   function legacyOrderLink(orderNo) {
+    if (/^(SHOWCASE|SC)-/i.test(String(orderNo || ''))) {
+      if (S.known && !can('order.view')) { setView('projects'); return; }
+      setView('order-history');
+      return;
+    }
     var m = /^ORD-\d{2}-(\d{3,})-\d{2,}$/.exec(String(orderNo || '').toUpperCase());
     if (!m || (S.known && !can('shortlist.view'))) { setView('projects'); return; }
     var find = function () { return ((S.list && S.list.projects) || []).filter(function (p) { return String(p.projectNo).split('-').pop() === m[1]; })[0]; };

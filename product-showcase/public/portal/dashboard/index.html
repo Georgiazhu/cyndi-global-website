@@ -35,7 +35,13 @@ a.logo:hover{opacity:.82}
 .avatar{width:28px;height:28px;border-radius:50%;background:var(--muted);color:#fff;display:grid;place-items:center;font-size:10.5px;font-weight:700}
 .user-meta{font-size:10.5px;line-height:1.25;color:var(--ink2)}
 .user-meta small{display:block;color:var(--muted);font-size:9.5px}
-.user-meta a{font-size:9.5px;text-decoration:underline}
+.usermenu{position:relative}
+.um-btn{display:flex;align-items:center;gap:8px;border:0;background:none;padding:4px 6px;border-radius:8px;cursor:pointer;font-family:inherit;text-align:left}
+.um-btn:hover,.um-btn[aria-expanded="true"]{background:var(--band)}
+.um-caret{width:6px;height:6px;border-right:1.5px solid var(--muted);border-bottom:1.5px solid var(--muted);transform:rotate(45deg);margin:-3px 2px 0 2px}
+.um-list{position:absolute;right:0;top:calc(100% + 4px);min-width:180px;background:#fff;border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 24px rgba(17,20,24,.12);padding:4px;z-index:50;display:flex;flex-direction:column}
+.um-list a{padding:8px 12px;font-size:12.5px;color:var(--ink);text-decoration:none;border-radius:6px}
+.um-list a:hover,.um-list a:focus{background:var(--band);outline:none}
 
 .wrap{max-width:1120px;margin:0 auto;padding:26px 24px 70px}
 .view{display:none}
@@ -192,7 +198,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261209a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261210a" />
 </head>
 <body>
 
@@ -205,7 +211,13 @@ tr:last-child td{border-bottom:0}
     <button data-view="inventory">Inventory</button>
     <button data-view="team" id="navTabTeam" class="hidden">Team</button>
   </nav>
-  <div class="right"><span class="avatar">AL</span><span class="user-meta">Alex Lin<small>alex.lin@cyndiglobal.com</small><a href="#" onclick="portalExit(event)">Logout</a></span></div>
+  <div class="right usermenu" id="userMenu">
+    <button type="button" class="um-btn" id="umBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="umList" aria-label="Account menu"><span class="avatar">AL</span><span class="user-meta">Alex Lin<small>alex.lin@cyndiglobal.com</small></span><span class="um-caret" aria-hidden="true"></span></button>
+    <div class="um-list hidden" id="umList" role="menu" aria-label="Account">
+      <a role="menuitem" href="/portal/dashboard/?view=order-history" data-menu="order-history" class="hidden" aria-hidden="true">Order history</a>
+      <a role="menuitem" href="#" id="lg" onclick="portalExit(event)">Logout</a>
+    </div>
+  </div>
 </div>
 
 <div class="wrap">
@@ -232,6 +244,8 @@ tr:last-child td{border-bottom:0}
 <section class="view" id="view-tab-mockups" aria-label="Mockups"></section>
 <!-- TEAM TAB (users.manage; filled by team-tab.js) -->
 <section class="view" id="view-team" aria-label="Team"></section>
+<!-- ORDER HISTORY (user menu, order.view; filled by user-menu.js): the company's legacy Catalog orders, read only -->
+<section class="view" id="view-order-history" aria-label="Order history"></section>
 <!-- PROJECT DETAILS (summary and recent activity, collapsed) under the step content of a project page opened without a step -->
 <div id="projectDetails" class="hidden"></div>
 
@@ -427,6 +441,7 @@ async function act(body,after){
 
 function navKeyOf(v,project){
   if(project)return 'projects';
+  if(v==='order-history')return ''; // reached from the user menu, not from the top nav
   return {portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
 }
 function setView(v,opts){
@@ -832,16 +847,17 @@ setInterval(()=>{if(!document.hidden)load()},30000);
     var name=u.displayName||u.email||'Client';
     var initials=name.trim().split(/\s+/).slice(0,2).map(function(w){return w.charAt(0).toUpperCase();}).join('');
     document.querySelector('.mainnav .avatar').textContent=initials;
-    document.querySelector('.mainnav .user-meta').innerHTML=esc(name)+'<small>'+esc(u.email||'')+'</small><a href="#" id="lg" onclick="portalExit(event)">Logout</a>';
+    document.querySelector('.mainnav .user-meta').innerHTML=esc(name)+'<small>'+esc(u.email||'')+'</small>';
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261209a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261209a"></script>
-<script src="/portal/dashboard/project-views.js?v=20261209a"></script>
-<script src="/portal/dashboard/item-views.js?v=20261209a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261209a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261209a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261209a"></script>
+<script src="/portal/dashboard/access.js?v=20261210a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261210a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261210a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261210a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261210a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261210a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261210a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20261210a"></script>
 </body>
 </html>
