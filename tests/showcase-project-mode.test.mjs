@@ -50,8 +50,9 @@ test('project cards: all the product information of the normal card, one button,
   assert.match(card, /<CardDetails product=\{product\} pricing=\{pricing\} showPriceText=\{canSeePrice\}/);
   assert.match(card, /const pricing = canSeePrice \? product\.pricing \|\| \[\] : \[\]/, 'price data only with price.view');
   assert.match(det, /\{showPriceText && <PriceDetails/, 'price includes and notes only where prices are shown');
-  assert.match(parts, /sc-clamp-3/); assert.match(parts, /scrollHeight > el\.clientHeight/, 'View more only when the text overflows');
-  assert.match(parts, /View more/); assert.match(parts, /View less/); assert.match(parts, /View \$\{extra\} more/); assert.match(parts, /i >= limit && !open \? 'sr-only'/, 'hidden bullets stay readable for screen readers');
+  assert.match(parts, /sc-desc-clamp/); assert.match(parts, /scrollHeight > el\.clientHeight/, 'View more only when the text overflows'); assert.match(parts, /export function DescriptionBlock/, 'description and features are ONE block');
+  assert.match(parts, /View more/); assert.match(parts, /View less/); assert.match(det, /<DescriptionBlock description=\{product\.description\} features=\{product\.features \|\| \[\]\} \/>/);
+  assert.match(read('src/index.css'), /\.sc-desc \{ line-height: 18px; \}\s*\.sc-desc-clamp \{ max-height: 90px; overflow: hidden; \}/, '5 lines of 18 px');
   assert.match(parts, /Price details/); assert.match(parts, /sc-tierpills/);
   const css = read('src/index.css');
   assert.match(css, /\.sc-compact \.detail-wrapper img[^}]*aspect-ratio: 4 \/ 3; max-height: 220px/); assert.match(css, /\.sc-compact \.cart-action \{[^}]*margin-top: auto/, 'the button is pinned to the bottom');
@@ -175,13 +176,14 @@ test('top navigation: the Portal items in the Portal order for the role, line ic
     assert.deepEqual(nav.visibleItems(['users.manage', 'inventory.view']).map((i) => i.label), ['Showcase', 'Inventory', 'Team']);
   }
 });
-test('project cover: the project\'s own information replaces the company cover; the original cover stays outside project mode; slim price notice', { skip }, () => {
+test('project summary line: one muted line instead of the cover (no eyebrow, big title or tiles); the pills and the slim price notice stay', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /<ProjectHero title=\{projectCtx\.title\} projectNo=\{projectNo\} company=\{projectCtx\.company\} stats=\{heroStats\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\) : \(\s*<ShowcaseHeader/, 'the old cover is the fallback outside project mode');
-  for (const label of ['Delivery target', 'Products in this showcase', 'Categories', 'Your Shortlist', 'Curated by Cyndi']) assert.match(app, new RegExp(`label: '${label}'`), label);
-  assert.match(app, /projectCtx\?\.publishedAt/); assert.match(app, /projectCtx\?\.neededBy/);
+  assert.match(app, /<ProjectHero left=\{summaryLeft\} right=\{summaryRight\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\) : \(\s*<ShowcaseHeader/, 'the old cover is the fallback outside project mode');
+  assert.match(app, /Delivery target \$\{projectCtx\.neededBy\}/); assert.match(app, /Curated by Cyndi \$\{String\(projectCtx\.publishedAt\)\.slice\(0, 10\)\}/);
+  assert.match(app, /Your Shortlist: \$\{plural\(draftProducts, 'product'\)\} · \$\{draftPcs\.toLocaleString\('en-US'\)\} pcs/);
   const hero = read('src/components/ProjectHero.jsx');
-  assert.match(hero, /Project Showcase/); assert.match(hero, /\[projectNo, company\]\.filter\(Boolean\)\.join\(' · '\)/); assert.match(hero, /s\.value\)/, 'empty tiles are left out');
+  assert.ok(!/Project Showcase<|pm-eyebrow|pm-stat|<h1/.test(hero), 'no eyebrow, title or tiles'); assert.match(hero, /left\.filter\(Boolean\)/); assert.match(hero, /parts\.join\(' · '\)/);
+  assert.match(read('src/index.css'), /\.pm \.pm-summary-in \{[^}]*min-height: 40px; font-size: 13px; color: #6b7280/);
   assert.match(hero, /Prices are indicative unit prices, pre-tax and pre-shipping, and may change without notice\./);
   assert.match(app, /<PriceNotice \/>/);
   assert.match(read('src/data/selection.js'), /neededBy: data\.project\.neededBy/);
