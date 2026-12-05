@@ -29,8 +29,11 @@ export async function onRequestGet({ request, env }) {
 
   if (!q) return json({ error: 'Please enter a tracking number or product number.' }, 400, headers);
 
-  // 明确是顺丰单号：直接走顺丰国际通道
+  // 明确是顺丰单号：先查后台人工录入的静态记录；未命中再走顺丰实时通道。
+  // 这样即使顺丰 API 尚未开通，已录入的 SF 单号也能在客服页查到轨迹。
   if (looksLikeSFNo(q)) {
+    const local = await queryLocal(q, env);
+    if (local.found) return respond(local, headers);
     return respond(await querySF({ trackingNo: q, phoneLast4: phone, env }), headers);
   }
 
