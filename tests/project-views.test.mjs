@@ -602,3 +602,19 @@ test('round-7 colours: cool base, ink buttons, meaning colours as soft pills; no
   assert.match(css, /--ok:#22C55E/);
   for (const warm of ['#8C7B66', '#E7E3DC', '#F5F1EA', '#C4763B', '#4A443E', '#FDFBF9']) assert.ok(!css.toLowerCase().includes(warm.toLowerCase()), warm + ' is gone');
 });
+test('Board cards stack vertically (stepper on its own row, text below, footer with the date); the account pages use the cool colour tokens and ink pill buttons', () => {
+  const css = read('portal/dashboard/tabs.css');
+  assert.match(css, /\.ps-card \.ps-prog\{display:block/);
+  assert.match(css, /\.ps-card \.ps-mini\{display:flex;width:126px;margin-bottom:8px\}/);
+  assert.match(css, /\.ps-card-foot\{[^}]*border-top:1px solid #F1F3F6/);
+  for (const dir of ['login', 'register', 'accept-invite', 'forgot-password', 'reset-password', 'setup-password', 'no-access']) {
+    const page = read(`portal/${dir}/index.html`);
+    const style = page.match(/<style>([\s\S]*?)<\/style>/)[1];
+    assert.match(style, /--bg:#F6F7F9/, dir);
+    assert.match(style, /--ink:#111418/, dir);
+    assert.ok(!/8C7B66|F5F1EA|e4ddd1|1c1917/i.test(page), dir + ': no warm colours left');
+    assert.match(style, /a:focus-visible\{outline:2px solid #111418/, dir);
+    if (/class="btn"/.test(page)) assert.match(style, /border-radius:999px;background:var\(--ink\)/, dir + ': ink pill button');
+    assert.ok(/cyndi-logo/.test(page), dir + ': logo kept');
+  }
+});

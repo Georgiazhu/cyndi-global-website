@@ -507,3 +507,11 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px #F3F4F6}
 .ps-col .ps-empty{padding:8px 4px}
 @media(max-width:860px){.ps-board{grid-template-columns:repeat(3,minmax(270px,82%));scroll-snap-type:x proximity}.ps-col{scroll-snap-align:start}}
 @media(max-width:640px){.ps-toolbar-right{width:100%}.ps-toolbar-right .ps-search{flex:1 1 100%}}
+
+/* Board cards: everything stacked, full card width */
+.ps-card{gap:4px;padding:12px 14px}
+.ps-card .ps-prog{display:block;margin-top:8px}
+.ps-card .ps-mini{display:flex;width:126px;margin-bottom:8px}
+.ps-card .ps-prog-txt{min-width:0;gap:2px}
+.ps-card .ps-prog-stage,.ps-card .ps-prog-next{white-space:normal}
+.ps-card-foot{margin-top:6px;padding-top:8px;border-top:1px solid #F1F3F6}
