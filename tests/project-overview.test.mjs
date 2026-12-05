@@ -44,7 +44,7 @@ async function world() {
 }
 const byNo = (body) => Object.fromEntries(body.projects.map((p) => [p.projectNo, p]));
 
-test('list: the caller\'s company only, every project with six steps, waiting on and next action; another company\'s project is absent', async () => {
+test('list: the caller\'s company only, every project with five steps, waiting on and next action; another company\'s project is absent', async () => {
   const w = await world();
   const res = await list(w, 'admin');
   assert.equal(res.status, 200);
@@ -54,7 +54,7 @@ test('list: the caller\'s company only, every project with six steps, waiting on
   assert.ok(!body.projects.some((p) => p.projectNo === w.other), 'company B is not in the list');
   assert.equal(body.truncated, false);
   const p = byNo(body);
-  assert.deepEqual(p[w.projectNo].steps.map((s) => s.state), ['done', 'current', 'locked', 'locked', 'locked', 'unavailable']);
+  assert.deepEqual(p[w.projectNo].steps.map((s) => s.state), ['current', 'locked', 'locked', 'locked', 'unavailable']);
   assert.equal(p[w.projectNo].nextAction.label, 'Pick products');
   assert.equal(p[w.waiting].waitingOn, 'cyndi');
   assert.equal(p[w.waiting].nextAction, null);
@@ -74,7 +74,7 @@ test('list: a role sees its own tasks (designer: pick only, no approvals), the v
   const viewer = await jsonOf(await list(w, 'viewer'));
   assert.deepEqual(viewer.tasks, []);
   assert.equal(byNo(viewer)[w.review].mockups, undefined, 'no mockup counts without mockup.view');
-  assert.equal(byNo(viewer)[w.review].steps[3].state, 'current', 'but the status is visible');
+  assert.equal(byNo(viewer)[w.review].steps[2].state, 'current', 'but the status is visible');
   for (const who of ['admin', 'designer', 'viewer', 'shared']) {
     const body = await jsonOf(await list(w, who));
     assert.deepEqual([...keysOf(body)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k)), [], `${who}: no price or stock key`);
@@ -87,7 +87,7 @@ test('list: closed projects are listed with waiting on Closed or Completed; the 
   const body = await jsonOf(await list(w, 'admin'));
   assert.equal(byNo(body)[w.waiting].waitingOn, 'closed');
   assert.equal(byNo(body)[w.waiting].badge.text, 'Closed');
-  assert.deepEqual(byNo(body)[w.waiting].steps.map((s) => s.canAct), [false, false, false, false, false, false]);
+  assert.deepEqual(byNo(body)[w.waiting].steps.map((s) => s.canAct), [false, false, false, false, false]);
   const caps = capsForRole('client_admin');
   const out = await listClientProjects(w.db, { clientId: CLIENT_A, caps, companyName: 'Company A' });
   assert.equal(out.projects.length <= MAX_PROJECTS, true);
@@ -154,7 +154,7 @@ test('mockup counts of the detail follow mockup.view', async () => {
   assert.deepEqual(d.project.mockups, { submitted: 1, withCyndi: 1, approved: 0 });
   const v = await jsonOf(await one(w, 'viewer', w.review));
   assert.equal(v.project.mockups, undefined);
-  assert.equal(v.project.steps[3].state, 'current');
+  assert.equal(v.project.steps[2].state, 'current');
 });
 test('POST /api/client/projects is retired for every caller (the create path is Cyndi\'s admin)', async () => {
   const w = await world();

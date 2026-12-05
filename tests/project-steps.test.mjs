@@ -16,29 +16,29 @@ const draft = (lines = 2) => ({ status: 'draft', lines, units: lines * 10, revis
 const confirmed = { status: 'confirmed', lines: 3, units: 30, revision: 2 };
 const states = (r) => r.steps.map((s) => s.state);
 
-// [name, facts, expected states of brief..invoice, waitingOn, next action label|null, next action step|null]
+// [name, facts, expected states of showcase..invoice, waitingOn, next action label|null, next action step|null]
 const TABLE = [
-  ['BRIEF, no published list', facts(), ['done', 'waiting', 'locked', 'locked', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['SHOWCASE phase but the list is not published', facts({ phase: 'SHOWCASE' }), ['done', 'waiting', 'locked', 'locked', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['list published, no sheet', facts({ showcase: published }), ['done', 'current', 'locked', 'locked', 'locked', 'unavailable'], 'you', 'Pick products', 'showcase'],
-  ['list published, empty draft sheet', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(0) }), ['done', 'current', 'locked', 'locked', 'locked', 'unavailable'], 'you', 'Pick products', 'showcase'],
-  ['draft with lines', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(2) }), ['done', 'done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
-  ['confirmed, mockups still pending Cyndi', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { todo: 2 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['confirmed, mockups returned', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { returned: 1, approved: 1 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['confirmed, one mockup submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1, todo: 1 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
-  ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 3 mockups', 'mockups'],
-  ['reopened after confirm (draft with lines)', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: draft(2) }), ['done', 'done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
-  ['all mockups approved', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'you', 'Confirm order', 'order'],
-  ['phase MOCKUP_APPROVED but one mockup is not approved (counts)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, submitted: 1 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
-  ['phase MOCKUP_APPROVED but a mockup is still with Cyndi', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, returned: 1 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['phase MOCKUP_APPROVED but the project has no mockup at all', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: {} }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['phase MOCKUP_APPROVED, the server says Gate 2 is closed (all approved but another revision)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 }, gate2: { ok: false, approved: 0, total: 3 } }), ['done', 'done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['order confirmed', facts({ phase: 'ORDER_CONFIRMED', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
-  ['older single-order project (status completed, phase ORDER_CONFIRMED) stays open', facts({ phase: 'ORDER_CONFIRMED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
-  ['completed', facts({ phase: 'COMPLETED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'done', 'unavailable'], 'completed', null, null],
-  ['cancelled early', facts({ phase: 'CANCELLED', status: 'cancelled' }), ['done', 'locked', 'locked', 'locked', 'locked', 'unavailable'], 'closed', null, null],
-  ['cancelled after the Shortlist', facts({ phase: 'CANCELLED', status: 'cancelled', showcase: published, sheet: confirmed }), ['done', 'done', 'done', 'locked', 'locked', 'unavailable'], 'closed', null, null],
-  ['archived', facts({ phase: 'SHOWCASE', status: 'archived', showcase: published }), ['done', 'done', 'locked', 'locked', 'locked', 'unavailable'], 'closed', null, null],
+  ['BRIEF, no published list', facts(), ['waiting', 'locked', 'locked', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['SHOWCASE phase but the list is not published', facts({ phase: 'SHOWCASE' }), ['waiting', 'locked', 'locked', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['list published, no sheet', facts({ showcase: published }), ['current', 'locked', 'locked', 'locked', 'unavailable'], 'you', 'Pick products', 'showcase'],
+  ['list published, empty draft sheet', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(0) }), ['current', 'locked', 'locked', 'locked', 'unavailable'], 'you', 'Pick products', 'showcase'],
+  ['draft with lines', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(2) }), ['done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
+  ['confirmed, mockups still pending Cyndi', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { todo: 2 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['confirmed, mockups returned', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { returned: 1, approved: 1 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['confirmed, one mockup submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1, todo: 1 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
+  ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 3 mockups', 'mockups'],
+  ['reopened after confirm (draft with lines)', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: draft(2) }), ['done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
+  ['all mockups approved', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ['done', 'done', 'done', 'current', 'unavailable'], 'you', 'Confirm order', 'order'],
+  ['phase MOCKUP_APPROVED but one mockup is not approved (counts)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, submitted: 1 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
+  ['phase MOCKUP_APPROVED but a mockup is still with Cyndi', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, returned: 1 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['phase MOCKUP_APPROVED but the project has no mockup at all', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: {} }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['phase MOCKUP_APPROVED, the server says Gate 2 is closed (all approved but another revision)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 }, gate2: { ok: false, approved: 0, total: 3 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
+  ['order confirmed', facts({ phase: 'ORDER_CONFIRMED', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
+  ['older single-order project (status completed, phase ORDER_CONFIRMED) stays open', facts({ phase: 'ORDER_CONFIRMED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
+  ['completed', facts({ phase: 'COMPLETED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'unavailable'], 'completed', null, null],
+  ['cancelled early', facts({ phase: 'CANCELLED', status: 'cancelled' }), ['locked', 'locked', 'locked', 'locked', 'unavailable'], 'closed', null, null],
+  ['cancelled after the Shortlist', facts({ phase: 'CANCELLED', status: 'cancelled', showcase: published, sheet: confirmed }), ['done', 'done', 'locked', 'locked', 'unavailable'], 'closed', null, null],
+  ['archived', facts({ phase: 'SHOWCASE', status: 'archived', showcase: published }), ['done', 'locked', 'locked', 'locked', 'unavailable'], 'closed', null, null],
 ];
 for (const [name, f, expected, waitingOn, label, step] of TABLE) {
   test(`steps: ${name}`, () => {
@@ -51,13 +51,13 @@ for (const [name, f, expected, waitingOn, label, step] of TABLE) {
     // exactly one primary action, or none with a grey explanation
     assert.equal(states(r).filter((s) => s === 'current').length, label || r.phase === 'ORDER_CONFIRMED' ? 1 : 0, 'one current step at most');
     if (!label && waitingOn === 'cyndi') assert.match(r.waitingText, /^Waiting for Cyndi: /);
-    assert.equal(r.steps[5].state, 'unavailable');
-    assert.equal(r.steps[5].reason, 'Not available yet');
+    assert.equal(r.steps[4].state, 'unavailable');
+    assert.equal(r.steps[4].reason, 'Not available yet');
   });
 }
 test('steps: Invoice is always greyed "Not available yet", never current or actionable', () => {
   for (const [, f] of TABLE) {
-    const inv = projectSteps(f, ADMIN).steps[5];
+    const inv = projectSteps(f, ADMIN).steps[4];
     assert.deepEqual([inv.state, inv.canAct, inv.reason], ['unavailable', false, 'Not available yet']);
   }
 });
@@ -66,10 +66,10 @@ test('steps: with orders placed the project says "Waiting for Cyndi: producing y
   assert.equal(r.waitingText, 'Waiting for Cyndi: producing your orders');
   assert.deepEqual(r.badge, { text: 'Pending Cyndi', tone: 'wait' });
   assert.equal(r.stage, 'Orders in progress');
-  assert.deepEqual([r.steps[4].state, r.steps[4].canAct], ['current', true]);
-  assert.equal(projectSteps(TABLE.find((t) => t[0] === 'order confirmed')[1], new Set(['shortlist.view'])).steps[4].canAct, false);
+  assert.deepEqual([r.steps[3].state, r.steps[3].canAct], ['current', true]);
+  assert.equal(projectSteps(TABLE.find((t) => t[0] === 'order confirmed')[1], new Set(['shortlist.view'])).steps[3].canAct, false);
   const done = projectSteps(TABLE.find((t) => t[0] === 'completed')[1], ADMIN);
-  assert.deepEqual([done.stage, done.badge.text, done.steps[4].state], ['Completed', 'Completed', 'done']);
+  assert.deepEqual([done.stage, done.badge.text, done.steps[3].state], ['Completed', 'Completed', 'done']);
 });
 test('steps: a submitted mockup takes priority over mockups still pending Cyndi, and says how many are pending Cyndi', () => {
   const r = projectSteps(facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 2, todo: 1, returned: 1 } }), ADMIN);
@@ -79,11 +79,11 @@ test('steps: a submitted mockup takes priority over mockups still pending Cyndi,
 });
 test('steps: if the list is unpublished again after a draft exists, picking stops (Showcase waits) and a confirmed sheet is not affected', () => {
   const back = projectSteps(facts({ phase: 'SHOWCASE', showcase: { published: false, itemCount: 4 }, sheet: draft(2) }), ADMIN);
-  assert.equal(back.steps[1].state, 'waiting');
+  assert.equal(back.steps[0].state, 'waiting');
   assert.equal(back.nextAction, null);
   assert.equal(back.waitingOn, 'cyndi');
   const sealed = projectSteps(facts({ phase: 'SELECTION_CONFIRMED', showcase: { published: false, itemCount: 0 }, sheet: confirmed, mockups: { todo: 1 } }), ADMIN);
-  assert.deepEqual(states(sealed).slice(0, 4), ['done', 'done', 'done', 'waiting']);
+  assert.deepEqual(states(sealed).slice(0, 3), ['done', 'done', 'waiting']);
 });
 test('steps: stage names the step the project is at, stage and waiting-on stay separate', () => {
   assert.equal(projectSteps(facts(), ADMIN).stage, 'Showcase');
@@ -93,10 +93,10 @@ test('steps: stage names the step the project is at, stage and waiting-on stay s
   assert.equal(projectSteps(facts({ phase: 'COMPLETED', status: 'completed' }), ADMIN).stage, 'Completed');
 });
 test('steps: progress counts done steps plus half for the current one', () => {
-  assert.equal(projectSteps(facts(), ADMIN).progress, 1);
-  assert.equal(projectSteps(facts({ showcase: published }), ADMIN).progress, 1.5);
-  assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN).progress, 4.5);
-  assert.equal(projectSteps(facts({ phase: 'COMPLETED', status: 'completed' }), ADMIN).progress, 5);
+  assert.equal(projectSteps(facts(), ADMIN).progress, 0);
+  assert.equal(projectSteps(facts({ showcase: published }), ADMIN).progress, 0.5);
+  assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN).progress, 3.5);
+  assert.equal(projectSteps(facts({ phase: 'COMPLETED', status: 'completed' }), ADMIN).progress, 4);
 });
 test('steps: roles - the same state, but canAct and the reason follow the capability (designer edits, only the admin submits)', () => {
   const pick = facts({ showcase: published });
@@ -117,8 +117,8 @@ test('steps: roles - the same state, but canAct and the reason follow the capabi
   for (const f of [pick, shortlist, mockups, order]) assert.deepEqual(states(projectSteps(f, VIEWER)), states(projectSteps(f, ADMIN)));
   // the step flag matches the next action
   const v = projectSteps(shortlist, VIEWER);
-  assert.equal(v.steps[2].canAct, false);
-  assert.ok(v.steps[2].reason);
+  assert.equal(v.steps[1].canAct, false);
+  assert.ok(v.steps[1].reason);
   assert.equal(projectSteps(shortlist, null).nextAction.canAct, false, 'unknown capabilities: nothing is actionable');
 });
 test('steps: mockup counts appear in text only for a role with mockup.view', () => {
@@ -127,12 +127,12 @@ test('steps: mockup counts appear in text only for a role with mockup.view', () 
   const viewer = projectSteps(f, VIEWER);
   assert.equal(viewer.nextAction.label, 'Review mockups');
   assert.equal(viewer.nextAction.note, undefined);
-  assert.equal(viewer.steps[3].state, 'current', 'the status itself is still visible');
+  assert.equal(viewer.steps[2].state, 'current', 'the status itself is still visible');
 });
 test('steps: junk facts are an early project, never an exception', () => {
   for (const f of [undefined, null, 'x', {}, { phase: 'NOPE' }, { sheet: 5, mockups: 7, showcase: 'yes' }]) {
     const r = projectSteps(f, ADMIN);
-    assert.equal(r.steps.length, 6);
+    assert.equal(r.steps.length, 5);
     assert.ok(['you', 'cyndi', 'completed', 'closed'].includes(r.waitingOn));
   }
 });
@@ -159,4 +159,11 @@ test('steps: Gate 2 not met greys the Purchase order step with "Not yet"', () =>
   assert.equal(r.nextAction.step, 'mockups'); assert.equal(r.badge.text, 'Action needed');
   const ok = projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 }, gate2: { ok: true, approved: 3, total: 3 } }), ADMIN);
   assert.equal(ok.steps.find((s) => s.key === 'order').state, 'current');
+});
+test('steps: five client steps, Brief is not one of them; an unpublished Showcase is the first step, pending Cyndi', () => {
+  const r = projectSteps(facts(), ADMIN);
+  assert.deepEqual(r.steps.map((s) => s.label), ['Showcase', 'Shortlist', 'Mockups', 'Purchase order', 'Invoice']);
+  assert.equal(r.steps.some((s) => s.key === 'brief'), false);
+  assert.deepEqual([r.steps[0].key, r.steps[0].state, r.badge.text], ['showcase', 'waiting', 'Pending Cyndi']);
+  assert.ok(r.progress <= 5);
 });

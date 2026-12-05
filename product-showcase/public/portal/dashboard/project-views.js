@@ -1,8 +1,8 @@
 /*
- * Portal project pages: ONE Projects page (tasks on top, project table below), project overview with the six-step stepper.
+ * Portal project pages: ONE Projects page (tasks on top, project table below), project overview with the five-step stepper.
  * Plain script, no bundler. Everything lives under window.CyndiPortal; it builds on window.CyndiTabs (tabs-common.js).
  *
- *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
+ *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[5], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
  *                                     tasks:[{ type, label, step, projectNo, title }], truncated }
  *   GET /api/client/projects/:no    { project (same fields + brief, deliveryCity), summary, activity[] }
  *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, gate2?:{ok,approved,total}, pieces?:{confirmed,ordered,left}, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, shipment: null|{count,carrier,statusLabel}, lines?, totals?, shipments? }], progress }
@@ -13,7 +13,7 @@
  * them. Steps that are not actionable or wait for Cyndi are greyed: they are <span aria-disabled> with no click handler. Every action is still
  * checked by the server (capability, company, gates).
  *
- * URLs: /portal/dashboard/?project=PRJ-26-003&step=shortlist (steps: brief showcase shortlist mockups order invoice; none = overview).
+ * URLs: /portal/dashboard/?project=PRJ-26-003&step=shortlist (steps: showcase shortlist mockups order invoice; none = overview).
  * The Shortlist, Mockups and Purchase order steps mount the existing Shortlist tab, Mockups tab and order screen under the project header.
  * Server values are only written with textContent / createTextNode (via T.h). No innerHTML in this file. No module-level promise is kept.
  */
@@ -26,7 +26,7 @@
   var loc = global.location || { search: '', hash: '', pathname: '/portal/dashboard/' };
   var enc = encodeURIComponent;
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
-  var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order', 'invoice'];
+  var STEP_KEYS = ['showcase', 'shortlist', 'mockups', 'order', 'invoice'];
   var TABS = [['all', 'All'], ['you', 'Action needed'], ['cyndi', 'Pending Cyndi'], ['done', 'Completed']];
   var STATUS_TEXT = { you: 'Action needed', cyndi: 'Pending Cyndi', completed: 'Completed', closed: 'Closed' };
   var CYNDI_TIP = 'Cyndi is working on this';
@@ -68,7 +68,7 @@
     if (w) return w.replace(/^Waiting for Cyndi:\s*/, 'Cyndi ');
     return p.waitingOn === 'completed' ? 'All steps done' : p.waitingOn === 'closed' ? 'Project closed' : '';
   }
-  // Compact stepper for a table row: six small dots joined by a line (done = check colour, current = accent, rest = grey outline),
+  // Compact stepper for a table row: five small dots joined by a line (done = check colour, current = accent, rest = grey outline),
   // then the stage name and, under it, the next action or waiting text. State also as hidden text and a tooltip.
   function miniProgress(p) {
     var steps = p.steps || [], reach = reachedIndex(steps);
@@ -147,7 +147,7 @@
       return wait.key;
     }
     for (var i = steps.length - 1; i >= 0; i--) if (steps[i].state === 'done') return steps[i].key;
-    return 'brief';
+    return 'showcase';
   }
   // "Project details" under the step content: the summary tiles and the recent activity, collapsed.
   function detailsNode(d) {
@@ -172,12 +172,6 @@
     if (!box) return;
     T.clear(box);
     if (text) { box.appendChild(h('p', { class: 'tb-waiting-label ps-waitline', role: 'status', text: text })); T.show(box, true); } else T.show(box, false);
-  }
-  function briefPanel(d) {
-    var p = d.project, sum = d.summary || {};
-    var row = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), h('b', { text: v || '—' })]); };
-    return [panel('Brief', [h('p', { class: 'hint', text: 'Projects are set up by Cyndi Global. This is the brief as Cyndi entered it.' }),
-      h('div', { class: 'ps-kvs' }, [row('Project', p.title), row('Brief', p.brief), row('Delivery city', sum.deliveryCity), row('Delivery target', sum.deliveryTarget)])])];
   }
   function showcasePanel(d) {
     var p = d.project, s = stepOf(p, 'showcase');
@@ -505,6 +499,11 @@
     });
   }
   function openProject(no, step) {
+    // Brief is no longer a client step: an old ?step=brief address opens the project at the step it is at (and the address is rewritten).
+    if (step === 'brief') {
+      step = 'overview';
+      try { if (global.history && global.history.replaceState) global.history.replaceState(null, '', stepUrl(no)); } catch { /* the page still opens */ }
+    }
     if (STEP_KEYS.indexOf(step) < 0) step = 'overview';
     if (!PROJECT_NO.test(String(no || ''))) { S.cur = null; setView('project', { project: String(no || 'none').slice(0, 40) }); notFoundPanel(); return; }
     if (!S.cur || S.cur.no !== no || S.cur.step !== step) S.mounted = '';
@@ -556,7 +555,6 @@
     if (activeSection() !== 'view-project') setView('project', { project: p.projectNo, step: asked }); // no scroll jump on a refresh; no step in the address stays none
     var nodes;
     if (ord) nodes = ord;
-    else if (step === 'brief') nodes = briefPanel(d);
     else if (step === 'showcase') nodes = showcasePanel(d);
     else if (step === 'mockups' && live) nodes = mockupsStatusPanel(p, s);
     else if (s) nodes = waitingPanel(s);
@@ -628,7 +626,7 @@
     var sec = nodeOf('view-projects');
     if (!sec) return;
     T.clear(sec);
-    sec.appendChild(h('div', { class: 'band' }, [h('h1', { text: 'Projects' }), h('div', { class: 'meta', text: 'Projects are set up by Cyndi Global. Each one moves through Brief, Showcase, Shortlist, Mockups, Purchase order and Invoice.' })]));
+    sec.appendChild(h('div', { class: 'band' }, [h('h1', { text: 'Projects' }), h('div', { class: 'meta', text: 'Projects are set up by Cyndi Global. Each one moves through Showcase, Shortlist, Mockups, Purchase order and Invoice.' })]));
     if (S.list && S.list.noAccess) { sec.appendChild(T.emptyBox('No projects for your role', 'Use the menu above for the parts of the Portal you can open.')); return; }
     if (!S.list) { sec.appendChild(S.listFailed ? listProblem(refreshList) : T.skeleton(4)); return; }
     if (S.listFailed) sec.appendChild(h('div', { class: 'tb-msg tb-msg-warn', role: 'status', text: 'Could not refresh. Showing the last data.' }));
