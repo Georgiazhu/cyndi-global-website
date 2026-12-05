@@ -5,7 +5,9 @@
  *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
  *                                     tasks:[{ type, label, step, projectNo, title }], truncated }
  *   GET /api/client/projects/:no    { project (same fields + brief, deliveryCity), summary, activity[] }
- *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, lines?, totals? }], progress }
+ *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, lines?, totals? }], progress }
+ *   POST /api/portal/dashboard/           { action:'confirmOrder', projectNo, items:[{ lineNo, qty }] } places one batch of the confirmed Shortlist;
+ *                                         { action:'completeProject', projectNo } closes the project by hand (both order.confirm; the server checks again)
  * Project payloads may carry orderProgress { label, orders } (status only, no amounts): shown in the list and the project header.
  * The server decides every step state, who the project waits on and the next action (functions/_lib/project-steps.js); this file only draws
  * them. Steps that are not actionable or wait for Cyndi are greyed: they are <span aria-disabled> with no click handler. Every action is still
@@ -221,12 +223,107 @@
       tr.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } });
       return tr;
     });
-    var nodes = [panel('Purchase orders', [
-      h('p', { class: 'hint', text: 'Orders Cyndi produces for this project. Each order is made from your confirmed Shortlist.' }),
-      h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])])];
+    var nodes = [];
+    var ord = data.ordering || {};
+    if (ord.completed) nodes.push(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'This project is completed. No further orders can be placed.' }));
+    nodes.push(panel('Purchase orders', [
+      h('p', { class: 'hint', text: 'Orders Cyndi produces for this project. Your Shortlist can be produced and shipped in batches, so a project can have several orders.' }),
+      data.orders.length ? h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])
+        : h('p', { class: 'hint', text: 'No purchase order has been placed for this project yet.' })]));
+    if (ord.lines) nodes.push(batchPanel(p, data));
+    if (ord.canComplete) nodes.push(completePanel(p, data));
     if (!(data.access && data.access.lines)) nodes.push(h('p', { class: 'hint', text: 'Products and amounts are visible to your company admin.' }));
-    else { nodes.push(orderDetailPanel(sel, money)); nodes.push(shipmentsPanel(sel)); }
+    else if (sel) { nodes.push(orderDetailPanel(sel, money)); nodes.push(shipmentsPanel(sel)); }
     return nodes;
+  }
+  // ---- batches: what of the confirmed Shortlist is ordered, and the form for the next order ----
+  function batchState(no, lines) {
+    if (!S.ui.batch || S.ui.batch.no !== no) {
+      var q = {};
+      lines.forEach(function (l) { q[l.lineNo] = l.remaining; });
+      S.ui.batch = { no: no, qty: q };
+    }
+    return S.ui.batch;
+  }
+  function batchPanel(p, data) {
+    var ord = data.ordering, lines = ord.lines, st = batchState(p.projectNo, lines), can1 = !!ord.canOrder;
+    var head = ['Product', 'Colour', 'Size', 'Confirmed', 'Ordered', 'Left'].concat(can1 ? ['This order'] : []);
+    var total = h('b', { text: '' }), btn = null;
+    function pieces() { return lines.reduce(function (n, l) { return n + (st.qty[l.lineNo] > 0 ? st.qty[l.lineNo] : 0); }, 0); }
+    function sync() { var n = pieces(); total.textContent = n + (n === 1 ? ' piece' : ' pieces'); if (btn) btn.disabled = n < 1; }
+    var rows = lines.map(function (l) {
+      var ordered = l.orders && l.orders.length ? l.ordered + ' (' + l.orders.map(function (o) { return o.orderNo.replace(/^ORD-\d+-\d+-/, '#') + ': ' + o.qty; }).join(', ') + ')' : String(l.ordered);
+      var cells = [h('td', null, [h('b', { text: l.name }), h('div', { class: 'ps-row-sub', text: l.sku })]), h('td', { text: l.color || '\u2014' }), h('td', { text: l.size || '\u2014' }),
+        h('td', { text: String(l.confirmed) }), h('td', { text: ordered }), h('td', { text: String(l.remaining) })];
+      if (can1) {
+        var inp = h('input', { type: 'number', min: '0', max: String(l.remaining), step: '1', value: String(st.qty[l.lineNo] || 0), disabled: l.remaining < 1, 'aria-label': 'Pieces of ' + l.name + ' in this order' });
+        inp.addEventListener('input', function () {
+          var v = Math.floor(Number(inp.value));
+          st.qty[l.lineNo] = isFinite(v) && v > 0 ? Math.min(v, l.remaining) : 0;
+          sync();
+        });
+        cells.push(h('td', null, inp));
+      }
+      return h('tr', null, cells);
+    });
+    var body = [h('p', { class: 'hint', text: 'Pieces of your confirmed Shortlist, per line. Cancelled orders give their pieces back.' }),
+      h('table', null, [h('thead', null, h('tr', null, head.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows)])];
+    if (can1) {
+      btn = h('button', { type: 'button', class: 'btn small', text: data.orders.length ? 'Place another order' : 'Place purchase order', onclick: function () { placeOrderDialog(p, data, st); } });
+      body.push(h('div', { class: 'sl-footer' }, [h('span', null, ['This order: ', total]), btn]));
+      body.push(h('p', { class: 'hint', text: 'Quantities and prices come from your confirmed Shortlist. Cyndi adds setup and per-piece decoration fees afterwards.' }));
+    } else if (ord.allOrdered && !ord.completed) {
+      body.push(h('p', { class: 'hint', text: 'Every piece of your Shortlist is on an order. The project stays open until it is marked as completed.' }));
+    } else if (!ord.completed && !can('order.confirm')) {
+      body.push(h('p', { class: 'hint', text: 'Only your company admin can place orders.' }));
+    }
+    sync();
+    return panel('Shortlist by order', body);
+  }
+  function afterOrderChange(no) {
+    S.ui.batch = null;
+    delete S.orders[no];
+    loadOrders(no);
+    var my = ++S.seq;
+    return fetchDetail(no).then(function (r) { if (my === S.seq && r.kind === 'ok' && S.cur && S.cur.no === no) draw(S.detail[no]); });
+  }
+  function placeOrderDialog(p, data, st) {
+    var items = data.ordering.lines.filter(function (l) { return st.qty[l.lineNo] > 0; }).map(function (l) { return { lineNo: l.lineNo, qty: st.qty[l.lineNo] }; });
+    var n = items.reduce(function (a, e) { return a + e.qty; }, 0);
+    if (!items.length) return;
+    T.openModal({
+      title: 'Place purchase order', confirmLabel: 'Place order',
+      body: h('div', null, [h('p', { text: 'Place a purchase order for ' + n + (n === 1 ? ' piece' : ' pieces') + ' of ' + (p.title || p.projectNo) + '? Cyndi starts producing it right away.' }),
+        h('p', { class: 'tb-hint', text: 'The pieces you leave out stay available for a later order.' })]),
+      onConfirm: function () {
+        return T.request('POST', '/api/portal/dashboard/', { action: 'confirmOrder', projectNo: p.projectNo, items: items }).then(function (r) {
+          if (r.kind === 'ok') { afterOrderChange(p.projectNo); return { ok: true }; }
+          if (r.kind === 'auth') { T.goLogin(); return { ok: true }; }
+          if (r.kind === 'conflict') afterOrderChange(p.projectNo); // the numbers on screen are old: show the current ones behind the dialog
+          return { ok: false, message: T.actionMessage(r, 'place this order') };
+        });
+      }
+    });
+  }
+  function completePanel(p, data) {
+    return panel('Close the project', [
+      h('p', { class: 'hint', text: 'When every batch is produced and delivered, mark the project as completed. No further orders can be placed afterwards.' }),
+      h('button', { type: 'button', class: 'btn gray small', text: 'Mark project as completed', onclick: function () { completeDialog(p, data); } })]);
+  }
+  function completeDialog(p, data) {
+    var left = ((data.ordering && data.ordering.lines) || []).reduce(function (n, l) { return n + l.remaining; }, 0);
+    var kids = [h('p', { text: 'Mark ' + (p.title || p.projectNo) + ' as completed? No further orders can be placed afterwards. This cannot be undone here.' })];
+    if (left > 0) kids.push(h('p', { class: 'tb-hint', text: left + (left === 1 ? ' piece' : ' pieces') + ' of your Shortlist ' + (left === 1 ? 'has' : 'have') + ' not been ordered.' }));
+    T.openModal({
+      title: 'Mark project as completed', confirmLabel: 'Mark as completed', body: h('div', null, kids),
+      onConfirm: function () {
+        return T.request('POST', '/api/portal/dashboard/', { action: 'completeProject', projectNo: p.projectNo }).then(function (r) {
+          if (r.kind === 'ok') { afterOrderChange(p.projectNo); return { ok: true }; }
+          if (r.kind === 'auth') { T.goLogin(); return { ok: true }; }
+          return { ok: false, message: T.actionMessage(r, 'complete this project') };
+        });
+      }
+    });
   }
   // Shipments of an order (factory to warehouse): status, carrier, tracking number / link, status timeline (newest first), photos. Text only goes in as text; URLs go through h() / safeUrl.
   var SHIP_PILL = { delivered: 'pill green', exception: 'pill tb-muted' };
@@ -361,8 +458,7 @@
     if (step === 'order' && live) {
       var os = S.orders[p.projectNo];
       if (!os) { loadOrders(p.projectNo); ord = [T.skeleton(3)]; }
-      else if (os.data && os.data.orders.length) ord = orderListPanel(p, os.data);
-      else if (os.data) mount = 'order';
+      else if (os.data) ord = orderListPanel(p, os.data);
       else ord = [T.stateBox(os.failed, { onRetry: function () { delete S.orders[p.projectNo]; draw(S.detail[p.projectNo]); } })];
     }
     // the grey "Waiting for Cyndi: ..." line (project-level text) above content that is read-only because Cyndi has the turn

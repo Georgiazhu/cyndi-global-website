@@ -17,7 +17,7 @@
 import { getAdminSecret, isAuthenticated, json, readSession } from '../../_lib/auth.js';
 import {
   listAdminProjects, adminCreateProject,
-  adminCreateOrder, adminCreateOrderForClient, adminPreviewClientOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
+  adminCreateOrder, adminCreateOrderForClient, adminCompleteProject, adminPreviewClientOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
 } from '../../_lib/dashboard.js';
 import { clientIdOfMember } from '../../_lib/client-scope.js';
 
@@ -139,7 +139,13 @@ export async function onRequestPost({ request, env }) {
       case 'createOrderForClient': {
         // Cyndi creates the order on behalf of the client: the same gated path as the client's confirmOrder. Only projectNo and the unit prices are read.
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
-        out = await adminCreateOrderForClient(env.DB, body.projectNo, body.unitPrices, sessionUser);
+        out = await adminCreateOrderForClient(env.DB, body.projectNo, body.unitPrices, sessionUser, body.items);
+        break;
+      }
+      case 'completeProject': {
+        // Cyndi closes the project by hand (same rules as the client admin's "Mark project as completed").
+        if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
+        out = await adminCompleteProject(env.DB, body.projectNo, sessionUser);
         break;
       }
       case 'updateOrderPricing': {

@@ -28,7 +28,8 @@ test('portal: the old per-project Shortlist page and its picker are gone; a proj
 test('portal: clients cannot create projects: no new-project form, no create call, a note says Cyndi sets them up', () => {
   for (const id of ['npTitle', 'npBrief', 'npCategories', 'npQty', 'npNeededBy', 'npBudget', 'npCity', 'startPicking']) assert.doesNotMatch(portal, new RegExp(`id="${id}"`), id);
   assert.doesNotMatch(portal, /Start a new project|New project|createProject|postProject|showStartPicking/);
-  assert.doesNotMatch(views, /method: 'POST'|'POST'/, 'the project pages only read');
+  assert.doesNotMatch(views, /method: 'POST'/);
+  assert.equal((views.match(/'POST'/g) || []).length, (views.match(/'POST', '\/api\/portal\/dashboard\/', \{ action: '(confirmOrder|completeProject)'/g) || []).length, 'the project pages write only confirmOrder and completeProject; no create call');
   assert.match(views, /Projects are set up by Cyndi Global/);
   assert.match(tab, /Pick products in Showcase/);
   assert.match(tab, /Pick more products/);

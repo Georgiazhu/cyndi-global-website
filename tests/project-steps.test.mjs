@@ -29,7 +29,8 @@ const TABLE = [
   ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 3 mockups', 'mockups'],
   ['reopened after confirm (draft with lines)', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: draft(2) }), ['done', 'done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
   ['all mockups approved', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'you', 'Confirm order', 'order'],
-  ['order confirmed', facts({ phase: 'ORDER_CONFIRMED', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'done', 'unavailable'], 'cyndi', null, null],
+  ['order confirmed', facts({ phase: 'ORDER_CONFIRMED', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
+  ['older single-order project (status completed, phase ORDER_CONFIRMED) stays open', facts({ phase: 'ORDER_CONFIRMED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'current', 'unavailable'], 'cyndi', null, null],
   ['completed', facts({ phase: 'COMPLETED', status: 'completed', showcase: published, sheet: confirmed, order: true }), ['done', 'done', 'done', 'done', 'done', 'unavailable'], 'completed', null, null],
   ['cancelled early', facts({ phase: 'CANCELLED', status: 'cancelled' }), ['done', 'locked', 'locked', 'locked', 'locked', 'unavailable'], 'closed', null, null],
   ['cancelled after the Shortlist', facts({ phase: 'CANCELLED', status: 'cancelled', showcase: published, sheet: confirmed }), ['done', 'done', 'done', 'locked', 'locked', 'unavailable'], 'closed', null, null],
@@ -44,7 +45,7 @@ for (const [name, f, expected, waitingOn, label, step] of TABLE) {
     assert.equal(r.nextAction ? r.nextAction.label : null, label);
     assert.equal(r.nextAction ? r.nextAction.step : null, step);
     // exactly one primary action, or none with a grey explanation
-    assert.equal(states(r).filter((s) => s === 'current').length, label ? 1 : 0, 'one current step at most');
+    assert.equal(states(r).filter((s) => s === 'current').length, label || r.phase === 'ORDER_CONFIRMED' ? 1 : 0, 'one current step at most');
     if (!label && waitingOn === 'cyndi') assert.match(r.waitingText, /^Waiting for Cyndi: /);
     assert.equal(r.steps[5].state, 'unavailable');
     assert.equal(r.steps[5].reason, 'Not available yet');
@@ -56,11 +57,15 @@ test('steps: Invoice is always greyed "Not available yet", never current or acti
     assert.deepEqual([inv.state, inv.canAct, inv.reason], ['unavailable', false, 'Not available yet']);
   }
 });
-test('steps: the order phase says "Waiting for Cyndi: preparing your order" and the badge reads Pending Cyndi', () => {
+test('steps: with orders placed the project says "Waiting for Cyndi: producing your orders", the badge reads Pending Cyndi and the Purchase order step stays current (actionable for the order.confirm role) until the project is completed', () => {
   const r = projectSteps(TABLE.find((t) => t[0] === 'order confirmed')[1], ADMIN);
-  assert.equal(r.waitingText, 'Waiting for Cyndi: preparing your order');
+  assert.equal(r.waitingText, 'Waiting for Cyndi: producing your orders');
   assert.deepEqual(r.badge, { text: 'Pending Cyndi', tone: 'wait' });
-  assert.equal(r.stage, 'Order confirmed');
+  assert.equal(r.stage, 'Orders in progress');
+  assert.deepEqual([r.steps[4].state, r.steps[4].canAct], ['current', true]);
+  assert.equal(projectSteps(TABLE.find((t) => t[0] === 'order confirmed')[1], new Set(['shortlist.view'])).steps[4].canAct, false);
+  const done = projectSteps(TABLE.find((t) => t[0] === 'completed')[1], ADMIN);
+  assert.deepEqual([done.stage, done.badge.text, done.steps[4].state], ['Completed', 'Completed', 'done']);
 });
 test('steps: a submitted mockup takes priority over mockups still pending Cyndi, and says how many are pending Cyndi', () => {
   const r = projectSteps(facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 2, todo: 1, returned: 1 } }), ADMIN);

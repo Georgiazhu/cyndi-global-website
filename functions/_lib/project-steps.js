@@ -64,13 +64,16 @@ export function projectSteps(rawFacts, caps = null) {
     state.shortlist = sheetStatus === 'confirmed' ? 'done' : 'locked';
     state.mockups = approved > 0 ? 'done' : 'locked';
     state.order = facts.order ? 'done' : 'locked';
-  } else if (phase === 'COMPLETED' || facts.status === 'completed') {
+  } else if (phase === 'COMPLETED' || (facts.status === 'completed' && phase !== 'ORDER_CONFIRMED')) {
+    // (An older project that was closed by its single order keeps status completed with phase ORDER_CONFIRMED: it stays open until closed by hand.)
     for (const k of ['showcase', 'shortlist', 'mockups', 'order']) state[k] = 'done';
     waitingOn = 'completed';
   } else if (phase === 'ORDER_CONFIRMED') {
-    for (const k of ['showcase', 'shortlist', 'mockups', 'order']) state[k] = 'done';
+    // Several orders (batches) are possible: the Purchase order step stays current, for placing more orders and for closing the project by hand.
+    for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
+    state.order = 'current';
     waitingOn = 'cyndi';
-    waitingText = WAIT + 'preparing your order';
+    waitingText = WAIT + 'producing your orders';
   } else if (phase === 'MOCKUP_APPROVED') {
     for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
     state.order = 'current';
@@ -126,7 +129,7 @@ export function projectSteps(rawFacts, caps = null) {
   const progress = Math.min(6, done + (steps.some((s) => s.state === 'current') ? 0.5 : 0));
   const active = steps.find((s) => s.state === 'current' || s.state === 'waiting');
   const stage = waitingOn === 'completed' ? 'Completed' : waitingOn === 'closed' ? 'Closed'
-    : phase === 'ORDER_CONFIRMED' ? 'Order confirmed' : active ? active.label : 'Brief';
+    : phase === 'ORDER_CONFIRMED' ? 'Orders in progress' : active ? active.label : 'Brief';
   const badge = waitingOn === 'you' ? { text: 'Action needed', tone: 'action' }
     : waitingOn === 'cyndi' ? { text: 'Pending Cyndi', tone: 'wait' }
       : waitingOn === 'completed' ? { text: 'Completed', tone: 'done' } : { text: 'Closed', tone: 'closed' };

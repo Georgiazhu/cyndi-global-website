@@ -1345,7 +1345,7 @@ test('T13 (P2): the capability named in each handler is the one of the spec tabl
   }
   assert.deepEqual(DASHBOARD_ACTION_CAPS, {
     addShortlist: 'selection.edit', removeShortlist: 'selection.edit', confirmShortlist: 'selection.confirm',
-    confirmOrder: 'order.confirm',
+    confirmOrder: 'order.confirm', completeProject: 'order.confirm',
   });
   for (const cap of Object.values(DASHBOARD_ACTION_CAPS)) assert.ok(isCapability(cap), cap);
 });

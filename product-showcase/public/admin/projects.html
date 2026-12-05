@@ -226,19 +226,24 @@ function renderTab(p){
     }).join('')||'<div class="hint">No orders for this project yet.</div>';
     const gate=orderGate(p);
     box.innerHTML='<h3>Orders</h3><div class="hint">The client can confirm the purchase order after every design is approved, or Cyndi can create it here on the client\'s behalf (same checks: the client\'s confirmed selection and all mockups approved; the lines come only from that selection). Add setup and per-piece decoration fees below; clients see the updated total in their Orders page.</div>'+
-      '<div class="row" style="margin-top:10px"><button class="primary" id="createForClient"'+(gate.ok?'':' disabled')+'>Create order for client</button>'+(gate.ok?'':'<span class="hint" id="createForClientWhy">'+esc(gate.reason)+'</span>')+'</div>'+
+      '<div class="row" style="margin-top:10px"><button class="primary" id="createForClient"'+(gate.ok?'':' disabled')+'>Create order for client</button>'+(p.phase==='ORDER_CONFIRMED'?'<button class="line" id="completeProject">Mark project as completed</button>':'')+(gate.ok?'':'<span class="hint" id="createForClientWhy">'+esc(gate.reason)+'</span>')+'</div>'+
       ordersHtml+
       '<h3>Latest actions</h3><ul class="feed">'+feedHtml(p)+'</ul>';
     document.querySelectorAll('[data-price-order]').forEach(b=>b.addEventListener('click',()=>saveOrderPricing(p,b.dataset.priceOrder)));
     if(gate.ok)$('createForClient').addEventListener('click',()=>openCreateForClient(p));
+    if($('completeProject'))$('completeProject').addEventListener('click',()=>completeProject(p));
   }
 }
 function orderGate(p){
-  if((p.orders||[]).some(o=>/^ORD-/.test(o.id))||p.phase==='ORDER_CONFIRMED'||p.phase==='COMPLETED')return{ok:false,reason:'This project already has an order'};
-  if(p.phase==='MOCKUP_APPROVED')return{ok:true};
+  if(p.phase==='COMPLETED')return{ok:false,reason:'This project is completed'};
+  if(p.phase==='MOCKUP_APPROVED'||p.phase==='ORDER_CONFIRMED')return{ok:true};
   if(p.phase==='SELECTION_CONFIRMED')return{ok:false,reason:'Waiting for the client to approve all mockups'};
   if(p.phase==='CANCELLED')return{ok:false,reason:'This project is cancelled'};
   return{ok:false,reason:'Waiting for the client to confirm the selection'};
+}
+async function completeProject(p){
+  if(!window.confirm('Mark '+p.id+' as completed? No further orders can be placed for it afterwards.'))return;
+  try{const r=await post({action:'completeProject',projectNo:p.id});state.tab=3;await refresh();msg(r.message||'Project marked as completed',true)}catch(e){msg(e.message,false)}
 }
 function closeCreateForClient(){const el=$('ofcBack');if(el)el.remove()}
 async function openCreateForClient(p){
@@ -247,19 +252,23 @@ async function openCreateForClient(p){
   try{pv=await post({action:'previewClientOrder',projectNo:p.id})}catch(e){msg(e.message,false);return}
   if(!pv.ready){msg(pv.message||'The order cannot be created yet',false);return}
   const back=document.createElement('div');back.className='ofc-back';back.id='ofcBack';
-  const rows=pv.lines.map(l=>'<tr><td><b>'+esc(l.name)+'</b><div class="hint">'+esc(l.sku)+'</div></td><td>'+esc(l.color||'—')+'</td><td>'+esc(l.size||'—')+'</td><td>'+Number(l.qty)+'</td>'+
+  const rows=pv.lines.map(l=>'<tr><td><b>'+esc(l.name)+'</b><div class="hint">'+esc(l.sku)+'</div></td><td>'+esc(l.color||'—')+'</td><td>'+esc(l.size||'—')+'</td><td>'+Number(l.confirmed)+'</td><td>'+Number(l.remaining)+'</td>'+
+    '<td><input class="up" type="number" min="0" max="'+Number(l.remaining)+'" step="1" data-q="'+Number(l.lineNo)+'" value="'+Number(l.remaining)+'"'+(l.remaining>0?'':' disabled')+'></td>'+
     '<td><input class="up" type="number" min="0.01" step="0.01" data-up="'+Number(l.lineNo)+'" value="'+(l.tierUnitPrice==null?'':Number(l.tierUnitPrice))+'" placeholder="required"></td></tr>').join('');
   back.innerHTML='<div class="ofc" role="dialog" aria-modal="true" aria-label="Create order for client"><h2>Create order for client</h2>'+
-    '<div class="hint">'+esc(p.title)+' · '+esc(p.id)+' · for '+esc(p.customerName||p.customerEmail||'the client')+'. The order takes effect immediately, as if the client had confirmed it; it is marked "Created by Cyndi on behalf of the client". The lines are the client\'s confirmed selection.</div>'+
-    '<table style="margin-top:10px"><thead><tr><th>Product</th><th>Colour</th><th>Size</th><th>Qty</th><th>Unit price ($)</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '<div class="hint">'+esc(p.title)+' · '+esc(p.id)+' · for '+esc(p.customerName||p.customerEmail||'the client')+'. The order takes effect immediately, as if the client had confirmed it; it is marked "Created by Cyndi on behalf of the client". It is a batch of the client\'s confirmed selection: choose the pieces of this order per line (default: everything that is left).</div>'+
+    '<table style="margin-top:10px"><thead><tr><th>Product</th><th>Colour</th><th>Size</th><th>Confirmed</th><th>Left</th><th>This order</th><th>Unit price ($)</th></tr></thead><tbody>'+rows+'</tbody></table>'+
     '<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="line" id="ofcCancel">Cancel</button><button class="primary" id="ofcOk">Create the order now</button></div></div>';
   document.body.appendChild(back);
   $('ofcCancel').addEventListener('click',closeCreateForClient);
   $('ofcOk').addEventListener('click',async()=>{
-    const unitPrices=[];
-    for(const inp of back.querySelectorAll('[data-up]')){const v=Number(inp.value);if(!(v>0)){inp.focus();msg('Enter a unit price above 0 for every line',false);return}unitPrices.push({lineNo:Number(inp.dataset.up),unitPrice:v})}
+    const unitPrices=[],items=[];
+    for(const q of back.querySelectorAll('[data-q]')){const n=Number(q.value);if(!Number.isInteger(n)||n<0||n>Number(q.max)){q.focus();msg('Enter a whole number of pieces, at most what is left',false);return}if(n>0)items.push({lineNo:Number(q.dataset.q),qty:n})}
+    if(!items.length){msg('Choose at least one piece',false);return}
+    const chosen=new Set(items.map(i=>i.lineNo));
+    for(const inp of back.querySelectorAll('[data-up]')){if(!chosen.has(Number(inp.dataset.up)))continue;const v=Number(inp.value);if(!(v>0)){inp.focus();msg('Enter a unit price above 0 for every line in this order',false);return}unitPrices.push({lineNo:Number(inp.dataset.up),unitPrice:v})}
     $('ofcOk').disabled=true;
-    try{const r=await post({action:'createOrderForClient',projectNo:p.id,unitPrices});closeCreateForClient();state.tab=3;await refresh();msg('Order '+r.orderNo+' created for the client · '+money(r.total),true)}
+    try{const r=await post({action:'createOrderForClient',projectNo:p.id,unitPrices,items});closeCreateForClient();state.tab=3;await refresh();msg('Order '+r.orderNo+' created for the client · '+money(r.total),true)}
     catch(e){$('ofcOk').disabled=false;msg(e.message,false)}
   });
 }

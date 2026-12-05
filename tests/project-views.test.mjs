@@ -325,7 +325,8 @@ test('Shortlist and Mockups steps mount the existing tabs under the project head
   } });
   order.sandbox.openOrderForm = (no) => orderCalls.push(no);
   order.P.start(); await flush();
-  assert.deepEqual(orderCalls, ['PRJ-26-001']);
+  assert.deepEqual(orderCalls, [], 'the old confirm screen is not mounted any more: the step draws its own order panel');
+  assert.match(texts(order.project), /No purchase order has been placed for this project yet/);
 });
 test('each step view renders the existing screen scoped to THAT project: selected project, nothing for greyed steps, switching project re-selects', async () => {
   const log = [];
@@ -365,9 +366,10 @@ test('Purchase order step: the order screen opens for that project only when the
   const ctx = await page({ search: '?project=PRJ-26-001&step=order', open: false, routes });
   ctx.sandbox.openOrderForm = (no) => log.push(no);
   ctx.P.start(); await flush();
-  assert.deepEqual(log, ['PRJ-26-001']);
+  assert.match(texts(ctx.project), /No purchase order has been placed for this project yet/);
   ctx.P.go('PRJ-26-003', 'order'); await flush();
-  assert.deepEqual(log, ['PRJ-26-001'], 'a project that is not at the order step never opens the order screen');
+  assert.deepEqual(log, [], 'the old confirm screen is never mounted');
+  assert.doesNotMatch(texts(ctx.project), /No purchase order has been placed/, 'a project that is not at the order step shows no order panel');
   assert.match(texts(ctx.project), /Opens after your mockups are approved/);
 });
 test('static: the scoped screens hide their own project picker, filter and back bar; the order screen follows the project phase; select() clears a leftover filter', () => {
@@ -442,7 +444,7 @@ test('hash route of the tabs (#shortlist?project=) opens the project step throug
 test('static: the page scripts build DOM only (no innerHTML), only read from the server, keep no promise at module level, and are cache-busted with one token', () => {
   const code = read('portal/dashboard/project-views.js').replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\s*\(|new Function/.test(code));
-  assert.ok(!/'(POST|PUT|PATCH|DELETE)'/.test(code), 'the project pages only read');
+  assert.ok(!/'(PUT|PATCH|DELETE)'/.test(code) && (code.match(/'POST'/g) || []).length === (code.match(/'POST', '\/api\/portal\/dashboard\/'/g) || []).length, 'the project pages write only the two order actions to the dashboard endpoint');
   assert.ok(!/new Promise|\bready\s*=|\bPromise\s*=/.test(code), 'no cached in-flight promise or ready flag');
   assert.ok(!/\bonclick=|onerror=/.test(code));
   const page = read('portal/dashboard/index.html');
@@ -689,9 +691,10 @@ test('project page without a step shows the step the project is at: Shortlist to
   assert.ok(!prep.note.hasClass('hidden') && /Waiting for Cyndi: preparing your mockups/.test(texts(prep.note)), 'the grey waiting line');
   assert.ok(allNodes(prep.note).some((n) => n.hasClass('tb-waiting-label')));
   const order = await open('PRJ-26-004', 'order');
-  assert.deepEqual(seen.splice(0), ['order PRJ-26-004'], 'all mockups approved: the order screen');
+  assert.deepEqual(seen.splice(0), [], 'all mockups approved: the order step draws its own panel');
+  assert.match(texts(order.project), /No purchase order has been placed/);
   const done = await open('PRJ-26-004', 'done');
-  assert.deepEqual(seen.splice(0), ['order PRJ-26-004'], 'completed: the last step that is done (the purchase order) is shown'); assert.ok(done.note.hasClass('hidden'));
+  assert.deepEqual(seen.splice(0), [], 'completed: the last step that is done (the purchase order) is shown'); assert.match(texts(done.project), /No purchase order has been placed/); assert.ok(done.note.hasClass('hidden'));
   assert.ok(!done.details.hasClass('hidden'), 'project details stay below');
   const review = await open('PRJ-26-003', 'review');
   assert.ok(review.note.hasClass('hidden'), 'no waiting line when it is the user\'s turn');
@@ -766,6 +769,48 @@ test('Purchase order step with orders: the order list and the newest order\'s de
   assert.match(t2, /Products\$600\.00.*Setup fees\$50\.00.*Print fees\$45\.00.*Additional fees\$5\.00.*Order total\$700\.00/);
   assert.match(t2, /Deliver toHRT Austin, 1 Main St, Austin, TX, 78701, US/);
   assert.ok(ctx.fetches().includes('/api/client/projects/PRJ-26-004/orders'));
+});
+const BATCHES = (over = {}) => ORDERS({
+  ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: true, canComplete: true, allOrdered: false, lines: [
+    { lineNo: 1, name: 'Hoodie', sku: 'HD-1', color: 'Black', size: 'M', confirmed: 40, ordered: 30, remaining: 10, orders: [{ orderNo: 'ORD-26-004-01', qty: 30 }] },
+    { lineNo: 2, name: 'Tote', sku: 'TB-2', color: 'Natural', size: 'OS', confirmed: 10, ordered: 10, remaining: 0, orders: [{ orderNo: 'ORD-26-004-02', qty: 10 }] }] }, ...over,
+});
+const posts = (ctx) => ctx.calls.filter((c) => c.method === 'POST' && c.url === '/api/portal/dashboard/');
+test('Purchase order step with batches: confirmed / ordered / left per Shortlist line, a quantity per line (default = left), Place another order with a confirm dialog, Mark project as completed with a confirm dialog', async () => {
+  const ctx = await orderPage(ADMIN, BATCHES());
+  const t = texts(ctx.project);
+  assert.match(t, /Shortlist by order/);
+  assert.match(allNodes(ctx.project).filter((n) => n.tag === 'th').map((n) => n.textContent).join('|'), /Product\|Colour\|Size\|Confirmed\|Ordered\|Left\|This order/);
+  assert.match(t, /Hoodie.*Black.*M.*40.*30 \(#01: 30\).*10/);
+  const inputs = allNodes(ctx.project).filter((n) => n.tag === 'input');
+  assert.deepEqual(inputs.map((n) => [n.attrs.max, String(n.value), !!n.disabled]), [['10', '10', false], ['0', '0', true]]);
+  assert.deepEqual(buttonsWithText(ctx.project, /Place another order/).length, 1);
+  assert.match(t, /This order: 10 pieces/);
+  click(buttonsWithText(ctx.project, /Place another order/)[0]); await flush();
+  assert.equal(posts(ctx).length, 0, 'the dialog asks first');
+  const ok = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Place order');
+  assert.equal(ok.length, 1);
+  click(ok[0]); await flush();
+  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [{ lineNo: 1, qty: 10 }] }]);
+  // close the project: dialog first, then the action
+  assert.equal(buttonsWithText(ctx.project, /Mark project as completed/).length, 1);
+  click(buttonsWithText(ctx.project, /Mark project as completed/)[0]); await flush();
+  assert.equal(posts(ctx).length, 1);
+  const done = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Mark as completed');
+  assert.equal(done.length, 1);
+  click(done[0]); await flush();
+  assert.deepEqual(posts(ctx).map((c) => c.body.action), ['confirmOrder', 'completeProject']);
+});
+test('Purchase order step: nothing left shows no order form; a completed project shows the banner and no buttons; a role that cannot order sees the reason', async () => {
+  const all = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: true, allOrdered: true, lines: BATCHES().ordering.lines.map((l) => ({ ...l, ordered: l.confirmed, remaining: 0 })) } }));
+  assert.equal(buttonsWithText(all.project, /Place another order/).length, 0);
+  assert.match(texts(all.project), /Every piece of your Shortlist is on an order/);
+  assert.equal(buttonsWithText(all.project, /Mark project as completed/).length, 1);
+  const closed = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, lines: BATCHES().ordering.lines } }));
+  assert.match(texts(closed.project), /This project is completed\. No further orders can be placed/);
+  assert.equal(buttonsWithText(closed.project, /Place another order|Mark project as completed/).length, 0);
+  const viewer = await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } }));
+  assert.doesNotMatch(texts(viewer.project), /Shortlist by order|Mark project as completed/);
 });
 test('Purchase order step for a role without order.view: status only, no lines and no amounts in the DOM', async () => {
   const slim = ORDERS({ access: { lines: false, money: false } });

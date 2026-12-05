@@ -219,7 +219,7 @@ test('confirmOrder with every mockup approved: the order has exactly the confirm
   assert.equal(order.client_id, CLIENT_A); assert.equal(order.customer_id, 6);
   assert.equal(order.status, 'confirmed'); assert.equal(order.order_channel, 'M1'); assert.equal(order.source_type, 'INTERNAL_TEAM');
   const p = w.sqlite.prepare('SELECT phase, stage, status FROM client_projects WHERE project_no = ?').get(w.projectNo);
-  assert.deepEqual({ ...p }, { phase: 'ORDER_CONFIRMED', stage: 3, status: 'completed' });
+  assert.deepEqual({ ...p }, { phase: 'ORDER_CONFIRMED', stage: 3, status: 'active' }, 'the project stays open until it is closed by hand');
   const audit = rows(w.sqlite, "SELECT * FROM audit_log WHERE action = 'order.confirm'");
   assert.equal(audit.length, 1);
   const after = JSON.parse(audit[0].after_json);
@@ -234,11 +234,17 @@ test('confirmOrder with every mockup approved: the order has exactly the confirm
   // reopening is refused once an order exists (D6)
   await assert.rejects(reopenSheet(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A }), (e) => e.code === 'ORDER_EXISTS');
 });
-test('confirmOrder ignores everything in the request body: items, prices, totals, channel, order number, client id, a malicious payload changes nothing', async () => {
+test('confirmOrder ignores everything in the request body but the batch (items: lineNo and qty): prices, totals, channel, order number, client id, a malicious payload changes nothing', async () => {
   const w = await world();
   await w.approveAll();
+  // the batch is the only thing read: a free-form items list is refused (400) and nothing is written
+  const before = snapshot(w.sqlite);
+  for (const items of [[{ productIndex: 7, qty: 99999, color: 'Gold', size: 'XXL', unitPrice: 0.01 }], 'x', {}, [{ lineNo: 1.5, qty: 1 }], [{ lineNo: lineNos(w)[0], qty: -1 }], [{ lineNo: lineNos(w)[0], qty: '3' }]]) {
+    const bad = await w.confirmOrder('admin', { items });
+    assert.equal(bad.status, 400, JSON.stringify(items));
+  }
+  assert.equal(snapshot(w.sqlite), before);
   const res = await w.confirmOrder('admin', {
-    items: [{ productIndex: 7, qty: 99999, color: 'Gold', size: 'XXL', unitPrice: 0.01, lineTotal: 0.01, setupFee: -500, printFee: -9 }],
     lines: [{ productId: 'q1', qty: 1000, price: 0.01 }], total: 1, unitPrice: 0.01, channel: 'M2', orderNo: 'ORD-26-999-01', clientId: 8, client_id: 8,
     revision: 1, contentHash: 'a'.repeat(64), status: 'shipped', phase: 'COMPLETED', shortlist: [['Evil', 'EVIL-1', 0, '']],
   });
@@ -255,15 +261,15 @@ test('confirmOrder ignores everything in the request body: items, prices, totals
   assert.equal((await x.confirmOrder()).status, 200);
   assert.deepEqual(pick(JSON.parse(x.orders()[0].items_json)), pick(EXPECTED_LINES));
 });
-test('confirmOrder is idempotent: the second call answers 409 ALREADY_CONFIRMED with the existing order number and writes nothing; a concurrent pair makes one order', async () => {
+test('once every piece is ordered the next confirm answers 409 NOTHING_TO_ORDER and writes nothing; a concurrent pair makes one order', async () => {
   const w = await world();
   await w.approveAll();
-  const first = await jsonOf(await w.confirmOrder());
+  await jsonOf(await w.confirmOrder());
   const before = snapshot(w.sqlite);
   const second = await w.confirmOrder();
   assert.equal(second.status, 409);
   const body = await jsonOf(second);
-  assert.equal(body.code, 'ALREADY_CONFIRMED'); assert.equal(body.orderNo, first.orderNo);
+  assert.equal(body.code, 'NOTHING_TO_ORDER');
   assert.equal(snapshot(w.sqlite), before);
   assert.equal(w.orders().length, 1);
   // two at the same moment
@@ -347,21 +353,22 @@ test('a product that is hidden or has no price blocks the order with a stable co
   assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'PRODUCT_UNAVAILABLE', 'a product of another company is not a product of this selection');
   assert.equal(w.orders().length, 0);
 });
-test('a project that already has an old ORD- order (or phase ORDER_CONFIRMED / COMPLETED) cannot be confirmed again: ALREADY_CONFIRMED, no second order', async () => {
+test('an older ORD- order without a batch (empty items) does not block a new order; a completed project does (PROJECT_COMPLETED), and nothing is written', async () => {
   const w = await world();
   await w.approveAll();
   w.sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, project_no, client_id)
     VALUES ('ORD-26-777-01', 6, 'x', 'x@example.com', '[]', 0, 0, 'confirmed', 't', 't', ?, 7)`).run(w.projectNo);
   const res = await w.confirmOrder();
-  assert.equal(res.status, 409);
-  const body = await jsonOf(res);
-  assert.equal(body.code, 'ALREADY_CONFIRMED'); assert.equal(body.orderNo, 'ORD-26-777-01');
-  assert.equal(w.orders().length, 1);
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
+  assert.equal(w.orders().length, 2);
   const y = await world();
   await y.approveAll();
   y.sqlite.prepare("UPDATE client_projects SET phase = 'COMPLETED' WHERE project_no = ?").run(y.projectNo);
-  assert.equal((await jsonOf(await y.confirmOrder())).code, 'ALREADY_CONFIRMED');
+  const before = snapshot(y.sqlite);
+  const done = await y.confirmOrder();
+  assert.equal(done.status, 409); assert.equal((await jsonOf(done)).code, 'PROJECT_COMPLETED');
   assert.equal(y.orders().length, 0);
+  assert.equal(snapshot(y.sqlite), before);
 });
 test('the batch guard in the SQL: with the gates closed, the INSERT ... WHERE writes no order even when only the INSERT statement runs', async () => {
   const w = await world();
@@ -464,7 +471,7 @@ test('create order for client: the lines come ONLY from the confirmed selection;
   await w.approveAll();
   const sheet = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   const res = await forClient(w, {
-    items: [{ productIndex: 7, qty: 99999, color: 'Gold', size: 'XXL', unitPrice: 0.01 }], lines: [{ productId: 'q1', qty: 1000, price: 0.01 }],
+    lines: [{ productId: 'q1', qty: 1000, price: 0.01 }],
     total: 1, channel: 'M2', orderNo: 'ORD-26-999-01', clientId: 8, status: 'shipped', phase: 'COMPLETED', shortlist: [['Evil', 'EVIL-1', 0, '']],
   });
   assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
@@ -474,7 +481,7 @@ test('create order for client: the lines come ONLY from the confirmed selection;
   assert.deepEqual(pick(JSON.parse(order.items_json)), pick(EXPECTED_LINES), 'exactly the confirmed lines, tier prices where Cyndi entered none');
   assert.equal(order.total, 525); assert.equal(order.client_id, CLIENT_A); assert.equal(order.order_channel, 'M1'); assert.equal(order.status, 'confirmed');
   assert.ok(!order.items_json.includes('Gold') && !order.items_json.includes('EVIL'));
-  assert.deepEqual({ ...w.sqlite.prepare('SELECT phase, stage, status FROM client_projects WHERE project_no = ?').get(w.projectNo) }, { phase: 'ORDER_CONFIRMED', stage: 3, status: 'completed' });
+  assert.deepEqual({ ...w.sqlite.prepare('SELECT phase, stage, status FROM client_projects WHERE project_no = ?').get(w.projectNo) }, { phase: 'ORDER_CONFIRMED', stage: 3, status: 'active' });
   assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
   assert.equal(count(w.sqlite, 'client_project_activity', "action = 'order_created'"), 1);
   // the confirmed selection stands as it was and cannot be reopened (D6), exactly as after the client's confirm
@@ -572,7 +579,7 @@ test('create order for client: only a Cyndi admin session may call it; a client 
   assert.equal(snapshot(w.sqlite), before);
   assert.equal(w.phase(), 'MOCKUP_APPROVED');
 });
-test('create order for client: double submit, and the client confirm at the same moment, make exactly one order (the loser gets 409 ALREADY_CONFIRMED)', async () => {
+test('create order for client: double submit, and the client confirm at the same moment, make exactly one order when both want everything (the losers get 409 NOTHING_TO_ORDER)', async () => {
   const dbl = await world();
   await dbl.approveAll();
   const [a, b] = await Promise.all([forClient(dbl), forClient(dbl)]);
@@ -583,7 +590,7 @@ test('create order for client: double submit, and the client confirm at the same
   await w.approveAll();
   const results = await Promise.all([w.confirmOrder(), forClient(w), w.confirmOrder(), forClient(w)]);
   assert.deepEqual(results.map((r) => r.status).sort(), [200, 409, 409, 409]);
-  for (const r of results.filter((x) => x.status === 409)) assert.equal((await jsonOf(r)).code, 'ALREADY_CONFIRMED');
+  for (const r of results.filter((x) => x.status === 409)) assert.equal((await jsonOf(r)).code, 'NOTHING_TO_ORDER');
   assert.equal(w.orders().length, 1);
   assert.equal(count(w.sqlite, 'audit_log', "action IN ('order.confirm', 'order.create_on_behalf')"), 1, 'one audit row, for the winner');
   assert.equal(w.phase(), 'ORDER_CONFIRMED');
@@ -597,29 +604,29 @@ test('create order for client: double submit, and the client confirm at the same
   assert.equal(z.orders().length, 0);
   assert.equal(count(z.sqlite, 'audit_log', "action = 'order.create_on_behalf'"), 0);
 });
-test('create order for client: a project already ordered (old ORD- row, ORDER_CONFIRMED or COMPLETED) answers 409 ALREADY_CONFIRMED and writes nothing', async () => {
+test('create order for client: a project whose pieces are all ordered answers 409 NOTHING_TO_ORDER, a completed project PROJECT_COMPLETED; nothing is written', async () => {
   const w = await world();
   await w.approveAll();
   await jsonOf(await w.confirmOrder());
   const before = snapshot(w.sqlite);
   const res = await forClient(w);
-  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'ALREADY_CONFIRMED');
+  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'NOTHING_TO_ORDER');
   const pv = await jsonOf(await adminCall(w, { action: 'previewClientOrder', projectNo: w.projectNo }));
-  assert.equal(pv.ready, false); assert.equal(pv.code, 'ALREADY_CONFIRMED');
+  assert.equal(pv.ready, false); assert.equal(pv.code, 'NOTHING_TO_ORDER');
   assert.equal(snapshot(w.sqlite), before);
   const y = await world();
   await y.approveAll();
   y.sqlite.prepare("UPDATE client_projects SET phase = 'COMPLETED' WHERE project_no = ?").run(y.projectNo);
-  assert.equal((await jsonOf(await forClient(y))).code, 'ALREADY_CONFIRMED');
+  assert.equal((await jsonOf(await forClient(y))).code, 'PROJECT_COMPLETED');
   assert.equal(y.orders().length, 0);
 });
 test('create order for client: the admin page has the button (disabled with the reason unless the project is at MOCKUP_APPROVED) and the confirm dialog with unit price inputs', () => {
   const page = readFileSync(new URL('../product-showcase/public/admin/projects.html', import.meta.url), 'utf8');
   assert.match(page, /id="createForClient"'\+\(gate\.ok\?'':' disabled'\)/);
   assert.match(page, /Waiting for the client to approve all mockups/);
-  assert.match(page, /p\.phase==='MOCKUP_APPROVED'/);
+  assert.match(page, /p\.phase==='MOCKUP_APPROVED'\|\|p\.phase==='ORDER_CONFIRMED'/);
   assert.match(page, /action:'previewClientOrder'/); assert.match(page, /action:'createOrderForClient'/);
-  assert.match(page, /data-up=/);
+  assert.match(page, /data-up=/); assert.match(page, /data-q=/); assert.match(page, /Mark project as completed/);
   assert.match(page, /Created by Cyndi on behalf of/);
   // the Portal marks such an order in the project's Purchase order step (project-views.js), not on a separate Purchase Orders tab
   const portal = readFileSync(new URL('../product-showcase/public/portal/dashboard/project-views.js', import.meta.url), 'utf8');
