@@ -539,20 +539,15 @@ body.in-project #view-tab-shortlist .tb-group,body.in-project #view-tab-shortlis
 /* Phase 3: the Mockups workspace of a project (queue | preview | decision panel), one product at a time */
 .mw{display:grid;grid-template-columns:250px minmax(0,1fr) 340px;gap:16px;align-items:start;margin:8px 0 16px}
 .mw-queue{display:grid;gap:10px;align-content:start;min-width:0;position:sticky;top:12px}
-.mw-tabs{display:grid;grid-template-columns:1fr 1fr;gap:6px}
-.mw-tab{display:flex;align-items:center;justify-content:center;min-height:38px;line-height:1.2;border:1px solid var(--line,#E7E9EE);background:#fff;border-radius:999px;padding:6px 8px;font:inherit;font-size:12px;font-weight:600;color:var(--ink2,#374151);cursor:pointer;text-align:center}
-.mw-tab:hover:not(:disabled){border-color:var(--accent,#111418)}
-.mw-tab-on{background:var(--accent,#111418);border-color:var(--accent,#111418);color:#fff}
-.mw-tab:disabled{opacity:.5;cursor:default}
-.mw-list{list-style:none;margin:0;padding:0;display:grid;gap:6px;max-height:70vh;overflow:auto}
+.mw-list{list-style:none;margin:0;padding:0;display:grid;gap:6px}
 .mw-item{display:flex;align-items:center;gap:10px;width:100%;border:1px solid var(--line,#E7E9EE);background:#fff;border-radius:12px;padding:8px 10px;text-align:left;font:inherit;cursor:pointer}
 .mw-item:hover{border-color:#C5CAD3}
 .mw-item-on{border-color:var(--accent,#111418);box-shadow:0 0 0 1px var(--accent,#111418)}
 .mw-item-wait{background:#FAFAF9;color:var(--muted,#6B7280)}
+.mw-queue{max-height:none}
 .mw-item .thumb{flex:none}
 .mw-itext{display:flex;flex-direction:column;gap:1px;min-width:0}
 .mw-itext b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:13px}
-.mw-done{margin:0}
 .mw-preview,.mw-panel{min-width:0;border:1px solid var(--line,#E7E9EE);border-radius:14px;background:#fff;padding:14px}
 .mw-phead{display:flex;flex-wrap:wrap;justify-content:space-between;gap:6px 12px;margin-bottom:12px}
 .mw-preview .tb-latestbtn{max-width:none}
@@ -572,10 +567,29 @@ body.in-project #view-tab-shortlist .tb-group,body.in-project #view-tab-shortlis
 .mw-thread-title{margin:0 0 6px;font-size:12.5px}
 .mw-empty{grid-column:2 / -1}
 @media(max-width:1100px){.mw{grid-template-columns:230px minmax(0,1fr)}.mw-panel{grid-column:1 / -1}}
-@media(max-width:700px){.mw{grid-template-columns:minmax(0,1fr)}.mw-queue{position:static}.mw-list{max-height:240px}.mw-empty{grid-column:auto}}
+@media(max-width:700px){.mw{grid-template-columns:minmax(0,1fr)}.mw-queue{position:static}}
 /* inside a project the product queue replaces the status filter, and the project name is already in the header */
 body.in-project #view-tab-mockups .tb-bar{display:none}
 body.in-project #view-tab-mockups .tb-group>summary{display:none}
 body.in-project #view-tab-mockups .tb-group{border:0;box-shadow:none;background:transparent;margin-top:0}
 body.in-project #view-tab-mockups .tb-group-body{border-top:0;padding:0}
 body.in-project #view-tab-mockups .tb-pending .btn{display:none}
+/* queue redesign: progress header, one list grouped in workflow order, a three-dot flow per row */
+.mw-queue{gap:12px}
+.mw-progress{display:grid;gap:6px}
+.mw-ptitle{margin:0;font-size:14px;font-weight:700;color:var(--ink,#111418)}
+.mw-bar{display:flex;gap:3px;height:6px}
+.mw-seg{flex:1 1 0;border-radius:999px;background:#C5CAD3}
+.mw-legend{display:flex;flex-wrap:wrap;gap:2px 12px;margin:0;font-size:11px;color:var(--muted,#6B7280)}
+.mw-key{display:inline-flex;align-items:center;gap:5px}
+.mw-dot{display:inline-block;width:8px;height:8px;border-radius:50%}
+.mw-green{background:#15803D}.mw-amber{background:#F59E0B}.mw-blue{background:#3B82F6}.mw-grey{background:#C5CAD3}
+.mw-group{display:grid;gap:6px}
+.mw-gh{margin:0;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;color:var(--muted,#6B7280);cursor:default}
+details.mw-group>summary.mw-gh{cursor:pointer}
+.mw-g-amber>.mw-gh{color:#B45309}.mw-g-blue>.mw-gh{color:#1D4ED8}.mw-g-green>.mw-gh{color:#15803D}
+.mw-isub{white-space:normal}
+.mw-flow{display:inline-flex;align-items:center;margin-top:3px}
+.mw-fdot{display:inline-block;width:9px;height:9px;border-radius:50%;box-sizing:border-box}
+.mw-fline{display:inline-block;width:14px;height:2px;background:#D9DCE3}
+.mw-fline.mw-green{background:#15803D}

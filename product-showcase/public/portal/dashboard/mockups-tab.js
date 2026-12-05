@@ -8,7 +8,7 @@
  *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 3 `images` when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
  *   POST /api/client/projects/:no/assets  multipart field "file"          (asset.upload; PNG/JPEG/WebP, 10 MB)
- * Phase 3 layout: ONE workspace per project (one product at a time): the product queue on the left (Pending / Approved / Changes requested / With Cyndi),
+ * Phase 3 layout: ONE workspace per project (one product at a time): on the left a progress header and ONE product list grouped Your review / With Cyndi / Approved / No longer in your selection,
  * the design preview with its set of images in the centre, the decision panel on the right (Approve, Request changes with a comment and pictures,
  * the thread). After Approve or Request changes the workspace moves on to the next pending product. No version compare; waiting states stay greyed.
  * Roles: client_admin approves or returns; client_designer views, comments, uploads brand assets; client_viewer has no tab.
@@ -136,10 +136,9 @@
 
   function renderProject(g) {
     var p = g.project || {};
-    var prog = g.progress || {};
-    var ready = num(prog.ready), total = num(prog.total);
-    var cards = objs(g.mockups).filter(function (v) { return BUCKET_KEYS.indexOf(v.status) >= 0; }).sort(function (a, b) { return num(a.id) - num(b.id); });
-    var removed = objs(g.removed);
+    var live = objs(g.mockups).filter(function (v) { return LIVE_KEYS.indexOf(v.status) >= 0; });
+    var removed = objs(g.removed).map(function (v) { return Object.assign({}, v, { status: 'void' }); });
+    var cards = live.concat(removed).sort(function (a, b) { return num(a.id) - num(b.id); });
     var confirmed = g.selectionConfirmed === true;
     var summary = h('summary', null, [
       h('h3', { text: p.name || p.projectNo || 'Project' }),
@@ -153,50 +152,50 @@
     }
     if (confirmed || g.selectionOpen) {
       if (p.phase === 'MOCKUP_APPROVED') body.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', role: 'status', text: 'All designs of this project are approved.' }));
-      else if (total > 0 && ready < total) body.appendChild(h('div', { class: 'tb-banner tb-banner-muted tb-progress', role: 'status', text: 'Cyndi is preparing your designs (' + ready + ' of ' + total + ' ready)' }));
-      else if (total > 0) body.appendChild(h('div', { class: 'tb-banner tb-banner-muted tb-progress', role: 'status', text: 'All ' + total + (total === 1 ? ' design is' : ' designs are') + ' ready for your review.' }));
     }
     if (cards.length) body.appendChild(renderWorkspace(g, cards));
     else if (confirmed && !S.status) body.appendChild(T.emptyBox('No design submitted yet', 'Cyndi is working on your designs. They appear here as soon as the first one is ready.'));
-    if (removed.length) {
-      var hist = h('details', { class: 'tb-history', open: S.status === 'void' }, h('summary', { text: 'No longer in your selection (' + removed.length + ')' }));
-      var hl = h('div', { class: 'tb-vers' });
-      removed.forEach(function (v) { hl.appendChild(renderCard(g, v)); });
-      hist.appendChild(hl); body.appendChild(hist);
-    }
     body.appendChild(renderAssets(g));
     return h('details', { class: 'tb-group', open: true }, [summary, body]);
   }
-  // ---------- the workspace of one project: queue | preview | decision panel ----------
-  // The four buckets are the four server statuses a client can see: submitted = Pending (your turn), approved, returned = Changes requested
-  // (Cyndi is revising), todo = With Cyndi (first design in progress). The last two are greyed and read-only.
-  var BUCKETS = [['submitted', 'Pending', 'pill wait'], ['approved', 'Approved', 'pill ok'], ['returned', 'Changes requested', 'pill tb-warn'], ['todo', 'With Cyndi', 'pill company']];
-  var BUCKET_KEYS = BUCKETS.map(function (b) { return b[0]; });
-  function bucketLabel(status) { for (var i = 0; i < BUCKETS.length; i++) if (BUCKETS[i][0] === status) return BUCKETS[i]; return [status, String(status || ''), 'pill tb-muted']; }
-  function pill(status) { var b = bucketLabel(status); return h('span', { class: b[2], text: b[1] }); }
+  // ---------- the workspace of one project: progress header + one grouped list | preview | decision panel ----------
+  // Workflow order. submitted = Your review (amber); todo / returned = With Cyndi (blue, one group; the row says which); approved = Approved (green);
+  // void = No longer in your selection (grey, collapsed, read-only). Server statuses only; nothing is invented.
+  var GROUPS = [
+    ['review', 'Your review', ['submitted'], 'amber'],
+    ['cyndi', 'With Cyndi', ['todo', 'returned'], 'blue'],
+    ['approved', 'Approved', ['approved'], 'green'],
+    ['void', 'No longer in your selection', ['void'], 'grey']
+  ];
+  var LIVE_KEYS = ['submitted', 'approved', 'returned', 'todo'];
+  var COLOR_OF = { submitted: 'amber', todo: 'blue', returned: 'blue', approved: 'green', void: 'grey' };
+  var PILL_OF = { submitted: ['Your review', 'pill wait'], todo: ['With Cyndi', 'pill company'], returned: ['With Cyndi', 'pill company'], approved: ['Approved', 'pill ok'], void: ['Removed', 'pill tb-muted'] };
+  function pill(status) { var b = PILL_OF[status] || [String(status || ''), 'pill tb-muted']; return h('span', { class: b[1], text: b[0] }); }
   function sameId(a, b) { return String(a) === String(b); }
-  // Which product is open: the one the person chose; after an approval or a change request the next pending one (the first pending one after it,
-  // else the first pending one); with nothing pending the product just handled; first load: the first pending product, else the first bucket that has one.
+  function orderOf(cards) {
+    var out = [];
+    GROUPS.forEach(function (gr) { cards.filter(function (c) { return gr[2].indexOf(c.status) >= 0; }).forEach(function (c) { out.push(c); }); });
+    return out;
+  }
+  // Which product is open: the one the person chose; after an approval or a change request the next "Your review" product (the first one after it,
+  // else the first one); with none left the product just handled; on the first load the first "Your review" product, else the first of the list.
   function chooseSelection(ws, cards, advance) {
     var pending = cards.filter(function (c) { return c.status === 'submitted'; });
     if (advance) {
       var nxt = pending.filter(function (c) { return num(c.id) > num(advance.from); })[0] || pending[0];
       var same = cards.filter(function (c) { return sameId(c.id, advance.from); })[0];
       var pick = nxt || same;
-      if (pick) { ws.sel = pick.id; ws.tab = pick.status; return pick; }
+      if (pick) { ws.sel = pick.id; return pick; }
     }
     var cur = cards.filter(function (c) { return sameId(c.id, ws.sel); })[0];
-    if (cur) { ws.tab = cur.status; return cur; }
-    var tabs = [ws.tab].concat(BUCKET_KEYS);
-    for (var i = 0; i < tabs.length; i++) {
-      var first = cards.filter(function (c) { return c.status === tabs[i]; })[0];
-      if (first) { ws.tab = first.status; ws.sel = first.id; return first; }
-    }
-    ws.sel = null; return null;
+    if (cur) return cur;
+    var first = pending[0] || orderOf(cards)[0] || null;
+    ws.sel = first ? first.id : null;
+    return first;
   }
   function renderWorkspace(g, cards) {
     var no = String((g.project || {}).projectNo || '');
-    var ws = S.ws[no] || (S.ws[no] = { tab: 'submitted', sel: null });
+    var ws = S.ws[no] || (S.ws[no] = { sel: null });
     var adv = S.advance && S.advance.project === no ? S.advance : null;
     if (adv) S.advance = null;
     var root = h('div', { class: 'mw' });
@@ -204,17 +203,13 @@
     function paint() {
       var cur = chooseSelection(ws, cards, adv); adv = null;
       T.clear(root);
-      root.appendChild(renderQueue(g, cards, ws, cur, function (tab, id) {
-        ws.tab = tab; ws.sel = id;
-        if (id == null) { var first = cards.filter(function (c) { return c.status === tab; })[0]; ws.sel = first ? first.id : null; }
-        focusId = id != null ? id : ws.tab; paint();
-      }));
+      root.appendChild(renderQueue(cards, cur, function (id) { ws.sel = id; focusId = id; paint(); }));
       if (cur) {
         root.appendChild(renderPreview(g, cur));
         root.appendChild(renderPanel(g, cur));
-      } else root.appendChild(h('div', { class: 'mw-empty' }, T.emptyBox('Nothing in this list', 'Choose another list on the left.')));
+      }
       if (focusId != null) {
-        var el = root.querySelector('[data-mw-item="' + String(focusId) + '"]') || root.querySelector('[data-mw-tab="' + String(focusId) + '"]');
+        var el = root.querySelector('[data-mw-item="' + String(focusId) + '"]');
         if (el && el.focus) el.focus();
         focusId = null;
       }
@@ -222,27 +217,65 @@
     paint();
     return root;
   }
-  // The queue: the four lists with their counts (buttons, aria-pressed) and the products of the open list.
-  function renderQueue(g, cards, ws, cur, choose) {
-    var nav = h('div', { class: 'mw-tabs', role: 'group', 'aria-label': 'Mockup lists' });
-    BUCKETS.forEach(function (b) {
-      var n = cards.filter(function (c) { return c.status === b[0]; }).length;
-      var on = ws.tab === b[0];
-      nav.appendChild(h('button', { type: 'button', class: 'mw-tab' + (on ? ' mw-tab-on' : ''), 'data-mw-tab': b[0], 'aria-pressed': on ? 'true' : 'false', disabled: n === 0 && !on, text: b[1] + ' (' + n + ')', onclick: function () { choose(b[0], null); } }));
+  // The progress header: "Mockups · N of M approved" and ONE thin bar with a segment per product (void products are not counted), then a one-line legend.
+  function progressHeader(cards) {
+    var live = cards.filter(function (c) { return c.status !== 'void'; });
+    var done = live.filter(function (c) { return c.status === 'approved'; }).length;
+    var bar = h('div', { class: 'mw-bar', role: 'img', 'aria-label': done + ' of ' + live.length + ' approved' });
+    live.forEach(function (c) { bar.appendChild(h('span', { class: 'mw-seg mw-' + COLOR_OF[c.status], title: (c.productName || 'Product') + ': ' + (PILL_OF[c.status] || [''])[0] })); });
+    var legend = h('p', { class: 'mw-legend' }, [
+      h('span', { class: 'mw-key' }, [h('i', { class: 'mw-dot mw-green' }), 'Approved']),
+      h('span', { class: 'mw-key' }, [h('i', { class: 'mw-dot mw-amber' }), 'Your review']),
+      h('span', { class: 'mw-key' }, [h('i', { class: 'mw-dot mw-blue' }), 'With Cyndi'])
+    ]);
+    return h('div', { class: 'mw-progress' }, [h('h3', { class: 'mw-ptitle', text: 'Mockups · ' + done + ' of ' + live.length + ' approved' }), bar, legend]);
+  }
+  // Row subtitle: where the product is and what happens next.
+  function rowSub(v) {
+    var r = num(v.round) > 0 ? ' · round ' + num(v.round) : '';
+    if (v.status === 'submitted') return 'Design ready for your review' + r;
+    if (v.status === 'todo') return 'Cyndi is making the first design';
+    if (v.status === 'returned') return 'Cyndi is revising after your feedback' + r;
+    if (v.status === 'approved') return 'Approved' + r;
+    return 'No longer in your selection';
+  }
+  // Three dots "Design → Your review → Approved": finished steps green, the step the product is at in its group colour, the rest grey.
+  function flow(v) {
+    var at = v.status === 'approved' ? 3 : v.status === 'submitted' ? 2 : v.status === 'void' ? 0 : 1; // 1-based step of the product
+    var names = ['Design', 'Your review', 'Approved'];
+    var box = h('span', { class: 'mw-flow', title: names.join(' → ') + ': ' + (at ? names[at - 1] : 'removed') });
+    names.forEach(function (n, i) {
+      var k = i + 1, cls = !at ? 'mw-grey' : k < at || (at === 3 && k === 3) ? 'mw-green' : k === at ? 'mw-' + COLOR_OF[v.status] : 'mw-grey';
+      box.appendChild(h('i', { class: 'mw-fdot ' + cls }));
+      if (k < 3) box.appendChild(h('b', { class: 'mw-fline' + (at && k < at ? ' mw-green' : '') }));
     });
-    var list = h('ul', { class: 'mw-list' });
-    cards.filter(function (c) { return c.status === ws.tab; }).forEach(function (v) {
-      var open = cur && sameId(v.id, cur.id);
-      var name = v.productName || v.sku || 'Product';
-      var item = h('button', { type: 'button', class: 'mw-item' + (open ? ' mw-item-on' : '') + (v.status === 'todo' || v.status === 'returned' ? ' mw-item-wait' : ''), 'data-mw-item': String(v.id), 'aria-current': open ? 'true' : null, onclick: function () { choose(v.status, v.id); } }, [
-        I.thumb(v.image, name, { fallback: String(name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2) }),
-        h('span', { class: 'mw-itext' }, [h('b', { text: name }), v.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + v.sku }) : null, v.status === 'submitted' && num(v.round) > 0 ? h('span', { class: 'tb-sub', text: 'Round ' + num(v.round) }) : null])
-      ]);
-      list.appendChild(h('li', null, item));
+    box.appendChild(h('span', { class: 'tb-sr', text: ' ' + (at ? 'now at ' + names[at - 1] : 'removed') }));
+    return box;
+  }
+  function renderRow(v, cur, choose) {
+    var open = cur && sameId(v.id, cur.id);
+    var name = v.productName || v.sku || 'Product';
+    var wait = v.status === 'todo' || v.status === 'returned' || v.status === 'void';
+    var item = h('button', { type: 'button', class: 'mw-item' + (open ? ' mw-item-on' : '') + (wait ? ' mw-item-wait' : ''), 'data-mw-item': String(v.id), 'aria-current': open ? 'true' : null, onclick: function () { choose(v.id); } }, [
+      I.thumb(v.image, name, { fallback: String(name).replace(/[^A-Za-z0-9]/g, '').slice(0, 2) }),
+      h('span', { class: 'mw-itext' }, [h('b', { text: name }), v.sku ? h('span', { class: 'tb-sub', text: 'SKU ' + v.sku }) : null, h('span', { class: 'tb-sub mw-isub', text: rowSub(v) }), flow(v)])
+    ]);
+    return h('li', null, item);
+  }
+  // The queue: the progress header, then ONE list in workflow order with a small heading and count per group; empty groups are hidden; the grey group is collapsed.
+  function renderQueue(cards, cur, choose) {
+    var box = h('div', { class: 'mw-queue' }, progressHeader(cards));
+    GROUPS.forEach(function (gr) {
+      var rows = cards.filter(function (c) { return gr[2].indexOf(c.status) >= 0; });
+      if (!rows.length) return;
+      var list = h('ul', { class: 'mw-list' }, rows.map(function (v) { return renderRow(v, cur, choose); }));
+      var head = gr[1] + ' (' + rows.length + ')';
+      if (gr[0] === 'void') {
+        var openIt = !!(cur && cur.status === 'void') || S.status === 'void';
+        box.appendChild(h('details', { class: 'mw-group mw-g-' + gr[3] + ' tb-history', open: openIt }, [h('summary', { class: 'mw-gh', text: head }), list]));
+      } else box.appendChild(h('div', { class: 'mw-group mw-g-' + gr[3] }, [h('h4', { class: 'mw-gh', text: head }), list]));
     });
-    var pend = cards.filter(function (c) { return c.status === 'submitted'; }).length;
-    var hint = !pend ? h('p', { class: 'tb-hint mw-done', role: 'status', text: 'No design is waiting for your review.' }) : null;
-    return h('div', { class: 'mw-queue' }, [nav, hint, list]);
+    return box;
   }
   // The preview: product, status, the CURRENT design set (all its images; no older rounds, nothing to compare).
   function renderPreview(g, v) {
@@ -272,13 +305,15 @@
     box.appendChild(h('div', { class: 'mw-status' }, [pill(v.status)]));
     if (waitText) box.appendChild(h('p', { class: 'tb-waiting-label', role: 'status', text: waitText }));
     if (v.linesChanged) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
-    var dec = I.decision(v, { commentUrl: commentUrl, returnedWord: 'Changes requested' });
+    var dec = I.decision(v, { commentUrl: commentUrl, youRequested: true });
     if (dec) box.appendChild(dec);
     box.appendChild(msg);
     if (v.status === 'submitted') {
       if (can('mockup.approve') && canAct) box.appendChild(decisionControls(g, v, showMsg));
       else if (can('mockup.approve')) box.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
       else if (S.caps.known) box.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
+    } else if (v.status === 'void') {
+      box.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
     } else if (v.status === 'returned') {
       box.appendChild(h('p', { class: 'tb-hint', text: 'You asked for changes. A new round will appear here when Cyndi submits it.' }));
     } else if (v.status === 'todo') {
@@ -328,19 +363,6 @@
     return objs(lines).map(function (l) { return [l.colorName, l.size].filter(Boolean).join(' ') + (l.qty != null ? ' × ' + l.qty : ''); }).filter(function (t) { return t.trim(); }).join('; ');
   }
 
-  // ---------- a product that left the selection: one read-only card (the design is kept for reference) ----------
-  function renderCard(g, v) {
-    var card = h('div', { class: 'tb-vcard tb-product', 'data-mockup': String(v.id == null ? '' : v.id) });
-    card.appendChild(I.cardHead(v, { selection: linesText(v.lines), roundText: num(v.round) > 0 ? 'Round ' + num(v.round) : '', when: v.updatedAt || v.submittedAt }));
-    var right = h('div', { class: 'tb-vstack' });
-    var left = I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } });
-    right.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
-    var dec = I.decision(v, { commentUrl: commentUrl });
-    if (dec) right.appendChild(dec);
-    card.appendChild(I.cardBody(left, right));
-    card.appendChild(renderThread(v, function () {}, false, false));
-    return card;
-  }
   // The thread of one product. plain = shown open with a heading (the workspace); otherwise the collapsed "Comments (n)" block.
   function renderThread(v, showMsg, allowComment, plain) {
     var wrap = h('div', { class: plain ? 'mw-thread' : null });

@@ -51,7 +51,7 @@ test('Mockups tab: a todo mockup is a greyed read-only workspace "Waiting for Cy
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo()])] } });
   const [preview, panel] = panes(c);
   assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'), 'shared waiting class on both panes');
-  assert.match(c.section.textContent, /With Cyndi \(1\)/);
+  assert.match(c.section.textContent, /With Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is making the first design/);
   assert.match(panel.textContent, /Waiting for Cyndi: first design in progress/);
   assert.match(preview.textContent, /Hoodie/); assert.match(preview.textContent, /CW-HOOD-01/);
   assert.ok(noActions(panel) && noActions(preview), 'no Approve / Request changes buttons and no comment box');
@@ -61,7 +61,7 @@ test('Mockups tab: a returned mockup is greyed "Waiting for Cyndi: revising afte
   const c = await portal({ open: 'mockups', mockups: { groups: [group([returned()])] } });
   const [preview, panel] = panes(c);
   assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'));
-  assert.match(c.section.textContent, /Changes requested \(1\)/);
+  assert.match(c.section.textContent, /With Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is revising after your feedback/);
   assert.match(panel.textContent, /Waiting for Cyndi: revising after your feedback/);
   assert.match(panel.textContent, /Logo is too small/); assert.match(panel.textContent, /First round/);
   assert.ok(allNodes(panel).some((n) => n.tag === 'img' && /\/api\/client\/mockup-files\/77\?kind=comment/.test(n.attrs.src || '')), 'the return images are still shown');
@@ -73,11 +73,12 @@ test('Mockups tab: a submitted mockup is NOT greyed and keeps Approve / Request 
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo({ id: 10 }), returned({ id: 12 }), mk({ id: 13 })])], counts: { toReview: 1 } } });
   assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [false, false], 'the first pending product opens, not greyed');
   assert.ok(buttonsWithText(c.section, /^Approve$/).length && buttonsWithText(c.section, /^Request changes$/).length);
-  assert.deepEqual(c.section.querySelectorAll('.mw-tab').map((t) => t.textContent), ['Pending (1)', 'Approved (0)', 'Changes requested (1)', 'With Cyndi (1)']);
-  click(buttonsWithText(c.section, /^Changes requested \(1\)$/)[0]);
-  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'returned: greyed');
-  click(buttonsWithText(c.section, /^With Cyndi \(1\)$/)[0]);
-  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'todo: greyed');
+  assert.deepEqual(c.section.querySelectorAll('.mw-gh').map((t) => t.textContent), ['Your review (1)', 'With Cyndi (2)']);
+  const rows = c.section.querySelectorAll('.mw-item');
+  click(rows[1]);
+  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'todo / returned: greyed');
+  click(c.section.querySelectorAll('.mw-item')[2]);
+  assert.deepEqual(panes(c).map((n) => n.hasClass('tb-waiting')), [true, true], 'returned / todo: greyed');
   assert.match(c.section.textContent, /1 mockup waiting for your approval\./);
 });
 // ---------------------------------------------------------------- Projects tab mapping
