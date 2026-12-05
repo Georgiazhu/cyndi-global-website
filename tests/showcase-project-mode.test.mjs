@@ -58,14 +58,23 @@ test('variant add: the card passes colour, size and quantity; plain add stays a 
   assert.match(read('src/components/PickButton.jsx'), /Add this variant/);
   for (const f of ['ProductCard', 'CompactProductCard']) assert.match(read(`src/components/${f}.jsx`), /<VariantFields pick=\{pick\}/, f);
 });
-test('embed mode: no Portal header, hero or footer; links to the Portal go to the top window; the project menu is off', { skip }, () => {
-  const app = read('src/App.jsx');
-  assert.match(app, /const embed = params\.embed/);
-  assert.match(app, /\{!embed && <ShowcaseHeader/); assert.match(app, /\{!embed && <footer/);
-  assert.match(read('src/components/ShowcaseNav.jsx'), /\{!embed && <div className="border-b border-\[#E7E3DC\] bg-white">/);
+test('full-page project mode: a header bar with Back to PRJ-.., the title and number and a read-only mini stepper; no frame mode is left', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
-  assert.match(bar, /const menu = embed \? null/); assert.match(bar, /target="_top"/); assert.match(bar, /Back to \{projectNo\}/);
-  assert.match(read('src/components/ShortlistDrawer.jsx'), /target="_top"/);
+  assert.match(bar, /<ProjectHeaderBar projectNo=\{projectNo\} title=\{ctx\.title\} steps=\{ctx\.steps\} backUrl=\{backUrl\} \/>/, 'read-only branch');
+  assert.match(bar, /lead=\{<span[^>]*>Adding to:<\/span>\}/, 'editor branch keeps "Adding to:"');
+  assert.match(bar, /Back to \{projectNo\}/, 'the way back is also there while the project loads or is not published');
+  const head = read('src/components/ProjectHeaderBar.jsx');
+  assert.match(head, /← Back to \{projectNo\}/); assert.match(head, /backUrl \|\| backToProjectUrl\(projectNo\)/);
+  assert.match(head, /<ol className="pm-mini"/); assert.match(head, /Cyndi is working on this/);
+  assert.ok(!/onClick|<button/.test(head), 'the stepper is read-only');
+  const app = read('src/App.jsx');
+  assert.match(app, /backUrl=\{params\.returnUrl\}/);
+  assert.match(app, /fetchProjectOverview\(no\)/);
+  for (const f of ['src/App.jsx', 'src/components/ShowcaseNav.jsx', 'src/components/ProjectBar.jsx', 'src/components/ShortlistDrawer.jsx', 'src/data/selection.js', 'src/index.css']) {
+    assert.ok(!/embed|pm-embed|target="_top"/.test(read(f)), `${f}: the frame (embed) mode is gone`);
+  }
+  assert.match(read('src/components/ShortlistDrawer.jsx'), /editable && !canSubmit && /, 'the "only your company admin submits" note is for users who cannot submit');
+  assert.match(app, /canSubmit=\{can\('selection\.confirm'\)\}/);
 });
 test('Portal style is scoped to project mode (.pm) so the public browse page keeps its look', { skip }, () => {
   const css = read('src/index.css');
@@ -73,8 +82,8 @@ test('Portal style is scoped to project mode (.pm) so the public browse page kee
   assert.match(pm, /background-color: #f6f7f9/);
   assert.match(pm, /--color-stone-900: #111418/);
   assert.match(pm, /\.pm \.pick-btn\.pick-on \{ background-color: #111418/);
-  const rules = pm.replace(/\/\*[\s\S]*?\*\//g, '').split('}').map((r) => r.split('{')[0].trim()).filter(Boolean);
+  const rules = pm.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '').split('}').map((r) => r.split('{')[0].trim()).filter(Boolean);
   const loose = rules.filter((r) => !/(^|,\s*)(\.pm|body:has\(\.pm-embed\)|\.pm-embed|html:has\(\.pm\))/.test(r) && !r.split(',').every((p) => /\.pm|body:has\(\.pm-embed\)|html:has\(\.pm\)/.test(p)));
   assert.deepEqual(loose, [], 'every project-mode rule starts with .pm');
-  assert.match(read('src/App.jsx'), /\$\{projectNo \? ' pm' : ''\}\$\{embed \? ' pm-embed' : ''\}/);
+  assert.match(read('src/App.jsx'), /\$\{projectNo \? ' pm' : ''\}`\}>/);
 });

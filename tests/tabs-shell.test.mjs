@@ -756,7 +756,7 @@ test('item view: legacy shortlist items use the old compact row (thumb | name | 
 });
 
 // ---------------------------------------------------------------- Add products opens the Showcase (D41, owner 2026-11-27)
-const SHOWCASE_URL = '/showcase/?project=PRJ-26-001&return=shortlist';
+const SHOWCASE_URL = '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001%26step%3Dshortlist'; // back to the project's Shortlist step
 const watchNav = (c) => { c.assigned = []; c.sandbox.location.assign = (u) => c.assigned.push(u); return c; };
 
 test('Shortlist: no product picker is left in the tab (no picker markup, no Showcase product call, no picker code)', async () => {
@@ -772,7 +772,7 @@ test('Shortlist: no product picker is left in the tab (no picker markup, no Show
   assert.ok(!/pickerItem|togglePicker|tb-picker|addLine|op: 'add'/.test(code), 'picker code removed, the tab never adds a line');
 });
 
-test('Shortlist: "Add products" (client_admin, draft) opens /showcase/?project=<no>&return=shortlist', async () => {
+test('Shortlist: "Add products" (client_admin, draft) opens /showcase/?project=<no>&return=<the Shortlist step>', async () => {
   const c = watchNav(await portal({ shortlist: J({ projects: [project([sheet()])] }) }));
   const add = c.btn(/^Pick (more products|products in Showcase)$/);
   assert.ok(add && !add.disabled);
@@ -787,7 +787,8 @@ test('Shortlist: "Add products" (client_admin, draft) opens /showcase/?project=<
 
 test('Shortlist: the Showcase URL is built with URLSearchParams (encoded) and only for a valid project number', async () => {
   const { T } = boot();
-  assert.equal(T.showcaseUrl('PRJ-26-001'), SHOWCASE_URL);
+  assert.equal(T.showcaseUrl('PRJ-26-001'), '/showcase/?project=PRJ-26-001&return=shortlist', 'without a return path the old value is sent');
+  assert.equal(T.showcaseUrl('PRJ-26-001', '/portal/dashboard/?project=PRJ-26-001&step=shortlist'), SHOWCASE_URL);
   const u = T.showcaseUrl('PRJ 1&return=evil#x<y>"');
   assert.equal(u, '/showcase/?project=PRJ+1%26return%3Devil%23x%3Cy%3E%22&return=shortlist');
   const q = new URLSearchParams(u.split('?')[1]);

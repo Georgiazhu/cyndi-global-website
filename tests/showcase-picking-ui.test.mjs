@@ -112,7 +112,7 @@ test('components: bar, menu, picker, Shortlist drawer and the Add / Added button
   const picker = read('src/components/ProjectPickerDialog.jsx');
   assert.match(picker, /fetchPickable\(product\.id\)/); assert.match(picker, /NOT_IN_ANY_LIST_TEXT/); assert.match(picker, /role="dialog"/);
   const drawer = read('src/components/ShortlistDrawer.jsx');
-  assert.match(drawer, /Review &amp; submit/); assert.match(drawer, /target="_top"/); assert.match(drawer, /aria-modal="true"/); assert.match(drawer, /Remove/); assert.match(drawer, /Nothing on the Shortlist yet/);
+  assert.match(drawer, /Review &amp; submit/); assert.match(drawer, /backToShortlistUrl\(projectNo\)/); assert.match(drawer, /aria-modal="true"/); assert.match(drawer, /Remove/); assert.match(drawer, /Nothing on the Shortlist yet/);
   assert.ok(!existsSync(new URL('src/components/SelectionTray.jsx', SHOWCASE)), 'the old tray is merged into the Shortlist drawer');
   const btn = read('src/components/PickButton.jsx');
   assert.match(btn, /Add to shortlist/); assert.match(btn, /✓ Added/); assert.match(btn, /CONFIRMED_TEXT/);

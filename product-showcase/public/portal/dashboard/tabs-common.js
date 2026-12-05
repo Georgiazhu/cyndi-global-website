@@ -319,10 +319,12 @@
   // These names are reserved for the Showcase app (showcase/ repo, S3a wiring): it reads ?project= and ?return=,
   // and its "Back to Shortlist" link goes to back + the encoded project number.
   var SHOWCASE_LINK = Object.freeze({ path: '/showcase/', projectParam: 'project', returnParam: 'return', returnShortlist: 'shortlist', back: '/portal/dashboard/#shortlist?project=' });
-  function showcaseUrl(projectNo) {
+  // returnPath (optional, a Portal path such as /portal/dashboard/?project=PRJ-..&step=shortlist): where the Showcase's "Back to PRJ-.." goes;
+  // without it the old value "shortlist" is sent (the Showcase maps it to the project's Shortlist step).
+  function showcaseUrl(projectNo, returnPath) {
     var u = new URLSearchParams();
     u.set(SHOWCASE_LINK.projectParam, String(projectNo == null ? '' : projectNo));
-    u.set(SHOWCASE_LINK.returnParam, SHOWCASE_LINK.returnShortlist);
+    u.set(SHOWCASE_LINK.returnParam, typeof returnPath === 'string' && returnPath ? returnPath : SHOWCASE_LINK.returnShortlist);
     return SHOWCASE_LINK.path + '?' + u.toString();
   }
   // Full page navigation to a same-origin path; the URL still goes through safeUrl().

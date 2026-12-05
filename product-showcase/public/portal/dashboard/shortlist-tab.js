@@ -427,9 +427,9 @@
   function addProductsButton(p, wc, showMsg, prominent) {
     var no = String(p.projectNo == null ? '' : p.projectNo);
     if (!PROJECT_NO.test(no)) return null;
-    var url = T.showcaseUrl(no);
+    var url = T.showcaseUrl(no, '/portal/dashboard/?project=' + enc(no) + '&step=shortlist');
     var label = String(p.title || no);
-    var open = function () { if (global.CyndiPortal && typeof global.CyndiPortal.go === 'function') global.CyndiPortal.go(no, 'showcase'); else T.navigate(url); };
+    var open = function () { T.navigate(url); };
     var btn = h('button', { type: 'button', class: prominent ? 'btn' : 'btn line small', text: prominent ? 'Pick products in Showcase' : 'Pick more products', 'data-href': url, onclick: function () {
       if (T.preview) { var t = 'Preview: this opens the Showcase for project ' + label + ' (' + no + '). The Showcase is not opened from the preview.'; if (showMsg) showMsg(t, 'ok'); else S.ui.live.say(t, 'ok'); return; }
       if (!wc || !wc.dirty) { open(); return; }

@@ -292,7 +292,7 @@ test('step pages: Brief is read-only, Invoice says Not available yet, a locked s
 test('Showcase step: links to the Showcase with this project; waiting shows the greyed reason and no link', async () => {
   const ctx = await page({ search: '?project=PRJ-26-001&step=showcase' });
   const link = allNodes(ctx.project).find((n) => n.tag === 'a');
-  assert.equal(link.attrs.href, '/showcase/?project=PRJ-26-001&return=shortlist');
+  assert.equal(link.attrs.href, '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001');
   const wait = await page({ search: '?project=PRJ-26-002&step=showcase' });
   assert.equal(allNodes(wait.project).filter((n) => n.tag === 'a').length, 0);
   assert.match(texts(wait.project), /Waiting for Cyndi: preparing your showcase/);
@@ -642,19 +642,25 @@ test('a search that hides everything says what it searched for and offers Clear 
   }
 });
 
-test('Showcase step: the Showcase app in project mode for THIS project in a frame under the stepper, mounted once; no frame while the list is not ready', async () => {
-  const ctx = await page({ search: '?project=PRJ-26-001&step=showcase' });
-  const frames = () => allNodes(ctx.project).filter((n) => n.tag === 'iframe');
-  assert.equal(frames().length, 1);
-  assert.equal(frames()[0].attrs.src, '/showcase/?project=PRJ-26-001&embed=1');
-  assert.match(frames()[0].attrs.title, /Showcase for PRJ-26-001/);
-  assert.ok(allNodes(ctx.project).some((n) => n.tag === 'a' && n.attrs.href === '/showcase/?project=PRJ-26-001&return=shortlist'), 'a link to the full page stays');
-  assert.equal(ctx.views.at(-1)[0], 'project');
-  await ctx.T.request('PUT', '/api/client/projects/PRJ-26-001/selection', { lines: [] }); await flush();
-  assert.equal(frames().length, 1, 'a refresh of the project does not reload the frame');
-  const waiting = await page({ search: '?project=PRJ-26-002&step=showcase' });
-  assert.equal(allNodes(waiting.project).filter((n) => n.tag === 'iframe').length, 0);
-  assert.match(texts(waiting.project), /Waiting for Cyndi: preparing your showcase/);
-  const viewer = await page({ search: '?project=PRJ-26-001&step=showcase', caps: capsForRole('client_buyer') });
-  assert.equal(allNodes(viewer.project).filter((n) => n.tag === 'iframe').length, 0, 'a role without shortlist.view gets no project Showcase');
+test('Showcase step: the top window goes to the full-page Showcase (project mode, return = this project); no frame anywhere; waiting or locked stays a grey panel', async () => {
+  const ctx = await page({ search: '?project=PRJ-26-001' }); // Showcase is the open step
+  const assigned = () => ctx.sandbox.location.href;
+  click(allNodes(ctx.header).find((n) => n.tag === 'a' && n.attrs.href.includes('step=showcase')));
+  await flush();
+  assert.equal(assigned(), '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001', 'the step circle opens the Showcase');
+  assert.ok(!ctx.pushed.some((u) => u.includes('step=showcase')), 'no history entry for a page that is left at once');
+  const code = readFileSync(new URL('portal/dashboard/project-views.js', PUBLIC), 'utf8');
+  assert.ok(!/iframe|embed=1|mountShowcase/.test(code), 'no frame code');
+  // the attention card "Pick products" and the project page button take the same way
+  const list = await page();
+  const task = allNodes(list.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Pick products'));
+  click(buttonsWithText(task, /Open/)[0]); await flush();
+  assert.equal(list.sandbox.location.href, '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001');
+  // waiting: a grey panel, nothing to open
+  const waiting = await page({ search: '?project=PRJ-26-002' });
+  assert.equal(step(waiting, 'Showcase').tag, 'span');
+  assert.equal(waiting.sandbox.location.href, undefined);
+  // a role without shortlist.view has no project Showcase (the step opens the page, which explains)
+  const buyer = await page({ search: '?project=PRJ-26-001', caps: capsForRole('client_buyer') });
+  assert.equal(allNodes(buyer.project).filter((n) => n.tag === 'iframe').length, 0);
 });

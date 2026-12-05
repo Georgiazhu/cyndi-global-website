@@ -35,7 +35,7 @@ test('portal: clients cannot create projects: no new-project form, no create cal
   assert.match(tab, /Check colour, size and quantity on every line/);
 });
 test('portal: the Showcase step links to the Showcase with that project (the list stays Cyndi-curated; the app enforces it)', () => {
-  assert.match(views, /T\.showcaseUrl\(p\.projectNo\)/);
+  assert.match(views, /T\.showcaseUrl\(no, stepUrl\(no, 'overview'\)\)/);
   assert.doesNotMatch(views, /\/showcase\/\?(?!project)/, 'always with the project');
 });
 test('portal: the Shortlist tab uses the real endpoints and the real field names', () => {
@@ -86,11 +86,14 @@ test('admin tabs: Showcase and Shortlist use the real routes; Shortlist stays re
 const haveShowcase = existsSync(new URL('src/data/selection.js', SHOWCASE));
 const sel = haveShowcase ? await import(new URL('src/data/selection.js', SHOWCASE).href) : null;
 test('showcase app: ?project= and ?return= are read and validated; the back link is the Shortlist tab with the project', { skip: !haveShowcase }, () => {
-  assert.deepEqual(sel.readProjectParams('?project=PRJ-26-001&return=shortlist'), { projectNo: 'PRJ-26-001', invalid: false, returnTo: 'shortlist', embed: false });
-  assert.deepEqual(sel.readProjectParams(''), { projectNo: '', invalid: false, returnTo: '', embed: false });
-  assert.equal(sel.readProjectParams('?project=PRJ-26-001&embed=1').embed, true, 'embed needs a valid project and embed=1');
-  assert.equal(sel.readProjectParams('?embed=1').embed, false);
-  assert.equal(sel.readProjectParams('?project=nope&embed=1').embed, false);
+  assert.deepEqual(sel.readProjectParams('?project=PRJ-26-001&return=shortlist'), { projectNo: 'PRJ-26-001', invalid: false, returnTo: 'shortlist', returnUrl: '/portal/dashboard/?project=PRJ-26-001&step=shortlist' });
+  assert.deepEqual(sel.readProjectParams(''), { projectNo: '', invalid: false, returnTo: '', returnUrl: '' });
+  // return= is a Portal project page path of THIS project, or the old value; anything else is dropped (no open redirect)
+  const ret = (r, no = 'PRJ-26-001') => sel.readProjectParams(`?project=${no}&return=${encodeURIComponent(r)}`).returnUrl;
+  assert.equal(ret('/portal/dashboard/?project=PRJ-26-001'), '/portal/dashboard/?project=PRJ-26-001');
+  assert.equal(ret('/portal/dashboard/?project=PRJ-26-001&step=mockups'), '/portal/dashboard/?project=PRJ-26-001&step=mockups');
+  for (const bad of ['/portal/dashboard/?project=PRJ-26-002', '//evil.test', 'https://evil.test/', '/portal/dashboard/?project=PRJ-26-001&step=x', '/portal/dashboard/?project=PRJ-26-001&x=1', 'javascript:alert(1)', '/admin/']) assert.equal(ret(bad), '', bad);
+  assert.equal(sel.readProjectParams('?return=shortlist').returnUrl, '', 'no project, no return');
   for (const bad of ['?project=x', '?project=PRJ-26-1', '?project=<script>', '?project=../etc', '?project=PRJ-26-001%0A']) {
     const r = sel.readProjectParams(bad);
     assert.equal(r.projectNo, '', bad); assert.equal(r.invalid, true, bad);

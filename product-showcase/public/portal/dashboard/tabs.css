@@ -528,9 +528,6 @@ body.in-project #view-tab-shortlist .tb-group{border:0;box-shadow:none;backgroun
 body.in-project #view-tab-shortlist .tb-group-body{border-top:0;padding:0}
 .tb-table tr.sl-more td:nth-child(-n+3){color:transparent}
 
-.ps-showcase-host{margin:0 -4px}
-.ps-showcase-frame{display:block;width:100%;border:1px solid #E7E9EE;border-radius:14px;background:#fff}
-.ps-showcase-host .hint{margin:8px 4px 0;font-size:12px}
 
 /* Shortlist review: sticky footer with the totals and the actions; no technical labels or Refresh inside a project */
 body.in-project #view-tab-shortlist .tb-bar{display:none}
