@@ -620,7 +620,12 @@ details.mw-group>summary.mw-gh{cursor:pointer}
 .ps-order-progress{margin-top:6px}
 .ps-order-row{cursor:pointer}
 .ps-order-row.ps-order-on{background:#F3F6FA}
-.ps-order-totals{margin-top:12px}
+.ps-order-summary{margin:14px 0 0 auto;max-width:360px;width:100%;display:flex;flex-direction:column;gap:6px;font-size:13px}
+.ps-sum-row{display:flex;justify-content:space-between;gap:16px;font-variant-numeric:tabular-nums}
+.ps-sum-row>span:first-child{color:var(--muted,#6B7280)}
+.ps-sum-total{border-top:1px solid #D1D5DB;padding-top:8px;margin-top:2px;font-size:16px;font-weight:700}
+.ps-sum-total>span:first-child{color:inherit}
+.ps-ship-block{margin-top:24px}
 /* Purchase order step: shipment cards (status, carrier, tracking, timeline, photos) */
 .ps-ship{border:1px solid #EEF0F3;border-radius:12px;padding:14px;margin-top:12px;display:flex;flex-direction:column;gap:10px}
 .ps-ship:first-child{margin-top:0}

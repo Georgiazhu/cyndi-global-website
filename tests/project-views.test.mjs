@@ -781,6 +781,24 @@ test('Purchase order step with orders: one progress line, one card per order (ne
   assert.equal(head(1).getAttribute('aria-expanded'), 'false', 'a second click collapses it');
   assert.ok(ctx.fetches().includes('/api/client/projects/PRJ-26-004/orders'));
 });
+test('Order summary: invoice-style rows with thousands separators, zero fees hidden, total last; amounts in header and lines use the same format', async () => {
+  const data = ORDERS();
+  data.orders[0].lines[0].lineTotal = 11855; data.orders[0].lines[0].unitPrice = 1234.5;
+  data.orders[0].totals = { goods: 11430, setupFees: 60, printFees: 300, additionalFees: 65, total: 11855 };
+  data.orders[1].totals = { goods: 1250, setupFees: 0, printFees: 0, additionalFees: 0, total: 1250 };
+  const ctx = await orderPage(ADMIN, data);
+  ctx.P.go('PRJ-26-004', 'order'); await flush();
+  const head = (i) => allNodes(cards(ctx)[i]).filter((n) => n.hasClass('ps-ocard-head'))[0];
+  const rowsOf = (c) => allNodes(c).filter((n) => n.hasClass('ps-sum-row')).map((n) => n.textContent);
+  assert.match(texts(cards(ctx)[0]), /\$1,250\.00/, 'header amount has a thousands separator');
+  click(head(1)); await flush();
+  assert.deepEqual(rowsOf(cards(ctx)[1]), ['Products$11,430.00', 'Setup fees$60.00', 'Print fees$300.00', 'Additional fees$65.00', 'Order total$11,855.00']);
+  assert.match(texts(cards(ctx)[1]), /\$1,234\.50.*\$11,855\.00/, 'line items use the same format');
+  assert.equal(allNodes(cards(ctx)[1]).filter((n) => n.hasClass('ps-sum-total')).length, 1);
+  assert.match(texts(cards(ctx)[1]), /Order total\$11,855\.00.*Shipments/, 'shipments stay below the summary');
+  click(head(0)); await flush();
+  assert.deepEqual(rowsOf(cards(ctx)[0]), ['Products$1,250.00', 'Order total$1,250.00'], 'zero fees are hidden');
+});
 const BATCHES = (over = {}) => ORDERS({
   ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: true, canComplete: true, allOrdered: false, lines: [
     { lineNo: 1, name: 'Hoodie', sku: 'HD-1', color: 'Black', size: 'M', confirmed: 40, ordered: 30, remaining: 10, orders: [{ orderNo: 'ORD-26-004-01', qty: 30 }] },

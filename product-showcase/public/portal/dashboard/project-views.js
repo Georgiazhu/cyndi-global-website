@@ -201,7 +201,7 @@
   // ---------- Purchase order step: one progress card, an order card per order (expands to lines and shipments), New order in a drawer ----------
   var ORDER_PILL = { delivered: 'pill green', cancelled: 'pill tb-muted' };
   function orderPill(o) { return h('span', { class: 'ps-st ' + (ORDER_PILL[o.status] || 'pill ps-pill-cyndi'), text: o.statusLabel || o.status }); }
-  function usd(n) { return '$' + (Number(n) || 0).toFixed(2); }
+  function usd(n) { return (Number(n) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function placedText(o) { var b = o.placedBy || {}; return b.by === 'cyndi' ? 'Cyndi Global, on your behalf' : (b.name || 'Your company'); }
   function loadOrders(no) {
     if (S.ordersBusy[no]) return;
@@ -451,7 +451,9 @@
     body.push(h('div', { class: 'ps-drawer-tbl' }, h('table', null, [h('thead', null, h('tr', null, cols.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(cols.length), class: 'hint', text: 'No lines.' })))])));
     if (money && o.totals) {
       var t = o.totals;
-      body.push(h('div', { class: 'ps-kvs ps-order-totals' }, [kv('Products', usd(t.goods)), kv('Setup fees', usd(t.setupFees)), kv('Print fees', usd(t.printFees)), kv('Additional fees', usd(t.additionalFees)), kv('Order total', usd(t.total))]));
+      var sumRows = [['Products', t.goods], ['Setup fees', t.setupFees], ['Print fees', t.printFees], ['Additional fees', t.additionalFees]].filter(function (r, i) { return i === 0 || Number(r[1]) > 0; });
+      body.push(h('div', { class: 'ps-order-summary' }, sumRows.map(function (r) { return h('div', { class: 'ps-sum-row' }, [h('span', { text: r[0] }), h('span', { text: usd(r[1]) })]); })
+        .concat([h('div', { class: 'ps-sum-row ps-sum-total' }, [h('span', { text: 'Order total' }), h('span', { text: usd(t.total) })])])));
     }
     body.push(shipmentsBlock(o));
     return body;
