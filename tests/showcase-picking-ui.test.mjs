@@ -104,7 +104,7 @@ test('texts of the owner decision are exact', { skip }, () => {
   assert.equal(pk.CHOOSE_PROJECT_TEXT, 'Choose a project to start picking');
   assert.equal(sel.CONFIRMED_TEXT, 'Submitted to Cyndi. Reopen it in the Shortlist step to make changes.');
 });
-test('components: bar, menu, picker, Shortlist drawer and the Add / Added button on both card types', { skip }, () => {
+test('components: bar, menu, picker, Shortlist drawer and the Shortlist action (Add / On your Shortlist) on both card types', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
   assert.match(bar, /Adding to:/); assert.match(bar, /Go to Shortlist/); assert.match(bar, /aria-haspopup="menu"/);
   assert.match(bar, /Escape/);
@@ -115,7 +115,8 @@ test('components: bar, menu, picker, Shortlist drawer and the Add / Added button
   assert.match(drawer, /Review &amp; submit/); assert.match(drawer, /backToShortlistUrl\(projectNo\)/); assert.match(drawer, /aria-modal="true"/); assert.match(drawer, /Remove/); assert.match(drawer, /Nothing on the Shortlist yet/);
   assert.ok(!existsSync(new URL('src/components/SelectionTray.jsx', SHOWCASE)), 'the old tray is merged into the Shortlist drawer');
   const btn = read('src/components/PickButton.jsx');
-  assert.match(btn, /Add to shortlist/); assert.match(btn, /✓ Added/); assert.match(btn, /CONFIRMED_TEXT/);
+  assert.match(btn, /Add to shortlist/); assert.match(btn, /✓ On your Shortlist/); assert.match(btn, /CONFIRMED_TEXT/);
+  assert.ok(!/✓ Added/.test(btn), 'the small Added pill is replaced by the state text');
   for (const f of ['src/components/ProductCard.jsx', 'src/components/CompactProductCard.jsx']) assert.match(read(f), /<PickButton pick=\{pick\}/, f);
   assert.ok(!existsSync(new URL('src/components/AddToShortlistDialog.jsx', SHOWCASE)));
   for (const f of ['ProjectBar', 'ProjectPickerDialog', 'ShortlistDrawer', 'VariantFields', 'PickButton', 'ConfirmRemoveDialog']) assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(read(`src/components/${f}.jsx`)), f);
@@ -123,7 +124,7 @@ test('components: bar, menu, picker, Shortlist drawer and the Add / Added button
 test('App: editors only (selection.edit), project from ?project= or the remembered one, hidden products never sent', { skip }, () => {
   const app = read('src/App.jsx');
   assert.match(app, /const editor = can\('selection\.edit'\)/);
-  assert.match(app, /if \(!editor\) return undefined/, 'no Add button without selection.edit');
+  assert.match(app, /if \(!editor\) return can\('shortlist\.view'\) \? \{ \.\.\.base, mode: 'readonly'/, 'without selection.edit the state and the reason, no Add button');
   assert.match(app, /readStoredProject\(s\.user\?\.email\)/);
   assert.match(app, /resolveStoredProject\(stored, list\)/);
   assert.match(app, /if \(editor\) \{\s*const list = await refreshPickable\(\)/, 'the picking list is only asked for by editors');

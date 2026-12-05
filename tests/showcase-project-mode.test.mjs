@@ -82,7 +82,8 @@ test('Portal style is scoped to project mode (.pm) so the public browse page kee
   const pm = css.slice(start, css.indexOf('/* ======== The Portal\'s top navigation'));
   assert.match(pm, /background-color: #f6f7f9/);
   assert.match(pm, /--color-stone-900: #111418/);
-  assert.match(pm, /\.pm \.pick-btn\.pick-on \{ background-color: #111418/);
+  assert.match(css, /\.pm \.pick-add \{ background-color: #111418; border-color: #111418; color: #fff/);
+  assert.match(css, /\.pm \.sc-state \{ color: #15803d; \}/);
   const rules = pm.replace(/\/\*[\s\S]*?\*\//g, '').replace(/@media[^{]*\{/g, '').split('}').map((r) => r.split('{')[0].trim()).filter(Boolean);
   const loose = rules.filter((r) => !/(^|,\s*)(\.pm|body:has\(\.pm-embed\)|\.pm-embed|html:has\(\.pm\))/.test(r) && !r.split(',').every((p) => /\.pm|body:has\(\.pm-embed\)|html:has\(\.pm\)/.test(p)));
   assert.deepEqual(loose, [], 'every project-mode rule starts with .pm');
@@ -148,7 +149,32 @@ test('product detail: the image or the name always opens something (photographs,
   assert.match(dlgUse, /pick=\{pickFor\(detailProduct\)\}/); assert.match(dlgUse, /canOrder=\{canOrder\}/); assert.match(dlgUse, /onAddToCart=\{canOrder \? handleAddToCart : undefined\}/);
   assert.match(app, /const canOrder = can\('order\.place'\) && !projectNo/, 'no cart in a project, also inside the detail');
   const dlg = read('src/components/ProductDetailDialog.jsx');
-  assert.match(dlg, /role="dialog"/); assert.match(dlg, /aria-modal="true"/); assert.match(dlg, /e\.key === 'Escape'/); assert.match(dlg, /<ProductCard product=\{product\}/, 'the full product card, with VariantFields and the pick button');
+  assert.match(dlg, /role="dialog"/); assert.match(dlg, /aria-modal="true"/); assert.match(dlg, /e\.key === 'Escape'/); assert.match(dlg, /md:grid-cols-2/, 'two columns on a desktop, stacked on a narrow screen');
+  assert.match(dlg, /<PickButton pick=\{pick\} variant=\{variant\} onDone=\{reset\} align="start" \/>/, 'the Shortlist action sits in the right column');
+  assert.match(dlg, /sc-actions mt-auto/, 'the action area is at the bottom of the right column');
+  assert.match(dlg, /pricing\.length > 0/, 'quantity prices only when the product carries them (price.view)');
+  assert.match(dlg, /FEATURE_LIMIT/, 'long feature lists collapse');
   assert.ok(!/onOpenDetail=/.test(dlg), 'the name inside the dialog is plain text (no nested dialog)');
   assert.match(read('src/components/GalleryModal.jsx'), /z-\[130\]/, 'the lightbox stays above the detail dialog');
+});
+
+test('Shortlist action wording: Add to shortlist / Add <colour> · <size> × <qty> to shortlist, On your Shortlist (n pcs) with Add this variant, Remove and Open Shortlist; read-only shows the state and the reason', { skip }, async () => {
+  const src = read('src/components/PickButton.jsx');
+  assert.match(src, /Remove from shortlist/); assert.match(src, /Open Shortlist/); assert.match(src, /Add this variant/);
+  assert.match(src, /pick\.mode !== 'add'/, 'the read-only and submitted states have no buttons');
+  const app = read('src/App.jsx');
+  assert.match(app, /mode: 'readonly'/); assert.match(app, /onOpenShortlist: \(\) => \{ setDetailProduct\(null\); setDrawerOpen\(true\) \}/);
+  assert.match(app, /onRemove: \(\) => requestRemove\(/);
+  for (const f of ['ProductCard', 'CompactProductCard']) assert.match(read(`src/components/${f}.jsx`), /<PickButton pick=\{pick\} variant=\{variant\} onDone=\{resetVariant\} \/>/, f);
+  // the pure helpers: PickButton.jsx has JSX, so read their bodies out of the source and run them
+  const grab = (name) => new RegExp(`export function ${name}[\\s\\S]*?\\n}\\n`).exec(src)[0].replace('export ', '');
+  const { addLabel, stateText } = new Function(`${grab('addLabel')}\n${grab('stateText')}\nreturn { addLabel, stateText }`)();
+  assert.equal(addLabel(null), 'Add to shortlist');
+  assert.equal(addLabel({ catalogueColor: { name: 'Navy' }, size: 'L', qty: '25' }), 'Add Navy · L × 25 to shortlist');
+  assert.equal(addLabel({ catalogueColor: { name: 'Navy' }, size: '', qty: '' }), 'Add Navy to shortlist');
+  assert.equal(addLabel({ catalogueColor: null, size: 'M', qty: '' }), 'Add M to shortlist');
+  assert.equal(addLabel({ catalogueColor: null, size: '', qty: '40' }), 'Add 40 pcs to shortlist');
+  assert.equal(addLabel({ catalogueColor: { name: 'Navy' }, size: '', qty: '40' }), 'Add Navy × 40 to shortlist');
+  assert.equal(stateText({ pcs: 41 }), '✓ On your Shortlist (41 pcs)');
+  assert.equal(stateText({ pcs: 0 }), '✓ On your Shortlist');
 });
