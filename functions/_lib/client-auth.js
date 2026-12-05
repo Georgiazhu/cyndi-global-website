@@ -46,10 +46,7 @@ export function authErrorResponse(e, headers = CLIENT_NO_STORE) {
   }
   return json({ error: e.message, code: e.code }, e.status, headers);
 }
-const MEMBERSHIP_SQL = `SELECT u.customer_id, u.client_id, u.role, u.status, u.expires_at,
-    cl.code AS client_code, cl.name AS client_name, cl.status AS client_status
-  FROM client_users u JOIN clients cl ON cl.id = u.client_id
-  WHERE u.customer_id = ?1`;
+// The membership row is read by customer-auth.js (readCustomerSession with withMembership), in the same statement as the customer.
 /** True when a membership row may act right now (active, not expired, client active, known role). */
 export function membershipIsLive(row, nowMs = Date.now()) {
   if (!row || row.status !== 'active' || row.client_status !== 'active' || !isRole(row.role)) return false;
@@ -67,12 +64,13 @@ export async function requireClientCapability(request, env, cap) {
   if (cap !== ANY_MEMBER && !isCapability(cap)) throw new Error(`requireClientCapability: unknown capability ${String(cap)}`);
   if (!env || !env.DB) throw fail(503, 'NO_DATABASE');
   if (!customerSessionsConfigured(env)) throw fail(503, 'NOT_CONFIGURED');
-  const session = await readCustomerSession(request, env);
+  // The customer row and the membership row come from one statement (one round trip). Both are still read on every request.
+  const session = await readCustomerSession(request, env, { withMembership: true });
   if (!session.customer) throw fail(401, 'UNAUTHENTICATED');
   const customer = session.customer;
   await ensureTenancySchema(env.DB);
   await ensureTenancyColumns(env.DB);
-  const row = await env.DB.prepare(MEMBERSHIP_SQL).bind(customer.id).first();
+  const row = session.membership;
   if (!row) throw fail(403, 'NO_MEMBERSHIP');
   if (!membershipIsLive(row)) {
     await userExpiryAuditWrite(env.DB, row); // member.expire, once per expiry date (best effort)

@@ -11,8 +11,10 @@ import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../
 import { hasPrice } from '../../../../_lib/client-scope.js';
 import { notFoundResponse, projectNoFrom, selectionErrorResponse } from '../../../../_lib/selection-http.js';
 import { getPublishedShowcase, getProjectSelection } from '../../../../_lib/selection.js';
+import { withDbTiming } from '../../../../_lib/db-timing.js';
 
-export async function onRequestGet({ request, env, params }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'catalog.view');
@@ -36,4 +38,5 @@ export async function onRequestGet({ request, env, params }) {
   } catch (e) {
     return selectionErrorResponse(e);
   }
+  });
 }

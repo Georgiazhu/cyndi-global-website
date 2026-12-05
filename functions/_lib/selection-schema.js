@@ -18,6 +18,7 @@
 // still has it and the old mockup_files / mockup_comments shape (column mockup_version_id) gets SCHEMA_OUTDATED from
 // ensureMockupSchema only; the S3a functions are not blocked by it (reset: scripts/reset-local-mockup-tables.sql).
 import { runOnce } from './ready-once.js';
+import { RAW_DB } from './db-timing.js';
 import { RDX_TABLES_DDL } from './redemption-schema.js';
 import { ensureTenancyColumns, tenAddMissingColumns } from './tenancy-schema.js';
 import { ddlObjectNames, schemaPresent } from './schema-probe.js';
@@ -209,11 +210,12 @@ export const MOCKUP_OLD_SHAPE_COLUMNS = [
 ];
 async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
   const found = [];
-  for (const [table, column] of list) {
-    // table and column are fixed literals above, never input
-    const row = await db.prepare(`SELECT 1 AS x FROM pragma_table_info('${table}') WHERE name = ?1`).bind(column).first();
-    if (row) found.push(`${table}.${column}`);
-  }
+  // One read for the whole list. The tables are fixed literals above, never input.
+  const tables = [...new Set(list.map(([t]) => t))];
+  const res = await db.prepare(`SELECT t.name || '.' || p.name AS n FROM sqlite_master t, pragma_table_info(t.name) p
+    WHERE t.type = 'table' AND t.name IN (${tables.map((_, i) => `?${i + 1}`).join(',')})`).bind(...tables).all();
+  const have = new Set((res.results || []).map((r) => r.n));
+  for (const [table, column] of list) if (have.has(`${table}.${column}`)) found.push(`${table}.${column}`);
   if (found.length) {
     const mockupShape = list === MOCKUP_OLD_SHAPE_COLUMNS;
     const err = new Error(mockupShape
@@ -225,6 +227,16 @@ async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
   }
 }
 
+const SELECTION_PROBE = {
+  objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS]),
+  columns: SEL_COLUMNS.map(([t, c]) => `${t}.${c}`),
+  absent: SEL_OLD_SHAPE_COLUMNS.map(([t, c]) => `${t}.${c}`),
+};
+const MOCKUP_PROBE = {
+  objects: [...SELECTION_PROBE.objects, ...ddlObjectNames([...MOCKUP_FILES_DDL, ...MOCKUP_IMAGES_DDL])],
+  columns: [...SELECTION_PROBE.columns, ...MOCKUP_COLUMNS.map(([t, c]) => `${t}.${c}`)],
+  absent: [...SELECTION_PROBE.absent, ...MOCKUP_OLD_SHAPE_COLUMNS.map(([t, c]) => `${t}.${c}`)],
+};
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
 const schemaDone = new WeakSet();
 /**
@@ -234,12 +246,10 @@ const schemaDone = new WeakSet();
 export function ensureSelectionSchema(db) {
   return runOnce(schemaDone, db, async () => {
       await ensureTenancyColumns(db);
-      // Fast path (one read): every table, index and column already exists, so no DDL runs on a cold isolate.
-      // The old-shape check still runs (reads only): an old-shape table has the same names.
-      if (await schemaPresent(db, {
-        objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS]),
-        columns: SEL_COLUMNS.map(([t, c]) => `${t}.${c}`),
-      })) { await assertNotOldShape(db); return; }
+      // Fast path (one read): every table, index and column already exists and no old-shape column is left, so no DDL
+      // runs on a cold isolate. An old-shape table has the same names, so the probe also asks for those columns to be absent;
+      // when one is there the slow path below runs and assertNotOldShape throws SCHEMA_OUTDATED.
+      if (await schemaPresent(db, SELECTION_PROBE)) return;
       for (const sql of SHARED_FROM_0019) await db.prepare(sql).run();
       await assertNotOldShape(db); // before the DDL: an index on a new column would fail on an old-shape table
       for (const sql of SEL_TABLES_DDL) await db.prepare(sql).run();
@@ -259,6 +269,10 @@ const mockupSchemaDone = new WeakSet();
  */
 export function ensureMockupSchema(db) {
   return runOnce(mockupSchemaDone, db, async () => {
+      // Fast path: ONE read tells that the selection and the mockup tables, indexes and columns exist and no old-shape
+      // column is left. (The tenancy columns come first; that check is cached after the first request.)
+      await ensureTenancyColumns(db);
+      if (await schemaPresent(db, MOCKUP_PROBE)) { schemaDone.add(db[RAW_DB] || db); return; }
       await ensureSelectionSchema(db);
       await assertNotOldShape(db, MOCKUP_OLD_SHAPE_COLUMNS); // before the DDL: the index on mockup_id fails on an old mockup_files
       for (const sql of MOCKUP_FILES_DDL) await db.prepare(sql).run();

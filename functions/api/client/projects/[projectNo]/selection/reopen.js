@@ -11,8 +11,10 @@ import {
   BODY_BYTES, SEL_RATE, crossOriginResponse, notFoundResponse, projectNoFrom, readJsonBody, selectionErrorResponse, selectionThrottle,
 } from '../../../../../_lib/selection-http.js';
 import { SelectionError, getProjectSelection, reopenSheet } from '../../../../../_lib/selection.js';
+import { withDbTiming } from '../../../../../_lib/db-timing.js';
 
-export async function onRequestPost({ request, env, params }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'selection.edit');
@@ -45,4 +47,5 @@ export async function onRequestPost({ request, env, params }) {
     console.error('selection reopen read-back:', e instanceof SelectionError ? e.code : String(e?.message || e).slice(0, 120));
     return json({ ok: true, sheet: reopened }, 200, CLIENT_NO_STORE);
   }
+  });
 }

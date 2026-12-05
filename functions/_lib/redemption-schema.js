@@ -5,6 +5,9 @@
 // keeps working before the owner pastes the migration. They NEVER create triggers (part D is
 // pasted by the owner after deploy), never DELETE or UPDATE business rows and never backfill.
 
+import { runOnce } from './ready-once.js';
+import { ddlObjectNames, schemaPresent } from './schema-probe.js';
+
 export const RDX_TABLES_DDL = [
   `CREATE TABLE IF NOT EXISTS batch_guard (
     ok INTEGER NOT NULL CONSTRAINT batch_guard_ok CHECK (ok = 1)
@@ -115,11 +118,22 @@ export async function rdxAddMissingColumns(db, tables) {
   }
 }
 
+/** What schemaPresent() looks for: every 0019 A/B/C table, index and column. */
+export const RDX_PROBE = {
+  objects: [...ddlObjectNames(RDX_TABLES_DDL), ...ddlObjectNames(RDX_INDEXES_AFTER_COLUMNS)],
+  columns: RDX_COLUMNS.map(([t, c]) => `${t}.${c}`),
+};
+
+const hardeningDone = new WeakSet();
 /** Tables, portal/invite columns and indexes of 0019 A/B/C. No triggers, no data changes. */
-export async function ensureRedemptionHardeningSchema(db) {
-  for (const sql of RDX_TABLES_DDL) await db.prepare(sql).run();
-  await rdxAddMissingColumns(db, ['orders', 'redemption_portals', 'redemption_invites']);
-  for (const sql of RDX_INDEXES_AFTER_COLUMNS) {
-    try { await db.prepare(sql).run(); } catch (e) { console.error('redemption schema (index):', e?.message); }
-  }
+export function ensureRedemptionHardeningSchema(db) {
+  return runOnce(hardeningDone, db, async () => {
+    // Fast path (one read): everything exists, so no DDL runs.
+    if (await schemaPresent(db, RDX_PROBE)) return;
+    for (const sql of RDX_TABLES_DDL) await db.prepare(sql).run();
+    await rdxAddMissingColumns(db, ['orders', 'redemption_portals', 'redemption_invites']);
+    for (const sql of RDX_INDEXES_AFTER_COLUMNS) {
+      try { await db.prepare(sql).run(); } catch (e) { console.error('redemption schema (index):', e?.message); }
+    }
+  });
 }

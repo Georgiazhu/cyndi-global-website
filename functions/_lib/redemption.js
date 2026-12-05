@@ -24,7 +24,9 @@ import {
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, canReviewOrder,
 } from './order-channels.js';
-import { ensureRedemptionHardeningSchema } from './redemption-schema.js';
+import { RDX_PROBE, ensureRedemptionHardeningSchema } from './redemption-schema.js';
+import { schemaPresent } from './schema-probe.js';
+import { forgetTenancyColumns } from './tenancy-schema.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { auditClientIdForCustomer, auditStatement, auditWrite } from './audit.js';
 import {
@@ -101,8 +103,19 @@ const COUNTRY_CODES = new Set(COUNTRIES.map(([c]) => c));
 
 // Per-binding cache so multiple DBs (tests, previews) each migrate themselves.
 const schemaDone = new WeakSet();
+// What the fast path below looks for (the objects and orders columns that ensureRedemptionSchema creates itself).
+const PROBE_OBJECTS = ['redemption_portals', 'idx_redemption_portals_slug', 'idx_redemption_portals_customer', 'redemption_portal_items',
+  'redemption_invites', 'idx_redemption_invites_portal', 'idx_orders_source', 'idx_orders_portal', 'idx_orders_channel'];
+const PROBE_ORDER_COLUMNS = ['source_type', 'portal_id', 'invite_id', 'approval_status', 'fulfilment_status', 'reviewed_by', 'reviewed_at',
+  'review_note', 'shipping_name', 'shipping_email', 'shipping_phone', 'shipping_country_code', 'shipping_state', 'shipping_city',
+  'shipping_postal_code', 'shipping_address_line1', 'shipping_address_line2', 'order_channel', 'origin_type'];
 export async function ensureRedemptionSchema(db) {
   return runOnce(schemaDone, db, async () => {
+      // Fast path (one read): every table, index and column of this file, of the order channels and of 0019 exists.
+      if (await schemaPresent(db, {
+        objects: [...PROBE_OBJECTS, ...RDX_PROBE.objects],
+        columns: [...PROBE_ORDER_COLUMNS.map((c) => `orders.${c}`), ...RDX_PROBE.columns],
+      })) return;
       await db.prepare(`CREATE TABLE IF NOT EXISTS redemption_portals (
         id             TEXT PRIMARY KEY,
         customer_id    TEXT NOT NULL,
@@ -178,6 +191,8 @@ export async function ensureRedemptionSchema(db) {
       await ensureOrderChannelSchema(db);
       // 0019 A/B/C: claims, throttle, outbox, audit, batch guard, new columns and their indexes.
       await ensureRedemptionHardeningSchema(db);
+      // The redemption tables were just created or completed: let the next tenancy column check look at them again.
+      forgetTenancyColumns(db);
   });
 }
 

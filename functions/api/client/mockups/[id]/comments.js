@@ -7,8 +7,10 @@ import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../
 import { MOCKUP_RATE, mockupErrorResponse, mockupThrottle, notFoundResponse, parseId, readCommentInput } from '../../../../_lib/mockup-http.js';
 import { addComment } from '../../../../_lib/mockups.js';
 import { sameOriginOk } from '../../../../_lib/public-guard.js';
+import { withDbTiming } from '../../../../_lib/db-timing.js';
 
-export async function onRequestPost({ request, env, params }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'mockup.comment');
@@ -31,4 +33,5 @@ export async function onRequestPost({ request, env, params }) {
   } catch (e) {
     return mockupErrorResponse(e);
   }
+  });
 }

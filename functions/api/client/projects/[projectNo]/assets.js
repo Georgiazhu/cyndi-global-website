@@ -9,10 +9,12 @@ import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../
 import { MOCKUP_RATE, mockupErrorResponse, mockupThrottle, readUpload } from '../../../../_lib/mockup-http.js';
 import { listAssets, uploadAsset } from '../../../../_lib/mockups.js';
 import { sameOriginOk } from '../../../../_lib/public-guard.js';
+import { withDbTiming } from '../../../../_lib/db-timing.js';
 
 const actorOf = (ctx) => ({ kind: 'client_user', id: ctx.customer.id });
 
-export async function onRequestGet({ request, env, params }) {
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'asset.upload');
@@ -24,9 +26,11 @@ export async function onRequestGet({ request, env, params }) {
   } catch (e) {
     return mockupErrorResponse(e);
   }
+  });
 }
 
-export async function onRequestPost({ request, env, params }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'asset.upload');
@@ -47,4 +51,5 @@ export async function onRequestPost({ request, env, params }) {
   } catch (e) {
     return mockupErrorResponse(e);
   }
+  });
 }

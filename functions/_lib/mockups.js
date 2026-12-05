@@ -308,9 +308,8 @@ export async function listMockupTodos(db, args = {}) {
 
 // ---- views -----------------------------------------------------------------------------------------------------
 async function inChunks(list, fn) {
-  const out = [];
-  for (const part of chunks(list)) out.push(...(await fn(part)));
-  return out;
+  // chunks are independent reads: one round trip in parallel instead of one after another (order is kept)
+  return (await Promise.all(chunks(list).map(fn))).flat();
 }
 const fileOut = (f, admin) => ({
   id: Number(f.id), label: f.label, contentType: f.content_type, size: Number(f.size_bytes), round: f.round == null ? null : Number(f.round),
@@ -334,38 +333,39 @@ async function buildViews(db, rows, { admin }) {
   const ids = rows.map((r) => Number(r.id));
   // only the CURRENT set: the files of the current round, and for Cyndi also the round in preparation (round NULL).
   // Files of older rounds stay in storage but are never listed (no history, owner decision).
-  const files = await inChunks(ids, async (part) => (await db.prepare(`SELECT f.id, f.mockup_id, f.label, f.content_type, f.size_bytes, f.round, f.position, f.uploaded_by, f.created_at
-    FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id
-    WHERE f.mockup_id IN (${marks(part.length)}) AND (f.round = m.round${admin ? ' OR f.round IS NULL' : ''})
-    ORDER BY COALESCE(f.round, 2147483647), f.position, f.id`).bind(...part).all()).results || []);
-  const comments = await inChunks(ids, async (part) => (await db.prepare(`SELECT c.id, c.mockup_id, c.author_kind, c.kind, c.body, c.created_at, cu.display_name
-    FROM mockup_comments c LEFT JOIN customers cu ON c.author_kind = 'client_user' AND cu.id = CAST(c.author_id AS INTEGER) AND cu.client_id = c.client_id
-    WHERE c.mockup_id IN (${marks(part.length)}) ORDER BY c.id`).bind(...part).all()).results || []);
-  // ids and metadata of comment images only (never a key); a todo mockup's comments are not shown to a client by the caller
-  const commentImages = await inChunks(ids, async (part) => (await db.prepare(`SELECT id, comment_id, content_type, position FROM mockup_comment_images
-    WHERE mockup_id IN (${marks(part.length)}) ORDER BY comment_id, position`).bind(...part).all()).results || []);
-  const imagesOf = new Map();
-  for (const i of commentImages) (imagesOf.get(Number(i.comment_id)) || imagesOf.set(Number(i.comment_id), []).get(Number(i.comment_id)))
-    .push({ id: Number(i.id), contentType: i.content_type, position: Number(i.position) });
   const decidedBy = [...new Set(rows.map((r) => r.decided_by).filter((v) => v != null))];
-  const names = new Map();
-  for (const r of await inChunks(decidedBy, async (part) => (await db.prepare(`SELECT id, client_id, display_name FROM customers WHERE id IN (${marks(part.length)})`).bind(...part).all()).results || [])) {
-    names.set(Number(r.id), r);
-  }
   const byClient = new Map();
   for (const r of rows) {
     if (!byClient.has(r.client_id)) byClient.set(r.client_id, new Set());
     byClient.get(r.client_id).add(r.product_id);
   }
-  const products = new Map();
-  for (const [cid, set] of byClient) {
-    const list = [...set];
-    for (const r of await inChunks(list, async (part) => (await db.prepare(`SELECT id, sku, name, image, colors_json FROM showcase_products
-      WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(cid, ...part).all()).results || [])) products.set(`${cid}:${r.id}`, r);
-  }
   const projects = [...new Set(rows.map((r) => r.project_no))];
-  const lineRows = await inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
-    WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || []);
+  // The reads below depend only on `rows`, not on each other: they run together (one round trip of waiting).
+  const [files, comments, commentImages, nameRows, productRows, lineRows] = await Promise.all([
+    inChunks(ids, async (part) => (await db.prepare(`SELECT f.id, f.mockup_id, f.label, f.content_type, f.size_bytes, f.round, f.position, f.uploaded_by, f.created_at
+    FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id
+    WHERE f.mockup_id IN (${marks(part.length)}) AND (f.round = m.round${admin ? ' OR f.round IS NULL' : ''})
+    ORDER BY COALESCE(f.round, 2147483647), f.position, f.id`).bind(...part).all()).results || []),
+    inChunks(ids, async (part) => (await db.prepare(`SELECT c.id, c.mockup_id, c.author_kind, c.kind, c.body, c.created_at, cu.display_name
+    FROM mockup_comments c LEFT JOIN customers cu ON c.author_kind = 'client_user' AND cu.id = CAST(c.author_id AS INTEGER) AND cu.client_id = c.client_id
+    WHERE c.mockup_id IN (${marks(part.length)}) ORDER BY c.id`).bind(...part).all()).results || []),
+    // ids and metadata of comment images only (never a key); a todo mockup's comments are not shown to a client by the caller
+    inChunks(ids, async (part) => (await db.prepare(`SELECT id, comment_id, content_type, position FROM mockup_comment_images
+    WHERE mockup_id IN (${marks(part.length)}) ORDER BY comment_id, position`).bind(...part).all()).results || []),
+    inChunks(decidedBy, async (part) => (await db.prepare(`SELECT id, client_id, display_name FROM customers WHERE id IN (${marks(part.length)})`).bind(...part).all()).results || []),
+    // products are looked up per client, never across clients
+    Promise.all([...byClient].map(([cid, set]) => inChunks([...set], async (part) => (await db.prepare(`SELECT id, sku, name, image, colors_json FROM showcase_products
+      WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(cid, ...part).all()).results || []).then((list) => list.map((r) => [cid, r])))),
+    inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
+    WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || []),
+  ]);
+  const imagesOf = new Map();
+  for (const i of commentImages) (imagesOf.get(Number(i.comment_id)) || imagesOf.set(Number(i.comment_id), []).get(Number(i.comment_id)))
+    .push({ id: Number(i.id), contentType: i.content_type, position: Number(i.position) });
+  const names = new Map();
+  for (const r of nameRows) names.set(Number(r.id), r);
+  const products = new Map();
+  for (const [cid, r] of productRows.flat()) products.set(`${cid}:${r.id}`, r);
   const byFile = new Map(); const byComment = new Map(); const byLines = new Map();
   for (const f of files) (byFile.get(Number(f.mockup_id)) || byFile.set(Number(f.mockup_id), []).get(Number(f.mockup_id))).push(f);
   for (const c of comments) (byComment.get(Number(c.mockup_id)) || byComment.set(Number(c.mockup_id), []).get(Number(c.mockup_id))).push(c);
@@ -457,12 +457,22 @@ export async function listMockups(db, args) {
   const nos = shown.map((p) => p.project_no);
   const rows = nos.length ? await inChunks(nos, async (part) => (await db.prepare(`SELECT ${MOCKUP_COLS} FROM mockups m JOIN client_projects p ON p.project_no = m.project_no
     WHERE m.project_no IN (${marks(part.length)}) ORDER BY m.project_no, m.id`).bind(...part).all()).results || []) : [];
-  const sheets = new Map();
-  for (const r of await inChunks(nos, async (part) => (await db.prepare(`SELECT project_no, status, revision FROM selection_sheets WHERE project_no IN (${marks(part.length)})`).bind(...part).all()).results || [])) sheets.set(r.project_no, r);
   // a client also gets the todo mockups (greyed "waiting for Cyndi" cards); buildViews strips everything but product, lines and status
   const visible = who.admin ? rows : rows.filter((r) => r.status !== 'void' || Number(r.round) >= 1);
-  const views = new Map((await buildViews(db, visible, { admin: who.admin })).map((v) => [v.id, v]));
-  const assets = await assetsByProject(db, nos);
+  const wantsCount = who.admin || capsOf(args?.caps).has('mockup.approve');
+  // sheets, views, assets and the review count read different tables and need only `rows`: they run together
+  const [sheetRows, viewList, assets, reviewAll] = await Promise.all([
+    inChunks(nos, async (part) => (await db.prepare(`SELECT project_no, status, revision FROM selection_sheets WHERE project_no IN (${marks(part.length)})`).bind(...part).all()).results || []),
+    buildViews(db, visible, { admin: who.admin }),
+    assetsByProject(db, nos),
+    // the number counts every project of the client, not only the ones shown
+    wantsCount && !who.admin && who.clientId != null
+      ? db.prepare("SELECT COUNT(*) AS n FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.client_id = ?1 AND m.status = 'submitted' AND p.phase <> 'CANCELLED'").bind(who.clientId).first()
+      : null,
+  ]);
+  const sheets = new Map();
+  for (const r of sheetRows) sheets.set(r.project_no, r);
+  const views = new Map(viewList.map((v) => [v.id, v]));
   const groups = shown.map((p) => {
     const mine = rows.filter((r) => r.project_no === p.project_no);
     const live = mine.filter((r) => r.status !== 'void');
@@ -485,13 +495,9 @@ export async function listMockups(db, args) {
     };
   });
   const out = { groups, truncated };
-  if (who.admin || capsOf(args?.caps).has('mockup.approve')) {
+  if (wantsCount) {
     out.counts = { toReview: rows.filter((r) => r.status === 'submitted').length };
-    if (!who.admin && who.clientId != null) {
-      // the number counts every project of the client, not only the ones shown
-      const all = await db.prepare("SELECT COUNT(*) AS n FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.client_id = ?1 AND m.status = 'submitted' AND p.phase <> 'CANCELLED'").bind(who.clientId).first();
-      out.counts = { toReview: Number(all?.n) || 0 };
-    }
+    if (!who.admin && who.clientId != null) out.counts = { toReview: Number(reviewAll?.n) || 0 };
   }
   return out;
 }

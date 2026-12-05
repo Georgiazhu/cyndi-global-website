@@ -8,10 +8,12 @@ import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../
 import { sameOriginOk } from '../../_lib/public-guard.js';
 import { BODY_BYTES, SEL_RATE, crossOriginResponse, readJsonBody, selectionErrorResponse, selectionThrottle } from '../../_lib/selection-http.js';
 import { createProject } from '../../_lib/selection.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
 
 const FIELD_KEYS = ['title', 'brief', 'categories', 'qtyEstimate', 'neededBy', 'budgetNote', 'deliveryCity'];
 
-export async function onRequestPost({ request, env }) {
+export async function onRequestPost(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env }) => {
   let ctx;
   try {
     ctx = await requireClientCapability(request, env, 'project.create');
@@ -35,4 +37,5 @@ export async function onRequestPost({ request, env }) {
   } catch (e) {
     return selectionErrorResponse(e);
   }
+  });
 }
