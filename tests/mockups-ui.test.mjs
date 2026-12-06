@@ -150,6 +150,21 @@ test('Mockups tab, options: "Pick this" only selects (POST pick, no approve); th
   assert.match(d.live(), /not approved yet/);
   assert.match(d.text(), /3 approved|1 product, 0 approved, 1 picked/);
 });
+test('Mockups tab, options: grid is two equal columns on desktop and one below 700 px; 5 options render 5 cards; the decision controls stay present', async () => {
+  const css = src('portal/dashboard/tabs.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.mw-options\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/);
+  assert.match(css, /@media\(max-width:700px\)\{\.mw-options\{grid-template-columns:minmax\(0,1fr\)\}\}/);
+  assert.match(css, /\.mw-opt-desc\{[^}]*-webkit-line-clamp:2/);
+  assert.match(css, /\.mw-panel\{position:sticky/);
+  const five = ['A', 'B', 'C', 'D', 'E'].map((l, i) => opt(600 + i, l, 100 + i));
+  const c = await portal({ groups: [group([card({ options: five, pickedOptionId: null, picked: null })])] });
+  assert.equal(c.section.querySelectorAll('.mw-opt').length, 5);
+  assert.equal(buttonsWithText(c.section, /^Pick this$/).length, 5);
+  assert.ok(c.section.querySelector('.mw-decide-bar'), 'the decision is repeated under the grid');
+  assert.ok(buttonsWithText(c.section, /^Approve/).length >= 2 && buttonsWithText(c.section, /^Request changes$/).length === 1);
+  const d = await portal({ groups: [group([card({ options: five, ...picked(603, 'D') })])] });
+  assert.ok(buttonsWithText(d.section, /^Approve option D$/).length >= 2);
+});
 test('Mockups tab, options: "Approve option B" asks to confirm, sends the picked option, then the group is the compact summary with Change and Undo approval', async () => {
   const c = await portal({ groups: [group([optCard(picked(602, 'B'))])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: true } }) : undefined) });
   const approve = c.btn(/^Approve option B$/);
@@ -890,7 +905,7 @@ test('workspace: no version compare (earlier rounds only as a collapsed read-onl
   assert.match(code, /h\('details', \{ class: 'mw-earlier tb-history' \}/, 'earlier rounds are collapsed');
   assert.ok(!/e-?mail/i.test(code));
   const css = src('portal/dashboard/tabs.css');
-  assert.match(css, /\.mw\{display:grid;grid-template-columns:minmax\(0,260px\) minmax\(0,1fr\) minmax\(0,280px\)/, 'list 260 | preview (the rest) | panel 280'); assert.ok(!/1360px|#view-tab-mockups\.active\)\{max-width/.test(css), 'the page keeps the normal 1120 px content width'); assert.match(css, /\.mw>\*\{min-width:0\}/); assert.match(css, /\.mw-itext b\{display:-webkit-box;-webkit-line-clamp:2/, 'names clamp to 2 lines'); assert.match(css, /\.mw-preview,\.mw-panel\{position:relative;z-index:1;isolation:isolate/, 'own stacking context'); assert.ok(!/\.mw-bar\{/.test(css));
+  assert.match(css, /\.mw\{display:grid;grid-template-columns:minmax\(0,260px\) minmax\(0,1fr\) minmax\(0,260px\)/, 'list 260 | preview (the rest) | panel 260'); assert.ok(!/1360px|#view-tab-mockups\.active\)\{max-width/.test(css), 'the page keeps the normal 1120 px content width'); assert.match(css, /\.mw>\*\{min-width:0\}/); assert.match(css, /\.mw-itext b\{display:-webkit-box;-webkit-line-clamp:2/, 'names clamp to 2 lines'); assert.match(css, /\.mw-preview,\.mw-panel\{position:relative;z-index:1;isolation:isolate/, 'own stacking context'); assert.ok(!/\.mw-bar\{/.test(css));
   assert.match(css, /@media\(max-width:700px\)\{\.mw\{grid-template-columns:minmax\(0,1fr\)\}/, 'stacked on a narrow screen');
   assert.match(css, /body\.in-project #view-tab-mockups \.tb-bar\{display:none\}/, 'inside a project the queue replaces the status filter');
 });

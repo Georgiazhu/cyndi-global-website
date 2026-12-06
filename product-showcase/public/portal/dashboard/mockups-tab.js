@@ -309,7 +309,7 @@
       ? h('button', { type: 'button', class: 'tb-thumb-btn mw-opt-img', 'aria-label': 'View option ' + o.label + ' larger', onclick: function () { I.openViewer(items, 0); } }, h('img', { src: items[0].url, alt: items[0].label, loading: 'lazy' }))
       : h('div', { class: 'tb-nodesign', role: 'img', 'aria-label': 'Design not uploaded yet', text: 'Design not uploaded yet' });
     var kids = [pic, h('div', { class: 'mw-opt-head' }, [h('b', { text: 'Option ' + o.label }), picked ? h('span', { class: 'pill ok', text: v.status === 'approved' ? 'Approved' : 'Picked' }) : null, files.length > 1 ? h('span', { class: 'tb-sub', text: files.length + ' images' }) : null]),
-      o.description ? h('p', { class: 'mw-opt-desc', text: o.description }) : null, o.createdAt ? h('span', { class: 'tb-sub', text: T.when(o.createdAt) }) : null];
+      o.description ? h('p', { class: 'mw-opt-desc', text: o.description, title: o.description }) : null, o.createdAt ? h('span', { class: 'tb-sub', text: T.when(o.createdAt) }) : null];
     if (onPick && !picked && o.id != null) kids.push(h('button', { type: 'button', class: 'btn small mw-pick', text: 'Pick this', onclick: function () { onPick(o); } }));
     return h('div', { class: 'mw-opt' + (picked ? ' mw-opt-on' : ''), 'data-option': String(o.id == null ? '' : o.id) }, kids);
   }
@@ -351,6 +351,16 @@
     var onPick = mayPick ? function (o) { pickOption(g, v, o, msg, wrap); } : null;
     wrap.appendChild(h('div', { class: 'mw-options' }, opts.map(function (o) { return optionCard(v, o, onPick, false); })));
     wrap.appendChild(msg);
+    // Many options make the grid tall: repeat the decision under it (sticky, shown where the decision panel is not beside the grid).
+    if (mayPick && v.status === 'submitted' && opts.length > 2) {
+      var lab = pickLabel(v);
+      var ab = h('button', { type: 'button', class: 'btn mw-approve-bar', text: lab ? 'Approve option ' + lab : 'Approve' });
+      if (!lab) { ab.disabled = true; ab.setAttribute('aria-disabled', 'true'); }
+      var barMsg = function (text, kind) { T.clear(msg); msg.className = 'tb-msg tb-msg-' + (kind || 'err'); msg.appendChild(h('span', { text: text })); T.show(msg, true); };
+      ab.addEventListener('click', function () { if (!ab.disabled) approveDialog(g, v, [ab], barMsg); });
+      var more = h('button', { type: 'button', class: 'btn line small mw-more-bar', text: 'None of these? Ask for changes', onclick: function () { var ta = typeof document !== 'undefined' && document.querySelector('.mw-change textarea'); if (ta) { ta.scrollIntoView({ block: 'center' }); ta.focus(); } } });
+      wrap.appendChild(h('div', { class: 'mw-decide-bar' }, [ab, more, lab ? null : h('span', { class: 'tb-sub', text: 'Pick an option first.' })]));
+    }
     return wrap;
   }
   function lockedOrMessage(r, what) {
