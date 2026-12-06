@@ -106,8 +106,7 @@ test('active item: every screen and URL type maps to the item of the page shown'
   for (const [v, project, want] of cases) assert.equal(navKeyOf(v, project), want, `${v} ${project}`);
   const keys = new Set(markupItems().map((i) => i.key));
   for (const [v, project] of cases) assert.ok(keys.has(navKeyOf(v, project)), 'always an existing nav item');
-  assert.equal(navKeyOf('order-history', ''), '', 'Order history belongs to the user menu: no top nav item is current');
-  assert.ok(![...keys].includes('order-history'), 'and it is not a nav item');
+  assert.ok(![...keys].includes('order-history'), 'Order history is gone');
   // setView: the public names (?view=requisitions) are mapped to the screens first, then back to the nav item; the old purchase-orders / orders names open Projects
   const setView = /function setView\(v,opts\)\{[\s\S]*?\n\}/.exec(page)[0];
   assert.match(setView, /v=v==='purchase-orders'\|\|v==='orders'\?'projects':v==='requisitions'\?'portals'/);

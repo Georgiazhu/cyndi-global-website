@@ -198,7 +198,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261214a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261217a" />
 </head>
 <body>
 
@@ -214,7 +214,6 @@ tr:last-child td{border-bottom:0}
   <div class="right usermenu" id="userMenu">
     <button type="button" class="um-btn" id="umBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="umList" aria-label="Account menu"><span class="avatar">AL</span><span class="user-meta">Alex Lin<small>alex.lin@cyndiglobal.com</small></span><span class="um-caret" aria-hidden="true"></span></button>
     <div class="um-list hidden" id="umList" role="menu" aria-label="Account">
-      <a role="menuitem" href="/portal/dashboard/?view=order-history" data-menu="order-history" class="hidden" aria-hidden="true">Order history</a>
       <a role="menuitem" href="#" id="lg" onclick="portalExit(event)">Logout</a>
     </div>
   </div>
@@ -244,8 +243,6 @@ tr:last-child td{border-bottom:0}
 <section class="view" id="view-tab-mockups" aria-label="Mockups"></section>
 <!-- TEAM TAB (users.manage; filled by team-tab.js) -->
 <section class="view" id="view-team" aria-label="Team"></section>
-<!-- ORDER HISTORY (user menu, order.view; filled by user-menu.js): the company's legacy Catalog orders, read only -->
-<section class="view" id="view-order-history" aria-label="Order history"></section>
 <!-- PROJECT DETAILS (summary and recent activity, collapsed) under the step content of a project page opened without a step -->
 <div id="projectDetails" class="hidden"></div>
 
@@ -441,7 +438,6 @@ async function act(body,after){
 
 function navKeyOf(v,project){
   if(project)return 'projects';
-  if(v==='order-history')return ''; // reached from the user menu, not from the top nav
   return {portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
 }
 function setView(v,opts){
@@ -851,13 +847,13 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261214a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261214a"></script>
-<script src="/portal/dashboard/project-views.js?v=20261214a"></script>
-<script src="/portal/dashboard/item-views.js?v=20261214a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261214a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261214a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261214a"></script>
-<script src="/portal/dashboard/user-menu.js?v=20261214a"></script>
+<script src="/portal/dashboard/access.js?v=20261217a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261217a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261217a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261217a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261217a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261217a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261217a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20261217a"></script>
 </body>
 </html>

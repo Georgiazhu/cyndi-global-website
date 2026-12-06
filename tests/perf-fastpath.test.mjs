@@ -21,7 +21,6 @@ import * as dashboard from '../functions/api/portal/dashboard.js';
 import * as projectShowcase from '../functions/api/client/projects/[projectNo]/showcase.js';
 import * as projectAssets from '../functions/api/client/projects/[projectNo]/assets.js';
 import * as projectOrders from '../functions/api/client/projects/[projectNo]/orders.js';
-import * as orderHistory from '../functions/api/client/order-history.js';
 
 // A DB double that logs every statement the way the handlers send it. RAW_DB points at the real binding, as the
 // per-request wrapper of db-timing.js does, so the once-per-binding caches behave as in production.
@@ -48,7 +47,6 @@ const ENDPOINTS = [
   ['GET /api/client/projects/:no/showcase', projectShowcase.onRequestGet, '/api/client/projects/PRJ-1/showcase', { projectNo: 'PRJ-1' }],
   ['GET /api/client/projects/:no/assets', projectAssets.onRequestGet, '/api/client/projects/PRJ-1/assets', { projectNo: 'PRJ-1' }],
   ['GET /api/client/projects/:no/orders', projectOrders.onRequestGet, '/api/client/projects/PRJ-1/orders', { projectNo: 'PRJ-1' }],
-  ['GET /api/client/order-history', orderHistory.onRequestGet, '/api/client/order-history'],
 ];
 
 for (const [label, handler, path, params] of ENDPOINTS) {

@@ -10,7 +10,7 @@
  *
  * NAV_ITEMS is THE list of the Portal navigation: keys, labels, order and capabilities. The markup in index.html has the same items in
  * the same order, and the Catalog app's PortalNav.jsx (PORTAL_ITEMS) the same list; tests/portal-nav.test.mjs compares all three.
- * MENU_ITEMS is the user menu's list (Order history); the Catalog app's PortalNav.jsx has the same entry. Logout is always shown.
+ * MENU_ITEMS is the user menu's list (empty: only Logout, which is always shown).
  * The nav is rendered hidden (.nav-pending) and shown once, after the visibility is decided, so no item appears and then vanishes.
  * No innerHTML, no server value is written into the page.
  */
@@ -23,10 +23,8 @@
     { key: 'inventory', label: 'Inventory', any: ['inventory.view'] },
     { key: 'team', label: 'Team', any: ['users.manage'] },
   ];
-  // The user menu (top right) is not part of the navigation: Logout is always there, Order history needs order.view (client_admin).
-  var MENU_ITEMS = [
-    { key: 'order-history', label: 'Order history', any: ['order.view'] },
-  ];
+  // The user menu (top right) is not part of the navigation: Logout is always there and is its only entry.
+  var MENU_ITEMS = [];
   var TABS = {
     projects: ['shortlist.view'],
     requisitions: ['redemption.manage', 'delivery.plan'],
