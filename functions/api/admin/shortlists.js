@@ -30,7 +30,7 @@ export async function onRequestGet({ request, env }) {
       const row = await env.DB.prepare('SELECT id FROM clients WHERE id = ?1').bind(clientId).first();
       if (!row) return json({ error: 'Client not found', code: 'NOT_FOUND' }, 404, ADMIN_NO_STORE);
     }
-    const out = await listShortlist(env.DB, { clientId, projectNo, status, canViewPrice: true, canViewStock: false });
+    const out = await listShortlist(env.DB, { clientId, projectNo, status, includeArchive: true });
     const projects = out.groups.map((g) => ({ ...g.project, showcase: g.showcase, sheet: g.sheet, ...(g.legacyShortlist ? { legacyShortlist: g.legacyShortlist } : {}) }));
     return json({ projects, truncated: out.truncated }, 200, ADMIN_NO_STORE);
   } catch (e) {

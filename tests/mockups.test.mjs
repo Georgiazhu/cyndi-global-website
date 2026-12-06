@@ -18,7 +18,7 @@ import {
 import { ensureMockupSchema } from '../functions/_lib/selection-schema.js';
 import { PRICE_KEY_RE, STOCK_KEY_RE } from '../functions/_lib/client-scope.js';
 import { applyOneByOne, applyWhole, readMigration, snapshot, verificationRows } from './helpers/apply-migration.mjs';
-import { MIGRATIONS_0021, T0, d1, selSqlite } from './helpers/selection-fixture.mjs';
+import { MIGRATIONS_0021, MIGRATIONS_0025, T0, d1, selSqlite } from './helpers/selection-fixture.mjs';
 import {
   ADMIN_A, CLIENT_A, CLIENT_B, CYNDI, FAKE_PNG_TEXT, GIF, PDF, SVG, asAdminA, asAdminB, asBuyerA, asClient, asCyndi,
   asDesignerA, asViewerA, caps, confirmNow, count, designAndApprove, fakeBucket, jpeg, mockupIds, mockupRow, mockupWorld, phaseOf, png,
@@ -70,7 +70,7 @@ test('0021: A -> B -> C -> D -> 0021c succeed in order and every verification ro
   assert.match(rows(sqlite, "SELECT sql FROM sqlite_master WHERE name = 'trg_gate1_mockup'")[0].sql, /BEFORE INSERT ON mockups/);
 });
 test('0021: replaying A, C, D and 0021c changes nothing; B only reports duplicate column name', () => {
-  const sqlite = selSqlite({ E: true });
+  const sqlite = selSqlite({ E: true, P: false }); // before 0025 (after 0025 C the 0021 line index no longer applies)
   const before = snapshot(sqlite);
   for (let i = 0; i < 2; i += 1) {
     applyWhole(sqlite, MIGRATIONS_0021.A);
@@ -129,7 +129,7 @@ test('0021c: the one-time phase check moves a MOCKUP_APPROVED project whose Gate
   assert.equal(snapshot(w.sqlite), snap);
 });
 test('an old local database (mockup_versions, mockup_files with mockup_version_id): the verification query says so, ensureMockupSchema refuses, the selection functions keep working, the reset SQL fixes it', async () => {
-  const sqlite = selSqlite({ A: false, B: true, C: false, D: false });
+  const sqlite = selSqlite({ A: false, B: true, C: false, D: false, P: false });
   // the shape of migration 0021 A before D32: three mockup tables around mockup_versions
   sqlite.exec(`CREATE TABLE mockup_versions (id INTEGER PRIMARY KEY AUTOINCREMENT, project_no TEXT NOT NULL, client_id INTEGER NOT NULL, version INTEGER NOT NULL,
       selection_revision INTEGER NOT NULL, selection_hash TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'draft', created_by TEXT NOT NULL, created_at TEXT NOT NULL);
@@ -142,6 +142,7 @@ test('an old local database (mockup_versions, mockup_files with mockup_version_i
     .replace(/CREATE INDEX IF NOT EXISTS idx_mockup_comments_mockup[^;]*;/, '')); // what D1 Studio would do (the two indexes fail on the old tables)
   const bad = verificationRows(sqlite, MIGRATIONS_0021.A).filter((r) => r.found !== r.expected).map((r) => r.check_name);
   assert.ok(bad.some((n) => /leftover old-shape/.test(n)), JSON.stringify(bad));
+  for (const f of Object.values(MIGRATIONS_0025)) applyWhole(sqlite, f); // the line table of the new ordering flow
   const db = d1(sqlite);
   const err = await ensureMockupSchema(db).then(() => null, (e) => e);
   assert.equal(err?.code, 'SCHEMA_OUTDATED');
@@ -153,7 +154,7 @@ test('an old local database (mockup_versions, mockup_files with mockup_version_i
   await setShowcaseItems(db, { projectNo: p.projectNo, actor: CYNDI, items: [{ productId: 'p3' }] });
   await publishShowcase(db, { projectNo: p.projectNo, actor: CYNDI });
   await ensureDraftSheet(db, { clientId: CLIENT_A, projectNo: p.projectNo, actor: ADMIN_A });
-  await addLine(db, { clientId: CLIENT_A, projectNo: p.projectNo, actor: ADMIN_A, productId: 'p3', qty: 4 });
+  await addLine(db, { clientId: CLIENT_A, projectNo: p.projectNo, actor: ADMIN_A, productId: 'p3' });
   const sheet = (await sheetOf({ db, projectNo: p.projectNo }));
   const done = await confirmSheet(db, { clientId: CLIENT_A, projectNo: p.projectNo, actor: ADMIN_A, expectedRevision: sheet.revision, expectedHash: sheet.contentHash });
   assert.deepEqual(done.mockups, { created: 1, revived: 0, voided: 0, kept: 0 });
@@ -166,8 +167,8 @@ test('an old local database (mockup_versions, mockup_files with mockup_version_i
   assert.equal(count(sqlite, 'sqlite_master', "name IN ('mockups', 'mockup_versions', 'mockup_files', 'mockup_comments')"), 0);
   assert.deepEqual(rows(sqlite, 'SELECT * FROM selection_sheets'), sheetsBefore, 'sheets and lines are kept');
   sqlite.exec(reset); // twice is harmless
-  applyWhole(sqlite, MIGRATIONS_0021.A);
-  assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0021.A)), JSON.stringify(verificationRows(sqlite, MIGRATIONS_0021.A)));
+  // after 0025 C the line table has the product-level shape, so 0021 A (its variant index) is not pasted again: the code creates the mockup tables
+  await ensureMockupSchema(d1(sqlite));
   applyWhole(sqlite, MIGRATIONS_0021.D); applyWhole(sqlite, MIGRATIONS_0021.E);
   assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0021.D))); assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0021.E)));
   const backfill = readFileSync(new URL('../scripts/backfill-local-mockup-todos.sql', import.meta.url), 'utf8');
@@ -288,7 +289,7 @@ test('ensureMockupTodos on its own: a missing todo is created, a void one is rev
   assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
   // somebody adds a line behind the back of the function (data repair scenario): p2 has no mockup => Gate 2 must close again
   w.sqlite.exec(`UPDATE selection_sheets SET status = 'draft', revision = revision, content_hash = NULL, confirmed_by = NULL, confirmed_at = NULL WHERE project_no = '${w.projectNo}'`);
-  w.sqlite.prepare("INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note) VALUES (?, 10, 'p2', '', 'OS', 4, '')").run(w.projectNo);
+  w.sqlite.prepare("INSERT INTO selection_sheet_lines (project_no, line_no, product_id, note) VALUES (?, 10, 'p2', '')").run(w.projectNo);
   const fp = await computeContentHash(rows(w.sqlite, 'SELECT * FROM selection_sheet_lines WHERE project_no = ?', w.projectNo));
   w.sqlite.prepare("UPDATE selection_sheets SET status = 'confirmed', content_hash = ?, confirmed_by = 6, confirmed_at = ? WHERE project_no = ?").run(fp, T0, w.projectNo);
   const out = await ensureMockupTodos(w.db, { projectNo: w.projectNo, clientId: CLIENT_A, actor: { kind: 'system', id: 'repair' } });
@@ -375,8 +376,7 @@ test('D35 re-confirm: a product that left becomes void (file, comment, approval 
   await addComment(w.db, { ...asDesignerA(), mockupId: ids.p5, body: 'looks good' });
   const p5before = mockupRow(w, ids.p5);
   await reopen(w);
-  await removeLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 3 });
-  await removeLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 4 });   // p5 is gone from the selection
+  await removeLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 3 });   // p5 is gone from the selection
   const done = await confirmNow(w);
   assert.deepEqual(done.mockups, { created: 0, revived: 0, voided: 1, kept: 2 });
   assert.deepEqual(statusMap(w), { p1: 'approved', p3: 'approved', p5: 'void' });
@@ -406,7 +406,7 @@ test('D35 re-confirm: a new product gets a new todo and Gate 2 closes; a returni
   assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
   // add p2: a NEW product
   await reopen(w);
-  await addLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, productId: 'p2', size: 'OS', qty: 7 });
+  await addLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, productId: 'p2' });
   const added = await confirmNow(w);
   assert.deepEqual(added.mockups, { created: 1, revived: 0, voided: 0, kept: 3 });
   assert.equal(added.project.phase, 'SELECTION_CONFIRMED', 'a todo exists: Gate 2 is closed again');
@@ -417,13 +417,12 @@ test('D35 re-confirm: a new product gets a new todo and Gate 2 closes; a returni
   // p5 leaves, then comes back
   await reopen(w);
   await removeLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 3 });
-  await removeLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 4 });
   await confirmNow(w);
   assert.equal(mockupRow(w, ids.p5).status, 'void');
   const decidedBefore = mockupRow(w, ids.p5);
   assert.ok(decidedBefore.decided_by, 'the approval is kept on the void row');
   await reopen(w);
-  await addLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, productId: 'p5', colorId: 'red', qty: 9 });
+  await addLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, productId: 'p5' });
   const back = await confirmNow(w);
   assert.deepEqual(back.mockups, { created: 0, revived: 1, voided: 0, kept: 3 });
   const p5 = mockupRow(w, ids.p5);
@@ -437,12 +436,12 @@ test('D35 re-confirm: a new product gets a new todo and Gate 2 closes; a returni
   assert.equal(again.round, 2);
   assert.equal(count(w.sqlite, 'mockup_files', 'mockup_id = ? AND round = 2', ids.p5), 1);
 });
-test('D35 re-confirm: only a quantity or colour change: statuses stay, the card shows "the selection changed after submit" (linesChanged), Gate 2 holds', async () => {
+test('D35 re-confirm: only a note change: statuses stay, the card shows "the selection changed after submit" (linesChanged), Gate 2 holds', async () => {
   const w = await mockupWorld();
   const ids = mockupIds(w);
   for (const id of Object.values(ids)) await designAndApprove(w, id);
   await reopen(w);
-  await updateLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 1, qty: 99 });   // p1
+  await updateLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 1, note: 'navy print' });   // p1
   const done = await confirmNow(w);
   assert.deepEqual(done.mockups, { created: 0, revived: 0, voided: 0, kept: 3 });
   assert.equal(done.project.phase, 'MOCKUP_APPROVED');
@@ -450,7 +449,7 @@ test('D35 re-confirm: only a quantity or colour change: statuses stay, the card 
   const list = await listMockups(w.db, asAdminA());
   const flags = Object.fromEntries(list.groups[0].mockups.map((m) => [m.productId, m.linesChanged]));
   assert.deepEqual(flags, { p1: true, p3: false, p5: false });
-  assert.equal(list.groups[0].mockups.find((m) => m.productId === 'p1').lines[0].qty, 99, 'the card shows the CURRENT lines');
+  assert.deepEqual(list.groups[0].mockups.find((m) => m.productId === 'p1').lines, [{ note: 'navy print' }], 'the card shows the CURRENT line');
 });
 test('D34 Gate 2: every live mockup approved; a returned one does not stop the others from being approved, but the project waits for it', async () => {
   const w = await mockupWorld();
@@ -964,7 +963,7 @@ test('client list: no todo, no file of a round in preparation, progress {ready,t
   assert.equal(card.status, 'submitted'); assert.equal(card.round, 1); assert.equal(card.contentHash, s3.contentHash);
   assert.deepEqual(card.files.map((f) => [f.round, f.label]), [[1, 'view 1'], [1, 'view 2']]);
   assert.equal(card.productName, 'Tote'); assert.equal(card.sku, 'TB-03');
-  assert.deepEqual(card.lines, [{ colorId: '', colorName: '', size: '', qty: 5, note: '' }]);
+  assert.deepEqual(card.lines, [{ note: '' }]);
   // a designer sees the card but has no review count and no content hash of an approved one
   const d = await listMockups(w.db, asDesignerA());
   assert.equal(d.groups[0].mockups.length, 3); assert.equal(d.counts, undefined);

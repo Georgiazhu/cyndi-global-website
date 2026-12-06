@@ -62,18 +62,27 @@ export const SEL_TABLES_DDL = [
       OR (status = 'confirmed' AND content_hash IS NOT NULL AND confirmed_by IS NOT NULL AND confirmed_at IS NOT NULL))
   )`,
   'CREATE INDEX IF NOT EXISTS idx_selection_sheets_client ON selection_sheets(client_id, project_no, status)',
+  // New ordering flow (migration 0025): the Shortlist holds products only; colour, size and quantity are chosen when an order is placed.
   `CREATE TABLE IF NOT EXISTS selection_sheet_lines (
     project_no TEXT NOT NULL REFERENCES selection_sheets(project_no) ON DELETE CASCADE,
     line_no    INTEGER NOT NULL CHECK (line_no >= 1),
     product_id TEXT NOT NULL,
-    color_id   TEXT NOT NULL DEFAULT '' CHECK (length(color_id) <= 24),
-    size       TEXT NOT NULL DEFAULT '' CHECK (length(size) <= 40),
-    qty        INTEGER NOT NULL CONSTRAINT sel_line_qty CHECK (qty >= 1 AND qty <= 100000),
     note       TEXT NOT NULL DEFAULT '' CONSTRAINT sel_line_note CHECK (length(note) <= 300),
+    PRIMARY KEY (project_no, line_no),
+    UNIQUE (project_no, product_id)
+  )`,
+  // The old variant rows (colour, size, quantity) of Shortlists that were migrated; read only (triggers in 0025 C).
+  `CREATE TABLE IF NOT EXISTS selection_line_archive (
+    project_no  TEXT NOT NULL,
+    line_no     INTEGER NOT NULL,
+    product_id  TEXT NOT NULL,
+    color_id    TEXT NOT NULL DEFAULT '',
+    size        TEXT NOT NULL DEFAULT '',
+    qty         INTEGER NOT NULL,
+    note        TEXT NOT NULL DEFAULT '',
+    archived_at TEXT NOT NULL,
     PRIMARY KEY (project_no, line_no)
   )`,
-  `CREATE UNIQUE INDEX IF NOT EXISTS ux_selection_lines_variant
-    ON selection_sheet_lines(project_no, product_id, color_id, size)`,
 ];
 
 // Steps 4-5 (D32, D33). `mockups` is part of the S3a schema because confirmSheet writes one `todo` row per product in the
@@ -202,6 +211,10 @@ export const SEL_OLD_SHAPE_COLUMNS = [
   ['selection_sheets', 'id'],
   ['selection_sheets', 'version'],
   ['selection_sheet_lines', 'sheet_id'],
+  // 0025 (2026-12): product-level lines. The old variant columns must be gone (paste 0025 C); until then the Shortlist answers 503.
+  ['selection_sheet_lines', 'qty'],
+  ['selection_sheet_lines', 'color_id'],
+  ['selection_sheet_lines', 'size'],
 ];
 /** Old shape of the mockup tables (before D32: files and comments pointed at mockup_versions). Only ensureMockupSchema looks at it. */
 export const MOCKUP_OLD_SHAPE_COLUMNS = [
@@ -220,7 +233,7 @@ async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
     const mockupShape = list === MOCKUP_OLD_SHAPE_COLUMNS;
     const err = new Error(mockupShape
       ? `The mockup tables have an old shape (one row per version, before D32) (${found.join(', ')}). Local database: run scripts/reset-local-mockup-tables.sql, then paste migration 0021 A, 0021b and 0021c again.`
-      : `The workflow tables have an old shape (versioned Showcase or versioned selection sheets) (${found.join(', ')}). Local database: run scripts/reset-local-showcase-tables.sql, then paste migration 0021 A and D again.`);
+      : `The workflow tables have an old shape (versioned Showcase or versioned selection sheets) (${found.join(', ')}). Local database: run scripts/reset-local-showcase-tables.sql, then paste migration 0021 A and D again. A database with colour / size / quantity lines needs migration 0025 (A, copy, C).`);
     err.code = 'SCHEMA_OUTDATED';
     err.columns = found;
     throw err;

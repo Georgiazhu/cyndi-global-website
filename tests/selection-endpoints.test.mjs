@@ -72,7 +72,7 @@ const draftHash = async (w, who = 'admin') => {
   const out = await jsonOf(await list(w, who, `?projectNo=${w.projectNo}`));
   return out.projects[0].sheet;
 };
-const lineRows = (w, no = w.projectNo) => rows(w.sqlite, 'SELECT line_no, product_id, color_id, size, qty, note FROM selection_sheet_lines WHERE project_no = ? ORDER BY line_no', no).map((r) => ({ ...r }));
+const lineRows = (w, no = w.projectNo) => rows(w.sqlite, 'SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ? ORDER BY line_no', no).map((r) => ({ ...r }));
 const phaseOf = (w, no = w.projectNo) => ({ ...w.sqlite.prepare('SELECT phase, stage FROM client_projects WHERE project_no = ?').get(no) });
 const snapshot = (w, no = w.projectNo) => JSON.stringify({
   sheet: rows(w.sqlite, 'SELECT * FROM selection_sheets WHERE project_no = ?', no),
@@ -267,28 +267,29 @@ test('step 2: the client sees only a PUBLISHED Showcase; a draft or an unpublish
 });
 test('step 3 edit: the first add creates the draft, lines can be updated and removed, the answer carries the sheet with notOffered marks', async () => {
   const w = await selHttpWorld();
-  const res = await put(w, 'admin', [add('p1', 10, { ...HOODIE, note: 'for the team' }), add('p5', 2, { colorId: 'red' }), add('p5', 3, { colorId: 'blu' }), add('p3', 5)]);
+  // an older app still sends colour, size and quantity: they are ignored; the same product twice is one line
+  const res = await put(w, 'admin', [add('p1', 10, { ...HOODIE, note: 'for the team' }), add('p5', 2, { colorId: 'red' }), add('p5', 3, { colorId: 'blu' }), { op: 'add', productId: 'p3' }]);
   assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
   const out = await jsonOf(res);
   assert.equal(out.applied, 4);
   assert.equal(out.sheet.status, 'draft');
   assert.equal(out.sheet.revision, 1);
-  assert.equal(out.sheet.lineCount, 4);
-  assert.equal(out.sheet.unitCount, 20);
+  assert.equal(out.sheet.lineCount, 3);
+  assert.equal('unitCount' in out.sheet, false);
   assert.equal(out.sheet.notOfferedCount, 0);
   assert.match(out.sheet.contentHash, /^[a-f0-9]{64}$/);
-  assert.equal(out.sheet.lines[0].unitPrice, 38, 'price.view: tier price at the line quantity (38 below 100 pieces)');
-  assert.deepEqual(out.sheet.lines.map((l) => l.notOffered), [false, false, false, false]);
+  assert.equal('unitPrice' in out.sheet.lines[0], false, 'a Shortlist line has no price: quantities are chosen at order time');
+  assert.deepEqual(out.sheet.lines.map((l) => l.notOffered), [false, false, false]);
   assert.equal(phaseOf(w).phase, 'SHOWCASE');
   // update and remove in one request
-  const upd = await put(w, 'admin', [{ op: 'update', lineNo: 1, qty: 12, note: 'for the whole team' }, { op: 'remove', lineNo: 4 }], { revision: 1 });
+  const upd = await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'for the whole team' }, { op: 'remove', lineNo: 3 }], { revision: 1 });
   assert.equal(upd.status, 200, JSON.stringify(await jsonOf(upd)));
-  assert.deepEqual(lineRows(w).map((l) => [l.line_no, l.product_id, l.qty, l.note]), [[1, 'p1', 12, 'for the whole team'], [2, 'p5', 2, ''], [3, 'p5', 3, '']]);
+  assert.deepEqual(lineRows(w).map((l) => [l.line_no, l.product_id, l.note]), [[1, 'p1', 'for the whole team'], [2, 'p5', '']]);
   assert.equal(count(w.sqlite, 'selection_sheets'), 1, 'one sheet per project');
   const audit = rows(w.sqlite, "SELECT action FROM audit_log WHERE entity = 'selection_sheet' AND entity_id = ?", w.projectNo).map((r) => r.action);
   assert.deepEqual(audit, ['selection.create']);
 });
-test('step 3 errors: NOT_IN_SHOWCASE, NO_PUBLISHED_SHOWCASE, STALE_VERSION, duplicate, unknown colour and size, line limit, bad line; each leaves the sheet as it was', async () => {
+test('step 3 errors: NOT_IN_SHOWCASE, NO_PUBLISHED_SHOWCASE, STALE_VERSION, a product already listed is a no-op, bad line; each leaves the sheet as it was', async () => {
   const w = await draftWorld();
   const before = snapshot(w);
   const err = async (lines, status, code, extra = {}) => {
@@ -301,15 +302,15 @@ test('step 3 errors: NOT_IN_SHOWCASE, NO_PUBLISHED_SHOWCASE, STALE_VERSION, dupl
   await err([add('p7', 1)], 409, 'NOT_IN_SHOWCASE'); // a catalogue product that is not on this project's list
   await err([add('q1', 1)], 409, 'NOT_IN_SHOWCASE'); // another company's product
   await err([add('nope', 1)], 409, 'NOT_IN_SHOWCASE');
-  await err([add('p3', 1)], 409, 'DUPLICATE_LINE');
-  await err([add('p1', 1, { colorId: 'xxx', size: 'S' })], 400, 'INVALID_COLOUR');
-  await err([add('p1', 1, { colorId: 'blk', size: 'XXL' })], 400, 'INVALID_SIZE');
-  await err([add('p1', 1, { size: 'M' })], 400, 'INVALID_COLOUR');
-  await err([{ op: 'update', lineNo: 99, qty: 2 }], 404, 'NOT_FOUND');
+  await err([{ op: 'update', lineNo: 99, note: 'x' }], 404, 'NOT_FOUND');
   await err([{ op: 'remove', lineNo: 99 }], 404, 'NOT_FOUND');
-  const stale = await err([{ op: 'update', lineNo: 1, qty: 2 }], 409, 'STALE_VERSION', { revision: 7 });
+  const stale = await err([{ op: 'update', lineNo: 1, note: 'x' }], 409, 'STALE_VERSION', { revision: 7 });
   assert.equal(stale.currentRevision, 1);
   assert.equal(snapshot(w), before, 'no refused request changed anything');
+  // a product that is already on the sheet: 200 and nothing is written (any colour or size the old app sends is ignored)
+  const dup = await put(w, 'admin', [add('p3', 1), add('p1', 1, { colorId: 'xxx', size: 'XXL' })]);
+  assert.equal(dup.status, 200);
+  assert.equal(lineRows(w).length, 3);
   // partial run: the first operation is applied, the second fails; the answer says so
   const half = await put(w, 'admin', [add('p2', 4, { size: 'OS' }), add('p7', 1)]);
   assert.equal(half.status, 409);
@@ -317,15 +318,15 @@ test('step 3 errors: NOT_IN_SHOWCASE, NO_PUBLISHED_SHOWCASE, STALE_VERSION, dupl
   assert.ok(lineRows(w).some((l) => l.product_id === 'p2'), 'the earlier operation stayed');
   // unpublished Showcase: no NEW lines (409 NO_PUBLISHED_SHOWCASE), edits and removals of existing lines still work (D27)
   assert.equal((await aUnpub(w)).status, 200);
-  await err([add('p1', 1, { colorId: 'blk', size: 'M' })], 409, 'NO_PUBLISHED_SHOWCASE');
-  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 2, qty: 6 }])).status, 200);
+  await err([add('p6', 1)], 409, 'NO_PUBLISHED_SHOWCASE');
+  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 2, note: 'six' }])).status, 200);
   assert.equal((await put(w, 'admin', [{ op: 'remove', lineNo: 4 }])).status, 200);
   // a project whose Showcase was never published has no draft to create
   const w2 = await selHttpWorld({ publish: false });
   assert.equal((await put(w2, 'admin', [add('p3', 1)])).status, 409);
   assert.equal((await jsonOf(await put(w2, 'admin', [add('p3', 1)]))).code, 'NO_PUBLISHED_SHOWCASE');
   assert.equal(count(w2.sqlite, 'selection_sheets'), 0);
-  assert.equal((await put(w2, 'admin', [{ op: 'update', lineNo: 1, qty: 2 }])).status, 409, 'no draft: NOT_DRAFT');
+  assert.equal((await put(w2, 'admin', [{ op: 'update', lineNo: 1, note: 'x' }])).status, 409, 'no draft: NOT_DRAFT');
 });
 test('step 3 request validation: shape of the body, content type, size, origin and project number are checked before anything is written', async () => {
   const w = await draftWorld();
@@ -349,7 +350,6 @@ test('step 3 request validation: shape of the body, content type, size, origin a
   await bad({ lines: [{ op: 'drop', lineNo: 1 }] }, 'lines[0].op');
   await bad({ lines: [{ qty: 1 }] }, 'lines[0].op');
   await bad({ lines: [{ op: 'add', qty: 1 }] }, 'lines[0].productId');
-  await bad({ lines: [{ op: 'add', productId: 'p3' }] }, 'lines[0].qty');
   await bad({ lines: [add('p3', 0)] }, 'lines[0].qty');
   await bad({ lines: [add('p3', 100001)] }, 'lines[0].qty');
   await bad({ lines: [add('p3', '5')] }, 'lines[0].qty');
@@ -358,7 +358,8 @@ test('step 3 request validation: shape of the body, content type, size, origin a
   await bad({ lines: [add('p3', 1, { note: 5 })] }, 'lines[0].note');
   await bad({ lines: [add('p3', 1, { clientId: 8 })] }, 'lines[0].clientId');
   await bad({ lines: [{ op: 'update', lineNo: 1 }] }, 'lines[0]');
-  await bad({ lines: [{ op: 'update', lineNo: 'x', qty: 1 }] }, 'lines[0].lineNo');
+  await bad({ lines: [{ op: 'update', lineNo: 1, qty: 1 }] }, 'lines[0]');
+  await bad({ lines: [{ op: 'update', lineNo: 'x', note: 'y' }] }, 'lines[0].lineNo');
   await bad({ lines: [{ op: 'remove', lineNo: 0 }] }, 'lines[0].lineNo');
   await bad({ lines: [{ op: 'remove', lineNo: 1, qty: 3 }] }, 'lines[0].qty');
   // values that are well-formed but too long for the data layer
@@ -398,7 +399,7 @@ test('step 3 confirm: stale revision or hash is 409 STALE_VERSION, a changed dra
   assert.equal((await jsonOf(wrongRev)).code, 'STALE_VERSION');
   assert.equal(snapshot(w), before, 'refused confirms changed nothing');
   // the draft changes after the page was loaded: the old hash is refused
-  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 2, qty: 6 }])).status, 200);
+  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 2, note: 'six' }])).status, 200);
   assert.equal((await confirm(w, 'admin', { revision: sheet.revision, contentHash: sheet.contentHash })).status, 409);
   const fresh = await draftHash(w);
   assert.notEqual(fresh.contentHash, sheet.contentHash);
@@ -474,7 +475,7 @@ test('confirmed sheet: no add, update or remove (409 NOT_DRAFT); reopen is the s
   const w = await confirmedWorld();
   const confirmed = await draftHash(w);
   assert.equal(confirmed.status, 'confirmed');
-  for (const lines of [[add('p2', 1, { size: 'OS' })], [{ op: 'update', lineNo: 1, qty: 2 }], [{ op: 'remove', lineNo: 1 }]]) {
+  for (const lines of [[add('p2', 1, { size: 'OS' })], [{ op: 'update', lineNo: 1, note: 'x' }], [{ op: 'remove', lineNo: 1 }]]) {
     const res = await put(w, 'admin', lines);
     assert.equal(res.status, 409, JSON.stringify(lines));
     assert.equal((await jsonOf(res)).code, 'NOT_DRAFT', JSON.stringify(lines));
@@ -501,7 +502,7 @@ test('confirmed sheet: no add, update or remove (409 NOT_DRAFT); reopen is the s
   assert.equal(twice.status, 409);
   assert.equal((await jsonOf(twice)).code, 'DRAFT_EXISTS');
   // editing works again and the second confirmation is revision + 1 again
-  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 1, qty: 20 }], { revision: out.sheet.revision })).status, 200);
+  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'twenty' }], { revision: out.sheet.revision })).status, 200);
   const sheet = await draftHash(w);
   assert.notEqual(sheet.contentHash, confirmed.contentHash);
   const second = await confirm(w, 'admin', { revision: sheet.revision, contentHash: sheet.contentHash });
@@ -548,12 +549,10 @@ test('roles on the data: designer and viewer read the sheet (read only, no price
     assert.equal((await showcaseOf(w, who)).status, 403, `${who}: no project data without shortlist.view`);
   }
   assert.equal(snapshot(w), before);
-  // client_admin: price keys exist (price.view), stock keys never
+  // client_admin: the Shortlist holds products only, so no price and no stock keys for anyone
   const admin = await jsonOf(await list(w, 'admin'));
   const keys = [...keysOf(admin)];
-  assert.ok(keys.includes('unitPrice') && keys.includes('lineTotal') && keys.includes('priceSubtotal'));
-  assert.deepEqual(keys.filter((k) => STOCK_KEY_RE.test(k)), [], 'stock is not part of the shortlist for anyone');
-  assert.equal(admin.projects[0].sheet.priceSubtotal, 10 * 38 + 5 * 9 + 3 * 20);
+  assert.deepEqual(keys.filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k)), [], 'no price and no stock on the Shortlist');
 });
 test('list filters: projectNo and status are validated (400), a status filter narrows, an unknown project is 404, other fields are ignored', async () => {
   const w = await draftWorld();
@@ -709,20 +708,21 @@ test('Cyndi: a company without products on the project, a project without compan
   assert.equal(orphan.status, 409);
   assert.equal((await jsonOf(orphan)).code, 'PROJECT_NO_CLIENT');
 });
-test('Cyndi read-only views: /selection and /shortlists show prices, the confirmation record and no write route; filters and the client id are validated', async () => {
+test('Cyndi read-only views: /selection and /shortlists show the products, the confirmation record and no write route; filters and the client id are validated', async () => {
   const w = await confirmedWorld();
   const sel = await jsonOf(await w.call(aSelection.onRequestGet, '/x', { cookie: w.cookies.cyndi, params: { projectNo: w.projectNo } }));
   assert.equal(sel.sheet.status, 'confirmed');
   assert.equal(sel.sheet.confirmedByName, 'admin-a');
   assert.match(sel.sheet.contentHash, /^[a-f0-9]{64}$/);
-  assert.equal(sel.sheet.priceSubtotal, 10 * 38 + 5 * 9 + 3 * 20, 'Cyndi always sees prices');
+  assert.deepEqual(sel.sheet.lines.map((l) => l.productId), ['p1', 'p3', 'p5']);
+  assert.equal(sel.sheet.earlierQuantities, undefined, 'no migrated variant rows for a sheet made after 0025');
   assert.deepEqual([...keysOf(sel)].filter((k) => STOCK_KEY_RE.test(k)), []);
   assert.equal((await w.call(aSelection.onRequestGet, '/x', { cookie: w.cookies.cyndi, params: { projectNo: 'PRJ-26-999' } })).status, 404);
   assert.equal((await w.call(aSelection.onRequestGet, '/x', { cookie: w.cookies.cyndi, params: { projectNo: 'x' } })).status, 404);
   const get = (q) => w.call(aShortlists.onRequestGet, `/api/admin/shortlists${q}`, { cookie: w.cookies.cyndi });
   const byClient = await jsonOf(await get(`?clientId=${CLIENT_A}`));
   assert.deepEqual(byClient.projects.map((p) => p.projectNo), [w.projectNo]);
-  assert.equal(byClient.projects[0].sheet.lines[0].lineTotal, 380);
+  assert.equal(byClient.projects[0].sheet.lines[0].note, 'for the team');
   assert.deepEqual((await jsonOf(await get(`?clientId=${CLIENT_B}`))).projects, [], 'company B has none of A\'s');
   assert.equal((await jsonOf(await get(`?projectNo=${w.projectNo}`))).projects.length, 1, 'client taken from the project');
   assert.equal((await get('')).status, 400);
@@ -824,14 +824,14 @@ test('retired admin actions: saveCustomerShowcase, resetCustomerShowcase, publis
 // =====================================================================================================
 // Legacy compatibility: the old Portal dashboard actions and the keys the Showcase app reads
 // =====================================================================================================
-test('legacy addShortlist writes the DRAFT sheet (qty 1, first colour and size), only for the published Showcase; confirmShortlist is 410; removeShortlist only from the draft', async () => {
+test('legacy addShortlist writes the DRAFT sheet (product only), only for the published Showcase; confirmShortlist is 410; removeShortlist only from the draft', async () => {
   const w = await selHttpWorld();
   const post = (who, body) => w.call(dash.onRequestPost, '/api/portal/dashboard/', { cookie: w.cookies[who], method: 'POST', body });
   const getDash = async (who = 'admin') => jsonOf(await w.call(dash.onRequestGet, '/api/portal/dashboard/', { cookie: w.cookies[who] }));
   const added = await post('admin', { action: 'addShortlist', projectNo: w.projectNo, productIds: ['p1'] });
   assert.equal(added.status, 200, JSON.stringify(await jsonOf(added)));
   assert.equal((await jsonOf(added)).added, 1);
-  assert.deepEqual(lineRows(w).map((l) => [l.product_id, l.color_id, l.size, l.qty]), [['p1', 'blk', 'S', 1]]);
+  assert.deepEqual(lineRows(w).map((l) => [l.product_id, l.note]), [['p1', '']]);
   assert.equal(count(w.sqlite, 'selection_sheets', "status = 'draft'"), 1);
   assert.equal(JSON.parse(w.sqlite.prepare('SELECT shortlist_json FROM client_projects WHERE project_no = ?').get(w.projectNo).shortlist_json).length, 0, 'shortlist_json is not written any more');
   assert.equal((await jsonOf(await post('admin', { action: 'addShortlist', projectNo: w.projectNo, productId: 'p1' }))).added, 0, 'already there: no-op');
@@ -854,7 +854,7 @@ test('legacy addShortlist writes the DRAFT sheet (qty 1, first colour and size),
   assert.equal(view.done, false);
   const designerView = (await getDash('designer')).projects.find((p) => p.id === w.projectNo);
   assert.deepEqual(designerView.shortlist.map((r) => r[2]), [null, null], 'no price without price.view, same shape');
-  // removeShortlist: by the old list index, all lines of that product
+  // removeShortlist: by the old list index (one line per product)
   assert.equal((await post('admin', { action: 'removeShortlist', projectNo: w.projectNo, index: 9 })).status, 400);
   assert.equal((await post('admin', { action: 'removeShortlist', projectNo: w.projectNo, index: 0 })).status, 200);
   assert.deepEqual(lineRows(w).map((l) => l.product_id), ['p3']);

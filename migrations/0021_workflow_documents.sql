@@ -9,6 +9,8 @@
 -- RE-RUNNABLE: every statement is CREATE ... IF NOT EXISTS. Paste the whole file into D1 Studio.
 -- Contains NO triggers, so the code that is live today keeps working after this part.
 -- Never use `wrangler d1 ... --remote` or `migrations apply` for this project.
+-- AFTER MIGRATION 0025 C (product-level Shortlist): do not paste this file again; its variant index on selection_sheet_lines no
+-- longer applies (the code creates the other tables defensively).
 --
 -- What is here: project_showcases + project_showcase_items (step 2), selection_sheets +
 -- selection_sheet_lines (step 3).

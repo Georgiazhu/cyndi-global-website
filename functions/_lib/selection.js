@@ -57,20 +57,20 @@
 //   built on the selection (mockup version, quote) stores (project, revision, contentHash) and can see that the selection
 //   changed. contentHash is stored at confirm and cleared at reopen. Reopen = the same row goes confirmed -> draft in place
 //   (lines stay, no copy, nothing superseded). Who confirmed / reopened which revision and hash: audit_log only.
-//   Sheet object (every function): { projectNo, revision, status, contentHash, confirmedAt, lineCount, unitCount }
+//   Sheet object (every function): { projectNo, revision, status, contentHash, confirmedAt, lineCount }
 //   createDraftSheet({clientId, projectNo, actor})            -> sheet   errors: NOT_FOUND, NO_PUBLISHED_SHOWCASE, ALREADY_CONFIRMED,
 //                                                                         DRAFT_EXISTS, WRONG_PHASE
 //   ensureDraftSheet(same)                                    -> sheet   like createDraftSheet, returns the existing draft instead of DRAFT_EXISTS
-//   addLine({clientId, projectNo, actor, productId, colorId?, size?, qty, note?, expectedRevision?, now?})  -> { sheet, line }
+//   addLine({clientId, projectNo, actor, productId, note?, expectedRevision?, now?})  -> { sheet, line }
 //        the product must be on the project's Showcase AND the Showcase must be published.
-//        errors: INVALID_INPUT, NOT_FOUND, NOT_DRAFT, STALE_VERSION, NOT_IN_SHOWCASE, NO_PUBLISHED_SHOWCASE, INVALID_COLOUR, INVALID_SIZE,
-//                DUPLICATE_LINE, LINE_LIMIT
-//   updateLine({clientId, projectNo, actor, lineNo, qty?, note?, colorId?, size?, expectedRevision?, now?}) -> { sheet, line }
-//        errors: INVALID_INPUT, NOT_FOUND, NOT_DRAFT, STALE_VERSION, INVALID_COLOUR, INVALID_SIZE, DUPLICATE_LINE
+//        a product that is already on the sheet is a no-op ({ added: false }).
+//        errors: INVALID_INPUT, NOT_FOUND, NOT_DRAFT, STALE_VERSION, NOT_IN_SHOWCASE, NO_PUBLISHED_SHOWCASE, LINE_LIMIT
+//   updateLine({clientId, projectNo, actor, lineNo, note, expectedRevision?, now?}) -> { sheet, line }
+//        errors: INVALID_INPUT, NOT_FOUND, NOT_DRAFT, STALE_VERSION
 //   removeLine({clientId, projectNo, actor, lineNo, expectedRevision?, now?}) -> { sheet }  errors: INVALID_INPUT, NOT_FOUND, NOT_DRAFT, STALE_VERSION
 //        expectedRevision (optional on line edits): the revision of the draft the tab was showing. A tab that stayed open across
 //        a confirm and a reopen has an older revision and gets STALE_VERSION (details.currentRevision).
-//   computeContentHash(lines)                                 -> 64 hex chars; lines = [{productId,colorId,size,qty,note}] (snake_case accepted)
+//   computeContentHash(lines)                                 -> 64 hex chars; lines = [{productId,note}] (snake_case accepted); definition 'sel2'
 //   confirmSheet({clientId, projectNo, actor, expectedRevision, expectedHash, ipHash?, now?}) -> { sheet, project, mockups }
 //        draft -> confirmed on the same row; the draft's revision N becomes N + 1. expectedRevision / expectedHash = what the tab showed:
 //        a stale tab cannot confirm a changed sheet (STALE_VERSION, kept as the stable code string).
@@ -98,7 +98,7 @@
 // Lists (tab contract §14.3.4)
 //   listShortlist({clientId, projectNo?, status?, canViewPrice?, canViewStock?}) -> { groups:[...], truncated }
 //        group = { project, showcase, sheet|null, legacyShortlist? }; sheet = { projectNo, revision, status, contentHash, confirmedAt,
-//        confirmedByName, updatedAt, lineCount, unitCount, lines, notOfferedCount (draft only), priceSubtotal (with canViewPrice) }.
+//        confirmedByName, updatedAt, lineCount, lines, notOfferedCount (draft only), earlierQuantities (includeArchive only) }.
 //        draft sheet: each line has notOffered (computed: its product is no longer on the project's Showcase list, or is hidden); a confirmed
 //        sheet carries no such key. status filter: 'draft' | 'confirmed'.
 //        GET /api/client/shortlist and (with the project's client) GET /api/admin/shortlists. errors: INVALID_INPUT, NOT_FOUND
@@ -143,10 +143,10 @@ const HASH_RE = /^[a-f0-9]{64}$/;
 const CATEGORY_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/;
 
 const STATUS = {
-  INVALID_INPUT: 400, NOT_FOUND: 404, NOT_IN_SHOWCASE: 409, NO_PUBLISHED_SHOWCASE: 409, INVALID_COLOUR: 400, INVALID_SIZE: 400,
+  INVALID_INPUT: 400, NOT_FOUND: 404, NOT_IN_SHOWCASE: 409, NO_PUBLISHED_SHOWCASE: 409,
   UNKNOWN_PRODUCT: 400, UNKNOWN_CATEGORY: 400, NOT_DRAFT: 409, NOT_CONFIRMED: 409, EMPTY_SHEET: 409, EMPTY_SHOWCASE: 409,
   STALE_VERSION: 409, DRAFT_EXISTS: 409, ALREADY_CONFIRMED: 409, ORDER_EXISTS: 409, WRONG_PHASE: 409, PROJECT_CLOSED: 409,
-  PROJECT_NO_CLIENT: 409, DUPLICATE_LINE: 409, LINE_LIMIT: 409, LIMIT_EXCEEDED: 400, CONFLICT: 409,
+  PROJECT_NO_CLIENT: 409, LINE_LIMIT: 409, LIMIT_EXCEEDED: 400, CONFLICT: 409,
   GATE1_NOT_CONFIRMED: 409, SCHEMA_MISSING: 503, SCHEMA_OUTDATED: 503, LINE_NOT_OFFERED: 409,
 };
 export const SELECTION_ERROR_CODES = Object.freeze(Object.keys(STATUS));
@@ -235,7 +235,6 @@ function mapDbError(e) {
   if (e instanceof SelectionError || e instanceof GuardFailure) return e;
   if (isBatchGuardError(e)) return new GuardFailure('guard');
   const msg = `${String(e?.message || e || '')} ${String(e?.cause?.message || '')}`;
-  if (/UNIQUE constraint failed: selection_sheet_lines\.project_no, selection_sheet_lines\.product_id/.test(msg)) return fail('DUPLICATE_LINE', 'That product, colour and size is already on the sheet');
   if (/UNIQUE constraint failed|PRIMARY KEY/.test(msg)) return fail('CONFLICT', 'The document changed at the same moment, please retry');
   if (/DOCUMENT_IMMUTABLE/.test(msg)) return fail('NOT_DRAFT', 'This document is no longer a draft');
   if (/EMPTY_SHEET/.test(msg)) return fail('EMPTY_SHEET', 'The selection sheet is empty');
@@ -735,7 +734,7 @@ export async function unpublishShowcase(db, args) {
 
 
 const PRODUCT_COLS = 'id, sku, name, image, colors_json, sizes_json, pricing_json';
-function tierUnitPrice(pricing, quantity) {
+export function tierUnitPrice(pricing, quantity) {
   const tiers = parseArray(pricing)
     .filter((t) => t && Number.isFinite(Number(t.quantity)) && Number.isFinite(Number(t.price)))
     .sort((a, b) => Number(a.quantity) - Number(b.quantity));
@@ -744,67 +743,41 @@ function tierUnitPrice(pricing, quantity) {
   for (const t of tiers) if (quantity >= Number(t.quantity)) price = Number(t.price);
   return round2(price);
 }
-const coloursOf = (p) => parseArray(p?.colors_json).filter(isObj).filter((c) => typeof c.id === 'string' && COLOUR_ID_RE.test(c.id))
+export const coloursOf = (p) => parseArray(p?.colors_json).filter(isObj).filter((c) => typeof c.id === 'string' && COLOUR_ID_RE.test(c.id))
   .map((c) => ({ id: c.id, name: String(c.name ?? ''), hex: String(c.hex ?? '') }));
-const sizesOf = (p) => parseArray(p?.sizes_json).filter((s) => typeof s === 'string');
+export const sizesOf = (p) => parseArray(p?.sizes_json).filter((s) => typeof s === 'string');
 
-// ---- step 3: content hash, variants -------------------------------------------------------------------
+// ---- step 3: content hash ---------------------------------------------------------------------------
+// The Shortlist holds products only (new ordering flow); colour, size and quantity are chosen when an order is placed.
 function normLine(l) {
-  return {
-    productId: String(l.productId ?? l.product_id ?? ''),
-    colorId: String(l.colorId ?? l.color_id ?? ''),
-    size: String(l.size ?? ''),
-    qty: Number(l.qty),
-    note: String(l.note ?? ''),
-  };
+  return { productId: String(l.productId ?? l.product_id ?? ''), note: String(l.note ?? '') };
 }
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
-/**
- * SHA-256 over the lines in a fixed order (product, colour, size), independent of line numbers and of the
- * order they were added. A change to any of product, colour, size, quantity or note changes the hash.
- */
-export async function computeContentHash(lines) {
-  if (!Array.isArray(lines)) throw invalid('lines', 'type');
-  const rows = lines.map(normLine).sort((a, b) => cmp(a.productId, b.productId) || cmp(a.colorId, b.colorId) || cmp(a.size, b.size));
-  const payload = JSON.stringify(['sel1', rows.map((r) => [r.productId, r.colorId, r.size, r.qty, r.note])]);
+async function sha256Hex(payload) {
   const digest = await globalThis.crypto.subtle.digest('SHA-256', new TextEncoder().encode(payload));
   return [...new Uint8Array(digest)].map((b) => b.toString(16).padStart(2, '0')).join('');
 }
-
 /**
- * Colour and size of a line against the product (the inventory convention): a product with colours needs one of
- * their ids, a product without colours takes ''; the same for sizes. Omitted values default to '' only for
- * products that have none.
+ * SHA-256 over the product lines in a fixed order (product id), independent of line numbers and of the order they were
+ * added. A change to a product or a note changes the hash. Definition 'sel2' (product-level Shortlist, migration 0025).
  */
-function resolveVariant(product, colorId, size) {
-  const allColours = parseArray(product.colors_json);
-  const validColours = coloursOf(product);
-  const sizes = sizesOf(product);
-  let colour = null;
-  if (allColours.length) {
-    if (typeof colorId !== 'string' || !colorId) throw fail('INVALID_COLOUR', 'Choose a colour', { field: 'colorId', reason: 'required' });
-    colour = validColours.find((c) => c.id === colorId) || null;
-    if (!colour) throw fail('INVALID_COLOUR', 'That colour is not available for this product', { field: 'colorId', reason: 'unknown' });
-  } else if (colorId !== undefined && colorId !== '') {
-    throw fail('INVALID_COLOUR', 'This product has no colours', { field: 'colorId', reason: 'none' });
-  }
-  if (sizes.length) {
-    if (typeof size !== 'string' || !size) throw fail('INVALID_SIZE', 'Choose a size', { field: 'size', reason: 'required' });
-    if (!sizes.includes(size)) throw fail('INVALID_SIZE', 'That size is not available for this product', { field: 'size', reason: 'unknown' });
-  } else if (size !== undefined && size !== '') {
-    throw fail('INVALID_SIZE', 'This product has no sizes', { field: 'size', reason: 'none' });
-  }
-  return { colorId: colour ? colour.id : '', colorName: colour ? colour.name : '', size: sizes.length ? size : '' };
+export async function computeContentHash(lines) {
+  if (!Array.isArray(lines)) throw invalid('lines', 'type');
+  const rows = lines.map(normLine).sort((a, b) => cmp(a.productId, b.productId));
+  return sha256Hex(JSON.stringify(['sel2', rows.map((r) => [r.productId, r.note])]));
 }
-const defaultVariant = (product) => {
-  const colours = parseArray(product.colors_json);
-  const first = colours.length ? colours[0] : null;
-  const sizes = sizesOf(product);
-  return {
-    colorId: colours.length ? (isObj(first) && typeof first.id === 'string' && COLOUR_ID_RE.test(first.id) ? first.id : null) : '',
-    size: sizes.length ? sizes[0] : '',
-  };
-};
+/**
+ * The earlier definition 'sel1' (product, colour, size, quantity, note), kept only to recognise mockups that were submitted
+ * before migration 0025: their lines_hash was computed from the variant rows that now live in selection_line_archive.
+ */
+export async function computeLegacyContentHash(lines) {
+  if (!Array.isArray(lines)) throw invalid('lines', 'type');
+  const rows = lines.map((l) => ({
+    productId: String(l.productId ?? l.product_id ?? ''), colorId: String(l.colorId ?? l.color_id ?? ''), size: String(l.size ?? ''),
+    qty: Number(l.qty), note: String(l.note ?? ''),
+  })).sort((a, b) => cmp(a.productId, b.productId) || cmp(a.colorId, b.colorId) || cmp(a.size, b.size));
+  return sha256Hex(JSON.stringify(['sel1', rows.map((r) => [r.productId, r.colorId, r.size, r.qty, r.note])]));
+}
 
 // ---- step 3: sheet loading ----------------------------------------------------------------------------
 // D27 (2026-11-27): ONE row per project in selection_sheets (primary key project_no) and no history of earlier versions.
@@ -821,7 +794,7 @@ async function draftSheet(db, projectNo, clientId) {
   return row && row.status === 'draft' ? row : null;
 }
 async function sheetLines(db, projectNo) {
-  const res = await db.prepare(`SELECT line_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
+  const res = await db.prepare(`SELECT line_no, product_id, note FROM selection_sheet_lines
     WHERE project_no = ?1 ORDER BY line_no ASC`).bind(projectNo).all();
   return res.results || [];
 }
@@ -829,7 +802,7 @@ function sheetBrief(r, lines, hash) {
   return {
     projectNo: r.project_no, revision: Number(r.revision), status: r.status,
     contentHash: hash ?? r.content_hash ?? null, confirmedAt: r.confirmed_at || null,
-    ...(lines ? { lineCount: lines.length, unitCount: lines.reduce((s, l) => s + Number(l.qty), 0) } : {}),
+    ...(lines ? { lineCount: lines.length } : {}),
   };
 }
 async function sheetOut(db, row) {
@@ -838,7 +811,7 @@ async function sheetOut(db, row) {
   return sheetBrief(row, lines, hash);
 }
 const lineOut = (l) => ({
-  lineNo: Number(l.line_no), productId: l.product_id, colorId: l.color_id, size: l.size, qty: Number(l.qty), note: l.note,
+  lineNo: Number(l.line_no), productId: l.product_id, note: l.note,
 });
 function checkExpectedRevision(sheet, expected) {
   if (expected !== undefined && Number(sheet.revision) !== expected) {
@@ -939,43 +912,30 @@ export async function addLine(db, args) {
   const projectNo = projectNoOf(args?.projectNo);
   actorOf(args?.actor);
   if (typeof args?.productId !== 'string' || !args.productId || args.productId.length > LIMITS.PRODUCT_ID) throw invalid('productId', 'required');
-  if (args.colorId !== undefined && args.colorId !== null && (typeof args.colorId !== 'string' || args.colorId.length > LIMITS.COLOUR_ID)) throw invalid('colorId', 'type');
-  if (args.size !== undefined && args.size !== null && (typeof args.size !== 'string' || args.size.length > LIMITS.SIZE)) throw invalid('size', 'type');
-  const useDefaults = args?.useDefaults === true;
-  if (useDefaults && (args.colorId || args.size)) throw invalid('useDefaults', 'conflict');
-  const qty = useDefaults && args?.qty === undefined ? 1 : intOf(args?.qty, 'qty', { min: 1, max: LIMITS.QTY });
+  // Colour, size and quantity are chosen when an order is placed; an older cached app may still send them: they are ignored.
   const note = lineText(args?.note, 'note', LIMITS.NOTE);
   const expectedRevision = intOf(args?.expectedRevision, 'expectedRevision', { optional: true });
   const now = args?.now || nowIso();
   const { sheet } = await requireDraft(db, projectNo, clientId, expectedRevision);
   const { product } = await productInShowcase(db, clientId, projectNo, args.productId);
-  let variant;
-  if (useDefaults) {
-    // "Add the product only" from the Showcase: first colour, first size, as the old shortlist did. A product that is already
-    // on the sheet (any variant) is left alone, so a double click or a second tab never writes a second line.
-    const present = await db.prepare('SELECT line_no, product_id, color_id, size, qty, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no ASC LIMIT 1')
-      .bind(projectNo, product.id).first();
-    if (present) return { sheet: await sheetOut(db, sheet), line: lineOut(present), added: false };
-    variant = defaultVariant(product);
-    if (variant.colorId === null) throw fail('INVALID_COLOUR', 'This product\'s first colour has no id; choose the colour in the Shortlist tab', { field: 'colorId', reason: 'no_id' });
-    const first = parseArray(product.colors_json)[0];
-    variant.colorName = isObj(first) && typeof first.name === 'string' ? first.name : '';
-  } else {
-    variant = resolveVariant(product, args.colorId ?? undefined, args.size ?? undefined);
-  }
+  // A product that is already on the sheet is left alone, so a double click or a second tab never writes a second line.
+  const present = await db.prepare('SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
+    .bind(projectNo, product.id).first();
+  if (present) return { sheet: await sheetOut(db, sheet), line: lineOut(present), added: false };
   const count = await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first();
   if (Number(count.n) >= LIMITS.MAX_LINES) throw fail('LINE_LIMIT', `A selection sheet holds at most ${LIMITS.MAX_LINES} lines`);
   try {
     await runBatch(db, [
       guardStmt(db, `${DRAFT_EDITABLE_SQL}
         AND (SELECT COUNT(*) FROM selection_sheet_lines WHERE project_no = ?1) < ?4
+        AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?5)
         AND EXISTS (SELECT 1 FROM project_showcase_items WHERE project_no = ?1 AND client_id = ?2 AND product_id = ?5)
         AND EXISTS (SELECT 1 FROM showcase_products WHERE id = ?5 AND client_id = ?2 AND COALESCE(hidden, 0) = 0)
         AND EXISTS (SELECT 1 FROM project_showcases WHERE project_no = ?1 AND client_id = ?2 AND status = 'published')`,
       [projectNo, clientId, sheet.revision, LIMITS.MAX_LINES, product.id]),
-      rdxBind(db, `INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note)
-        SELECT ?1, COALESCE(MAX(line_no), 0) + 1, ?2, ?3, ?4, ?5, ?6 FROM selection_sheet_lines WHERE project_no = ?1`,
-      [projectNo, product.id, variant.colorId, variant.size, qty, note]),
+      rdxBind(db, `INSERT INTO selection_sheet_lines (project_no, line_no, product_id, note)
+        SELECT ?1, COALESCE(MAX(line_no), 0) + 1, ?2, ?3 FROM selection_sheet_lines WHERE project_no = ?1`,
+      [projectNo, product.id, note]),
       rdxBind(db, TOUCH_SHEET_SQL, [projectNo, now]),
     ]);
   } catch (e) {
@@ -986,15 +946,18 @@ export async function addLine(db, args) {
         .bind(projectNo, clientId, product.id).first();
       if (!inSc) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
       if ((await hiddenProductIds(db, clientId, [product.id])).size) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
+      const again = await db.prepare('SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
+        .bind(projectNo, product.id).first();
+      if (again) return { sheet: await sheetOut(db, sheet), line: lineOut(again), added: false };
       const count2 = await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first();
       if (Number(count2.n) >= LIMITS.MAX_LINES) throw fail('LINE_LIMIT', `A selection sheet holds at most ${LIMITS.MAX_LINES} lines`);
       throw fail('CONFLICT', 'The selection sheet changed at the same moment, please retry');
     }
     throw e;
   }
-  const row = await db.prepare(`SELECT line_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
-    WHERE project_no = ?1 AND product_id = ?2 AND color_id = ?3 AND size = ?4`).bind(projectNo, product.id, variant.colorId, variant.size).first();
-  return { sheet: await sheetOut(db, sheet), line: lineOut(row) };
+  const row = await db.prepare('SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
+    .bind(projectNo, product.id).first();
+  return { sheet: await sheetOut(db, sheet), line: lineOut(row), added: true };
 }
 
 /**
@@ -1010,7 +973,7 @@ async function diagnoseDraftChange(db, projectNo, clientId, sheet) {
 }
 
 async function loadOwnLine(db, projectNo, lineNo) {
-  const row = await db.prepare(`SELECT line_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
+  const row = await db.prepare(`SELECT line_no, product_id, note FROM selection_sheet_lines
     WHERE project_no = ?1 AND line_no = ?2`).bind(projectNo, lineNo).first();
   if (!row) throw notFound('Line not found');
   return row;
@@ -1024,31 +987,15 @@ export async function updateLine(db, args) {
   const lineNo = intOf(args?.lineNo, 'lineNo');
   const expectedRevision = intOf(args?.expectedRevision, 'expectedRevision', { optional: true });
   const now = args?.now || nowIso();
-  const has = (k) => args[k] !== undefined;
-  if (!has('qty') && !has('note') && !has('colorId') && !has('size')) throw invalid('fields', 'empty', 'Nothing to change');
-  const qty = has('qty') ? intOf(args.qty, 'qty', { min: 1, max: LIMITS.QTY }) : undefined;
-  const note = has('note') ? lineText(args.note, 'note', LIMITS.NOTE) : undefined;
-  if (has('colorId') && (typeof args.colorId !== 'string' || args.colorId.length > LIMITS.COLOUR_ID)) throw invalid('colorId', 'type');
-  if (has('size') && (typeof args.size !== 'string' || args.size.length > LIMITS.SIZE)) throw invalid('size', 'type');
+  if (args.note === undefined) throw invalid('fields', 'empty', 'Nothing to change');
+  const note = lineText(args.note, 'note', LIMITS.NOTE);
   const { sheet } = await requireDraft(db, projectNo, clientId, expectedRevision);
-  const current = await loadOwnLine(db, projectNo, lineNo);
-  let colorId = current.color_id;
-  let size = current.size;
-  if (has('colorId') || has('size')) {
-    const product = (await loadClientProductsById(db, clientId, [current.product_id], PRODUCT_COLS)).get(current.product_id);
-    if (!product) throw fail('NOT_IN_SHOWCASE', 'That product is no longer available');
-    const v = resolveVariant(product, has('colorId') ? args.colorId : current.color_id, has('size') ? args.size : current.size);
-    colorId = v.colorId;
-    size = v.size;
-  }
-  const nextQty = qty ?? Number(current.qty);
-  const nextNote = note ?? current.note;
+  await loadOwnLine(db, projectNo, lineNo);
   try {
     await runBatch(db, [
       guardStmt(db, `${DRAFT_EDITABLE_SQL} AND EXISTS (SELECT 1 FROM selection_sheet_lines WHERE project_no = ?1 AND line_no = ?4)`,
         [projectNo, clientId, sheet.revision, lineNo]),
-      rdxBind(db, `UPDATE selection_sheet_lines SET color_id = ?3, size = ?4, qty = ?5, note = ?6
-        WHERE project_no = ?1 AND line_no = ?2`, [projectNo, lineNo, colorId, size, nextQty, nextNote]),
+      rdxBind(db, 'UPDATE selection_sheet_lines SET note = ?3 WHERE project_no = ?1 AND line_no = ?2', [projectNo, lineNo, note]),
       rdxBind(db, TOUCH_SHEET_SQL, [projectNo, now]),
     ]);
   } catch (e) {
@@ -1142,17 +1089,15 @@ export async function confirmSheet(db, args) {
   if (hash !== args.expectedHash) throw stale();
   if (project.phase !== 'SHOWCASE') throw fail('WRONG_PHASE', 'The project is not at the selection step', { phase: project.phase });
   await assertAllOffered(db, projectNo, clientId, lines);
-  const units = lines.reduce((s, l) => s + Number(l.qty), 0);
   const revision = Number(sheet.revision) + 1;
-  const payload = JSON.stringify(lines.map((l) => ({ p: l.product_id, c: l.color_id, s: l.size, q: Number(l.qty), n: l.note })));
+  const payload = JSON.stringify(lines.map((l) => ({ p: l.product_id, n: l.note })));
   // ?1 project_no, ?2 client_id, ?3 revision read, ?4 line count, ?5 lines payload
   const guard = `EXISTS (SELECT 1 FROM selection_sheets s WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'draft' AND s.revision = ?3)
     AND EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = ?1 AND p.client_id = ?2 AND p.phase = 'SHOWCASE')
     AND ?4 >= 1 AND (SELECT COUNT(*) FROM selection_sheet_lines WHERE project_no = ?1) = ?4
     AND NOT EXISTS (SELECT 1 FROM json_each(?5) j WHERE NOT EXISTS (
       SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND l.product_id = json_extract(j.value, '$.p')
-        AND l.color_id = json_extract(j.value, '$.c') AND l.size = json_extract(j.value, '$.s')
-        AND l.qty = json_extract(j.value, '$.q') AND l.note = json_extract(j.value, '$.n')))
+        AND l.note = json_extract(j.value, '$.n')))
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
       SELECT 1 FROM project_showcase_items i WHERE i.project_no = ?1 AND i.client_id = ?2 AND i.product_id = l.product_id))
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND EXISTS (
@@ -1173,7 +1118,7 @@ export async function confirmSheet(db, args) {
     auditStatement(db, {
       at: now, ...actor, clientId, entity: 'selection_sheet', entityId: projectNo, action: 'selection.confirm',
       before: { status: 'draft', revision: Number(sheet.revision) },
-      after: { status: 'confirmed', revision, hash, count: lines.length, units }, ipHash,
+      after: { status: 'confirmed', revision, hash, count: lines.length }, ipHash,
     }, "EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?12 AND status = 'confirmed' AND content_hash = ?13 AND revision = ?14)", [projectNo, hash, revision]),
     ...mockupSyncStatements(db, { projectNo, clientId, revision, hash, now }),
     // Gate 2 is recomputed here (D34): when no product is new and every kept mockup was approved, the project goes straight on.
@@ -1338,8 +1283,6 @@ export async function listShortlist(db, args) {
   const projectNo = args?.projectNo === undefined || args?.projectNo === null || args?.projectNo === '' ? null : projectNoOf(args.projectNo);
   const status = args?.status === undefined || args?.status === null || args?.status === '' ? null : args.status;
   if (status !== null && !SHEET_STATUSES.includes(status)) throw invalid('status', 'enum', 'Unknown status');
-  const canPrice = args?.canViewPrice === true;
-  const canStock = args?.canViewStock === true;
   const scopeProject = projectNo ? ' AND project_no = ?2' : '';
   const sbind = projectNo ? [clientId, projectNo] : [clientId];
   const projects = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE client_id = ?1${scopeProject}
@@ -1353,7 +1296,7 @@ export async function listShortlist(db, args) {
       c.display_name AS confirmed_by_name
     FROM selection_sheets s LEFT JOIN customers c ON c.id = s.confirmed_by
     WHERE s.client_id = ?1${projectClause}${statusClause} ORDER BY s.project_no ASC`).bind(...sheetBind).all()).results || [];
-  const lineRows = (await db.prepare(`SELECT l.project_no, l.line_no, l.product_id, l.color_id, l.size, l.qty, l.note
+  const lineRows = (await db.prepare(`SELECT l.project_no, l.line_no, l.product_id, l.note
     FROM selection_sheet_lines l JOIN selection_sheets s ON s.project_no = l.project_no
     WHERE s.client_id = ?1${projectClause}${statusClause} ORDER BY l.project_no ASC, l.line_no ASC`).bind(...sheetBind).all()).results || [];
   const linesByProject = new Map();
@@ -1387,16 +1330,6 @@ export async function listShortlist(db, args) {
     // on a draft the line is flagged notOffered instead.
     for (const [k, v] of await loadClientProductsById(db, clientId, part, PRODUCT_COLS, { includeHidden: true })) products.set(k, v);
   }
-  const stock = new Map();
-  if (canStock && products.size) {
-    try {
-      const rows = await inChunks([...products.keys()], async (part) => (await db.prepare(
-        `SELECT product_id, color_id, size, available FROM inventory WHERE product_id IN (${marks(part.length)})`).bind(...part).all()).results || []);
-      for (const r of rows) stock.set(JSON.stringify([r.product_id, r.color_id, r.size]), Number(r.available));
-    } catch (e) {
-      if (!/no such table/i.test(String(e?.message))) throw e; // inventory not installed: every variant is untracked
-    }
-  }
   // Showcase of each project shown (published ones only, for the header) and its product set (for the notOffered flag of draft lines).
   const showcases = new Map();
   const showcaseItems = new Map();
@@ -1416,25 +1349,26 @@ export async function listShortlist(db, args) {
   }
   const buildLine = (l, sheetStatus, projectNoOfSheet) => {
     const p = products.get(l.product_id);
-    const colour = p ? parseArray(p.colors_json).find((c) => isObj(c) && c.id === l.color_id) : null;
     const out = {
       lineNo: Number(l.line_no), productId: l.product_id, sku: p ? (p.sku || p.id) : null, name: p ? p.name : null,
-      image: p ? (p.image || '') : '', colorId: l.color_id, colorName: colour ? String(colour.name ?? '') : '',
-      size: l.size, qty: Number(l.qty), note: l.note,
+      image: p ? (p.image || '') : '', note: l.note,
     };
     // Only a DRAFT line is ever flagged: a confirmed sheet is frozen and never compared with the Showcase.
     if (sheetStatus === 'draft') out.notOffered = !showcaseItems.get(projectNoOfSheet)?.has(l.product_id) || Number(p?.hidden) === 1;
-    if (canPrice) {
-      const unit = p ? tierUnitPrice(p.pricing_json, Number(l.qty)) : 0;
-      out.unitPrice = unit;
-      out.lineTotal = round2(unit * Number(l.qty));
-    }
-    if (canStock) {
-      const key = JSON.stringify([l.product_id, l.color_id, l.size]);
-      out.available = stock.has(key) ? stock.get(key) : null;
-    }
     return out;
   };
+  // Admin only: the variant rows of a Shortlist that was migrated from the colour / size / quantity shape (read only).
+  const archive = new Map();
+  if (args?.includeArchive === true && pageNos.length) {
+    for (const part of chunks(pageNos)) {
+      const rows = (await db.prepare(`SELECT project_no, line_no, product_id, color_id, size, qty, note FROM selection_line_archive
+        WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || [];
+      for (const r of rows) {
+        if (!archive.has(r.project_no)) archive.set(r.project_no, []);
+        archive.get(r.project_no).push({ productId: r.product_id, colorId: r.color_id, size: r.size, qty: Number(r.qty), note: r.note });
+      }
+    }
+  }
   const groups = [];
   for (const p of page) {
     const s = sheetByProject.get(p.project_no);
@@ -1444,11 +1378,11 @@ export async function listShortlist(db, args) {
       sheet = {
         projectNo: p.project_no, revision: Number(s.revision), status: s.status,
         contentHash: s.status === 'draft' ? null : s.content_hash, confirmedAt: s.confirmed_at || null, confirmedByName: s.confirmed_by_name || null,
-        updatedAt: s.updated_at, lineCount: lines.length, unitCount: lines.reduce((n, l) => n + Number(l.qty), 0),
+        updatedAt: s.updated_at, lineCount: lines.length,
       };
       sheet.lines = lines.map((l) => buildLine(l, s.status, p.project_no));
       if (s.status === 'draft') sheet.notOfferedCount = sheet.lines.filter((l) => l.notOffered).length;
-      if (canPrice) sheet.priceSubtotal = round2(sheet.lines.reduce((n, l) => n + (l.lineTotal || 0), 0));
+      if (archive.has(p.project_no)) sheet.earlierQuantities = archive.get(p.project_no);
       // A draft's hash is computed from its lines (the stored column is empty while the sheet is a draft).
       if (s.status === 'draft') sheet.contentHash = await computeContentHash(lines);
     }
@@ -1492,7 +1426,7 @@ async function findLegacyProduct(db, clientId, key, showcaseSet) {
 
 /**
  * Convert the project's old shortlist_json ([name, sku, price, image] items) into lines of the draft sheet:
- * qty 1, the first colour id and the first size (or '' for a product without any). A product that is not in the
+ * product-level lines (no colour, size or quantity). A product that is not in the
  * latest published Showcase is skipped with reason NOT_IN_SHOWCASE and NO row is written for it. Products already
  * on the draft (any colour or size) are skipped as DUPLICATE. The old column is not changed. Re-running adds nothing.
  */
@@ -1522,19 +1456,17 @@ export async function legacyShortlistToDraft(db, projectNo, opts = {}) {
     if (!product) { result.skipped.push({ key, reason: hidden ? 'HIDDEN_PRODUCT' : 'UNKNOWN_PRODUCT' }); continue; }
     if (!inShowcase) { result.skipped.push({ key, reason: 'NOT_IN_SHOWCASE' }); continue; }
     if (have.has(product.id)) { result.skipped.push({ key, reason: 'DUPLICATE' }); continue; }
-    const def = defaultVariant(product);
-    if (def.colorId === null) { result.skipped.push({ key, reason: 'NO_COLOUR_ID' }); continue; }
     if (room <= 0) { result.skipped.push({ key, reason: 'LINE_LIMIT' }); continue; }
     have.add(product.id);
     room -= 1;
-    plan.push({ key, product, colorId: def.colorId, size: def.size });
+    plan.push({ key, product });
   }
   if (plan.length) {
     const statements = [guardStmt(db, DRAFT_EDITABLE_SQL, [no, clientId, sheet.revision])];
     for (const it of plan) {
-      statements.push(rdxBind(db, `INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note)
-        SELECT ?1, COALESCE(MAX(line_no), 0) + 1, ?2, ?3, ?4, 1, '' FROM selection_sheet_lines WHERE project_no = ?1`,
-      [no, it.product.id, it.colorId, it.size]));
+      statements.push(rdxBind(db, `INSERT INTO selection_sheet_lines (project_no, line_no, product_id, note)
+        SELECT ?1, COALESCE(MAX(line_no), 0) + 1, ?2, '' FROM selection_sheet_lines WHERE project_no = ?1`,
+      [no, it.product.id]));
     }
     statements.push(rdxBind(db, TOUCH_SHEET_SQL, [no, opts.now || nowIso()]));
     try { await runBatch(db, statements); } catch (e) {
@@ -1552,7 +1484,7 @@ export async function legacyShortlistToDraft(db, projectNo, opts = {}) {
   return result;
 }
 
-/** The old addShortlist for one product: qty 1, first colour id, first size. Throws NOT_IN_SHOWCASE; a product already on the draft is a no-op. */
+/** The old addShortlist for one product (product only). Throws NOT_IN_SHOWCASE; a product already on the draft is a no-op. */
 export async function legacyAddToDraft(db, args) {
   await prep(db);
   const clientId = clientIdOf(args?.clientId);
@@ -1563,11 +1495,7 @@ export async function legacyAddToDraft(db, args) {
   const sheet = await ensureDraftSheet(db, { clientId, projectNo, actor: args.actor, now: args.now });
   const present = await db.prepare('SELECT 1 AS x FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2 LIMIT 1').bind(projectNo, product.id).first();
   if (present) return { added: false, reason: 'DUPLICATE', sheet };
-  const def = defaultVariant(product);
-  if (def.colorId === null) throw fail('INVALID_COLOUR', 'This product\'s first colour has no id; choose the colour in the Shortlist tab', { field: 'colorId', reason: 'no_id' });
-  const res = await addLine(db, {
-    clientId, projectNo, actor: args.actor, productId: product.id, colorId: def.colorId, size: def.size, qty: 1, now: args.now,
-  });
+  const res = await addLine(db, { clientId, projectNo, actor: args.actor, productId: product.id, now: args.now });
   return { added: true, sheet: res.sheet, line: res.line };
 }
 /**

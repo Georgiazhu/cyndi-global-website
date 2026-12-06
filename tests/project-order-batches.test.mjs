@@ -1,4 +1,5 @@
-// Several purchase orders per project (batches of the confirmed Shortlist) and the manual "Mark project as completed".
+// Several purchase orders per project (new ordering flow: product x colour x size x quantity per order, no cap, no remaining quantity)
+// and the manual "Mark project as completed".
 // Same stand-in database, roles and cookies as tests/legacy-gates.test.mjs. Every name and id is made up.
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/project-order-batches.test.mjs
 import { test } from 'node:test';
@@ -8,7 +9,6 @@ import { capsForRole } from '../functions/_lib/capabilities.js';
 import { mutateDashboard } from '../functions/_lib/dashboard.js';
 import { getProjectOrders } from '../functions/_lib/project-orders.js';
 import { listClientProjects } from '../functions/_lib/project-overview.js';
-import { loadAllocation } from '../functions/_lib/order-allocation.js';
 import * as dash from '../functions/api/portal/dashboard.js';
 import * as adminProjects from '../functions/api/admin/projects.js';
 import { ADMIN_A, CLIENT_A, count, mockupIds, png, rows } from './helpers/mockup-fixture.mjs';
@@ -17,10 +17,11 @@ import * as cApprove from '../functions/api/client/mockups/[id]/approve.js';
 import * as aFiles from '../functions/api/admin/mockups/[id]/files.js';
 import * as aSubmit from '../functions/api/admin/mockups/[id]/submit.js';
 const DASH = '/api/portal/dashboard/';
+const ITEMS = [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 10 }, { productId: 'p3', qty: 5 }, { productId: 'p5', colorId: 'red', qty: 3 }];
 async function world() {
   const w = await httpWorld();
   w.post = (who, body, envOver) => w.call(dash.onRequestPost, DASH, { cookie: w.cookies[who], method: 'POST', body, envOver });
-  w.order = (items, who = 'admin', envOver) => w.post(who, { action: 'confirmOrder', projectNo: w.projectNo, ...(items === undefined ? {} : { items }) }, envOver);
+  w.order = (items = ITEMS, who = 'admin', envOver) => w.post(who, { action: 'confirmOrder', projectNo: w.projectNo, items }, envOver);
   w.complete = (who = 'admin') => w.post(who, { action: 'completeProject', projectNo: w.projectNo });
   w.admin = (body) => w.call(adminProjects.onRequestPost, '/api/admin/projects', { cookie: w.cookies.cyndi, method: 'POST', body: { projectNo: w.projectNo, ...body } });
   w.approveAll = async () => {
@@ -35,122 +36,79 @@ async function world() {
   };
   w.phase = () => w.sqlite.prepare('SELECT phase FROM client_projects WHERE project_no = ?').get(w.projectNo).phase;
   w.orders = () => rows(w.sqlite, "SELECT * FROM orders WHERE project_no = ? AND order_no LIKE 'ORD-%' ORDER BY order_no", w.projectNo);
-  w.lines = () => rows(w.sqlite, 'SELECT line_no, qty FROM selection_sheet_lines WHERE project_no = ? ORDER BY line_no', w.projectNo).map((r) => ({ lineNo: Number(r.line_no), qty: Number(r.qty) }));
   return w;
 }
-const remaining = async (w) => (await loadAllocation(w.db, w.projectNo)).map((a) => a.remaining);
 const codeOf = async (res) => (await jsonOf(res)).code;
 
-test('a project takes several orders: each is a batch of the confirmed Shortlist, numbers follow -01, -02, the phase moves once and the project stays open', async () => {
+test('a project takes several orders with no cap: numbers follow -01, -02, -03, the phase moves once, the project stays open, each order is an estimate', async () => {
   const w = await world();
   await w.approveAll();
-  const [l1, l2, l3, l4] = w.lines();
-  assert.deepEqual(w.lines().map((l) => l.qty), [10, 5, 3, 2]);
-  const a = await w.order([{ lineNo: l1.lineNo, qty: 4 }, { lineNo: l3.lineNo, qty: 3 }]);
-  assert.equal(a.status, 200, JSON.stringify(await jsonOf(a.clone ? a.clone() : a)));
-  assert.deepEqual(await remaining(w), [6, 5, 0, 2]);
+  const a = await w.order([{ productId: 'p1', colorId: 'blk', size: 'S', qty: 4 }, { productId: 'p5', colorId: 'red', qty: 3 }]);
+  assert.equal(a.status, 200, JSON.stringify(await jsonOf(a)));
   assert.equal(w.phase(), 'ORDER_CONFIRMED');
-  const b = await jsonOf(await w.order([{ lineNo: l1.lineNo, qty: 6 }, { lineNo: l2.lineNo, qty: 1 }, { lineNo: l4.lineNo, qty: 0 }]));
+  const b = await jsonOf(await w.order([{ productId: 'p1', colorId: 'blk', size: 'M', qty: 6 }, { productId: 'p3', qty: 1 }, { productId: 'p5', colorId: 'blu', qty: 0 }]));
   assert.match(b.orderNo, /-02$/); assert.equal(b.pieces, 7);
-  assert.deepEqual(await remaining(w), [0, 4, 0, 2]);
-  const items = (n) => JSON.parse(w.orders()[n].items_json).map((i) => [i.lineNo, i.quantity]);
-  assert.deepEqual(items(0), [[l1.lineNo, 4], [l3.lineNo, 3]]);
-  assert.deepEqual(items(1), [[l1.lineNo, 6], [l2.lineNo, 1]]);
+  const items = (n) => JSON.parse(w.orders()[n].items_json).map((i) => [i.productId, i.colorId, i.size, i.quantity]);
+  assert.deepEqual(items(0), [['p1', 'blk', 'S', 4], ['p5', 'red', '', 3]]);
+  assert.deepEqual(items(1), [['p1', 'blk', 'M', 6], ['p3', '', '', 1]], 'a zero quantity is not part of the order');
   assert.equal(w.orders()[0].item_count, 7); assert.equal(w.orders()[0].total, 4 * 38 + 3 * 20);
-  // no items = everything that is left, at the same tier prices
-  const c = await jsonOf(await w.order());
-  assert.match(c.orderNo, /-03$/); assert.equal(c.pieces, 6);
-  assert.deepEqual(await remaining(w), [0, 0, 0, 0]);
-  assert.equal((await w.order()).status, 409);
+  // far more than anything before: there is no cap
+  const c = await jsonOf(await w.order([{ productId: 'p3', qty: 5000 }]));
+  assert.match(c.orderNo, /-03$/); assert.equal(c.pieces, 5000);
+  assert.ok(w.orders().every((o) => o.price_state === 'estimate'));
   // the project is open: phase ORDER_CONFIRMED, status unchanged, one phase audit row, one audit row per order
   const p = w.sqlite.prepare('SELECT phase, status FROM client_projects WHERE project_no = ?').get(w.projectNo);
   assert.deepEqual({ ...p }, { phase: 'ORDER_CONFIRMED', status: 'active' });
   assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
   const audit = rows(w.sqlite, "SELECT * FROM audit_log WHERE action = 'order.confirm' ORDER BY id");
   assert.equal(audit.length, 3);
-  assert.deepEqual(JSON.parse(audit[0].after_json).batch, [{ lineNo: l1.lineNo, qty: 4 }, { lineNo: l3.lineNo, qty: 3 }]);
+  assert.deepEqual(JSON.parse(audit[0].after_json).products, ['p1', 'p5']);
+  assert.equal(JSON.parse(audit[0].after_json).priceState, 'estimate');
   assert.equal(JSON.parse(audit[1].before_json).phase, 'ORDER_CONFIRMED');
   // the selection stays locked once an order exists
   await assert.rejects(reopenSheet(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A }), (e) => e.code === 'ORDER_EXISTS');
 });
-
-test('a batch never takes more than what is left; bad batches are refused with a stable code and write nothing; a cancelled order gives its pieces back', async () => {
+test('bad orders are refused with a stable code and write nothing; a cancelled order changes nothing for the next one', async () => {
   const w = await world();
   await w.approveAll();
-  const [l1, l2] = w.lines();
-  assert.equal((await w.order([{ lineNo: l1.lineNo, qty: 8 }])).status, 200);
-  const snap = () => JSON.stringify([w.orders().length, count(w.sqlite, 'audit_log', '1 = 1')]);
-  const before = snap();
-  let res = await w.order([{ lineNo: l1.lineNo, qty: 3 }]);
-  assert.equal(res.status, 409); assert.equal((await jsonOf(res)).code, 'OVER_ORDERED');
-  for (const [items, code] of [[[{ lineNo: 9999, qty: 1 }], 'UNKNOWN_LINE'], [[{ lineNo: l1.lineNo, qty: 1 }, { lineNo: l1.lineNo, qty: 1 }], 'UNKNOWN_LINE'],
-    [[{ lineNo: l1.lineNo, qty: 0.5 }], 'BAD_QUANTITY'], [[{ lineNo: l1.lineNo, qty: -2 }], 'BAD_QUANTITY'], [[{ lineNo: l1.lineNo, qty: '1' }], 'BAD_QUANTITY'],
-    [[{ lineNo: l2.lineNo, qty: 0 }], 'BAD_QUANTITY'], [[], 'BAD_QUANTITY'], ['all', 'BAD_QUANTITY']]) {
-    res = await w.order(items);
-    assert.equal(await codeOf(res), code, JSON.stringify(items));
-    assert.ok(res.status === 400 || res.status === 409);
+  const before = JSON.stringify(rows(w.sqlite, 'SELECT * FROM orders'));
+  for (const [items, code] of [
+    [[{ lineNo: 1, qty: 1 }], 'BAD_ITEMS'], [[], 'BAD_ITEMS'], [[{ productId: 'p3', qty: 0 }], 'BAD_QUANTITY'],
+    [[{ productId: 'p2', size: 'OS', qty: 1 }], 'UNKNOWN_PRODUCT'], [[{ productId: 'p1', colorId: 'blk', size: 'XL', qty: 1 }], 'INVALID_SIZE'],
+    [Array.from({ length: 201 }, (_, i) => ({ productId: 'p3', qty: 1, note: `n${i}` })).map((x, i) => (i % 2 ? x : { ...x, productId: 'p1', colorId: 'blk', size: i % 4 ? 'S' : 'M' })), null],
+  ]) {
+    const res = await w.order(items);
+    if (code === null) { assert.equal(res.status, 200, 'duplicates are summed, so 201 entries can still be a small order'); continue; }
+    assert.equal(res.status, 400, JSON.stringify(items).slice(0, 80));
+    assert.equal(await codeOf(res), code);
+    assert.equal(JSON.stringify(rows(w.sqlite, 'SELECT * FROM orders')), before);
   }
-  assert.equal(snap(), before);
-  // cancelling order 1 returns its 8 pieces
-  w.sqlite.prepare("UPDATE orders SET status = 'cancelled' WHERE order_no = ?").run(w.orders()[0].order_no);
-  assert.deepEqual(await remaining(w), [10, 5, 3, 2]);
-  const again = await jsonOf(await w.order([{ lineNo: l1.lineNo, qty: 10 }]));
-  assert.match(again.orderNo, /-02$/);
+  w.sqlite.prepare("UPDATE orders SET status = 'cancelled'").run();
+  assert.equal((await w.order()).status, 200);
 });
-
-test('two orders placed at the same moment: pieces are never over-allocated and numbers never repeat', async () => {
-  // both fit: two distinct orders
+test('two orders placed at the same moment: numbers never repeat and both are kept', async () => {
   const w = await world();
   await w.approveAll();
-  const [l1] = w.lines();
-  const [a, b] = await Promise.all([w.order([{ lineNo: l1.lineNo, qty: 5 }]), w.order([{ lineNo: l1.lineNo, qty: 5 }])]);
+  const [a, b] = await Promise.all([w.order(), w.order([{ productId: 'p3', qty: 2 }])]);
   assert.deepEqual([a.status, b.status], [200, 200]);
-  assert.deepEqual(w.orders().map((o) => o.order_no.slice(-2)), ['01', '02']);
-  assert.equal((await remaining(w))[0], 0);
-  assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
-  // both want 6 of 10: one wins, the other is told the pieces are gone
-  const x = await world();
-  await x.approveAll();
-  const [m] = x.lines();
-  const res = await Promise.all([x.order([{ lineNo: m.lineNo, qty: 6 }]), x.order([{ lineNo: m.lineNo, qty: 6 }]), x.admin({ action: 'createOrderForClient', items: [{ lineNo: m.lineNo, qty: 6 }], unitPrices: [{ lineNo: m.lineNo, unitPrice: 30 }] })]);
-  assert.deepEqual(res.map((r) => r.status).sort(), [200, 409, 409]);
-  for (const r of res.filter((q) => q.status === 409)) assert.equal(await codeOf(r), 'OVER_ORDERED');
-  assert.equal(x.orders().length, 1);
-  assert.ok((await remaining(x))[0] >= 0);
-  // the SQL guard alone: with the pieces gone, the INSERT writes nothing even when no JS check ran before it
-  const y = await world();
-  await y.approveAll();
-  const [n] = y.lines();
-  let captured = null;
-  const spy = { prepare: (sql) => y.db.prepare(sql), async batch(st) { captured = st; throw new Error('stop here (test)'); } };
-  await assert.rejects(mutateDashboard(spy, { id: 6, email: 'admin@example.com' }, { action: 'confirmOrder', projectNo: y.projectNo, items: [{ lineNo: n.lineNo, qty: 7 }] }, { clientId: CLIENT_A, caps: capsForRole('client_admin') }), /stop here/);
-  assert.equal((await y.order([{ lineNo: n.lineNo, qty: 5 }])).status, 200);
-  const insert = captured.find((s) => /^\s*INSERT INTO orders/.test(s.sql));
-  assert.equal(Number(y.sqlite.prepare(insert.sql).run(...insert.args).changes), 0, 'the guard inside the INSERT refuses 7 of the 5 that are left');
-  assert.throws(() => y.sqlite.prepare(captured[0].sql).run(...captured[0].args), /batch_guard/);
-  assert.equal(y.orders().length, 1);
+  assert.equal(new Set(w.orders().map((o) => o.order_no)).size, 2);
 });
 
-test('Cyndi "Create order for client" also makes further orders: preview shows confirmed / ordered / left, batch and prices apply, audit marks the admin', async () => {
+test('Cyndi "Create order for client" also makes further orders: preview shows the approved products with colours and sizes, items and per-product prices apply, audit marks the admin', async () => {
   const w = await world();
   await w.approveAll();
-  const [l1, l2, l3, l4] = w.lines();
-  let pv = await jsonOf(await w.admin({ action: 'previewClientOrder' }));
-  assert.equal(pv.ready, true); assert.deepEqual(pv.lines.map((l) => [l.confirmed, l.ordered, l.remaining]), [[10, 0, 10], [5, 0, 5], [3, 0, 3], [2, 0, 2]]);
-  assert.equal((await w.order([{ lineNo: l1.lineNo, qty: 10 }])).status, 200);
-  pv = await jsonOf(await w.admin({ action: 'previewClientOrder' }));
-  assert.equal(pv.ready, true); assert.deepEqual(pv.lines.map((l) => l.remaining), [0, 5, 3, 2]);
-  const res = await w.admin({ action: 'createOrderForClient', items: [{ lineNo: l2.lineNo, qty: 2 }], unitPrices: [{ lineNo: l2.lineNo, unitPrice: 11 }] });
-  assert.equal(res.status, 200);
+  const pv = await jsonOf(await w.admin({ action: 'previewClientOrder' }));
+  assert.equal(pv.ready, true);
+  assert.deepEqual(pv.products.map((p) => [p.productId, p.colors.map((c) => c.id), p.sizes]), [['p1', ['blk'], ['S', 'M']], ['p3', [], []], ['p5', ['red', 'blu'], []]]);
+  assert.equal((await w.order([{ productId: 'p1', colorId: 'blk', size: 'S', qty: 10 }])).status, 200);
+  const res = await w.admin({ action: 'createOrderForClient', items: [{ productId: 'p3', qty: 2 }], unitPrices: [{ productId: 'p3', unitPrice: 11 }] });
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
   const out = await jsonOf(res);
   assert.match(out.orderNo, /-02$/); assert.equal(out.total, 22);
   assert.equal(count(w.sqlite, 'audit_log', "action = 'order.create_on_behalf'"), 1);
   assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
-  assert.equal((await w.admin({ action: 'createOrderForClient', items: [{ lineNo: l2.lineNo, qty: 9 }], unitPrices: [{ lineNo: l2.lineNo, unitPrice: 11 }] })).status, 409);
-  assert.equal((await w.admin({ action: 'createOrderForClient' })).status, 200, 'no items: everything that is left');
-  pv = await jsonOf(await w.admin({ action: 'previewClientOrder' }));
-  assert.equal(pv.ready, false); assert.equal(pv.code, 'NOTHING_TO_ORDER');
-  void l3; void l4;
+  assert.equal((await w.admin({ action: 'createOrderForClient' })).status, 400, 'no items: nothing to order');
+  assert.equal((await jsonOf(await w.admin({ action: 'previewClientOrder' }))).ready, true, 'still open for more orders');
 });
 
 test('Mark project as completed: client admin and Cyndi admin only, needs an order, closes the project and further orders, writes audit rows, is idempotent-safe', async () => {
@@ -159,7 +117,7 @@ test('Mark project as completed: client admin and Cyndi admin only, needs an ord
   // no order yet: wrong phase
   let res = await w.complete();
   assert.equal(res.status, 409); assert.equal(await codeOf(res), 'WRONG_PHASE');
-  assert.equal((await w.order([{ lineNo: w.lines()[0].lineNo, qty: 10 }])).status, 200);
+  assert.equal((await w.order([{ productId: 'p1', colorId: 'blk', size: 'S', qty: 10 }])).status, 200);
   // not a role that confirms orders
   for (const who of ['designer', 'viewer', 'buyer', 'shared']) {
     res = await w.complete(who);
@@ -175,7 +133,6 @@ test('Mark project as completed: client admin and Cyndi admin only, needs an ord
   res = await w.complete('adminB');
   assert.ok([403, 404].includes(res.status));
   assert.equal(w.phase(), 'ORDER_CONFIRMED');
-  // pieces left over do not stop the client admin from closing
   res = await w.complete();
   assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
   const p = w.sqlite.prepare('SELECT phase, status FROM client_projects WHERE project_no = ?').get(w.projectNo);
@@ -190,7 +147,7 @@ test('Mark project as completed: client admin and Cyndi admin only, needs an ord
   res = await w.complete();
   assert.equal(res.status, 409); assert.equal(await codeOf(res), 'ALREADY_COMPLETED');
   assert.equal(await codeOf(await w.admin({ action: 'completeProject' })), 'ALREADY_COMPLETED');
-  assert.equal(await codeOf(await w.admin({ action: 'createOrderForClient' })), 'PROJECT_COMPLETED');
+  assert.equal(await codeOf(await w.admin({ action: 'createOrderForClient', items: ITEMS })), 'PROJECT_COMPLETED');
   assert.equal(count(w.sqlite, 'audit_log', "action = 'project.complete'"), 1);
   // Cyndi's own way
   const x = await world();
@@ -210,31 +167,34 @@ test('Mark project as completed: client admin and Cyndi admin only, needs an ord
   assert.equal(count(y.sqlite, 'audit_log', "action = 'project.complete'"), 1);
 });
 
-test('the Purchase order step payload: ordering says what may happen next, lines per Shortlist line only with order.view, nothing to a role without order.confirm', async () => {
+test('the Purchase order step payload: ordering says what may happen next, the approved products (colours, sizes, tiers) only with order.view, nothing to a role without order.confirm', async () => {
   const w = await world();
   await w.approveAll();
   const get = (caps) => getProjectOrders(w.db, { clientId: CLIENT_A, caps, projectNo: w.projectNo });
   const ADMIN = capsForRole('client_admin');
   let d = await get(ADMIN);
   assert.equal(d.ordering.phase, 'MOCKUP_APPROVED'); assert.equal(d.ordering.canOrder, true); assert.equal(d.ordering.canComplete, false);
-  assert.deepEqual(d.ordering.lines.map((l) => [l.confirmed, l.ordered, l.remaining]), [[10, 0, 10], [5, 0, 5], [3, 0, 3], [2, 0, 2]]);
-  assert.equal(d.ordering.lines[0].name, 'Hoodie'); assert.equal(d.ordering.lines[2].color, 'Red');
-  const l = w.lines();
-  assert.equal((await w.order([{ lineNo: l[0].lineNo, qty: 4 }, { lineNo: l[1].lineNo, qty: 5 }])).status, 200);
+  assert.deepEqual(d.ordering.products.map((p) => p.productId), ['p1', 'p3', 'p5']);
+  const hoodie = d.ordering.products[0];
+  assert.deepEqual([hoodie.name, hoodie.sizes, hoodie.colors.map((c) => c.name), hoodie.moq, hoodie.tiers.length], ['Hoodie', ['S', 'M'], ['Black'], 1, 2]);
+  assert.equal('remaining' in hoodie, false); assert.equal(d.ordering.lines, undefined); assert.equal(d.ordering.allOrdered, undefined);
+  assert.deepEqual(d.ordering.pieces, { ordered: 0 });
+  assert.equal((await w.order([{ productId: 'p1', colorId: 'blk', size: 'S', qty: 4 }, { productId: 'p3', qty: 5 }])).status, 200);
   d = await get(ADMIN);
   assert.equal(d.ordering.phase, 'ORDER_CONFIRMED'); assert.equal(d.ordering.canOrder, true); assert.equal(d.ordering.canComplete, true);
-  assert.deepEqual(d.ordering.lines.map((x) => [x.ordered, x.remaining]), [[4, 6], [5, 0], [0, 3], [0, 2]]);
-  assert.deepEqual(d.ordering.lines[0].orders, [{ orderNo: d.orders[0].orderNo, qty: 4 }]);
-  assert.deepEqual(d.ordering.pieces, { confirmed: 20, ordered: 9, left: 11 });
-  // a role without order.view: no lines; without order.confirm: nothing to act on
+  assert.deepEqual(d.ordering.pieces, { ordered: 9 });
+  assert.equal(d.orders[0].quote.state, 'estimate'); assert.equal(d.orders[0].quote.stateLabel, 'Pending Cyndi');
+  assert.deepEqual(d.orders[0].totals, { goods: 4 * 38 + 5 * 9, setupFees: 0, printFees: 0, additionalFees: 0, shipping: null, total: 4 * 38 + 5 * 9 });
+  // a role without order.view: no products; without order.confirm: nothing to act on
   const designer = capsForRole('client_designer');
   d = await get(designer);
-  assert.equal(d.ordering.lines, undefined); assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.canComplete, false);
+  assert.equal(d.ordering.products, undefined); assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.canComplete, false);
   assert.equal(d.ordering.phase, 'ORDER_CONFIRMED');
-  assert.deepEqual(d.ordering.pieces, { confirmed: 20, ordered: 9, left: 11 }, 'piece counts (no amounts) for every member');
+  assert.deepEqual(d.ordering.pieces, { ordered: 9 }, 'piece counts (no amounts) for every member');
+  assert.deepEqual(Object.keys(d.orders[0].quote).sort(), ['estimate', 'state', 'stateLabel'], 'state text only');
   await w.order();
   d = await get(ADMIN);
-  assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.allOrdered, true); assert.equal(d.ordering.canComplete, true, 'closing stays manual even when everything is ordered');
+  assert.equal(d.ordering.canOrder, true, 'never "everything ordered": orders have no cap'); assert.equal(d.ordering.canComplete, true);
   await w.complete();
   d = await get(ADMIN);
   assert.deepEqual([d.ordering.completed, d.ordering.canOrder, d.ordering.canComplete], [true, false, false]);
@@ -247,6 +207,7 @@ test('project lists: a project with orders is open (Pending Cyndi) until it is c
   const list = async () => (await jsonOf(await w.call((await import('../functions/api/client/projects.js')).onRequestGet, '/api/client/projects', { cookie: w.cookies.admin }))).projects.find((p) => p.projectNo === w.projectNo);
   let p = await list();
   assert.deepEqual([p.waitingOn, p.badge.text, p.stage, p.closed], ['cyndi', 'Pending Cyndi', 'Orders in progress', false]);
+  assert.equal(p.waitingText, 'Waiting for Cyndi: confirming the final price', 'an estimate waits for Cyndi\'s final price');
   assert.equal(p.steps.find((s) => s.key === 'order').state, 'current');
   w.sqlite.prepare("UPDATE client_projects SET status = 'completed' WHERE project_no = ?").run(w.projectNo);
   p = await list();

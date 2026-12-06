@@ -9,7 +9,7 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import {
   LEGACY_STAGE_BY_PHASE, LIMITS, PROJECT_PHASES, SELECTION_ERROR_CODES, SelectionError, addLine, addShowcaseItem, adminProjectClientId,
-  assertGate1, computeContentHash, confirmSheet, createDraftSheet, createProject, ensureDraftSheet,
+  assertGate1, computeContentHash, computeLegacyContentHash, confirmSheet, createDraftSheet, createProject, ensureDraftSheet,
   gate1ConditionSql, getProjectSelection, getPublishedShowcase, getShowcase, legacyAddToDraft, legacyShortlistToDraft, legacyStageForPhase,
   listShortlist, publishShowcase, removeLine, removeShowcaseItem, reopenSheet, setShowcaseItems, syncLegacyStage, unpublishShowcase,
   updateLine, validateProjectFields,
@@ -18,7 +18,7 @@ import { MOCKUP_FILES_DDL, SEL_COLUMNS, SEL_MOCKUPS_DDL, SEL_TABLES_DDL, ensureS
 import { PRICE_KEY_RE, STOCK_KEY_RE } from '../functions/_lib/client-scope.js';
 import { applyOneByOne, applyWhole, readMigration, snapshot, verificationRows } from './helpers/apply-migration.mjs';
 import {
-  A_ADMIN, B_ADMIN, CLIENT_A, CLIENT_B, CYNDI, MIGRATIONS_0021, T0, count, d1, insertProject, one, rows, selSqlite, selWorld,
+  A_ADMIN, B_ADMIN, CLIENT_A, CLIENT_B, CYNDI, MIGRATIONS_0021, MIGRATIONS_0025, T0, count, d1, insertProject, one, rows, selSqlite, selWorld,
 } from './helpers/selection-fixture.mjs';
 
 const allOk = (r) => r.length > 0 && r.every((x) => x.found === x.expected);
@@ -56,11 +56,11 @@ async function ready({ world = {}, items = ['p1', 'p2', 'p3', 'p5', 'p6'], withB
   }
   return out;
 }
-/** Draft with two lines (hoodie black S x10, tote x5), ready to confirm. */
+/** Draft with two product lines (hoodie with a note, tote), ready to confirm. */
 async function withDraft(w) {
   await ensureDraftSheet(w.db, argsA(w.projectNo));
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p1', colorId: 'blk', size: 'S', qty: 10, note: 'for the team' }));
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p3', qty: 5 }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p1', note: 'for the team' }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p3' }));
   const g = await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo });
   return g.sheet;
 }
@@ -97,15 +97,15 @@ test('0021: a verification query that finds something missing reports found <> e
   sqlite.exec('DROP INDEX ux_selection_lines_variant');
   assert.equal(allOk(verificationRows(sqlite, MIGRATIONS_0021.A)), false);
   // B before the ALTERs: 0 of 6 columns
-  const fresh = selSqlite({ B: false, C: false, D: false });
+  const fresh = selSqlite({ B: false, C: false, D: false, P: false });
   const b = verificationRows(fresh, MIGRATIONS_0021.B);
   assert.equal(b[0].found, 0);
   assert.equal(b[0].expected, 6);
   // D before the triggers: 0 of 11
-  assert.equal(verificationRows(selSqlite({ D: false }), MIGRATIONS_0021.D)[0].found, 0);
+  assert.equal(verificationRows(selSqlite({ D: false, P: false }), MIGRATIONS_0021.D)[0].found, 0);
 });
 test('0021: replaying A, C and D changes nothing; B is the only part that cannot be replayed (duplicate column name)', () => {
-  const sqlite = selSqlite({ C: false, D: false });
+  const sqlite = selSqlite({ C: false, D: false, P: false }); // before 0025 (after 0025 C, 0021 A is not pasted again)
   // legacy rows exist when C runs the first time
   insertProject(sqlite, { project_no: 'PRJ-26-801', stage: 2, shortlist_json: '[["Hoodie","HD-01",38,""]]' });
   insertProject(sqlite, { project_no: 'PRJ-26-802', status: 'completed', stage: 3 });
@@ -150,7 +150,7 @@ test('0021: the verification queries use at most 5 compound terms (D1 limit) and
   for (const name of dCode.match(/trg_\w+/g)) assert.ok(d.includes(`DROP TRIGGER IF EXISTS ${name};`), `rollback drops ${name}`);
 });
 test('0021 D: rollback block drops every trigger, then re-pasting D installs them again', () => {
-  const sqlite = selSqlite();
+  const sqlite = selSqlite({ P: false });
   const drops = readMigration(MIGRATIONS_0021.D).split('\n').filter((l) => /^--\s+DROP TRIGGER/.test(l)).map((l) => l.replace(/^--\s+/, ''));
   assert.equal(drops.length, 11);
   for (const sql of drops) sqlite.exec(sql);
@@ -208,7 +208,8 @@ test('0021: the run-time schema helper creates the same tables, columns and inde
   }
   const idx = (db) => db.prepare(`SELECT name FROM sqlite_master WHERE type = 'index' AND name IN (
     'idx_project_showcases_client','ux_selection_sheets_draft','ux_selection_sheets_confirmed','idx_selection_sheets_client','ux_selection_lines_variant','idx_client_projects_phase') ORDER BY name`).all();
-  assert.equal(idx(viaCode).length, 4, 'no partial unique indexes any more: project_no is the primary key of the sheet');
+  assert.equal(idx(viaCode).length, 3, 'no partial unique indexes any more: project_no is the primary key of the sheet; the variant index left with 0025');
+  assert.deepEqual(cols(viaCode, 'selection_line_archive'), cols(viaFiles, 'selection_line_archive'), 'the archive of 0025: same columns');
   assert.deepEqual(idx(viaCode), idx(viaFiles));
   assert.equal(count(viaCode, 'sqlite_master', "type = 'trigger' AND name LIKE 'trg_selection%' OR type = 'trigger' AND name LIKE 'trg_project_showcases%' OR type = 'trigger' AND name LIKE 'trg_gate1%'"), 0, 'the helper never creates the 0021b triggers');
   assert.equal(count(viaCode, 'sqlite_master', "type = 'table' AND name = 'mockup_versions'"), 0, 'the table of the earlier draft is gone');
@@ -221,8 +222,11 @@ test('0021: the run-time schema helper creates the same tables, columns and inde
   for (const [table, col] of SEL_COLUMNS) assert.match(b, new RegExp(`ALTER TABLE ${table} ADD COLUMN ${col}\\b`), `${table}.${col}`);
   const a = readMigration(MIGRATIONS_0021.A);
   const squash = (text) => text.replace(/\s+/g, '');
-  for (const sql of SEL_TABLES_DDL) assert.ok(squash(a).includes(squash(sql)), `file A holds: ${sql.slice(0, 70)}`);
-  assert.equal(SEL_TABLES_DDL.length, 7, '4 tables and 3 indexes of the S3a part of A');
+  // the line table and the archive have the shape of 0025 (A creates the archive, C the product-level line table)
+  const a25 = readMigration(MIGRATIONS_0025.A) + readMigration(MIGRATIONS_0025.C);
+  const squashDdl = (sql) => squash(sql.replace(/^CREATE TABLE IF NOT EXISTS selection_sheet_lines \(/, 'CREATE TABLE selection_sheet_lines ('));
+  for (const sql of SEL_TABLES_DDL) assert.ok(squash(a).includes(squash(sql)) || squash(a25).includes(squashDdl(sql)), `file A or 0025 holds: ${sql.slice(0, 70)}`);
+  assert.equal(SEL_TABLES_DDL.length, 7, '5 tables (with the 0025 archive) and 2 indexes');
   for (const sql of [...SEL_MOCKUPS_DDL, ...MOCKUP_FILES_DDL]) assert.ok(squash(a).includes(squash(sql)), `file A holds: ${sql.slice(0, 70)}`);
   assert.equal(SEL_MOCKUPS_DDL.length, 3, 'mockups and its 2 indexes');
   assert.equal(MOCKUP_FILES_DDL.length, 6, 'mockup_files, mockup_comments, project_assets and their 3 indexes');
@@ -231,12 +235,8 @@ test('0021: the run-time schema helper creates the same tables, columns and inde
     'one row per project: no id, no version');
   assert.deepEqual(sheetCols(viaFiles), sheetCols(viaCode));
   assert.deepEqual(viaCode.prepare("SELECT name FROM pragma_table_info('selection_sheet_lines') WHERE pk > 0 ORDER BY pk").all().map((r) => r.name), ['project_no', 'line_no']);
-  // pasting the files afterwards: A changes none of the objects the helper made (it only adds the mockup tables), B only reports duplicates
-  const s3a = (db) => JSON.stringify(db.prepare("SELECT name, sql FROM sqlite_master WHERE name IN ('project_showcases','project_showcase_items','selection_sheets','selection_sheet_lines') OR name LIKE 'ux_selection%' OR name LIKE 'ux_project_showcases%' OR name LIKE 'idx_selection%' OR name LIKE 'idx_project_showcases%' ORDER BY name").all());
-  const before = s3a(viaCode);
-  applyWhole(viaCode, MIGRATIONS_0021.A);
-  assert.equal(s3a(viaCode), before);
-  assert.equal(count(viaCode, 'sqlite_master', "type = 'table' AND name = 'mockup_files'"), 1, 'A adds the three tables the helper does not create');
+  // the helper creates the product-level line table directly (no 0021 variant table, no 0025 copy needed); B only reports duplicates
+  assert.deepEqual(rows(viaCode, "SELECT name FROM pragma_table_info('selection_sheet_lines') ORDER BY cid").map((r) => r.name), ['project_no', 'line_no', 'product_id', 'note']);
   for (const r of applyOneByOne(viaCode, MIGRATIONS_0021.B)) assert.match(r.error || '', /duplicate column name/i);
   const afterA = snapshot(viaCode);
   await ensureSelectionSchema(d1(viaCode)); // second call: no change
@@ -249,7 +249,7 @@ test('0021: the domain code works before the owner pastes any SQL (run-time sche
   await setShowcaseItems(db, { projectNo: p.projectNo, actor: CYNDI, items: [{ productId: 'p1' }] });
   await publishShowcase(db, { projectNo: p.projectNo, actor: CYNDI });
   await ensureDraftSheet(db, argsA(p.projectNo));
-  await addLine(db, argsA(p.projectNo, { productId: 'p1', colorId: 'blk', size: 'M', qty: 3 }));
+  await addLine(db, argsA(p.projectNo, { productId: 'p1' }));
   const sheet = (await getProjectSelection(db, { clientId: CLIENT_A, projectNo: p.projectNo })).sheet;
   const done = await confirmSheet(db, confirmArgs({ projectNo: p.projectNo }, sheet));
   assert.equal(done.sheet.status, 'confirmed');
@@ -265,14 +265,14 @@ test('freeze: a confirmed sheet and its lines cannot be changed or deleted, by t
   await confirmSheet(w.db, confirmArgs(w, sheet));
   const no = w.projectNo;
   // domain functions
-  await rejects(addLine(w.db, argsA(no, { productId: 'p2', size: 'OS', qty: 1 })), 'NOT_DRAFT', (e) => assert.equal(e.details.latestStatus, 'confirmed'));
-  await rejects(updateLine(w.db, argsA(no, { lineNo: 1, qty: 99 })), 'NOT_DRAFT');
+  await rejects(addLine(w.db, argsA(no, { productId: 'p2' })), 'NOT_DRAFT', (e) => assert.equal(e.details.latestStatus, 'confirmed'));
+  await rejects(updateLine(w.db, argsA(no, { lineNo: 1, note: 'changed' })), 'NOT_DRAFT');
   await rejects(removeLine(w.db, argsA(no, { lineNo: 1 })), 'NOT_DRAFT');
   // direct SQL: every way in
-  sqlThrows(w.sqlite, 'UPDATE selection_sheet_lines SET qty = 99 WHERE project_no = ?', /DOCUMENT_IMMUTABLE/, no);
+  sqlThrows(w.sqlite, "UPDATE selection_sheet_lines SET note = 'x' WHERE project_no = ?", /DOCUMENT_IMMUTABLE/, no);
   sqlThrows(w.sqlite, "UPDATE selection_sheet_lines SET project_no = 'PRJ-26-999' WHERE project_no = ?", /DOCUMENT_IMMUTABLE|FOREIGN KEY/, no);
   sqlThrows(w.sqlite, 'DELETE FROM selection_sheet_lines WHERE project_no = ?', /DOCUMENT_IMMUTABLE/, no);
-  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note) VALUES (?, 9, 'p2', '', 'OS', 1, '')", /DOCUMENT_IMMUTABLE/, no);
+  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines (project_no, line_no, product_id, note) VALUES (?, 9, 'p2', '')", /DOCUMENT_IMMUTABLE/, no);
   sqlThrows(w.sqlite, "UPDATE selection_sheets SET content_hash = 'tampered' WHERE project_no = ?", /DOCUMENT_IMMUTABLE/, no);
   sqlThrows(w.sqlite, "UPDATE selection_sheets SET status = 'draft' WHERE project_no = ?", /DOCUMENT_IMMUTABLE/, no);                       // back to draft only by the reopen edge
   sqlThrows(w.sqlite, "UPDATE selection_sheets SET status = 'draft', revision = revision + 1 WHERE project_no = ?", /DOCUMENT_IMMUTABLE/, no); // ... which also clears the confirmation
@@ -288,7 +288,7 @@ test('freeze: a confirmed sheet and its lines cannot be changed or deleted, by t
   assert.equal(one(w.sqlite, 'SELECT status, revision FROM selection_sheets').revision, 2, 'confirm moved the revision from 1 to 2');
   // the one legal edge: confirmed -> draft with revision + 1 and the confirmation cleared (what reopenSheet writes)
   w.sqlite.prepare("UPDATE selection_sheets SET status = 'draft', revision = revision + 1, content_hash = NULL, confirmed_by = NULL, confirmed_at = NULL, confirmed_ip_hash = NULL WHERE project_no = ?").run(no);
-  assert.doesNotThrow(() => w.sqlite.prepare('UPDATE selection_sheet_lines SET qty = 3 WHERE project_no = ? AND line_no = 1').run(no), 'a draft row: the lines are editable again');
+  assert.doesNotThrow(() => w.sqlite.prepare("UPDATE selection_sheet_lines SET note = 'y' WHERE project_no = ? AND line_no = 1").run(no), 'a draft row: the lines are editable again');
   assert.equal(one(w.sqlite, 'SELECT revision FROM selection_sheets').revision, 3);
 });
 test('freeze: draft rules in SQL (empty sheet cannot be confirmed, only legal edges, identity fixed, draft can be deleted with its lines)', async () => {
@@ -305,11 +305,14 @@ test('freeze: draft rules in SQL (empty sheet cannot be confirmed, only legal ed
   sqlThrows(w.sqlite, "UPDATE selection_sheets SET content_hash = 'x' WHERE project_no = ?", /sheet_confirmed_fields|CHECK constraint/, no); // a draft has no hash
   sqlThrows(w.sqlite, "INSERT INTO selection_sheets (project_no, client_id, status, revision, created_by, created_at, updated_at) VALUES (?, 7, 'draft', 1, 'x', 'x', 'x')", /UNIQUE|PRIMARY KEY/, no); // one row per project
   // CHECK constraints of the table itself
-  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines VALUES (?, 5, 'p2', '', 'OS', 0, '')", /sel_line_qty|CHECK/, no);
-  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines VALUES (?, 5, 'p2', '', 'OS', 100001, '')", /sel_line_qty|CHECK/, no);
-  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines VALUES (?, 5, 'p2', '', 'OS', 1, ?)", /sel_line_note|CHECK/, no, 'x'.repeat(301));
+  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines VALUES (?, 0, 'p2', '')", /CHECK/, no);
+  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines VALUES (?, 5, 'p2', ?)", /sel_line_note|CHECK/, no, 'x'.repeat(301));
+  // one line per product (product-level Shortlist, 0025)
+  w.sqlite.prepare("INSERT INTO selection_sheet_lines VALUES (?, 5, 'p2', '')").run(no);
+  sqlThrows(w.sqlite, "INSERT INTO selection_sheet_lines VALUES (?, 6, 'p2', '')", /UNIQUE/, no);
+  w.sqlite.prepare("DELETE FROM selection_sheet_lines WHERE project_no = ? AND line_no = 5").run(no);
   // the empty confirm passed the trigger only because the first trigger of the three raised: with a line it confirms by SQL too
-  await addLine(w.db, argsA(no, { productId: 'p3', qty: 2 }));
+  await addLine(w.db, argsA(no, { productId: 'p3' }));
   assert.equal(count(w.sqlite, 'selection_sheet_lines'), 1);
   // a draft with lines can be deleted (the cascade is not blocked by the freeze trigger)
   w.sqlite.prepare('DELETE FROM selection_sheets WHERE project_no = ?').run(no);
@@ -349,9 +352,9 @@ test('freeze triggers are a back-stop: without 0021b the domain code still refus
   const w = await ready({ world: { D: false } });
   const sheet = await withDraft(w);
   await confirmSheet(w.db, confirmArgs(w, sheet));
-  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p2', size: 'OS', qty: 1 })), 'NOT_DRAFT');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 9 })), 'NOT_DRAFT');
-  assert.doesNotThrow(() => w.sqlite.prepare('UPDATE selection_sheet_lines SET qty = 99').run(), 'no trigger installed: SQL gets through (hence D)');
+  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p2' })), 'NOT_DRAFT');
+  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'x' })), 'NOT_DRAFT');
+  assert.doesNotThrow(() => w.sqlite.prepare("UPDATE selection_sheet_lines SET note = 'z'").run(), 'no trigger installed: SQL gets through (hence D)');
 });
 
 // =====================================================================================================
@@ -611,16 +614,16 @@ test('Showcase: unpublish hides the list and blocks NEW sheet lines; the sheet a
   assert.deepEqual(g.sheet.lines.map((l) => l.notOffered), [false, false], 'unpublishing alone flags nothing');
   assert.equal(g.sheet.notOfferedCount, 0);
   // blocking new lines: NO_PUBLISHED_SHOWCASE, also for the old shortlist adapter
-  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p2', size: 'OS', qty: 1 })), 'NO_PUBLISHED_SHOWCASE');
+  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p2' })), 'NO_PUBLISHED_SHOWCASE');
   await rejects(legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p2' })), 'NO_PUBLISHED_SHOWCASE');
   // existing lines can still be edited and removed, and the sheet can still be confirmed (every product is still on the list)
-  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 2, qty: 6 }))).line.qty, 6);
+  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 2, note: 'six' }))).line.note, 'six');
   const fresh = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   assert.equal((await confirmSheet(w.db, confirmArgs(w, fresh))).sheet.status, 'confirmed');
   // republish: new lines are possible again (after a reopen)
   await publishShowcase(w.db, { projectNo: w.projectNo, actor: CYNDI });
   await reopenSheet(w.db, argsA(w.projectNo));
-  assert.equal((await addLine(w.db, argsA(w.projectNo, { productId: 'p2', size: 'OS', qty: 1 }))).line.productId, 'p2');
+  assert.equal((await addLine(w.db, argsA(w.projectNo, { productId: 'p2' }))).line.productId, 'p2');
 });
 test('Showcase: cross-client isolation of every Showcase function (another client\'s project looks like it does not exist)', async () => {
   const w = await ready({ withB: true });
@@ -664,7 +667,7 @@ test('Showcase: a draft line whose product Cyndi removes is flagged notOffered; 
   assert.equal(lineOf(g, 'p3').notOffered, true);
   assert.equal(g.sheet.notOfferedCount, 1);
   assert.equal(g.sheet.lines.some((l) => 'inLatestShowcase' in l), false, 'the old key is gone');
-  assert.equal(await columnCount(w.sqlite, 'selection_sheet_lines'), 7, 'computed on read: no extra column');
+  assert.equal(await columnCount(w.sqlite, 'selection_sheet_lines'), 4, 'computed on read: no extra column');
   const listed = await listShortlist(w.db, { clientId: CLIENT_A });
   assert.equal(listed.groups[0].sheet.lines.find((l) => l.productId === 'p3').notOffered, true);
   // confirm refuses and names the lines (the hash still matches: the content did not change)
@@ -677,7 +680,7 @@ test('Showcase: a draft line whose product Cyndi removes is flagged notOffered; 
   assert.equal(phaseOf(w.sqlite, w.projectNo).phase, 'SHOWCASE');
   assert.equal(count(w.sqlite, 'audit_log', "action = 'selection.confirm'"), 0);
   // the client may keep editing the flagged line, then removes it knowingly
-  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 2, qty: 7 }))).line.qty, 7);
+  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 2, note: 'seven' }))).line.note, 'seven');
   // Cyndi offers it again: flag gone, confirm works (the client "keeps it knowingly" only while it is listed)
   await addShowcaseItem(w.db, { projectNo: w.projectNo, actor: CYNDI, productId: 'p3' });
   const back = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
@@ -689,7 +692,7 @@ test('Showcase: a draft line whose product Cyndi removes is flagged notOffered; 
   assert.equal((await confirmSheet(w.db, confirmArgs(w, clean))).sheet.status, 'confirmed');
   // adding the removed product again is refused with NOT_IN_SHOWCASE (the product is off the list)
   await reopenSheet(w.db, argsA(w.projectNo));
-  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p3', qty: 1 })), 'NOT_IN_SHOWCASE');
+  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p3' })), 'NOT_IN_SHOWCASE');
 });
 test('Showcase: a race between a confirm and Cyndi removing a product never confirms a line that is not offered', async () => {
   const w = await ready();
@@ -756,7 +759,7 @@ test('draft sheet: created once (revision 1, one row per project), reuse by ensu
   assert.equal(count(w.sqlite, 'audit_log', "action = 'selection.create'"), 1);
   await rejects(createDraftSheet(w.db, argsA(w.projectNo, { actor: { kind: 'x', id: 1 } })), 'INVALID_INPUT');
   // confirmed -> create refused, use reopen
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p3', qty: 1 }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p3' }));
   const sheet = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   await confirmSheet(w.db, confirmArgs(w, sheet));
   await rejects(createDraftSheet(w.db, argsA(w.projectNo)), 'ALREADY_CONFIRMED');
@@ -765,58 +768,41 @@ test('draft sheet: created once (revision 1, one row per project), reuse by ensu
   await rejects(createDraftSheet(w.db, argsA(w.projectNo)), 'WRONG_PHASE');
   assert.equal(count(w.sqlite, 'selection_sheets'), 1, 'never a second sheet row for the project');
 });
-test('addLine: validation of quantity, note, colour and size, defaults for products without any, and the stored values', async () => {
+test('addLine: product only (no colour, size or quantity); note checks; a product already on the sheet is a no-op; old fields are ignored', async () => {
   const w = await ready();
   const add = (extra) => addLine(w.db, argsA(w.projectNo, extra));
   await ensureDraftSheet(w.db, argsA(w.projectNo));
-  // products without colours / sizes: omitted values default to ''
-  const tote = await add({ productId: 'p3', qty: 4 });
-  assert.deepEqual(one(w.sqlite, "SELECT color_id, size, qty, note FROM selection_sheet_lines WHERE product_id = 'p3'"), { __proto__: null, color_id: '', size: '', qty: 4, note: '' });
-  assert.equal(tote.line.lineNo, 1);
-  await add({ productId: 'p2', qty: 2, colorId: '', size: 'OS' });
-  await rejects(add({ productId: 'p2', qty: 2, size: 'OS' }), 'DUPLICATE_LINE'); // '' and omitted are the same variant
-  // quantity
-  for (const q of [0, -3, 1.5, 'abc', 100001, null, undefined, {}, NaN]) await rejects(add({ productId: 'p5', colorId: 'red', qty: q }), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'qty'));
-  assert.equal((await add({ productId: 'p5', colorId: 'red', qty: 100000 })).line.qty, 100000);
-  assert.equal((await add({ productId: 'p5', colorId: 'blu', qty: '12' })).line.qty, 12, 'digit strings from forms are accepted');
+  const tote = await add({ productId: 'p3' });
+  assert.deepEqual(one(w.sqlite, "SELECT line_no, product_id, note FROM selection_sheet_lines WHERE product_id = 'p3'"), { __proto__: null, line_no: 1, product_id: 'p3', note: '' });
+  assert.equal(tote.line.lineNo, 1); assert.equal(tote.added, true);
+  assert.deepEqual(Object.keys(tote.line).sort(), ['lineNo', 'note', 'productId']);
+  // the same product again: nothing is written, the existing line comes back
+  const again = await add({ productId: 'p3', note: 'ignored' });
+  assert.equal(again.added, false); assert.equal(again.line.lineNo, 1); assert.equal(again.line.note, '');
+  // an older app still sends colour, size and quantity: accepted and ignored
+  const hoodie = await add({ productId: 'p1', colorId: 'blk', size: 'S', qty: 10, useDefaults: true });
+  assert.deepEqual(hoodie.line, { lineNo: 2, productId: 'p1', note: '' });
   // note cap
-  await rejects(add({ productId: 'p1', colorId: 'blk', size: 'S', qty: 1, note: 'n'.repeat(301) }), 'INVALID_INPUT', (e) => assert.equal(e.details.reason, 'too_long'));
-  await rejects(add({ productId: 'p1', colorId: 'blk', size: 'S', qty: 1, note: 5 }), 'INVALID_INPUT');
-  assert.equal((await add({ productId: 'p1', colorId: 'blk', size: 'S', qty: 1, note: `  ${'n'.repeat(300)}  ` })).line.note.length, 300);
-  // colour and size against the product
-  await rejects(add({ productId: 'p1', size: 'S', qty: 1 }), 'INVALID_COLOUR', (e) => assert.equal(e.details.reason, 'required'));
-  await rejects(add({ productId: 'p1', colorId: 'zzz', size: 'S', qty: 1 }), 'INVALID_COLOUR', (e) => assert.equal(e.details.reason, 'unknown'));
-  await rejects(add({ productId: 'p1', colorId: 'BLK', size: 'S', qty: 1 }), 'INVALID_COLOUR');
-  await rejects(add({ productId: 'p1', colorId: '', size: 'S', qty: 1 }), 'INVALID_COLOUR');
-  await rejects(add({ productId: 'p1', colorId: 'blk', qty: 1 }), 'INVALID_SIZE', (e) => assert.equal(e.details.reason, 'required'));
-  await rejects(add({ productId: 'p1', colorId: 'blk', size: 'XXL', qty: 1 }), 'INVALID_SIZE', (e) => assert.equal(e.details.reason, 'unknown'));
-  await rejects(add({ productId: 'p1', colorId: 'blk', size: 's', qty: 1 }), 'INVALID_SIZE');
-  await rejects(add({ productId: 'p3', colorId: 'blk', qty: 1 }), 'INVALID_COLOUR', (e) => assert.equal(e.details.reason, 'none'));
-  await rejects(add({ productId: 'p3', size: 'M', qty: 1 }), 'INVALID_SIZE', (e) => assert.equal(e.details.reason, 'none'));
-  await rejects(add({ productId: 'p6', colorId: 'any', qty: 1 }), 'INVALID_COLOUR', (e) => assert.equal(e.details.reason, 'unknown'));
-  await rejects(add({ productId: 'p1', colorId: 5, size: 'S', qty: 1 }), 'INVALID_INPUT');
-  await rejects(add({ productId: 'p1', colorId: 'x'.repeat(25), size: 'S', qty: 1 }), 'INVALID_INPUT');
-  await rejects(add({ productId: 'p1', colorId: 'blk', size: 'S'.repeat(41), qty: 1 }), 'INVALID_INPUT');
-  await rejects(add({ productId: '', qty: 1 }), 'INVALID_INPUT');
-  await rejects(add({ productId: 7, qty: 1 }), 'INVALID_INPUT');
-  // product must be in the latest published Showcase, of this client
-  await rejects(add({ productId: 'p7', qty: 1 }), 'NOT_IN_SHOWCASE');      // in the catalogue, not in the Showcase
-  await rejects(add({ productId: 'q1', size: 'OS', qty: 1 }), 'NOT_IN_SHOWCASE'); // other client's product
-  await rejects(add({ productId: 'nope', qty: 1 }), 'NOT_IN_SHOWCASE');   // unknown id looks the same
-  // duplicates and the variant index
-  await add({ productId: 'p1', colorId: 'blk', size: 'M', qty: 1 });
-  await rejects(add({ productId: 'p1', colorId: 'blk', size: 'M', qty: 9 }), 'DUPLICATE_LINE');
+  await rejects(add({ productId: 'p5', note: 'n'.repeat(301) }), 'INVALID_INPUT', (e) => assert.equal(e.details.reason, 'too_long'));
+  await rejects(add({ productId: 'p5', note: 5 }), 'INVALID_INPUT');
+  assert.equal((await add({ productId: 'p5', note: `  ${'n'.repeat(300)}  ` })).line.note.length, 300);
+  await rejects(add({ productId: '' }), 'INVALID_INPUT');
+  await rejects(add({ productId: 7 }), 'INVALID_INPUT');
+  // product must be in the published Showcase, of this client
+  await rejects(add({ productId: 'p7' }), 'NOT_IN_SHOWCASE');      // in the catalogue, not in the Showcase
+  await rejects(add({ productId: 'q1' }), 'NOT_IN_SHOWCASE');      // other client's product
+  await rejects(add({ productId: 'nope' }), 'NOT_IN_SHOWCASE');    // unknown id looks the same
   // expected version
-  await rejects(add({ productId: 'p3', qty: 1, expectedRevision: 7 }), 'STALE_VERSION', (e) => assert.equal(e.details.currentRevision, 1));
-  await rejects(add({ productId: 'p3', qty: 1, expectedRevision: 'x' }), 'INVALID_INPUT');
-  assert.ok(count(w.sqlite, 'selection_sheet_lines') >= 5);
+  await rejects(add({ productId: 'p2', expectedRevision: 7 }), 'STALE_VERSION', (e) => assert.equal(e.details.currentRevision, 1));
+  await rejects(add({ productId: 'p2', expectedRevision: 'x' }), 'INVALID_INPUT');
+  assert.equal(count(w.sqlite, 'selection_sheet_lines'), 3);
 });
 test('addLine: a sheet without a draft says NOT_DRAFT; unknown project NOT_FOUND', async () => {
   const w = await ready();
-  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p3', qty: 1 })), 'NOT_DRAFT', (e) => assert.equal(e.details.latestStatus, null));
-  await rejects(addLine(w.db, argsA('PRJ-26-998', { productId: 'p3', qty: 1 })), 'NOT_FOUND');
-  await rejects(addLine(w.db, { ...argsA(w.projectNo), productId: 'p3', qty: 1, clientId: undefined }), 'INVALID_INPUT');
-  await rejects(addLine(w.db, argsA('PRJ-26-99', { productId: 'p3', qty: 1 })), 'INVALID_INPUT');
+  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p3' })), 'NOT_DRAFT', (e) => assert.equal(e.details.latestStatus, null));
+  await rejects(addLine(w.db, argsA('PRJ-26-998', { productId: 'p3' })), 'NOT_FOUND');
+  await rejects(addLine(w.db, { ...argsA(w.projectNo), productId: 'p3', clientId: undefined }), 'INVALID_INPUT');
+  await rejects(addLine(w.db, argsA('PRJ-26-99', { productId: 'p3' })), 'INVALID_INPUT');
 });
 test('addLine: at most 100 lines (LINE_LIMIT), also at the SQL guard; the Showcase may hold 200 products', async () => {
   const w = await ready();
@@ -826,78 +812,75 @@ test('addLine: at most 100 lines (LINE_LIMIT), also at the SQL guard; the Showca
   await ensureDraftSheet(w.db, argsA(w.projectNo));
   const now = await getShowcase(w.db, { projectNo: w.projectNo });
   await setShowcaseItems(w.db, { projectNo: w.projectNo, actor: CYNDI, items: [...now.items.map((i) => ({ productId: i.productId })), ...many.map((productId) => ({ productId }))] });
-  for (const id of many.slice(0, LIMITS.MAX_LINES)) await addLine(w.db, argsA(w.projectNo, { productId: id, qty: 1 }));
-  await rejects(addLine(w.db, argsA(w.projectNo, { productId: many[100], qty: 1 })), 'LINE_LIMIT');
+  for (const id of many.slice(0, LIMITS.MAX_LINES)) await addLine(w.db, argsA(w.projectNo, { productId: id }));
+  await rejects(addLine(w.db, argsA(w.projectNo, { productId: many[100] })), 'LINE_LIMIT');
   assert.equal(count(w.sqlite, 'selection_sheet_lines'), 100);
   // the SQL guard itself (a caller that read a stale count): fill by SQL to 100, then the guard refuses
   w.sqlite.prepare('DELETE FROM selection_sheet_lines WHERE line_no > 99').run();
   const racing = new Proxy(w.db, { get: (t, p) => (p === 'batch' ? async (s) => {
-    w.sqlite.prepare("INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note) VALUES (?, 100, ?, '', '', 1, '')").run(w.projectNo, many[102]);
+    w.sqlite.prepare("INSERT INTO selection_sheet_lines (project_no, line_no, product_id, note) VALUES (?, 100, ?, '')").run(w.projectNo, many[102]);
     return t.batch(s);
   } : t[p]) });
-  await rejects(addLine(racing, argsA(w.projectNo, { productId: many[101], qty: 1 })), 'LINE_LIMIT');
+  await rejects(addLine(racing, argsA(w.projectNo, { productId: many[101] })), 'LINE_LIMIT');
   assert.equal(count(w.sqlite, 'selection_sheet_lines'), 100, 'the guard stopped the insert');
 });
-test('updateLine / removeLine: partial changes, validation, duplicate variant, not found, stale version', async () => {
+test('updateLine / removeLine: the note is the only field, validation, not found, stale version', async () => {
   const w = await ready();
   await ensureDraftSheet(w.db, argsA(w.projectNo));
-  const a = await addLine(w.db, argsA(w.projectNo, { productId: 'p1', colorId: 'blk', size: 'S', qty: 5 }));
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p1', colorId: 'blk', size: 'M', qty: 6 }));
-  const u1 = await updateLine(w.db, argsA(w.projectNo, { lineNo: a.line.lineNo, qty: 50 }));
-  assert.equal(u1.line.qty, 50); assert.equal(u1.line.size, 'S'); assert.equal(u1.line.note, '');
+  const a = await addLine(w.db, argsA(w.projectNo, { productId: 'p1' }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p3' }));
+  const u1 = await updateLine(w.db, argsA(w.projectNo, { lineNo: a.line.lineNo, note: 'rush' }));
+  assert.equal(u1.line.note, 'rush'); assert.equal(u1.line.productId, 'p1');
   assert.notEqual(u1.sheet.contentHash, a.sheet.contentHash, 'the draft hash follows the content');
-  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'rush' }))).line.note, 'rush');
   assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: '' }))).line.note, '', 'a note can be cleared');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, size: 'M' })), 'DUPLICATE_LINE'); // line 2 is already black / M
-  assert.equal(one(w.sqlite, 'SELECT size FROM selection_sheet_lines WHERE line_no = 1').size, 'S', 'a refused update changed nothing');
-  await removeLine(w.db, argsA(w.projectNo, { lineNo: 2 }));
-  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, size: 'M' }))).line.size, 'M', 'free again after the other line is removed');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, colorId: 'zzz' })), 'INVALID_COLOUR');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, size: 'XXL' })), 'INVALID_SIZE');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 0 })), 'INVALID_INPUT');
+  // an older app may send qty / colour / size: there is nothing to change without a note
+  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 5 })), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'fields'));
   await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'n'.repeat(301) })), 'INVALID_INPUT');
   await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1 })), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'fields'));
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 0, qty: 1 })), 'INVALID_INPUT');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 99, qty: 1 })), 'NOT_FOUND');
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 1, expectedRevision: 4 })), 'STALE_VERSION');
+  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 0, note: 'x' })), 'INVALID_INPUT');
+  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 99, note: 'x' })), 'NOT_FOUND');
+  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'x', expectedRevision: 4 })), 'STALE_VERSION');
+  await removeLine(w.db, argsA(w.projectNo, { lineNo: 2 }));
   await rejects(removeLine(w.db, argsA(w.projectNo, { lineNo: 99 })), 'NOT_FOUND');
   await rejects(removeLine(w.db, argsA(w.projectNo, { lineNo: 1, expectedRevision: 4 })), 'STALE_VERSION');
   await rejects(removeLine(w.db, argsA(w.projectNo, { lineNo: 'x' })), 'INVALID_INPUT');
   assert.equal(count(w.sqlite, 'selection_sheet_lines'), 1);
-  // the product left the catalogue: colour or size cannot be changed any more, qty and note still can
+  // the product left the catalogue: the note can still change
   w.sqlite.prepare("UPDATE showcase_products SET client_id = 8 WHERE id = 'p1'").run();
-  await rejects(updateLine(w.db, argsA(w.projectNo, { lineNo: 1, size: 'S' })), 'NOT_IN_SHOWCASE');
-  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 3 }))).line.qty, 3);
+  assert.equal((await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'kept' }))).line.note, 'kept');
   // a line that disappears under a running call: NOT_FOUND, not a crash
   const gone = new Proxy(w.db, { get: (t, p) => (p === 'batch' ? async (s) => { w.sqlite.prepare('DELETE FROM selection_sheet_lines').run(); return t.batch(s); } : t[p]) });
-  await rejects(updateLine(gone, argsA(w.projectNo, { lineNo: 1, qty: 4 })), 'NOT_FOUND');
-  w.sqlite.exec("INSERT INTO selection_sheet_lines VALUES ((SELECT project_no FROM selection_sheets), 1, 'p3', '', '', 1, '')");
+  await rejects(updateLine(gone, argsA(w.projectNo, { lineNo: 1, note: 'y' })), 'NOT_FOUND');
+  w.sqlite.exec("INSERT INTO selection_sheet_lines VALUES ((SELECT project_no FROM selection_sheets), 1, 'p3', '')");
   await rejects(removeLine(gone, argsA(w.projectNo, { lineNo: 1 })), 'NOT_FOUND');
 });
 // =====================================================================================================
 // Content hash
 // =====================================================================================================
-test('content hash: pinned format, independent of order and line numbers, changes with every field', async () => {
+test('content hash: pinned format (sel2: product and note), independent of order and line numbers, changes with every field; the legacy sel1 form is kept', async () => {
   const base = [
-    { productId: 'p1', colorId: 'blk', size: 'S', qty: 10, note: 'a' },
-    { productId: 'p3', colorId: '', size: '', qty: 5, note: '' },
+    { productId: 'p1', note: 'a' },
+    { productId: 'p3', note: '' },
   ];
   const h = await computeContentHash(base);
   assert.match(h, /^[a-f0-9]{64}$/);
-  const pinned = createHash('sha256').update(JSON.stringify(['sel1', [['p1', 'blk', 'S', 10, 'a'], ['p3', '', '', 5, '']]])).digest('hex');
+  const pinned = createHash('sha256').update(JSON.stringify(['sel2', [['p1', 'a'], ['p3', '']]])).digest('hex');
   assert.equal(h, pinned, 'the documented canonical form');
   assert.equal(await computeContentHash([...base].reverse()), h, 'order of the lines does not matter');
-  assert.equal(await computeContentHash(base.map((l, i) => ({ product_id: l.productId, color_id: l.colorId, size: l.size, qty: l.qty, note: l.note, line_no: 9 - i }))), h, 'snake_case rows and line numbers do not matter');
-  assert.equal(await computeContentHash(base), h, 'stable');
+  assert.equal(await computeContentHash(base.map((l, i) => ({ product_id: l.productId, note: l.note, line_no: 9 - i }))), h, 'snake_case rows and line numbers do not matter');
+  assert.equal(await computeContentHash(base.map((l) => ({ ...l, qty: 99, colorId: 'x', size: 'S' }))), h, 'colour, size and quantity are not part of the Shortlist');
   const variants = [
-    [{ ...base[0], productId: 'p2' }, base[1]], [{ ...base[0], colorId: 'red' }, base[1]], [{ ...base[0], size: 'M' }, base[1]],
-    [{ ...base[0], qty: 11 }, base[1]], [{ ...base[0], note: 'b' }, base[1]], [{ ...base[0], note: 'a ' }, base[1]], [base[0]], [...base, { productId: 'p2', colorId: '', size: 'OS', qty: 1, note: '' }],
-    [{ ...base[0], productId: 'p1b', colorId: 'lk' }, base[1]], // the fields cannot be shifted into each other
+    [{ ...base[0], productId: 'p2' }, base[1]], [{ ...base[0], note: 'b' }, base[1]], [{ ...base[0], note: 'a ' }, base[1]], [base[0]], [...base, { productId: 'p2', note: '' }],
+    [{ productId: 'p1a', note: '' }, base[1]], // the fields cannot be shifted into each other
   ];
   const all = new Set([h]);
   for (const v of variants) all.add(await computeContentHash(v));
   assert.equal(all.size, variants.length + 1, 'every change gives a different hash');
   assert.notEqual(await computeContentHash([]), h);
+  // sel1 (before migration 0025): product, colour, size, quantity, note; only used to recognise old mockups
+  const legacy = [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 10, note: 'a' }, { product_id: 'p3', color_id: '', size: '', qty: 5, note: '' }];
+  assert.equal(await computeLegacyContentHash(legacy),
+    createHash('sha256').update(JSON.stringify(['sel1', [['p1', 'blk', 'S', 10, 'a'], ['p3', '', '', 5, '']]])).digest('hex'));
   await assert.rejects(computeContentHash('x'), (e) => e.code === 'INVALID_INPUT');
   seen.add('INVALID_INPUT');
 });
@@ -906,10 +889,10 @@ test('content hash: the hash shown for a draft equals the hash stored at confirm
   const sheet = await withDraft(w);
   const h0 = sheet.contentHash;
   assert.equal(h0, await computeContentHash(rows(w.sqlite, 'SELECT * FROM selection_sheet_lines')));
-  await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 11 }));
+  await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'changed' }));
   const h1 = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet.contentHash;
   assert.notEqual(h1, h0);
-  await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 10 }));
+  await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'for the team' }));
   assert.equal((await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet.contentHash, h0, 'back to the same content, same hash');
   const done = await confirmSheet(w.db, confirmArgs(w, sheet));
   assert.equal(done.sheet.contentHash, h0);
@@ -926,7 +909,7 @@ test('confirm: sheet frozen, hash, who and when, project phase and legacy stage,
   const done = await confirmSheet(w.db, confirmArgs(w, sheet, { ipHash: 'f'.repeat(64), now: '2026-05-05T05:05:05.000Z' }));
   assert.equal(done.sheet.status, 'confirmed'); assert.equal(done.sheet.confirmedAt, '2026-05-05T05:05:05.000Z');
   assert.deepEqual(done.project, { projectNo: w.projectNo, phase: 'SELECTION_CONFIRMED' }); assert.equal('supersededSheetId' in done, false, 'nothing is superseded in the one-sheet model'); assert.equal(done.sheet.revision, 2, 'the draft was revision 1; the confirm makes it 2');
-  assert.equal(done.sheet.lineCount, 2); assert.equal(done.sheet.unitCount, 15);
+  assert.equal(done.sheet.lineCount, 2); assert.equal('unitCount' in done.sheet, false, 'no quantities on the Shortlist');
   const row = { ...one(w.sqlite, 'SELECT status, revision, content_hash, confirmed_by, confirmed_at, confirmed_ip_hash FROM selection_sheets') };
   assert.deepEqual(row, { status: 'confirmed', revision: 2, content_hash: sheet.contentHash, confirmed_by: 6, confirmed_at: '2026-05-05T05:05:05.000Z', confirmed_ip_hash: 'f'.repeat(64) });
   assert.deepEqual(phaseOf(w.sqlite, w.projectNo), { phase: 'SELECTION_CONFIRMED', stage: 2 });
@@ -935,7 +918,7 @@ test('confirm: sheet frozen, hash, who and when, project phase and legacy stage,
   assert.equal(audit.length, 2);
   const c = audit.find((r) => r.action === 'selection.confirm');
   assert.deepEqual({ ...c }, { actor_kind: 'client_user', actor_id: '6', client_id: CLIENT_A, entity: 'selection_sheet', entity_id: w.projectNo, action: 'selection.confirm',
-    before_json: '{"status":"draft","revision":1}', after_json: `{"status":"confirmed","revision":2,"hash":"${sheet.contentHash}","count":2,"units":15}`, ip_hash: 'f'.repeat(64) });
+    before_json: '{"status":"draft","revision":1}', after_json: `{"status":"confirmed","revision":2,"hash":"${sheet.contentHash}","count":2}`, ip_hash: 'f'.repeat(64) });
   const timeline = rows(w.sqlite, "SELECT action FROM client_project_activity WHERE project_no = ?", w.projectNo).map((r) => r.action);
   assert.ok(timeline.includes('selection_confirmed') && timeline.includes('showcase_published'));
 });
@@ -955,7 +938,7 @@ test('confirm: STALE_VERSION (version or hash), EMPTY_SHEET, NOT_DRAFT, input ch
   await rejects(confirmSheet(w.db, confirmArgs(w, sheet, { actor: CYNDI })), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'actor'));
   await rejects(confirmSheet(w.db, confirmArgs(w, sheet, { actor: { kind: 'client_user', id: 'abc' } })), 'INVALID_INPUT');
   // the client edited after the page loaded: the old hash no longer matches
-  await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 99 }));
+  await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, note: 'edited' }));
   await rejects(confirmSheet(w.db, confirmArgs(w, sheet)), 'STALE_VERSION');
   assert.equal(one(w.sqlite, 'SELECT status FROM selection_sheets').status, 'draft', 'nothing was frozen by a refused confirm');
   assert.equal(count(w.sqlite, 'audit_log', "action = 'selection.confirm'"), 0);
@@ -967,14 +950,14 @@ test('confirm: STALE_VERSION (version or hash), EMPTY_SHEET, NOT_DRAFT, input ch
 test('confirm: a product that left the Showcase blocks the confirm (LINE_NOT_OFFERED) until the line is removed; the sheet keeps no Showcase reference', async () => {
   const w = await ready();
   await ensureDraftSheet(w.db, argsA(w.projectNo));
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p2', size: 'OS', qty: 3 }));
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p3', qty: 2 }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p2' }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p3' }));
   await setShowcaseItems(w.db, { projectNo: w.projectNo, actor: CYNDI, items: [{ productId: 'p3' }, { productId: 'p1' }] });
   const g = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   assert.deepEqual(g.lines.map((l) => [l.productId, l.notOffered]), [['p2', true], ['p3', false]]);
   assert.equal('showcaseVersion' in g, false);
   await rejects(confirmSheet(w.db, confirmArgs(w, g)), 'LINE_NOT_OFFERED', (e) => assert.deepEqual(e.details, { lineNos: [1], productIds: ['p2'] }));
-  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p2', size: 'OS', qty: 1 })), 'NOT_IN_SHOWCASE');
+  await rejects(addLine(w.db, argsA(w.projectNo, { productId: 'p2' })), 'NOT_IN_SHOWCASE');
   await removeLine(w.db, argsA(w.projectNo, { lineNo: 1 }));
   const g2 = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   await confirmSheet(w.db, confirmArgs(w, g2));
@@ -998,14 +981,14 @@ for (const withTriggers of [true, false]) {
     const snap = () => JSON.stringify([rows(w.sqlite, 'SELECT * FROM selection_sheets'), rows(w.sqlite, 'SELECT * FROM selection_sheet_lines'), phaseOf(w.sqlite, w.projectNo), count(w.sqlite, 'audit_log')]);
     // 1. a line edited by someone else after we read
     let before = snap();
-    await rejects(confirmSheet(hooked(w.db, () => w.sqlite.prepare('UPDATE selection_sheet_lines SET qty = qty + 1 WHERE line_no = 1').run()), confirmArgs(w, sheet)), 'STALE_VERSION');
-    w.sqlite.prepare('UPDATE selection_sheet_lines SET qty = qty - 1 WHERE line_no = 1').run();
+    await rejects(confirmSheet(hooked(w.db, () => w.sqlite.prepare("UPDATE selection_sheet_lines SET note = note || '!' WHERE line_no = 1").run()), confirmArgs(w, sheet)), 'STALE_VERSION');
+    w.sqlite.prepare("UPDATE selection_sheet_lines SET note = 'for the team' WHERE line_no = 1").run();
     assert.equal(snap(), before, 'sheet, lines, project and audit are all as before');
     // 2. a line added / removed
-    await rejects(confirmSheet(hooked(w.db, () => w.sqlite.prepare("INSERT INTO selection_sheet_lines VALUES (?, 9, 'p2', '', 'OS', 1, '')").run(w.projectNo)), confirmArgs(w, sheet)), 'STALE_VERSION');
+    await rejects(confirmSheet(hooked(w.db, () => w.sqlite.prepare("INSERT INTO selection_sheet_lines VALUES (?, 9, 'p2', '')").run(w.projectNo)), confirmArgs(w, sheet)), 'STALE_VERSION');
     w.sqlite.prepare('DELETE FROM selection_sheet_lines WHERE line_no = 9').run();
     await rejects(confirmSheet(hooked(w.db, () => w.sqlite.prepare('DELETE FROM selection_sheet_lines WHERE line_no = 2').run()), confirmArgs(w, sheet)), 'STALE_VERSION');
-    w.sqlite.prepare("INSERT INTO selection_sheet_lines VALUES (?, 2, 'p3', '', '', 5, '')").run(w.projectNo);
+    w.sqlite.prepare("INSERT INTO selection_sheet_lines VALUES (?, 2, 'p3', '')").run(w.projectNo);
     assert.equal(snap(), before);
     // 3. the project moved on (cancelled) after the read
     await rejects(confirmSheet(hooked(w.db, () => w.sqlite.prepare("UPDATE client_projects SET phase = 'CANCELLED'").run()), confirmArgs(w, sheet)), 'STALE_VERSION');
@@ -1051,15 +1034,15 @@ for (const confirmFirst of [true, false]) {
       waiting.push({ confirm: isConfirm(s), run: () => t.batch(s).then(resolve, reject) });
       if (waiting.length === 2) { const run = waiting.sort((x, y) => (confirmFirst ? Number(y.confirm) - Number(x.confirm) : Number(x.confirm) - Number(y.confirm))); waiting = []; run.forEach((x) => x.run()); }
     }) : t[p]) });
-    const [c, e] = await Promise.allSettled([confirmSheet(barrier, confirmArgs(w, sheet)), updateLine(barrier, argsA(w.projectNo, { lineNo: 1, qty: 77 }))]);
+    const [c, e] = await Promise.allSettled([confirmSheet(barrier, confirmArgs(w, sheet)), updateLine(barrier, argsA(w.projectNo, { lineNo: 1, note: 'late edit' }))]);
     if (confirmFirst) {
       assert.equal(c.status, 'fulfilled'); assert.equal(e.status, 'rejected'); assert.equal(e.reason.code, 'NOT_DRAFT');
-      assert.equal(one(w.sqlite, 'SELECT qty FROM selection_sheet_lines WHERE line_no = 1').qty, 10, 'the frozen line kept the confirmed quantity');
+      assert.equal(one(w.sqlite, 'SELECT note FROM selection_sheet_lines WHERE line_no = 1').note, 'for the team', 'the frozen line kept the confirmed note');
       assert.equal(one(w.sqlite, 'SELECT content_hash FROM selection_sheets').content_hash, sheet.contentHash);
     } else {
       assert.equal(e.status, 'fulfilled'); assert.equal(c.status, 'rejected'); assert.equal(c.reason.code, 'STALE_VERSION');
       assert.equal(one(w.sqlite, 'SELECT status FROM selection_sheets').status, 'draft');
-      assert.equal(one(w.sqlite, 'SELECT qty FROM selection_sheet_lines WHERE line_no = 1').qty, 77);
+      assert.equal(one(w.sqlite, 'SELECT note FROM selection_sheet_lines WHERE line_no = 1').note, 'late edit');
     }
     seen.add('NOT_DRAFT');
   });
@@ -1092,8 +1075,8 @@ test('reopen in place: the same row goes confirmed -> draft (revision + 1, hash 
     before_json: `{"status":"confirmed","revision":2,"hash":"${d1.contentHash}","count":2}`, after_json: '{"status":"draft","revision":3}' });
   await rejects(reopenSheet(w.db, argsA(no)), 'DRAFT_EXISTS');
   // editing works again; a tab that still shows revision 1 is stale for the line edits and the confirm
-  await rejects(updateLine(w.db, argsA(no, { lineNo: 1, qty: 13, expectedRevision: 1 })), 'STALE_VERSION', (e) => assert.equal(e.details.currentRevision, 3));
-  assert.equal((await updateLine(w.db, argsA(no, { lineNo: 1, qty: 12, expectedRevision: 3 }))).line.qty, 12);
+  await rejects(updateLine(w.db, argsA(no, { lineNo: 1, note: 'thirteen', expectedRevision: 1 })), 'STALE_VERSION', (e) => assert.equal(e.details.currentRevision, 3));
+  assert.equal((await updateLine(w.db, argsA(no, { lineNo: 1, note: 'twelve', expectedRevision: 3 }))).line.note, 'twelve');
   const cur = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: no })).sheet;
   assert.equal(cur.status, 'draft'); assert.notEqual(cur.contentHash, d1.contentHash, 'the hash follows the content');
   await rejects(confirmSheet(w.db, confirmArgs(w, d1)), 'STALE_VERSION', (e) => assert.equal(e.details.currentRevision, 3));
@@ -1110,7 +1093,7 @@ test('reopen in place: the same row goes confirmed -> draft (revision + 1, hash 
   assert.equal(count(w.sqlite, 'audit_log', "action = 'selection.reopen'"), 1);
   // the earlier confirmed content cannot be shown any more: only the audit rows (revision, hash, count) remain (D27)
   const grp = await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: no });
-  assert.equal(grp.sheet.lines.find((l) => l.lineNo === 1).qty, 12);
+  assert.equal(grp.sheet.lines.find((l) => l.lineNo === 1).note, 'twelve');
   assert.equal('sheets' in grp, false, 'no history in the list');
 });
 test('reopen: mockups are NOT touched (D35); open quotes are superseded in the same batch and the project returns to SHOWCASE (MOCKUP_APPROVED included)', async () => {
@@ -1136,7 +1119,7 @@ test('reopen: mockups are NOT touched (D35); open quotes are superseded in the s
   const freed = () => w.sqlite.prepare("DELETE FROM mockups WHERE product_id = 'p3'").run();  // 0021c (no delete) is not installed in this world
   freed();
   assert.throws(() => ins(2, v1.contentHash), /GATE1_NOT_CONFIRMED/);
-  await updateLine(w.db, argsA(no, { lineNo: 1, qty: 11 }));
+  await updateLine(w.db, argsA(no, { lineNo: 1, note: 'eleven' }));
   const cur = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: no })).sheet;
   await confirmSheet(w.db, confirmArgs(w, cur));                   // revision 4, new hash; the old mockups move to it (D35)
   assert.deepEqual(rows(w.sqlite, 'SELECT product_id, status, selection_revision, selection_hash FROM mockups ORDER BY product_id').map((r) => ({ ...r })), [
@@ -1214,7 +1197,7 @@ test('one sheet row per project for the whole life of the project: revision goes
   const rev = () => Number(one(w.sqlite, 'SELECT revision FROM selection_sheets WHERE project_no = ?', no).revision);
   const hashes = [];
   assert.equal((await ensureDraftSheet(w.db, argsA(no))).revision, 1);
-  await addLine(w.db, argsA(no, { productId: 'p3', qty: 1 }));
+  await addLine(w.db, argsA(no, { productId: 'p3' }));
   for (let cycle = 0; cycle < 3; cycle += 1) {
     const cur = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: no })).sheet;
     assert.equal(cur.revision, cycle * 2 + 1);
@@ -1225,7 +1208,7 @@ test('one sheet row per project for the whole life of the project: revision goes
     await reopenSheet(w.db, argsA(no));
     assert.equal(rev(), cycle * 2 + 3);
     assert.equal(count(w.sqlite, 'selection_sheets', 'project_no = ?', no), 1);
-    await updateLine(w.db, argsA(no, { lineNo: 1, qty: cycle + 2 }));        // a different content every cycle
+    await updateLine(w.db, argsA(no, { lineNo: 1, note: `cycle ${cycle + 2}` }));        // a different content every cycle
   }
   assert.equal(new Set(hashes).size, 3, 'every confirmation has its own hash');
   assert.deepEqual(rows(w.sqlite, "SELECT action FROM audit_log WHERE entity = 'selection_sheet' ORDER BY id").map((r) => r.action),
@@ -1278,7 +1261,7 @@ test('Gate 1: truth table over (project, revision, hash); the function, the SQL 
   await reopenSheet(w.db, argsA(no));                                // draft, revision 3
   await check('reopened: the old confirmation is gone', 2, v1.contentHash, false);
   await check('reopened: and the draft revision does not open it', 3, v1.contentHash, false);
-  await updateLine(w.db, argsA(no, { lineNo: 1, qty: 11 }));
+  await updateLine(w.db, argsA(no, { lineNo: 1, note: 'eleven' }));
   const cur = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: no })).sheet;
   await confirmSheet(w.db, confirmArgs(w, cur));                     // revision 4
   await check('confirmed again: the new revision and hash', 4, cur.contentHash, true);
@@ -1309,9 +1292,9 @@ test('isolation: client B cannot read, list or touch client A\'s project or shee
     () => getShowcase(w.db, { clientId: CLIENT_B, projectNo: A }),
     () => createDraftSheet(w.db, argsB(A)),
     () => ensureDraftSheet(w.db, argsB(A)),
-    () => addLine(w.db, argsB(A, { productId: 'p3', qty: 1 })),
-    () => addLine(w.db, argsB(A, { productId: 'q1', size: 'OS', qty: 1 })),
-    () => updateLine(w.db, argsB(A, { lineNo: 1, qty: 1 })),
+    () => addLine(w.db, argsB(A, { productId: 'p3' })),
+    () => addLine(w.db, argsB(A, { productId: 'q1' })),
+    () => updateLine(w.db, argsB(A, { lineNo: 1, note: 'x' })),
     () => removeLine(w.db, argsB(A, { lineNo: 1 })),
     () => confirmSheet(w.db, argsB(A, { expectedRevision: sheet.revision, expectedHash: sheet.contentHash })),
     () => reopenSheet(w.db, argsB(A)),
@@ -1333,8 +1316,8 @@ test('isolation: client B cannot read, list or touch client A\'s project or shee
   assert.equal(JSON.stringify(listA).includes('Other kit'), false);
   // B cannot build on A's catalogue or Showcase
   await ensureDraftSheet(w.db, argsB(w.projectNoB));
-  await rejects(addLine(w.db, argsB(w.projectNoB, { productId: 'p3', qty: 1 })), 'NOT_IN_SHOWCASE');
-  await rejects(addLine(w.db, argsB(w.projectNoB, { productId: 'p1', colorId: 'blk', size: 'S', qty: 1 })), 'NOT_IN_SHOWCASE');
+  await rejects(addLine(w.db, argsB(w.projectNoB, { productId: 'p3' })), 'NOT_IN_SHOWCASE');
+  await rejects(addLine(w.db, argsB(w.projectNoB, { productId: 'p1' })), 'NOT_IN_SHOWCASE');
   await rejects(setShowcaseItems(w.db, { projectNo: w.projectNoB, actor: CYNDI, items: [{ productId: 'p1' }] }), 'UNKNOWN_PRODUCT');
   // admin side scoped by client: B's key on A's project is not found (the full matrix is in the Showcase isolation test)
   await rejects(setShowcaseItems(w.db, { projectNo: A, clientId: CLIENT_B, actor: CYNDI, items: [] }), 'NOT_FOUND');
@@ -1358,7 +1341,7 @@ test('isolation: a project without a client is invisible to every client', async
 // =====================================================================================================
 // Field omission without flags
 // =====================================================================================================
-test('lists: price and stock keys are ABSENT without the flags, present with them; incoming and reserved never appear', async () => {
+test('lists: the Shortlist carries no price and no stock keys (products only), whatever the flags; the Showcase shows tiers only with the flag', async () => {
   const w = await ready({ withB: true });
   const sheet = await withDraft(w);
   const priceKeys = (v) => [...keysOf(v)].filter((k) => PRICE_KEY_RE.test(k));
@@ -1366,41 +1349,20 @@ test('lists: price and stock keys are ABSENT without the flags, present with the
   const draft = await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo });
   const outputs = [
     await listShortlist(w.db, { clientId: CLIENT_A }),
-    await listShortlist(w.db, { clientId: CLIENT_A, canViewPrice: false, canViewStock: false }),
-    await listShortlist(w.db, { clientId: CLIENT_A, canViewPrice: 'yes', canViewStock: 1 }),   // only literal true counts
+    await listShortlist(w.db, { clientId: CLIENT_A, canViewPrice: true, canViewStock: true }),
     draft,
-    await addLine(w.db, argsA(w.projectNo, { productId: 'p2', size: 'OS', qty: 1 })),
+    await addLine(w.db, argsA(w.projectNo, { productId: 'p2' })),
     await getPublishedShowcase(w.db, { clientId: CLIENT_A, projectNo: w.projectNo }),
   ];
   for (const out of outputs) {
     assert.deepEqual(priceKeys(out), [], `no price keys: ${JSON.stringify(priceKeys(out))}`);
     assert.deepEqual(stockKeys(out), [], 'no stock keys');
   }
-  assert.equal(JSON.stringify(outputs).includes('"unitPrice"'), false);
-  // price only
-  const p = await listShortlist(w.db, { clientId: CLIENT_A, canViewPrice: true });
-  assert.ok(priceKeys(p).includes('unitPrice') && priceKeys(p).includes('lineTotal') && priceKeys(p).includes('priceSubtotal'));
-  assert.deepEqual(stockKeys(p), []);
-  const line = p.groups[0].sheet.lines.find((l) => l.productId === 'p1');
-  assert.equal(line.unitPrice, 38); assert.equal(line.lineTotal, 380);
-  const big = (await updateLine(w.db, argsA(w.projectNo, { lineNo: 1, qty: 120 }))).line;
-  assert.equal(big.qty, 120);
-  const tier = (await listShortlist(w.db, { clientId: CLIENT_A, canViewPrice: true })).groups[0].sheet.lines.find((l) => l.productId === 'p1');
-  assert.equal(tier.unitPrice, 30, 'tier price at 100+');
-  assert.equal(tier.lineTotal, 3600);
-  // stock only
-  const s = await listShortlist(w.db, { clientId: CLIENT_A, canViewStock: true });
-  assert.deepEqual(priceKeys(s), []);
-  assert.deepEqual([...new Set(stockKeys(s))], ['available']);
-  const lines = s.groups[0].sheet.lines;
-  assert.equal(lines.find((l) => l.productId === 'p1').available, 5, 'available only (reserved 1 and incoming 40 are not shown)');
-  assert.equal(lines.find((l) => l.productId === 'p3').available, null, 'untracked variant');
-  const all = JSON.stringify(await listShortlist(w.db, { clientId: CLIENT_A, canViewPrice: true, canViewStock: true }));
-  assert.doesNotMatch(all, /incoming|reserved|damaged|threshold|onHand/i);
+  const line = outputs[1].groups[0].sheet.lines.find((l) => l.productId === 'p1');
+  assert.deepEqual(Object.keys(line).sort(), ['image', 'lineNo', 'name', 'notOffered', 'note', 'productId', 'sku']);
   assert.equal(JSON.stringify(await getPublishedShowcase(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, canViewPrice: true })).includes('priceTiers'), true);
   assert.equal(sheet.revision, 1);
 });
-
 // =====================================================================================================
 // List contract
 // =====================================================================================================
@@ -1416,7 +1378,7 @@ test('listShortlist: grouping, filters, validation, ordering, one sheet per proj
   await setShowcaseItems(w.db, { projectNo: a2, actor: CYNDI, items: [{ productId: 'p2' }] });
   await publishShowcase(w.db, { projectNo: a2, actor: CYNDI });
   await ensureDraftSheet(w.db, argsA(a2));
-  await addLine(w.db, argsA(a2, { productId: 'p2', size: 'OS', qty: 8 }));
+  await addLine(w.db, argsA(a2, { productId: 'p2', note: 'eight' }));
   insertProject(w.sqlite, { project_no: 'PRJ-26-950', title: 'Legacy', stage: 2, shortlist_json: '[["Hoodie","HD-01",38,"hd.png"],["Cap","CP-02",14,""]]' });
   insertProject(w.sqlite, { project_no: 'PRJ-26-951', title: 'Empty' });
   const all = await listShortlist(w.db, { clientId: CLIENT_A });
@@ -1444,7 +1406,7 @@ test('listShortlist: grouping, filters, validation, ordering, one sheet per proj
   await rejects(listShortlist(w.db, { clientId: CLIENT_A, status: 'superseded' }), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'status'));
   const one1 = await listShortlist(w.db, { clientId: CLIENT_A, projectNo: 'PRJ-26-951' });
   assert.equal(one1.groups.length, 1); assert.equal(one1.groups[0].sheet, null);
-  assert.equal((await listShortlist(w.db, { clientId: CLIENT_A, projectNo: a2, status: 'draft' })).groups[0].sheet.lines[0].qty, 8);
+  assert.equal((await listShortlist(w.db, { clientId: CLIENT_A, projectNo: a2, status: 'draft' })).groups[0].sheet.lines[0].note, 'eight');
   // validation
   await rejects(listShortlist(w.db, { clientId: CLIENT_A, status: 'bogus' }), 'INVALID_INPUT', (e) => assert.equal(e.details.field, 'status'));
   for (const bad of ['PRJ-1', 'prj-26-001', 'PRJ-26-001; x', 5, {}]) await rejects(listShortlist(w.db, { clientId: CLIENT_A, projectNo: bad }), 'INVALID_INPUT');
@@ -1473,7 +1435,7 @@ test('listShortlist: a product that was deleted from the catalogue still lists (
   await confirmSheet(w.db, confirmArgs(w, sheet));
   w.sqlite.prepare("DELETE FROM showcase_products WHERE id = 'p3'").run();
   const line = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet.lines.find((l) => l.productId === 'p3');
-  assert.equal(line.name, null); assert.equal(line.qty, 5);
+  assert.equal(line.name, null); assert.equal(line.lineNo, 2);
 });
 
 // =====================================================================================================
@@ -1488,39 +1450,35 @@ async function legacyWorld(items = ['p1', 'p2', 'p3', 'p5', 'p6']) {
   w.sqlite.prepare('UPDATE client_projects SET shortlist_json = ? WHERE project_no = ?').run(LEGACY, w.projectNo);
   return w;
 }
-test('legacy adapter: qty 1, first colour id and first size (or empty), NOT_IN_SHOWCASE and unknown products are skipped without a placeholder row', async () => {
+test('legacy adapter: one product line per product (no colour, size or quantity), NOT_IN_SHOWCASE and unknown products are skipped without a placeholder row', async () => {
   const w = await legacyWorld();
   const res = await legacyShortlistToDraft(w.db, w.projectNo, { clientId: CLIENT_A, actor: A_ADMIN });
-  assert.deepEqual(res.added.map((a) => a.key), ['HD-01', 'CP-02', 'TB-03', 'p5']);
+  assert.deepEqual(res.added.map((a) => a.key), ['HD-01', 'CP-02', 'TB-03', 'BD-06', 'p5']);
   assert.deepEqual(res.skipped, [
     { key: 'MG-07', reason: 'NOT_IN_SHOWCASE' }, { key: 'NOPE', reason: 'UNKNOWN_PRODUCT' }, { key: 'HD-01', reason: 'DUPLICATE' },
-    { key: 'BD-06', reason: 'NO_COLOUR_ID' }, { key: '', reason: 'BAD_ITEM' }, { key: '', reason: 'BAD_ITEM' }, { key: '', reason: 'BAD_ITEM' },
+    { key: '', reason: 'BAD_ITEM' }, { key: '', reason: 'BAD_ITEM' }, { key: '', reason: 'BAD_ITEM' },
   ]);
   assert.equal(res.ok, false); assert.equal(res.code, 'NOT_IN_SHOWCASE');
-  const lines = rows(w.sqlite, 'SELECT product_id, color_id, size, qty, note FROM selection_sheet_lines ORDER BY line_no').map((r) => ({ ...r }));
-  assert.deepEqual(lines, [
-    { product_id: 'p1', color_id: 'blk', size: 'S', qty: 1, note: '' },   // first colour id and first size
-    { product_id: 'p2', color_id: '', size: 'OS', qty: 1, note: '' },     // no colour: empty string
-    { product_id: 'p3', color_id: '', size: '', qty: 1, note: '' },       // no colour, no size: both empty
-    { product_id: 'p5', color_id: 'red', size: '', qty: 1, note: '' },    // matched by product id, first of two colours
-  ]);
-  assert.equal(count(w.sqlite, 'selection_sheet_lines', "product_id IN ('p7', 'p6')"), 0, 'no placeholder row for a skipped product');
+  const lines = rows(w.sqlite, 'SELECT product_id, note FROM selection_sheet_lines ORDER BY line_no').map((r) => ({ ...r }));
+  assert.deepEqual(lines, ['p1', 'p2', 'p3', 'p6', 'p5'].map((product_id) => ({ product_id, note: '' })),
+    'products only; a colour without an id (badge) no longer matters');
+  assert.equal(count(w.sqlite, 'selection_sheet_lines', "product_id = 'p7'"), 0, 'no placeholder row for a skipped product');
   assert.equal(one(w.sqlite, 'SELECT shortlist_json FROM client_projects WHERE project_no = ?', w.projectNo).shortlist_json, LEGACY, 'the legacy column is not changed');
   assert.equal(one(w.sqlite, 'SELECT status FROM selection_sheets').status, 'draft');
   // running it again adds nothing
   const again = await legacyShortlistToDraft(w.db, w.projectNo, { clientId: CLIENT_A, actor: A_ADMIN });
   assert.deepEqual(again.added, []);
-  assert.equal(count(w.sqlite, 'selection_sheet_lines'), 4);
+  assert.equal(count(w.sqlite, 'selection_sheet_lines'), 5);
   assert.equal(count(w.sqlite, 'selection_sheets'), 1);
   // the lines are real lines: they confirm
   const sheet = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
-  assert.equal((await confirmSheet(w.db, confirmArgs(w, sheet))).sheet.lineCount, 4);
+  assert.equal((await confirmSheet(w.db, confirmArgs(w, sheet))).sheet.lineCount, 5);
 });
 test('legacy adapter with the one-list Showcase: a product Cyndi removed is skipped (NOT_IN_SHOWCASE), an unpublished Showcase blocks it (NO_PUBLISHED_SHOWCASE)', async () => {
   const w = await legacyWorld();
   await removeShowcaseItem(w.db, { projectNo: w.projectNo, actor: CYNDI, productId: 'p2' });
   const res = await legacyShortlistToDraft(w.db, w.projectNo, { clientId: CLIENT_A, actor: A_ADMIN });
-  assert.deepEqual(res.added.map((a) => a.key), ['HD-01', 'TB-03', 'p5']);
+  assert.deepEqual(res.added.map((a) => a.key), ['HD-01', 'TB-03', 'BD-06', 'p5']);
   assert.ok(res.skipped.some((x) => x.key === 'CP-02' && x.reason === 'NOT_IN_SHOWCASE'), 'the removed product is skipped like any product outside the list');
   assert.equal(count(w.sqlite, 'selection_sheet_lines', "product_id = 'p2'"), 0);
   // Cyndi offers it again: the adapter picks it up on the next run (nothing else is added twice)
@@ -1533,14 +1491,14 @@ test('legacy adapter with the one-list Showcase: a product Cyndi removed is skip
   await rejects(legacyShortlistToDraft(w2.db, w2.projectNo, { clientId: CLIENT_A, actor: A_ADMIN }), 'NO_PUBLISHED_SHOWCASE');
   assert.equal(count(w2.sqlite, 'selection_sheets'), 0);
 });
-test('legacy adapter: a product already on the draft with another colour or size counts as a duplicate; nothing is written for an all-skipped list', async () => {
+test('legacy adapter: a product already on the draft counts as a duplicate; nothing is written for an all-skipped list', async () => {
   const w = await legacyWorld();
   await ensureDraftSheet(w.db, argsA(w.projectNo));
-  await addLine(w.db, argsA(w.projectNo, { productId: 'p1', colorId: 'blk', size: 'M', qty: 40 }));
+  await addLine(w.db, argsA(w.projectNo, { productId: 'p1', note: 'mine' }));
   const res = await legacyShortlistToDraft(w.db, w.projectNo, { clientId: CLIENT_A, actor: A_ADMIN });
   assert.ok(!res.added.some((a) => a.key === 'HD-01'));
   assert.equal(count(w.sqlite, 'selection_sheet_lines', "product_id = 'p1'"), 1);
-  assert.equal(one(w.sqlite, "SELECT qty FROM selection_sheet_lines WHERE product_id = 'p1'").qty, 40, 'the client\'s own line is not touched');
+  assert.equal(one(w.sqlite, "SELECT note FROM selection_sheet_lines WHERE product_id = 'p1'").note, 'mine', 'the client\'s own line is not touched');
   const w2 = await ready({ items: ['p1'] });
   w2.sqlite.prepare('UPDATE client_projects SET shortlist_json = ? WHERE project_no = ?').run('[["Mug","MG-07",8,""]]', w2.projectNo);
   const only = await legacyShortlistToDraft(w2.db, w2.projectNo, { clientId: CLIENT_A, actor: A_ADMIN });
@@ -1576,12 +1534,12 @@ test('legacyAddToDraft (old addShortlist): defaults, duplicate is a no-op, NOT_I
   assert.ok(miss);
   assert.equal(count(w.sqlite, 'selection_sheets'), 0, 'a refused add leaves no empty draft behind');
   const a = await legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p1' }));
-  assert.equal(a.added, true); assert.deepEqual({ c: a.line.colorId, s: a.line.size, q: a.line.qty }, { c: 'blk', s: 'S', q: 1 });
+  assert.equal(a.added, true); assert.deepEqual(a.line, { lineNo: 1, productId: 'p1', note: '' });
   assert.deepEqual(await legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p1' })).then((r) => ({ added: r.added, reason: r.reason })), { added: false, reason: 'DUPLICATE' });
-  assert.equal((await legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p3' }))).line.colorId, '');
-  await rejects(legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p6' })), 'INVALID_COLOUR');
+  assert.equal((await legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p3' }))).line.productId, 'p3');
+  assert.equal((await legacyAddToDraft(w.db, argsA(w.projectNo, { productId: 'p6' }))).added, true, 'a colour without an id no longer matters');
   await rejects(legacyAddToDraft(w.db, argsA(w.projectNo, { productId: '' })), 'INVALID_INPUT');
-  assert.equal(count(w.sqlite, 'selection_sheet_lines'), 2);
+  assert.equal(count(w.sqlite, 'selection_sheet_lines'), 3);
   const none = selWorld();
   insertProject(none.sqlite, { project_no: 'PRJ-26-970' });
   await rejects(legacyAddToDraft(none.db, argsA('PRJ-26-970', { productId: 'p1' })), 'NO_PUBLISHED_SHOWCASE');
@@ -1636,7 +1594,7 @@ test('an older local database with the versioned Showcase and versioned sheets: 
   const err = await ensureSelectionSchema(d1(sqlite)).then(() => null, (e) => e);
   assert.equal(err?.code, 'SCHEMA_OUTDATED');
   assert.deepEqual(err.columns.sort(), ['project_showcase_items.reused_from_quote_no', 'project_showcase_items.showcase_id', 'project_showcases.id', 'project_showcases.version', 'selection_sheets.showcase_id',
-    'selection_sheets.id', 'selection_sheets.version', 'selection_sheet_lines.sheet_id'].sort());
+    'selection_sheets.id', 'selection_sheets.version', 'selection_sheet_lines.sheet_id', 'selection_sheet_lines.color_id', 'selection_sheet_lines.qty', 'selection_sheet_lines.size'].sort());
   assert.match(err.message, /reset-local-showcase-tables\.sql/);
   await rejects(listShortlist(d1(sqlite), { clientId: CLIENT_A }), 'SCHEMA_OUTDATED', (e) => { assert.equal(e.status, 503); assert.ok(e.details.columns.length >= 8); });
   await rejects(setShowcaseItems(d1(sqlite), { projectNo: 'PRJ-26-777', actor: CYNDI, items: [] }), 'SCHEMA_OUTDATED');
@@ -1659,14 +1617,15 @@ test('an older local database with the versioned Showcase and versioned sheets: 
   applyWhole(sqlite, MIGRATIONS_0021.C);
   applyWhole(sqlite, MIGRATIONS_0021.D);
   assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0021.D)));
-  // the reset can be run twice, and the whole flow works afterwards
+  // the reset can be run twice, and the whole flow works afterwards (with the product-level lines of 0025)
   sqlite.exec(reset); applyWhole(sqlite, MIGRATIONS_0021.A); applyWhole(sqlite, MIGRATIONS_0021.D);
+  for (const f of Object.values(MIGRATIONS_0025)) applyWhole(sqlite, f);
   const db = d1(sqlite);
   const p = await createProject(db, { clientId: CLIENT_A, userId: '6', createdBy: 'Admin A', fields: { title: 'After reset' } });
   await setShowcaseItems(db, { projectNo: p.projectNo, actor: CYNDI, items: [{ productId: 'p3' }] });
   await publishShowcase(db, { projectNo: p.projectNo, actor: CYNDI });
   await ensureDraftSheet(db, argsA(p.projectNo));
-  await addLine(db, argsA(p.projectNo, { productId: 'p3', qty: 4 }));
+  await addLine(db, argsA(p.projectNo, { productId: 'p3' }));
   const sheet = (await getProjectSelection(db, { clientId: CLIENT_A, projectNo: p.projectNo })).sheet;
   assert.equal((await confirmSheet(db, confirmArgs({ projectNo: p.projectNo }, sheet))).sheet.status, 'confirmed');
 });
@@ -1684,7 +1643,7 @@ test('a local database that has the one-list Showcase but the versioned selectio
     INSERT INTO selection_sheets (project_no, client_id, version, status, created_by, created_at) VALUES ('PRJ-26-778', 7, 1, 'superseded', 'x', 'y');`);
   const err = await ensureSelectionSchema(d1(sqlite)).then(() => null, (e) => e);
   assert.equal(err?.code, 'SCHEMA_OUTDATED');
-  assert.deepEqual(err.columns.sort(), ['selection_sheet_lines.sheet_id', 'selection_sheets.id', 'selection_sheets.version']);
+  assert.deepEqual(err.columns.sort(), ['selection_sheet_lines.color_id', 'selection_sheet_lines.qty', 'selection_sheet_lines.sheet_id', 'selection_sheet_lines.size', 'selection_sheets.id', 'selection_sheets.version']);
   await rejects(confirmSheet(d1(sqlite), { clientId: CLIENT_A, projectNo: 'PRJ-26-778', actor: A_ADMIN, expectedRevision: 1, expectedHash: 'a'.repeat(64) }), 'SCHEMA_OUTDATED');
   assert.equal(count(sqlite, 'selection_sheets'), 1, 'the helper dropped and deleted nothing');
   const reset = readFileSync(new URL('../scripts/reset-local-showcase-tables.sql', import.meta.url), 'utf8');
@@ -1693,12 +1652,13 @@ test('a local database that has the one-list Showcase but the versioned selectio
   assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0021.A)), JSON.stringify(verificationRows(sqlite, MIGRATIONS_0021.A)));
   applyWhole(sqlite, MIGRATIONS_0021.D);
   assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0021.D)));
+  for (const f of Object.values(MIGRATIONS_0025)) applyWhole(sqlite, f);
   const db = d1(sqlite);
   const p = await createProject(db, { clientId: CLIENT_A, userId: '6', createdBy: 'Admin A', fields: { title: 'After the second reset' } });
   await setShowcaseItems(db, { projectNo: p.projectNo, actor: CYNDI, items: [{ productId: 'p3' }] });
   await publishShowcase(db, { projectNo: p.projectNo, actor: CYNDI });
   await ensureDraftSheet(db, argsA(p.projectNo));
-  await addLine(db, argsA(p.projectNo, { productId: 'p3', qty: 4 }));
+  await addLine(db, argsA(p.projectNo, { productId: 'p3' }));
   const sheet = (await getProjectSelection(db, { clientId: CLIENT_A, projectNo: p.projectNo })).sheet;
   assert.equal((await confirmSheet(db, confirmArgs({ projectNo: p.projectNo }, sheet))).sheet.revision, 2);
 });

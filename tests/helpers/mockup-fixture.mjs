@@ -76,10 +76,10 @@ export async function mockupWorld({ world = {}, confirm = true, now } = {}) {
   await publishShowcase(w.db, { projectNo, actor: CYNDI });
   const out = { ...w, projectNo, bucket };
   await ensureDraftSheet(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A });
-  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p1', colorId: 'blk', size: 'S', qty: 10, note: 'for the team' });
-  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p3', qty: 5 });
-  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p5', colorId: 'red', qty: 3 });
-  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p5', colorId: 'blu', qty: 2 });
+  // product-level Shortlist (new ordering flow): lines 1 p1 (with a note), 2 p3, 3 p5
+  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p1', note: 'for the team' });
+  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p3' });
+  await addLine(w.db, { clientId: CLIENT_A, projectNo, actor: ADMIN_A, productId: 'p5' });
   if (confirm) out.confirmed = await confirmNow(out, now ? { now } : {});
   return out;
 }

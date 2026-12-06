@@ -117,7 +117,7 @@ test('detail: header, steps, next action, summary and recent activity of the cal
   assert.equal(body.project.projectNo, w.draft);
   assert.equal(body.project.title, 'Draft kit');
   assert.equal(body.project.nextAction.step, 'shortlist');
-  assert.deepEqual(body.summary, { products: 2, units: 15, lines: 2, deliveryTarget: null, deliveryCity: '' });
+  assert.deepEqual(body.summary, { products: 2, lines: 2, deliveryTarget: null, deliveryCity: '' });
   assert.ok(Array.isArray(body.activity));
   assert.ok(body.activity.some((a) => a.action === 'project_created'));
   assert.ok(body.activity.every((a) => !String(a.actor).startsWith('admin')), 'staff logins are shown as Cyndi Global');

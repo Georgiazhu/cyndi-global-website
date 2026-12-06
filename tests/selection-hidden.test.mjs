@@ -209,7 +209,7 @@ test('addLine SQL guard: a product hidden between the check and the write is ref
   await assert.rejects(addLine(racing(w, 'p3'), lib(w, { productId: 'p3', qty: 2 })), (e) => e.code === 'NOT_IN_SHOWCASE');
   assert.deepEqual(lineIds(w), ['p1'], 'no line was written for the product hidden in between');
 });
-test('a product that is hidden later: its draft line stays readable (name kept) but is flagged notOffered; qty and note can still change, a colour or size change and the confirm are refused', async () => {
+test('a product that is hidden later: its draft line stays readable (name kept) but is flagged notOffered; the note can still change, the confirm is refused', async () => {
   const w = await draftWorld();
   hide(w, 'p3');
   const sheet = await draftSheet(w);
@@ -228,9 +228,9 @@ test('a product that is hidden later: its draft line stays readable (name kept) 
   assert.deepEqual(body.productIds, ['p3']);
   assert.equal(JSON.stringify(rows(w.sqlite, 'SELECT * FROM selection_sheets')), before, 'the refused confirm changed nothing');
   assert.equal(count(w.sqlite, 'mockups'), 0);
-  await assert.rejects(updateLine(w.db, lib(w, { lineNo: 2, colorId: 'x' })), (e) => e.code === 'NOT_IN_SHOWCASE');
-  const q = await put(w, 'admin', [{ op: 'update', lineNo: 2, qty: 6 }]);
-  assert.equal(q.status, 200, 'a quantity change is not an offer');
+  assert.equal((await updateLine(w.db, lib(w, { lineNo: 2, note: 'still wanted' }))).line.note, 'still wanted');
+  const q = await put(w, 'admin', [{ op: 'update', lineNo: 2, note: 'six' }]);
+  assert.equal(q.status, 200, 'a note change is not an offer');
   // removing the line allows the confirm
   const rm = await put(w, 'admin', [{ op: 'remove', lineNo: 2 }]);
   assert.equal(rm.status, 200);
@@ -251,7 +251,7 @@ test('confirm SQL guard: a product hidden between the check and the write rolls 
   assert.equal(row.status, 'draft');
   assert.equal(count(w.sqlite, 'mockups'), 0);
 });
-test('a CONFIRMED sheet keeps its hidden product: lines, name, price and mockup are untouched and never flagged; a reopened draft then flags it', async () => {
+test('a CONFIRMED sheet keeps its hidden product: lines, name and mockup are untouched and never flagged; a reopened draft then flags it', async () => {
   const w = await draftWorld();
   const sheet = await draftSheet(w);
   assert.equal((await confirm(w, 'admin', { revision: sheet.revision, contentHash: sheet.contentHash })).status, 200);
@@ -268,8 +268,6 @@ test('a CONFIRMED sheet keeps its hidden product: lines, name, price and mockup 
   }
   assert.equal(JSON.stringify(rows(w.sqlite, 'SELECT * FROM selection_sheet_lines ORDER BY line_no')), linesBefore);
   assert.equal(JSON.stringify(rows(w.sqlite, 'SELECT * FROM mockups ORDER BY id')), mockupsBefore, 'mockup to-dos of a product hidden later are not affected');
-  const adminSheet = (await listOf(w, 'admin')).sheet;
-  assert.ok(Array.isArray(adminSheet.lines) && adminSheet.lines.every((l) => l.unitPrice > 0), 'price still computed for the client_admin');
   // reopen: the same lines are a draft again and the hidden ones are not offered
   const reopen = await (await import('../functions/api/client/projects/[projectNo]/selection/reopen.js')).onRequestPost({
     request: new Request(`https://example.invalid${sheetPath(w.projectNo)}/reopen`, { method: 'POST', headers: { Cookie: w.cookies.admin, 'Content-Type': 'application/json', 'CF-Connecting-IP': '203.0.113.7', Origin: 'https://example.invalid' }, body: '{}' }),

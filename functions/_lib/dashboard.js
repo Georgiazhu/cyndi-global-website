@@ -16,7 +16,9 @@ import { assertGate2 } from './mockups.js';
 import { gate2ConditionSql } from './mockup-sql.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { auditStatement } from './audit.js';
-import { loadAllocation } from './order-allocation.js';
+import { ensureOrderPricingSchema } from './order-pricing-schema.js';
+import { buildOrderLines, orderableProducts } from './order-lines.js';
+import { acceptPrice, breakdownOf, offersByOrder, questionPrice } from './order-pricing.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { schemaPresent } from './schema-probe.js';
 import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly } from './client-scope.js';
@@ -39,7 +41,7 @@ export async function ensureDashboardSchema(db) {
       if (await schemaPresent(db, {
         objects: ['client_projects', 'idx_client_projects_user'],
         columns: ['client_projects.brief', 'client_projects.delivery_city', 'orders.project_no'],
-      })) { await ensureOrderChannelSchema(db); return; }
+      })) { await ensureOrderChannelSchema(db); await ensureOrderPricingSchema(db); return; }
       await db.prepare(`CREATE TABLE IF NOT EXISTS client_projects (
         project_no      TEXT PRIMARY KEY,
         user_id         TEXT NOT NULL,
@@ -80,6 +82,7 @@ export async function ensureDashboardSchema(db) {
         }
       }
       await ensureOrderChannelSchema(db);
+      await ensureOrderPricingSchema(db);
   });
 }
 
@@ -215,6 +218,8 @@ export const DASHBOARD_ACTION_CAPS = Object.freeze({
   confirmShortlist: 'selection.confirm',
   confirmOrder: 'order.confirm',
   completeProject: 'order.confirm',
+  acceptPrice: 'order.confirm',
+  questionPrice: 'order.confirm',
 });
 // Client actions of the old JSON flow that no longer exist. They answer 410 for every member, whatever the role, and write nothing:
 // the design step lives in the Mockups tab (authenticated mockup routes, one row per product, Gate 1 and Gate 2 enforced by the server).
@@ -557,15 +562,12 @@ export async function mutateDashboard(db, user, body, scope = null) {
         throw Object.assign(new Error(sheet ? 'The selection is confirmed; reopen it in the Shortlist tab to change it' : 'There is no draft selection yet; use the Shortlist tab'),
           { status: 409, code: 'NOT_DRAFT' });
       }
-      // The old index points into the list of products (one entry per product, order of the first line); all lines of that product go.
-      const products = (await db.prepare(`SELECT product_id, MIN(line_no) AS first_line FROM selection_sheet_lines WHERE project_no = ?1
-        GROUP BY product_id ORDER BY first_line ASC`).bind(projectNo).all()).results || [];
+      // The old index points into the list of products (one line per product, in line order).
+      const products = (await db.prepare('SELECT line_no FROM selection_sheet_lines WHERE project_no = ?1 ORDER BY line_no ASC').bind(projectNo).all()).results || [];
       const i = int(body?.index, -1);
       if (i < 0 || i >= products.length) throw Object.assign(new Error('Invalid index'), { status: 400 });
-      const lineNos = ((await db.prepare('SELECT line_no FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no ASC')
-        .bind(projectNo, products[i].product_id).all()).results || []).map((r) => Number(r.line_no));
       try {
-        for (const lineNo of lineNos) await removeLine(db, { clientId, projectNo, actor: { kind: 'client_user', id: user.id }, lineNo });
+        await removeLine(db, { clientId, projectNo, actor: { kind: 'client_user', id: user.id }, lineNo: Number(products[i].line_no) });
       } catch (e) { throw selectionToHttp(e); }
       return { ok: true, message: 'Product removed from shortlist' };
     }
@@ -576,6 +578,16 @@ export async function mutateDashboard(db, user, body, scope = null) {
       return confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items: body?.items });
     case 'completeProject':
       return completeProjectForClient(db, user, { scope, row, now: ts });
+    case 'acceptPrice':
+    case 'questionPrice': {
+      if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required');
+      if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
+      const orderNo = text(body?.orderNo, 40);
+      const owner = await db.prepare('SELECT project_no FROM orders WHERE order_no = ?1 AND client_id = ?2').bind(orderNo, Number(scope.clientId)).first();
+      if (!owner || owner.project_no !== row.project_no) throw orderError(404, 'NOT_FOUND', 'Order not found');
+      const common = { orderNo, offerId: body?.offerId, clientId: Number(scope.clientId), now: ts, actor: { kind: 'client_user', id: String(user.id) }, actorName: uname(user) };
+      return action === 'acceptPrice' ? acceptPrice(db, common) : questionPrice(db, { ...common, reason: body?.reason });
+    }
     default:
       throw Object.assign(new Error('Unknown action'), { status: 400 });
   }
@@ -583,21 +595,18 @@ export async function mutateDashboard(db, user, body, scope = null) {
 
 
 const orderError = (status, code, message, extra = {}) => Object.assign(new Error(message), { status, code, ...extra });
-const ORDER_LINE_COLS = `l.line_no, l.product_id, l.color_id, l.size, l.qty, p.sku, p.name, p.pricing_json, p.colors_json, COALESCE(p.hidden, 0) AS hidden,
-  p.id AS found_id`;
 export const ON_BEHALF_AUDIT_ACTION = 'order.create_on_behalf';
-const MAX_UNIT_PRICE = 100000;
 /**
- * The order step for a project, shared by the client's "Confirm Purchase Order" (confirmOrder) and Cyndi's "Create order for client"
+ * The order step for a project, shared by the client's "Place order" (confirmOrder) and Cyndi's "Create order for client"
  * (adminCreateOrderForClient). ONE code path builds the order: the checks of Gate 1, Gate 2 and the phase (checkOrderGates), the lines
- * from the confirmed selection sheet only (readOrderLines + buildOrderSnapshot) and the batch (placeProjectOrder) in which the gates are
- * checked again inside the INSERT ... WHERE. A project can have several orders: each one is a batch (some lines, some quantities) of the
- * confirmed Shortlist and can never take more than what is left (confirmed minus the non-cancelled orders; the same sum is checked in SQL
- * inside the INSERT). The request carries only the optional `items` ([{ lineNo, qty }]; none = everything that is left) and, for Cyndi, unit prices.
+ * from the request (buildOrderLines of order-lines.js: product x colour x size x quantity of the products on the confirmed Shortlist) and
+ * the batch (placeProjectOrder) in which the gates are checked again inside the INSERT ... WHERE. A project can have several orders, with
+ * no cap and no "remaining quantity". The amount is an ESTIMATE (price_state 'estimate'): Cyndi sends the final price later (order-pricing.js).
+ * The request carries `items` ([{ productId, colorId, size, qty, note? }]) and, for Cyndi, unit prices per product.
  * The project stays open (phase ORDER_CONFIRMED) until completeProject closes it by hand.
  * Errors (status code): 403 NO_CAPABILITY | CLIENT_SCOPE_REQUIRED; 404; 409 PROJECT_COMPLETED, GATE1_NOT_CONFIRMED, GATE2_NOT_APPROVED,
- * WRONG_PHASE, PRODUCT_UNAVAILABLE, PRICE_MISSING, EMPTY_SELECTION, NOTHING_TO_ORDER, OVER_ORDERED, STALE_VERSION, PROJECT_NO_CLIENT;
- * 400 BAD_PRICE | UNKNOWN_LINE | BAD_QUANTITY.
+ * WRONG_PHASE, PRODUCT_UNAVAILABLE, PRICE_MISSING, EMPTY_SELECTION, STALE_VERSION, PROJECT_NO_CLIENT;
+ * 400 BAD_ITEMS | BAD_PRICE | UNKNOWN_PRODUCT | BAD_QUANTITY | INVALID_COLOUR | INVALID_SIZE.
  */
 /** Phase, Gate 1 and Gate 2 for the order step; throws the stable error, otherwise returns the confirmed revision and hash. */
 async function checkOrderGates(db, projectNo, clientId) {
@@ -613,89 +622,11 @@ async function checkOrderGates(db, projectNo, clientId) {
   if (phase !== 'MOCKUP_APPROVED' && phase !== 'ORDER_CONFIRMED') throw orderError(409, 'WRONG_PHASE', 'The project is not at the order step', { phase });
   return { phase, revision: g1.revision, contentHash: g1.contentHash };
 }
-/** The lines of the confirmed selection sheet with their product (the only source of order lines). */
-async function readOrderLines(db, projectNo, clientId) {
-  const res = await db.prepare(`SELECT ${ORDER_LINE_COLS} FROM selection_sheet_lines l
-    LEFT JOIN showcase_products p ON p.id = l.product_id AND p.client_id = ?2
-    WHERE l.project_no = ?1 ORDER BY l.line_no ASC`).bind(projectNo, clientId).all();
-  const lines = res.results || [];
-  if (!lines.length) throw orderError(409, 'EMPTY_SELECTION', 'The confirmed selection has no lines');
-  for (const l of lines) {
-    if (l.found_id == null || Number(l.hidden) === 1) throw orderError(409, 'PRODUCT_UNAVAILABLE', 'A product of this selection is no longer available; ask Cyndi');
-  }
-  return lines;
-}
-const tierPriceOf = (l) => priceLine([{ sku: l.sku, pricing: arrayOf(parseJson(l.pricing_json, [])) }], l.sku, int(l.qty, 0));
-/** Cyndi's unit prices: [{ lineNo, unitPrice }] into a Map(lineNo -> price). Anything else is a 400. */
-function parseUnitPrices(raw, lines) {
-  const out = new Map();
-  if (raw == null) return out;
-  if (!Array.isArray(raw)) throw orderError(400, 'BAD_PRICE', 'Unit prices must be a list');
-  const known = new Set(lines.map((l) => Number(l.line_no)));
-  for (const e of raw) {
-    const lineNo = typeof e?.lineNo === 'number' ? e.lineNo : Number.NaN;
-    if (!Number.isInteger(lineNo) || !known.has(lineNo) || out.has(lineNo)) throw orderError(400, 'UNKNOWN_LINE', 'A unit price names a line that is not in the confirmed selection');
-    const v = e.unitPrice;
-    const price = typeof v === 'number' ? v : (typeof v === 'string' && v.trim() !== '' ? Number(v) : Number.NaN);
-    if (!Number.isFinite(price) || price <= 0 || price > MAX_UNIT_PRICE) throw orderError(400, 'BAD_PRICE', `A unit price must be a number above 0 and at most ${MAX_UNIT_PRICE}`);
-    out.set(lineNo, round2(price));
-  }
-  return out;
-}
-/** The batch of an order: [{ lineNo, qty }] (none = everything that is left) against the allocation. Throws the stable errors. */
-function resolveBatch(allocation, lines, rawItems) {
-  const left = new Map(allocation.map((a) => [a.lineNo, a.remaining]));
-  let picked;
-  if (rawItems == null) {
-    picked = allocation.filter((a) => a.remaining > 0).map((a) => ({ lineNo: a.lineNo, qty: a.remaining }));
-    if (!picked.length) throw orderError(409, 'NOTHING_TO_ORDER', 'Every piece of the confirmed Shortlist is already on an order');
-  } else {
-    if (!Array.isArray(rawItems) || rawItems.length > 500) throw orderError(400, 'BAD_QUANTITY', 'Choose the lines and quantities of this order');
-    const seen = new Set();
-    picked = [];
-    for (const e of rawItems) {
-      const lineNo = typeof e?.lineNo === 'number' ? e.lineNo : Number.NaN;
-      if (!Number.isInteger(lineNo) || !left.has(lineNo) || seen.has(lineNo)) throw orderError(400, 'UNKNOWN_LINE', 'An order line is not part of the confirmed selection');
-      seen.add(lineNo);
-      const qty = typeof e.qty === 'number' ? e.qty : Number.NaN;
-      if (!Number.isInteger(qty) || qty < 0 || qty > 1000000) throw orderError(400, 'BAD_QUANTITY', 'A quantity must be a whole number of pieces');
-      if (qty === 0) continue; // an unticked line
-      if (qty > left.get(lineNo)) throw orderError(409, 'OVER_ORDERED', 'An order cannot take more pieces than are left on that line', { lineNo, remaining: left.get(lineNo) });
-      picked.push({ lineNo, qty });
-    }
-    if (!picked.length) {
-      if (![...left.values()].some((v) => v > 0)) throw orderError(409, 'NOTHING_TO_ORDER', 'Every piece of the confirmed Shortlist is already on an order');
-      throw orderError(400, 'BAD_QUANTITY', 'Choose at least one line with a quantity');
-    }
-  }
-  const qtyOf = new Map(picked.map((e) => [e.lineNo, e.qty]));
-  // The price tier stays that of the confirmed quantity of the line (l.qty), so every batch of a line has the same unit price.
-  return lines.filter((l) => qtyOf.has(Number(l.line_no))).map((l) => ({ ...l, orderQty: qtyOf.get(Number(l.line_no)) }));
-}
-function buildOrderSnapshot(lines, overrides = new Map()) {
-  const snapshot = [];
-  for (const l of lines) {
-    const qty = int(l.orderQty ?? l.qty, 0);
-    const tier = tierPriceOf(l);
-    const given = overrides.get(Number(l.line_no));
-    const unitPrice = given ?? tier.unitPrice;
-    if (qty < 1 || !(unitPrice > 0)) throw orderError(409, 'PRICE_MISSING', 'A product of this selection has no price yet; ask Cyndi');
-    const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
-    snapshot.push({
-      lineNo: Number(l.line_no), name: String(l.name || 'Product'), sku: String(l.sku || l.product_id), size: String(l.size || ''), quantity: qty,
-      color: String(colour?.name || l.color_id || ''), colorId: String(l.color_id || ''), productId: String(l.product_id),
-      unitPrice, lineTotal: round2(qty * unitPrice), setupFee: 0, printFee: 0, decoration: '',
-    });
-  }
-  return snapshot;
-}
 /**
- * One batch: the gates are checked again inside the INSERT ... WHERE and in a guard statement, so a reopen (or another order that took the
- * pieces) between the read and the write rolls everything back. The allocation guard sums, in SQL, what the new order takes per product,
- * colour and size against the confirmed quantity minus the other non-cancelled orders, so two orders placed at the same time cannot
- * over-allocate a line. First order: phase MOCKUP_APPROVED -> ORDER_CONFIRMED (audit row); later orders leave the phase alone.
+ * One batch: the gates are checked again inside the INSERT ... WHERE and in a guard statement, so a reopen between the read and the write
+ * rolls everything back; every product of the order must still be a visible line of the confirmed Shortlist. First order: phase MOCKUP_APPROVED -> ORDER_CONFIRMED (audit row); later orders leave the phase alone.
  * The project is never completed here; completeProject does that by hand. `actor` is { kind: 'client_user' | 'cyndi_admin', id },
- * `buyer` the customer columns of the row, `audit` the audit action name, `items` the optional [{ lineNo, qty }] of the batch.
+ * `buyer` the customer columns of the row, `audit` the audit action name, `items` the [{ productId, colorId, size, qty, note? }] of the order.
  */
 const NEW_ORDER_ATTEMPTS = 5;
 async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit, unitPrices, items, activity, now: ts }) {
@@ -703,12 +634,8 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
   const onBehalf = audit === ON_BEHALF_AUDIT_ACTION;
   for (let attempt = 1; ; attempt++) {
     const gate = await checkOrderGates(db, projectNo, clientId);
-    const lines = await readOrderLines(db, projectNo, clientId);
-    const allocation = await loadAllocation(db, projectNo);
-    const chosen = resolveBatch(allocation, lines, items);
-    const snapshot = buildOrderSnapshot(chosen, parseUnitPrices(unitPrices, lines));
-    const total = round2(snapshot.reduce((sum, it) => sum + it.lineTotal, 0));
-    const pieces = snapshot.reduce((sum, it) => sum + it.quantity, 0);
+    const built = await buildOrderLines(db, { projectNo, clientId, items, unitPrices });
+    const { snapshot, pieces, goods: total } = built;
     const orderNo = await orderNoForProject(db, projectNo);
     const itemsJson = JSON.stringify(snapshot);
     // ?1 project, ?2 client, ?3 revision, ?4 hash, ?9 the items of the new order. The same text is the guard and the WHERE of the INSERT.
@@ -716,22 +643,16 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
       AND ${gate2ConditionSql('?1', '?3', '?4')}
       AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
         SELECT 1 FROM showcase_products p WHERE p.id = l.product_id AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 0))
-      AND NOT EXISTS (SELECT 1 FROM (SELECT json_extract(n.value, '$.productId') AS pid, COALESCE(json_extract(n.value, '$.colorId'), '') AS cid,
-          COALESCE(json_extract(n.value, '$.size'), '') AS sz, SUM(json_extract(n.value, '$.quantity')) AS q FROM json_each(?9) n GROUP BY 1, 2, 3) w
-        WHERE w.q > COALESCE((SELECT SUM(l.qty) FROM selection_sheet_lines l WHERE l.project_no = ?1 AND l.product_id = w.pid
-            AND COALESCE(l.color_id, '') = w.cid AND COALESCE(l.size, '') = w.sz), 0)
-          - COALESCE((SELECT SUM(json_extract(oi.value, '$.quantity')) FROM orders o, json_each(CASE WHEN json_valid(o.items_json) THEN o.items_json ELSE '[]' END) oi
-            WHERE o.project_no = ?1 AND o.order_no LIKE 'ORD-%' AND LOWER(COALESCE(o.status, '')) <> 'cancelled'
-              AND json_extract(oi.value, '$.productId') = w.pid AND COALESCE(json_extract(oi.value, '$.colorId'), '') = w.cid
-              AND COALESCE(json_extract(oi.value, '$.size'), '') = w.sz), 0))`;
+      AND NOT EXISTS (SELECT 1 FROM json_each(?9) n WHERE NOT EXISTS (
+        SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND l.product_id = json_extract(n.value, '$.productId')))`;
     const noBinds = [null, null, null, null];
     const guardBinds = [projectNo, clientId, gate.revision, gate.contentHash, ...noBinds, itemsJson];
     const statements = [
       guardStmt(db, gates, guardBinds),
       rdxBind(db, `INSERT INTO orders
         (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-         source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id)
-        SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2 WHERE ${gates}`,
+         source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id,price_state)
+        SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2,'estimate' WHERE ${gates}`,
       [projectNo, clientId, gate.revision, gate.contentHash, orderNo, buyer.customerId, buyer.name, buyer.email, itemsJson, pieces, total, ts,
         meta.sourceType, 'M1', meta.origin]),
       phaseStmt(db, {
@@ -747,8 +668,8 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
         at: ts, actorKind: actor.kind, actorId: actor.id, clientId, entity: 'order', entityId: orderNo, action: audit,
         before: { phase: gate.phase },
         after: { project: projectNo, revision: gate.revision, hash: gate.contentHash, lines: snapshot.length, units: pieces, total,
-          batch: snapshot.map((it) => ({ lineNo: it.lineNo, qty: it.quantity })),
-          ...(onBehalf ? { onBehalf: true, pricedLines: unitPrices ? unitPrices.length : 0 } : {}) },
+          priceState: 'estimate', products: built.productIds,
+          ...(onBehalf ? { onBehalf: true, pricedProducts: unitPrices ? unitPrices.length : 0 } : {}) },
       }, 'EXISTS (SELECT 1 FROM orders WHERE order_no = ?12 AND project_no = ?13)', [orderNo, projectNo]),
       guardStmt(db, "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND project_no = ?2) AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?2 AND phase = 'ORDER_CONFIRMED')",
         [orderNo, projectNo]),
@@ -759,9 +680,8 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
       // Same order number taken by a concurrent order: the batch rolled back; read again and take the next number (or learn the pieces are gone).
       if (/UNIQUE constraint failed: orders/i.test(String(e?.message || e)) && attempt < NEW_ORDER_ATTEMPTS) continue;
       if (isBatchGuardError(e) || /UNIQUE constraint failed: orders/i.test(String(e?.message || e))) {
-        // Learn why: re-run the checks on fresh data; they throw the precise error (completed, nothing left, over ordered).
+        // Learn why: re-run the checks on fresh data; they throw the precise error (completed, gates).
         try { await checkOrderGates(db, projectNo, clientId); } catch (g) { if (g?.code === 'PROJECT_COMPLETED') throw g; }
-        resolveBatch(await loadAllocation(db, projectNo), lines, items);
         throw orderError(409, 'STALE_VERSION', 'The selection or the designs changed while confirming; reload and check them again');
       }
       throw e;
@@ -809,7 +729,7 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
   await logActivity(db, projectNo, activity.by, 'project_completed', message, activity.audience);
   return { ok: true, message: 'Project marked as completed' };
 }
-/** "Confirm Purchase Order" (step 6) by the client, until the quote step (S4a) exists. Request items, prices and channel are never read. */
+/** "Place order" by the client admin. Request prices and channel are never read; only `items`. */
 async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items }) {
   if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
   if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
@@ -842,7 +762,7 @@ async function adminOrderProject(db, projectNo) {
 /**
  * Cyndi's "Create order for client": the same order, phase and side effects as the client's confirm, made on the client's behalf and
  * marked by an audit row (action order.create_on_behalf, actor = the admin id, at = the time). Same Gate 1, Gate 2 and phase; the lines come
- * only from the confirmed selection sheet. `unitPrices` ([{ lineNo, unitPrice }], optional) are the unit prices Cyndi enters; a line
+ * only from the confirmed selection sheet. `unitPrices` ([{ productId, unitPrice }], optional) are the unit prices Cyndi enters; a product
  * without one keeps the product's price tier. The caller (the admin route) has checked the admin session.
  */
 export async function adminCompleteProject(db, projectNo, adminId) {
@@ -865,26 +785,16 @@ export async function adminCreateOrderForClient(db, projectNo, unitPrices, admin
     activity: { by: 'Cyndi Global', audience: 'admin' },
   });
 }
-/** What the admin dialog shows: whether the order can be created now (the same checks) and the lines with the tier price as a suggestion. */
+/** What the admin dialog shows: whether the order can be created now (the same checks) and the approved products with colours, sizes and tier prices. */
 export async function adminPreviewClientOrder(db, projectNo) {
   await ensureDashboardSchema(db);
   const row = await adminOrderProject(db, projectNo);
   const clientId = Number(row.client_id);
   try {
     await checkOrderGates(db, row.project_no, clientId);
-    const lines = await readOrderLines(db, row.project_no, clientId);
-    const allocation = new Map((await loadAllocation(db, row.project_no)).map((x) => [x.lineNo, x]));
-    if (![...allocation.values()].some((x) => x.remaining > 0)) throw orderError(409, 'NOTHING_TO_ORDER', 'Every piece of the confirmed Shortlist is already on an order');
-    return {
-      ready: true, projectNo: row.project_no,
-      lines: lines.map((l) => {
-        const colour = l.color_id ? arrayOf(parseJson(l.colors_json, [])).find((c) => c && String(c.id) === String(l.color_id)) : null;
-        const tier = tierPriceOf(l).unitPrice;
-        return { lineNo: Number(l.line_no), name: String(l.name || 'Product'), sku: String(l.sku || ''), color: String(colour?.name || l.color_id || ''),
-          size: String(l.size || ''), qty: int(l.qty, 0), tierUnitPrice: tier > 0 ? tier : null,
-          confirmed: int(l.qty, 0), ordered: allocation.get(Number(l.line_no))?.ordered ?? 0, remaining: allocation.get(Number(l.line_no))?.remaining ?? 0 };
-      }),
-    };
+    const products = await orderableProducts(db, row.project_no, clientId);
+    if (!products.length) throw orderError(409, 'EMPTY_SELECTION', 'The confirmed selection has no products');
+    return { ready: true, projectNo: row.project_no, products };
   } catch (e) {
     if (!e?.code || e.status !== 409) throw e;
     return { ready: false, projectNo: row.project_no, code: e.code, message: e.message, ...(e.orderNo ? { orderNo: e.orderNo } : {}) };
@@ -918,12 +828,16 @@ export async function listAdminProjects(db) {
   ).all();
   const ordersByProject = new Map();
   const behalf = await onBehalfMarkers(db);
+  const offers = await offersByOrder(db, (orderRes.results || []).map((o) => o.order_no));
   for (const o of orderRes.results || []) {
     if (!ordersByProject.has(o.project_no)) ordersByProject.set(o.project_no, []);
     const channel = normalizeChannel(o.order_channel, o.source_type === 'REWARDS_STORE' ? 'M2' : 'M1');
     ordersByProject.get(o.project_no).push({
       id: o.order_no, total: Number(o.total || 0), status: o.status || 'confirmed',
       created: day(o.created_at), items: shapeOrderItems(o.items_json),
+      priceState: o.price_state || 'fixed', priceVersion: Number(o.price_version || 0),
+      shippingCharge: o.shipping_charge == null ? null : Number(o.shipping_charge), offers: offers.get(o.order_no) || [],
+      estimateTotal: breakdownOf(o.items_json).goods,
       channel, channelLabel: channelLabel(channel),
       approvalStatus: o.approval_status || 'NOT_REQUIRED',
       createdOnBehalf: behalf.has(o.order_no) ? { at: behalf.get(o.order_no).at, by: behalf.get(o.order_no).by, for: String(o.customer_name || '') } : null,
@@ -1025,6 +939,9 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
   if (['M3', 'M4'].includes(normalizeChannel(row.order_channel))) {
     throw Object.assign(new Error('Personal redemption prices are fixed; only company orders can be repriced'), { status: 403 });
   }
+  if (row.price_state === 'accepted') {
+    throw Object.assign(new Error('The client accepted this price; it can no longer be edited'), { status: 409, code: 'PRICE_ACCEPTED' });
+  }
   const items = shapeOrderItems(row.items_json);
   const updates = Array.isArray(lines) ? lines : [];
   for (const update of updates) {
@@ -1041,11 +958,16 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
     ];
   }
   const total = orderTotal(items);
+  const original = arrayOf(parseJson(row.items_json, []));
   await db.prepare('UPDATE orders SET items_json=?1, total=?2, status_updated_at=?3 WHERE order_no=?4').bind(
-    JSON.stringify(items.map((it) => ({
-      name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
-      unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
-    }))), total, now(), orderNo
+    JSON.stringify(items.map((it, i) => {
+      const keep = original[i] && !Array.isArray(original[i]) ? original[i] : {};
+      return {
+        ...(keep.productId ? { productId: keep.productId } : {}), ...(keep.colorId ? { colorId: keep.colorId } : {}), ...(keep.note ? { note: keep.note } : {}),
+        name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
+        unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
+      };
+    })), total, now(), orderNo
   ).run();
   if (row.project_no) {
     await logActivity(db, row.project_no, adminName, 'order_priced',

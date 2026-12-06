@@ -3,7 +3,7 @@
 //   projectSteps(facts, caps) -> { phase, stage, steps[5], waitingOn, badge, nextAction, waitingText, progress, closed }
 //   projectTasks(project)     -> the dashboard tasks of one project (at most one), already filtered by what the caller may do
 //
-// facts: { phase, status, showcase: { published, itemCount }, sheet: { status, lines, units, revision } | null,
+// facts: { phase, status, showcase: { published, itemCount }, sheet: { status, lines, revision } | null,
 //          mockups: { todo, submitted, returned, approved, void }, order: boolean }
 // caps: a Set of the caller's capabilities (null = unknown: nothing is actionable).
 // The project list, the project page, the Dashboard tasks and the stepper all call this one function, so they cannot disagree.
@@ -76,8 +76,17 @@ export function projectSteps(rawFacts, caps = null) {
     // Several orders (batches) are possible: the Purchase order step stays current, for placing more orders and for closing the project by hand.
     for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
     state.order = 'current';
-    waitingOn = 'cyndi';
-    waitingText = WAIT + 'producing your orders';
+    if (n(facts.priceAction) > 0) {
+      // A final price waits for the client admin to accept (or question) it.
+      waitingOn = 'you';
+      next = { label: 'Accept final price', step: 'order' };
+    } else if (n(facts.pricePending) > 0) {
+      waitingOn = 'cyndi';
+      waitingText = WAIT + 'confirming the final price';
+    } else {
+      waitingOn = 'cyndi';
+      waitingText = WAIT + 'producing your orders';
+    }
   } else if (phase === 'MOCKUP_APPROVED' && gateOpen) {
     for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
     state.order = 'current';

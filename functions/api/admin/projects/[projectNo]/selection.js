@@ -18,7 +18,7 @@ export async function onRequestGet({ request, env, params }) {
   try {
     const clientId = await adminProjectClientId(env.DB, projectNo);
     if (clientId == null) return notFoundResponse(ADMIN_NO_STORE);
-    const group = await getProjectSelection(env.DB, { clientId, projectNo, canViewPrice: true, canViewStock: false });
+    const group = await getProjectSelection(env.DB, { clientId, projectNo, includeArchive: true });
     return json({ project: group.project, showcase: group.showcase, sheet: group.sheet, ...(group.legacyShortlist ? { legacyShortlist: group.legacyShortlist } : {}) }, 200, ADMIN_NO_STORE);
   } catch (e) {
     return selectionErrorResponse(e, ADMIN_NO_STORE);

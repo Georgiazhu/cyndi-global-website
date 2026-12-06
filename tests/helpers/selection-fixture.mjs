@@ -20,6 +20,9 @@ export const MIGRATIONS_0022 = {
   D: '0022b_mockup_images_after_deploy.sql',  // replaces the file-freeze trigger of 0021c (reorder) and guards the comment images
 };
 export const MIGRATIONS_0023 = { A: '0023_mockup_comment_images_limit.sql' }; // comment images 3 -> 10 (table rebuild)
+// New ordering flow: product-level Shortlist (A tables, copy = data copy, C swap) and the order price offers.
+export const MIGRATIONS_0025 = { A: '0025_product_shortlist.sql', B: '0025_product_shortlist_copy.sql', C: '0025_product_shortlist_finish.sql' };
+export const MIGRATIONS_0026 = { A: '0026_order_price_offers.sql', B: '0026_order_price_offers_columns.sql', C: '0026_order_price_offers_finish.sql' };
 export const T0 = '2026-03-01T10:00:00.000Z';
 // Accounts of tenancy-fixture: 6 admin-a (client 7), 8 viewer-a (client 7), 10 admin-b (client 8).
 export const A_ADMIN = { kind: 'client_user', id: '6' };
@@ -52,8 +55,8 @@ export function seedCatalogue(sqlite) {
     ('CP-02-OS', 'p2', '', 'OS', 12, 0, 0, 0, 'admin', '2026-01-01', '2026-01-01')`);
 }
 
-/** A database with 0020 A/B, the catalogue, and 0021 applied to the chosen parts (E = 0021c, off by default: the older tests edit mockup rows by hand; F = 0022 A/B/C, G = 0022b). */
-export function selSqlite({ A = true, B = true, C = true, D = true, E = false, F = false, G = false, catalogue = true } = {}) {
+/** A database with 0020 A/B, the catalogue, and 0021 applied to the chosen parts (E = 0021c, off by default: the older tests edit mockup rows by hand; F = 0022 A/B/C, G = 0022b; P = 0025 + 0026, on by default when A is). */
+export function selSqlite({ A = true, B = true, C = true, D = true, E = false, F = false, G = false, catalogue = true, P = true } = {}) {
   const sqlite = prodBefore0020();
   applyWhole(sqlite, MIGRATIONS_0020.A);
   applyOneByOne(sqlite, MIGRATIONS_0020.B);
@@ -68,7 +71,21 @@ export function selSqlite({ A = true, B = true, C = true, D = true, E = false, F
   // 0022 C installs the (0022 version of the) file-update trigger even where 0021c is not installed; the worlds that test the trigger-free code path want none
   if (F && !E) sqlite.exec('DROP TRIGGER IF EXISTS trg_mockup_files_frozen_upd');
   if (G) applyWhole(sqlite, MIGRATIONS_0022.D);
+  if (P && A) {
+    applyNewFlow(sqlite);
+    // 0025 C recreates the three line-freeze triggers of 0021b; a world without 0021b (D: false) must not have them
+    if (!D) sqlite.exec('DROP TRIGGER IF EXISTS trg_selection_lines_frozen_ins; DROP TRIGGER IF EXISTS trg_selection_lines_frozen_upd; DROP TRIGGER IF EXISTS trg_selection_lines_frozen_del;');
+  }
   return sqlite;
+}
+/** 0025 (product-level Shortlist) and 0026 (price offers) on a database that has the 0021 line table and the orders table. */
+export function applyNewFlow(sqlite) {
+  applyWhole(sqlite, MIGRATIONS_0025.A);
+  applyWhole(sqlite, MIGRATIONS_0025.B);
+  applyWhole(sqlite, MIGRATIONS_0025.C);
+  applyWhole(sqlite, MIGRATIONS_0026.A);
+  applyOneByOne(sqlite, MIGRATIONS_0026.B);
+  applyWhole(sqlite, MIGRATIONS_0026.C);
 }
 export function selWorld(opts) {
   const sqlite = selSqlite(opts);

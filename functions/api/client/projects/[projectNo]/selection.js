@@ -1,10 +1,10 @@
 // PUT /api/client/projects/:projectNo/selection  { revision?, lines: [ {op:'add'|'update'|'remove', ...} ] }
 // Step 3: edit the project's ONE draft selection sheet. Capability selection.edit (client_admin only).
-//   add     {productId, colorId?, size?, qty, note?}   the product must be on the project's PUBLISHED Showcase (409 NOT_IN_SHOWCASE /
-//                                                       NO_PUBLISHED_SHOWCASE); the first add creates the draft sheet
-//           or {productId, useDefaults:true}: the Showcase "Add to shortlist" button (first colour/size, qty 1; no-op when the
-//           product is already on the sheet)
-//   update  {lineNo, qty?, note?, colorId?, size?}
+//   add     {productId, note?}   the product must be on the project's PUBLISHED Showcase (409 NOT_IN_SHOWCASE /
+//                                NO_PUBLISHED_SHOWCASE); the first add creates the draft sheet; no-op when the product is already on
+//                                the sheet. Colour, size and quantity are chosen at order time; an older app may still send
+//                                qty / colorId / size / useDefaults and they are ignored.
+//   update  {lineNo, note}
 //   remove  {lineNo}
 // `revision` = the revision of the draft the page showed (409 STALE_VERSION + currentRevision when it moved). The operations run in
 // order, each is its own atomic write; the first failure stops the run and the answer says how many were applied (`applied`,

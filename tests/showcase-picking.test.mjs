@@ -1,5 +1,6 @@
 // Tests of the server rules behind "add products to a project's Shortlist from the Showcase":
-//   PUT /api/client/projects/:no/selection with {op:'add', productId, useDefaults:true} (product only: first colour/size, qty 1)
+//   PUT /api/client/projects/:no/selection with {op:'add', productId, note?} (product only; an older app's useDefaults / colour / size /
+//   quantity are ignored)
 //   GET /api/client/picking[?productId=]   (projects that can be picked for)
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/showcase-picking.test.mjs   Every name and id below is made up.
 import { test } from 'node:test';
@@ -14,11 +15,11 @@ import { createProject, publishShowcase, setShowcaseItems, unpublishShowcase } f
 import { rows } from './helpers/selection-fixture.mjs';
 import { CLIENT_A, CYNDI, jsonOf, keysOf, selHttpWorld } from './helpers/selection-http-fixture.mjs';
 const sheetPath = (no) => `/api/client/projects/${no}/selection`;
-const pick = (productId) => ({ op: 'add', productId, useDefaults: true });
+const pick = (productId) => ({ op: 'add', productId });
 const put = (w, who, lines, extra = {}, no = w.projectNo) => w.call(cSelection.onRequestPut, sheetPath(no), {
   cookie: w.cookies[who], method: 'PUT', params: { projectNo: no }, body: { lines, ...extra } });
 const picking = (w, who, query = '') => w.call(cPicking.onRequestGet, `/api/client/picking${query}`, { cookie: w.cookies[who] });
-const lineRows = (w, no = w.projectNo) => rows(w.sqlite, 'SELECT line_no, product_id, color_id, size, qty FROM selection_sheet_lines WHERE project_no = ? ORDER BY line_no', no).map((r) => ({ ...r }));
+const lineRows = (w, no = w.projectNo) => rows(w.sqlite, 'SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ? ORDER BY line_no', no).map((r) => ({ ...r }));
 const hide = (w, ...ids) => ids.forEach((id) => w.sqlite.prepare('UPDATE showcase_products SET hidden = 1 WHERE id = ?').run(id));
 async function secondProject(w, ids, { publish = true } = {}) {
   const p = await createProject(w.db, { clientId: CLIENT_A, userId: '6', createdBy: 'admin-a', fields: { title: 'Spring kit' } });
@@ -26,34 +27,26 @@ async function secondProject(w, ids, { publish = true } = {}) {
   if (publish) await publishShowcase(w.db, { projectNo: p.projectNo, actor: CYNDI });
   return p.projectNo;
 }
-test('add the product only: first colour, first size, quantity 1; a second add is a no-op', async () => {
+test('add the product only (no colour, size or quantity); a second add is a no-op', async () => {
   const w = await selHttpWorld();
-  const res = await put(w, 'admin', [pick('p1'), pick('p5'), pick('p3'), pick('p2')]);
+  const res = await put(w, 'admin', [pick('p1'), pick('p5'), pick('p3'), { ...pick('p2'), note: 'navy if possible' }]);
   assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
-  assert.deepEqual(lineRows(w).map((l) => [l.product_id, l.color_id, l.size, l.qty]),
-    [['p1', 'blk', 'S', 1], ['p5', 'red', '', 1], ['p3', '', '', 1], ['p2', '', 'OS', 1]]);
+  assert.deepEqual(lineRows(w).map((l) => [l.product_id, l.note]), [['p1', ''], ['p5', ''], ['p3', ''], ['p2', 'navy if possible']]);
   const again = await put(w, 'admin', [pick('p1')]);
   assert.equal(again.status, 200);
   assert.equal(lineRows(w).length, 4, 'no second line');
   assert.equal((await jsonOf(again)).sheet.revision, 1);
 });
-test('a product that already has another variant line is not added again', async () => {
-  const w = await selHttpWorld();
-  await put(w, 'admin', [{ op: 'add', productId: 'p5', qty: 7, colorId: 'blu' }]);
-  await put(w, 'admin', [pick('p5')]);
-  assert.deepEqual(lineRows(w).map((l) => [l.product_id, l.color_id, l.qty]), [['p5', 'blu', 7]]);
-});
-test('useDefaults is strict: no colour or size with it, only the value true, no colour id means INVALID_COLOUR', async () => {
-  const w = await selHttpWorld({ showcase: ['p1', 'p6'] });
-  for (const bad of [{ ...pick('p1'), colorId: 'blk' }, { ...pick('p1'), size: 'S' }, { op: 'add', productId: 'p1', useDefaults: false }, { op: 'add', productId: 'p1', useDefaults: 'yes' }]) {
-    const res = await put(w, 'admin', [bad]);
-    assert.equal(res.status, 400, JSON.stringify(bad));
-    assert.equal((await jsonOf(res)).code, 'INVALID_INPUT');
+test('an older cached app: useDefaults, colour, size and quantity are accepted and ignored; a wrong type is still refused', async () => {
+  const w = await selHttpWorld({ showcase: ['p1', 'p5', 'p6'] });
+  const res = await put(w, 'admin', [{ op: 'add', productId: 'p1', useDefaults: true }, { op: 'add', productId: 'p5', qty: 7, colorId: 'blu' }, { op: 'add', productId: 'p6', useDefaults: true }]);
+  assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
+  assert.deepEqual(lineRows(w).map((l) => l.product_id), ['p1', 'p5', 'p6'], 'a colour without an id no longer matters');
+  for (const bad of [{ op: 'add', productId: 'p1', useDefaults: false }, { op: 'add', productId: 'p1', useDefaults: 'yes' }, { op: 'add', productId: 'p1', qty: 0 }, { op: 'add', productId: 'p1', colorId: 5 }]) {
+    const r = await put(w, 'admin', [bad]);
+    assert.equal(r.status, 400, JSON.stringify(bad));
+    assert.equal((await jsonOf(r)).code, 'INVALID_INPUT');
   }
-  const res = await put(w, 'admin', [pick('p6')]);
-  assert.equal(res.status, 400);
-  assert.equal((await jsonOf(res)).code, 'INVALID_COLOUR');
-  assert.equal(lineRows(w).length, 0);
 });
 test('server rules for the Showcase add: only selection.edit, own company, draft sheet, product on the list, not hidden', async () => {
   const w = await selHttpWorld();
@@ -105,10 +98,10 @@ test('an unpublished list refuses the Showcase add (NO_PUBLISHED_SHOWCASE)', asy
   assert.equal(res.status, 409);
   assert.equal((await jsonOf(res)).code, 'NO_PUBLISHED_SHOWCASE');
 });
-test('remove from a card: all lines of one product go in one request with one revision', async () => {
+test('remove from a card: the line of the product goes in one request with one revision', async () => {
   const w = await selHttpWorld();
-  await put(w, 'admin', [{ op: 'add', productId: 'p5', qty: 2, colorId: 'red' }, pick('p3'), { op: 'add', productId: 'p5', qty: 4, colorId: 'blu' }]);
-  const res = await put(w, 'admin', [{ op: 'remove', lineNo: 1 }, { op: 'remove', lineNo: 3 }], { revision: 1 });
+  await put(w, 'admin', [pick('p5'), pick('p3')]);
+  const res = await put(w, 'admin', [{ op: 'remove', lineNo: 1 }], { revision: 1 });
   assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
   assert.deepEqual(lineRows(w).map((l) => l.product_id), ['p3']);
 });

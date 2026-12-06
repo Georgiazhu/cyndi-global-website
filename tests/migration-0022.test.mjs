@@ -4,7 +4,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { applyOneByOne, applyWhole, readMigration, snapshot, verificationRows } from './helpers/apply-migration.mjs';
-import { MIGRATIONS_0021, MIGRATIONS_0022, d1, insertProject, selSqlite } from './helpers/selection-fixture.mjs';
+import { MIGRATIONS_0021, MIGRATIONS_0022, applyNewFlow, d1, insertProject, selSqlite } from './helpers/selection-fixture.mjs';
 import { count, mockupIds, mockupWorld, rows } from './helpers/mockup-fixture.mjs';
 import { ensureMockupSchema, MOCKUP_COLUMNS, MOCKUP_IMAGES_DDL } from '../functions/_lib/selection-schema.js';
 
@@ -161,11 +161,12 @@ test('run-time schema: ensureMockupSchema works on an empty database, after 0021
   for (const [t, c] of MOCKUP_COLUMNS) assert.match(b, new RegExp(`ALTER TABLE ${t} ADD COLUMN ${c}\\b`));
 });
 test('the full chain from a fresh local database: 0019, 0020, 0021 A-D, 0021c, 0022 A-D, in this order, then the domain code runs on it', async () => {
-  const sqlite = selSqlite({ A: true, B: true, C: true, D: true, E: true, F: true, G: true });
+  const sqlite = selSqlite({ A: true, B: true, C: true, D: true, E: true, F: true, G: true, P: false });
   for (const f of [MIGRATIONS_0021.A, MIGRATIONS_0021.C, MIGRATIONS_0021.D, MIGRATIONS_0021.E, MIGRATIONS_0022.A, MIGRATIONS_0022.C, MIGRATIONS_0022.D]) {
     assert.ok(allOk(verificationRows(sqlite, f)), `${f}: ${JSON.stringify(verificationRows(sqlite, f))}`);
   }
   assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0022.B)));
+  applyNewFlow(sqlite); // 0025 + 0026: product-level Shortlist, price offers
   await ensureMockupSchema(d1(sqlite)); // no error, nothing to add
   assert.ok(allOk(verificationRows(sqlite, MIGRATIONS_0022.C)));
 });

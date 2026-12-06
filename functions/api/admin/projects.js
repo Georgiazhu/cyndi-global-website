@@ -5,9 +5,12 @@
 //                           (phase BRIEF, company of the account; 409 PROJECT_NO_CLIENT when the account has no company)
 //     publishMockups        retired, always 410 USE_MOCKUPS_TAB (the Mockups tab replaces it)
 //     createOrder           retired, always 410 USE_CLIENT_CONFIRM (the old free-form create stays impossible)
-//     previewClientOrder    read-only: can the order be created now, and its lines (confirmed selection)
-//     createOrderForClient  Cyndi creates the order on behalf of the client under Gate 1 and Gate 2 (same path as the client's confirm)
-//     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}] }
+//     previewClientOrder    read-only: can the order be created now, and the approved Shortlist products with colours, sizes and tier prices
+//     createOrderForClient  { projectNo, items:[{productId,colorId,size,qty,note?}], unitPrices?:[{productId,unitPrice}] }  Cyndi creates the order on behalf
+//                           of the client under Gate 1 and Gate 2 (same path as the client's order); the amount is an estimate until a final price is accepted
+//     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}] }  fees of the working copy (409 PRICE_ACCEPTED once accepted)
+//     sendFinalPrice        { orderNo, shippingCharge, expectedVersion? }  freezes the fees and shipping as an offer for the client admin to accept
+//                           (revise and resend until accepted; every offer is kept)
 //     deleteProject         { projectNo }
 // Everything published here is written to the same rows the client portal reads.
 // S3a wiring (D30, D26): the old per-account showcase pool is retired, so the actions saveCustomerShowcase and resetCustomerShowcase are
@@ -20,6 +23,7 @@ import {
   adminCreateOrder, adminCreateOrderForClient, adminCompleteProject, adminPreviewClientOrder, adminDeleteProject, adminUpdateProject, adminUpdateOrderPricing,
 } from '../../_lib/dashboard.js';
 import { clientIdOfMember } from '../../_lib/client-scope.js';
+import { listOffers, sendFinalPrice } from '../../_lib/order-pricing.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const reply = (data, status = 200) => json(data, status, NO_STORE);
@@ -151,6 +155,17 @@ export async function onRequestPost({ request, env }) {
       case 'updateOrderPricing': {
         if (!body.orderNo) return reply({ error: 'orderNo is required' }, 400);
         out = await adminUpdateOrderPricing(env.DB, body.orderNo, body.lines, who);
+        break;
+      }
+      case 'sendFinalPrice': {
+        if (!body.orderNo) return reply({ error: 'orderNo is required' }, 400);
+        out = await sendFinalPrice(env.DB, { orderNo: String(body.orderNo), shippingCharge: body.shippingCharge, expectedVersion: body.expectedVersion,
+          actor: { kind: 'cyndi_admin', id: sessionUser }, actorName: who });
+        break;
+      }
+      case 'orderOffers': {
+        if (!body.orderNo) return reply({ error: 'orderNo is required' }, 400);
+        out = { offers: await listOffers(env.DB, String(body.orderNo)) };
         break;
       }
       case 'deleteProject': {

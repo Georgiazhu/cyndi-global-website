@@ -17,7 +17,8 @@
 -- (To reset ONLY the mockup tables and keep the Showcases and selection sheets: scripts/reset-local-mockup-tables.sql.)
 --
 -- After it, in this order: paste migrations/0021_workflow_documents.sql (A, whole file), then
--- migrations/0021b_workflow_documents_after_deploy.sql (D, whole file), then migrations/0021c_mockups_after_deploy.sql.
+-- migrations/0021b_workflow_documents_after_deploy.sql (D, whole file), then migrations/0021c_mockups_after_deploy.sql,
+-- then the product-level Shortlist: 0025_product_shortlist.sql, 0025_product_shortlist_copy.sql, 0025_product_shortlist_finish.sql.
 -- B and C do not need to run again.
 -- Run with the local D1 only, for example:
 --   ~/.nvm/versions/node/v20.19.3/bin/wrangler d1 execute <your-database-name> --local --file scripts/reset-local-showcase-tables.sql
@@ -28,6 +29,8 @@ DROP TABLE IF EXISTS mockup_comments;
 DROP TABLE IF EXISTS mockups;
 DROP TABLE IF EXISTS mockup_versions;
 DROP TABLE IF EXISTS selection_sheet_lines;
+DROP TABLE IF EXISTS selection_sheet_lines_v2;
+DROP TABLE IF EXISTS selection_line_archive;
 DROP TABLE IF EXISTS selection_sheets;
 DROP TABLE IF EXISTS project_showcase_items;
 DROP TABLE IF EXISTS project_showcases;

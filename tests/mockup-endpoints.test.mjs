@@ -586,7 +586,7 @@ test('D35 over HTTP: a reopened selection blocks every write (409 GATE1_NOT_CONF
   // remove p5 from the selection and confirm again
   const sheet = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   assert.ok(sheet);
-  await removeLine(w.db, { ...sel(w), lineNo: 3 }); await removeLine(w.db, { ...sel(w), lineNo: 4 });
+  await removeLine(w.db, { ...sel(w), lineNo: 3 });
   const now = (await getProjectSelection(w.db, { clientId: CLIENT_A, projectNo: w.projectNo })).sheet;
   const done = await confirmSheet(w.db, { ...sel(w), expectedRevision: now.revision, expectedHash: now.contentHash });
   assert.deepEqual(done.mockups, { created: 0, revived: 0, voided: 1, kept: 2 });

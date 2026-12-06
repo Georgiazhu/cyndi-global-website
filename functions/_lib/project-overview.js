@@ -34,10 +34,9 @@ async function loadFacts(db, clientId, projectRows) {
     FROM project_showcases ps WHERE ps.client_id = ?1 AND ps.status = 'published'`, clientId),
   (f, r) => { f.showcase = { published: true, itemCount: Number(r.n) || 0 }; });
   each(await rows(db, `SELECT s.project_no, s.status, s.revision,
-      (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS lines,
-      (SELECT COALESCE(SUM(l.qty), 0) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS units
+      (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS lines
     FROM selection_sheets s WHERE s.client_id = ?1`, clientId),
-  (f, r) => { f.sheet = { status: r.status, revision: Number(r.revision) || 0, lines: Number(r.lines) || 0, units: Number(r.units) || 0 }; });
+  (f, r) => { f.sheet = { status: r.status, revision: Number(r.revision) || 0, lines: Number(r.lines) || 0 }; });
   each(await rows(db, 'SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE client_id = ?1 GROUP BY project_no, status', clientId),
     (f, r) => { f.mockups[r.status] = Number(r.n) || 0; });
   // Gate 2 for projects at the order step, with the same predicate the server uses when an order is placed.
@@ -47,6 +46,13 @@ async function loadFacts(db, clientId, projectRows) {
   try {
     each(await rows(db, "SELECT project_no, status, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%' GROUP BY project_no, status", clientId),
       (f, r) => { f.order = true; f.orderStatus[String(r.status || 'confirmed').toLowerCase()] = Number(r.n) || 0; });
+    // Price facts of the live orders: an offer waits for the client admin (Action needed), an estimate or a question waits for Cyndi.
+    each(await rows(db, `SELECT project_no, price_state, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%'
+      AND LOWER(COALESCE(status, '')) <> 'cancelled' AND price_state IN ('estimate', 'offered', 'questioned') GROUP BY project_no, price_state`, clientId),
+    (f, r) => {
+      if (r.price_state === 'offered') f.priceAction = (f.priceAction || 0) + Number(r.n);
+      else f.pricePending = (f.pricePending || 0) + Number(r.n);
+    });
   } catch (e) {
     if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: no project has an order
   }
@@ -94,7 +100,7 @@ export async function getClientProject(db, { clientId, caps, companyName, projec
   project.brief = String(r.brief || '').slice(0, 600);
   project.deliveryCity = String(r.delivery_city || '').slice(0, 120);
   const sheet = facts.sheet;
-  const summary = { products: 0, units: sheet ? sheet.units : 0, lines: sheet ? sheet.lines : 0, deliveryTarget: r.needed_by || null, deliveryCity: project.deliveryCity };
+  const summary = { products: 0, lines: sheet ? sheet.lines : 0, deliveryTarget: r.needed_by || null, deliveryCity: project.deliveryCity };
   if (sheet && sheet.lines) {
     const p = (await rows(db, 'SELECT COUNT(DISTINCT product_id) AS n FROM selection_sheet_lines WHERE project_no = ?1', r.project_no))[0];
     summary.products = Number(p && p.n) || 0;

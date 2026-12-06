@@ -53,7 +53,7 @@ import { auditStatement } from './audit.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { logActivity } from './project-activity.js';
 import { ensureMockupSchema } from './selection-schema.js';
-import { PROJECT_NO_RE, SelectionError, computeContentHash, phaseStmt } from './selection.js';
+import { PROJECT_NO_RE, SelectionError, computeContentHash, computeLegacyContentHash, phaseStmt } from './selection.js';
 import {
   MOCKUP_TODO_STATUSES, gate2ConditionSql, mockupSyncAuditStatement, mockupSyncStatements, mockupsConsistentSql, planMockupSync,
 } from './mockup-sql.js';
@@ -193,7 +193,7 @@ function assertBound(m, sheet) {
 const BOUND_SQL = `EXISTS (SELECT 1 FROM mockups m JOIN selection_sheets s ON s.project_no = m.project_no AND s.status = 'confirmed'
   AND s.revision = m.selection_revision AND s.content_hash = m.selection_hash
   JOIN client_projects p ON p.project_no = m.project_no AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED') WHERE m.id = ?1`;
-const productLines = async (db, projectNo, productId) => (await db.prepare(`SELECT product_id, color_id, size, qty, note FROM selection_sheet_lines
+const productLines = async (db, projectNo, productId) => (await db.prepare(`SELECT product_id, note FROM selection_sheet_lines
   WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no`).bind(projectNo, productId).all()).results || [];
 const touch = async (db, projectNo, actorName, kind, detail, side) => logActivity(db, projectNo, actorName || (side === 'admin' ? 'Cyndi' : 'Client'), kind, detail, side);
 
@@ -362,7 +362,7 @@ async function buildViews(db, rows, { admin }) {
   }
   const projects = [...new Set(rows.map((r) => r.project_no))];
   // The reads below depend only on `rows`, not on each other: they run together (one round trip of waiting).
-  const [files, comments, commentImages, nameRows, productRows, lineRows] = await Promise.all([
+  const [files, comments, commentImages, nameRows, productRows, lineRows, archiveRows] = await Promise.all([
     inChunks(ids, async (part) => (await db.prepare(`SELECT f.id, f.mockup_id, f.label, f.content_type, f.size_bytes, f.round, f.position, f.uploaded_by, f.created_at
     FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id
     WHERE f.mockup_id IN (${marks(part.length)}) AND (f.round = m.round${admin ? ' OR f.round IS NULL' : ''})
@@ -377,7 +377,10 @@ async function buildViews(db, rows, { admin }) {
     // products are looked up per client, never across clients
     Promise.all([...byClient].map(([cid, set]) => inChunks([...set], async (part) => (await db.prepare(`SELECT id, sku, name, image, colors_json FROM showcase_products
       WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(cid, ...part).all()).results || []).then((list) => list.map((r) => [cid, r])))),
-    inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, color_id, size, qty, note FROM selection_sheet_lines
+    inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, note FROM selection_sheet_lines
+    WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || []),
+    // the variant rows of a migrated Shortlist (migration 0025): a mockup submitted before it stored the hash of those rows
+    inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, color_id, size, qty, note FROM selection_line_archive
     WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || []),
   ]);
   const imagesOf = new Map();
@@ -394,14 +397,19 @@ async function buildViews(db, rows, { admin }) {
     const k = `${l.project_no}:${l.product_id}`;
     (byLines.get(k) || byLines.set(k, []).get(k)).push(l);
   }
-  const colourName = (p, id) => {
-    try { const c = (JSON.parse(p?.colors_json || '[]') || []).find((x) => x && x.id === id); return c ? String(c.name ?? '') : ''; } catch { return ''; }
-  };
+  const byArchive = new Map();
+  for (const l of archiveRows) {
+    const k = `${l.project_no}:${l.product_id}`;
+    (byArchive.get(k) || byArchive.set(k, []).get(k)).push(l);
+  }
   const out = [];
   for (const r of rows) {
     const product = products.get(`${r.client_id}:${r.product_id}`) || null;
     const lines = byLines.get(`${r.project_no}:${r.product_id}`) || [];
+    // lines_hash is the product-level hash (sel2); a mockup submitted before migration 0025 stored the hash of the variant rows (sel1)
     const hash = r.lines_hash ? await computeContentHash(lines) : null;
+    const archived = byArchive.get(`${r.project_no}:${r.product_id}`) || [];
+    const legacy = r.lines_hash && archived.length && hash !== r.lines_hash ? await computeLegacyContentHash(archived) : null;
     const decider = r.decided_by != null ? names.get(Number(r.decided_by)) : null;
     const view = {
       id: Number(r.id), projectNo: r.project_no, productId: r.product_id,
@@ -410,8 +418,8 @@ async function buildViews(db, rows, { admin }) {
       // the approve request carries it together with `round`; only a submitted mockup can be approved
       contentHash: admin || r.status === 'submitted' ? r.content_hash || null : null,
       // computed, not stored: the product's lines changed after the mockup was submitted (D35)
-      linesChanged: r.lines_hash ? hash !== r.lines_hash : false,
-      lines: lines.map((l) => ({ colorId: l.color_id, colorName: colourName(product, l.color_id), size: l.size, qty: Number(l.qty), note: l.note })),
+      linesChanged: r.lines_hash ? hash !== r.lines_hash && legacy !== r.lines_hash : false,
+      lines: lines.map((l) => ({ note: l.note })),
       files: (byFile.get(Number(r.id)) || []).map((f) => fileOut(f, admin)),
       // the LATEST design both sides preview: the first file of the highest SUBMITTED round (never a file still in preparation).
       // Only ids and metadata; the bytes are read through the access-checked file routes, never from a public URL.

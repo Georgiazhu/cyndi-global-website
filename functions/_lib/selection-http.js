@@ -90,10 +90,11 @@ const exactKeys = (obj, allowed, field) => {
 
 /**
  * Body of PUT /api/client/projects/:no/selection:
- *   { revision?: int, lines: [ {op:'add', productId, colorId?, size?, qty, note?}
- *                                  (or {op:'add', productId, useDefaults:true}: first colour/size, qty 1, no-op when already on the sheet)
- *                            | {op:'update', lineNo, qty?, note?, colorId?, size?}
+ *   { revision?: int, lines: [ {op:'add', productId, note?}
+ *                            | {op:'update', lineNo, note}
  *                            | {op:'remove', lineNo} ] }       1..MAX_OPS operations, applied in order.
+ * The Shortlist holds products only. An older cached app may still send colorId, size, qty or useDefaults on an add (and
+ * qty, colorId, size on an update): they are checked for type and then ignored.
  * Strict: unknown keys, wrong types and an empty update are INVALID_INPUT; the domain re-checks every value against the data.
  */
 export function parseLineOps(body) {
@@ -106,23 +107,21 @@ export function parseLineOps(body) {
     if (raw.op === 'add') {
       exactKeys(raw, ['op', 'productId', 'colorId', 'size', 'qty', 'note', 'useDefaults'], f);
       if (raw.useDefaults !== undefined && raw.useDefaults !== true) throw bad(`${f}.useDefaults`, 'type');
-      const useDefaults = raw.useDefaults === true;
-      if (useDefaults && (raw.colorId !== undefined || raw.size !== undefined)) throw bad(`${f}.useDefaults`, 'conflict');
-      const out = { op: 'add', productId: textField(raw.productId, `${f}.productId`, LIMITS.PRODUCT_ID), qty: useDefaults && raw.qty === undefined ? 1 : wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY) };
-      if (useDefaults) out.useDefaults = true;
+      if (raw.qty !== undefined) wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY);
+      if (raw.colorId !== undefined) textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
+      if (raw.size !== undefined) textField(raw.size, `${f}.size`, LIMITS.SIZE);
+      const out = { op: 'add', productId: textField(raw.productId, `${f}.productId`, LIMITS.PRODUCT_ID) };
       if (!out.productId) throw bad(`${f}.productId`, 'required');
-      if (raw.colorId !== undefined) out.colorId = textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
-      if (raw.size !== undefined) out.size = textField(raw.size, `${f}.size`, LIMITS.SIZE);
       if (raw.note !== undefined) out.note = textField(raw.note, `${f}.note`, LIMITS.NOTE * 2);
       return out;
     }
     if (raw.op === 'update') {
       exactKeys(raw, ['op', 'lineNo', 'qty', 'note', 'colorId', 'size'], f);
+      if (raw.qty !== undefined) wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY);
+      if (raw.colorId !== undefined) textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
+      if (raw.size !== undefined) textField(raw.size, `${f}.size`, LIMITS.SIZE);
       const out = { op: 'update', lineNo: wholeNumber(raw.lineNo, `${f}.lineNo`, 1, 2147483647) };
-      if (raw.qty !== undefined) out.qty = wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY);
       if (raw.note !== undefined) out.note = textField(raw.note, `${f}.note`, LIMITS.NOTE * 2);
-      if (raw.colorId !== undefined) out.colorId = textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
-      if (raw.size !== undefined) out.size = textField(raw.size, `${f}.size`, LIMITS.SIZE);
       if (Object.keys(out).length === 2) throw bad(f, 'empty');
       return out;
     }
