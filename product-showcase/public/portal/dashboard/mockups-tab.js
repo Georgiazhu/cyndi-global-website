@@ -31,7 +31,7 @@
   var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 10, MAX_IMAGES_TOTAL = 25 * 1024 * 1024;
   var FILE_ROUTE = '/api/client/mockup-files/';
 
-  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {}, ws: {}, advance: null };
+  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {}, ws: {}, frame: {}, advance: null };
   function can(c) { return S.caps.has(c); }
   function phaseLabel(p) { var s = String(p || '').replace(/_/g, ' ').toLowerCase(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
 
@@ -349,7 +349,9 @@
     }
     if (!mayPick && g.orderLocked === true) wrap.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
     var onPick = mayPick ? function (o) { pickOption(g, v, o, msg, wrap); } : null;
-    wrap.appendChild(h('div', { class: 'mw-options' }, opts.map(function (o) { return optionCard(v, o, onPick, false); })));
+    var grid = h('div', { class: 'mw-options' }, opts.map(function (o) { return optionCard(v, o, onPick, false); }));
+    frameCards(v, opts, grid);
+    wrap.appendChild(grid);
     wrap.appendChild(msg);
     // Many options make the grid tall: repeat the decision under it (sticky, shown where the decision panel is not beside the grid).
     if (mayPick && v.status === 'submitted' && opts.length > 2) {
@@ -362,6 +364,30 @@
       wrap.appendChild(h('div', { class: 'mw-decide-bar' }, [ab, more, lab ? null : h('span', { class: 'tb-sub', text: 'Pick an option first.' })]));
     }
     return wrap;
+  }
+  // The "selected" frame follows the click (or Enter / Space, arrows move between cards). It is only a viewing focus: the pick is the
+  // "Picked" badge and "Approve option X" always uses the pick. Default: the picked option, else the first one. Remembered per mockup
+  // across reloads, so "Pick this" on another card keeps the frame where it is. Clicks on "Pick this" do not move the frame.
+  function frameCards(v, opts, grid) {
+    var key = String(v.id == null ? '' : v.id);
+    var ids = opts.map(function (o) { return String(o.id == null ? '' : o.id); });
+    var cur = S.frame[key];
+    if (ids.indexOf(cur) < 0) cur = v.pickedOptionId != null && ids.indexOf(String(v.pickedOptionId)) >= 0 ? String(v.pickedOptionId) : ids[0];
+    S.frame[key] = cur;
+    var cards = grid.children.slice ? grid.children.slice() : Array.prototype.slice.call(grid.children);
+    function paint() { cards.forEach(function (c, i) { var on = ids[i] === S.frame[key]; c.classList.toggle('mw-opt-frame', on); c.setAttribute('aria-current', on ? 'true' : 'false'); }); }
+    function move(i, focus) { if (i < 0 || i >= cards.length) return; S.frame[key] = ids[i]; paint(); if (focus && cards[i].focus) cards[i].focus(); }
+    cards.forEach(function (c, i) {
+      c.setAttribute('tabindex', '0');
+      c.setAttribute('aria-label', 'Option ' + opts[i].label);
+      c.addEventListener('click', function (e) { var t = e && e.target; if (t && t.closest && t.closest('.mw-pick')) return; move(i, false); });
+      c.addEventListener('keydown', function (e) {
+        if (!e || e.target !== c) return;
+        var k = e.key, n = k === 'ArrowRight' || k === 'ArrowDown' ? i + 1 : k === 'ArrowLeft' || k === 'ArrowUp' ? i - 1 : null;
+        if (k === 'Enter' || k === ' ' || k === 'Spacebar') { e.preventDefault(); move(i, false); } else if (n != null) { e.preventDefault(); move(n, true); }
+      });
+    });
+    paint();
   }
   function lockedOrMessage(r, what) {
     return r.code === 'ORDER_EXISTS' ? LOCK_TEXT : T.actionMessage(r, what);

@@ -165,6 +165,55 @@ test('Mockups tab, options: grid is two equal columns on desktop and one below 7
   const d = await portal({ groups: [group([card({ options: five, ...picked(603, 'D') })])] });
   assert.ok(buttonsWithText(d.section, /^Approve option D$/).length >= 2);
 });
+test('Mockups tab, options: a lone option card spans the whole row with a capped larger image; two or more stay in two columns', async () => {
+  const css = src('portal/dashboard/tabs.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.mw-options>\.mw-opt:only-child\{grid-column:1\/-1\}/);
+  assert.match(css, /\.mw-options>\.mw-opt:only-child \.mw-opt-img img\{max-height:420px\}/);
+  assert.match(css, /\.mw-options\{display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, 'the grid itself stays two columns');
+  assert.match(css, /\.mw-opt-img img\{display:block;width:100%;aspect-ratio:4\/3;object-fit:contain\}/, 'ratio and contain are unchanged');
+  const earlier = (n) => ({ round: 1, options: Array.from({ length: n }, (_, i) => opt(700 + i, 'AB'[i], 300 + i)) });
+  const one = await portal({ groups: [group([card({ earlierRounds: [earlier(1)] })])] });
+  assert.equal(one.section.querySelectorAll('.mw-earlier-round .mw-options').length, 1);
+  assert.equal(one.section.querySelector('.mw-earlier-round .mw-options').children.length, 1, 'a lone card is the only child of its grid, so it spans the row');
+  const two = await portal({ groups: [group([card({ earlierRounds: [earlier(2)] })])] });
+  assert.equal(two.section.querySelector('.mw-earlier-round .mw-options').children.length, 2);
+});
+test('Mockups tab, options: the selected frame follows the click, not the pick; default frame is the pick, else option A; keyboard moves it', async () => {
+  const framed = (c) => c.section.querySelectorAll('.mw-opt-frame').map((n) => n.getAttribute('data-option'));
+  const cardOf = (c, id) => c.section.querySelectorAll('.mw-opt').filter((n) => n.getAttribute('data-option') === String(id))[0];
+  const three = [opt(601, 'A', 101), opt(602, 'B', 102), opt(603, 'C', 103)];
+  // default without a pick: option A
+  const a = await portal({ groups: [group([card({ id: 21, options: three, pickedOptionId: null, picked: null })])] });
+  assert.deepEqual(framed(a), ['601']);
+  assert.equal(cardOf(a, 601).getAttribute('aria-current'), 'true'); assert.equal(cardOf(a, 602).getAttribute('aria-current'), 'false');
+  assert.equal(cardOf(a, 601).getAttribute('tabindex'), '0');
+  // default with a pick: the picked option
+  const b = await portal({ groups: [group([card({ id: 22, options: three, ...picked(602, 'B') })])] });
+  assert.deepEqual(framed(b), ['602']);
+  // a click on a card body moves the frame only; the pick (badge, Approve label) stays
+  click(cardOf(b, 603).querySelector('.mw-opt-head'));
+  assert.deepEqual(framed(b), ['603']);
+  assert.equal(b.section.querySelectorAll('.mw-opt-on').length, 1); assert.equal(b.section.querySelector('.mw-opt-on').getAttribute('data-option'), '602');
+  assert.ok(buttonsWithText(b.section, /^Approve option B$/).length >= 1 && !buttonsWithText(b.section, /^Approve option C$/).length);
+  assert.deepEqual(b.posts(), [], 'moving the frame sends nothing');
+  // keyboard: arrows move between cards, Enter / Space frame the focused card
+  fire(cardOf(b, 603), 'keydown', { key: 'ArrowLeft', target: cardOf(b, 603) });
+  assert.deepEqual(framed(b), ['602']); assert.equal(b.doc.activeElement, cardOf(b, 602));
+  fire(cardOf(b, 601), 'keydown', { key: 'Enter', target: cardOf(b, 601) });
+  assert.deepEqual(framed(b), ['601']);
+  // "Pick this" on another card sets the pick and keeps the frame
+  let pickedNow = null;
+  const c = await portal({ groups: () => [group([card({ id: 23, options: three, ...(pickedNow ? picked(pickedNow, 'C') : { pickedOptionId: null, picked: null }) })])], extra: (u, m) => (m === 'POST' ? (pickedNow = 603, J({ ok: true, gate2: { ok: false } })) : undefined) });
+  click(cardOf(c, 602).querySelector('.mw-opt-desc'));
+  assert.deepEqual(framed(c), ['602']);
+  click(cardOf(c, 603).querySelector('.mw-pick')); await flush();
+  assert.deepEqual(c.posts(), [{ url: '/api/client/mockups/23/pick', method: 'POST', body: { round: 1, contentHash: HASH, optionId: 603 } }]);
+  assert.equal(c.section.querySelector('.mw-opt-on').getAttribute('data-option'), '603');
+  assert.deepEqual(framed(c), ['602'], 'the frame stays where it was');
+  const css = src('portal/dashboard/tabs.css').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.match(css, /\.mw-opt-frame\{border-color:var\(--accent/);
+  assert.doesNotMatch(css, /\.mw-opt-on\{/, 'the pick is not a frame');
+});
 test('Mockups tab, options: "Approve option B" asks to confirm, sends the picked option, then the group is the compact summary with Change and Undo approval', async () => {
   const c = await portal({ groups: [group([optCard(picked(602, 'B'))])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: true } }) : undefined) });
   const approve = c.btn(/^Approve option B$/);

@@ -712,7 +712,10 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 @media(min-width:1101px){.mw-decide-bar{display:none}.mw-panel{position:sticky;top:12px;max-height:calc(100vh - 24px);overflow:auto}}
 @media(max-width:700px){.mw-options{grid-template-columns:minmax(0,1fr)}}
 .mw-opt{border:1px solid var(--line,#E7E9EE);border-radius:12px;background:#fff;padding:10px;display:flex;flex-direction:column;gap:6px}
-.mw-opt-on{border-color:var(--ok-tx);box-shadow:0 0 0 1px var(--ok-tx)}
+/* the frame follows the click (viewing focus); the pick is the "Picked" badge only */
+.mw-opt-frame{border-color:var(--accent,#111418);box-shadow:0 0 0 1px var(--accent,#111418),0 6px 16px rgba(17,20,24,.10)}
+.mw-options>.mw-opt{cursor:pointer}
+.mw-options>.mw-opt:focus-visible{outline:2px solid var(--accent,#111418);outline-offset:2px}
 .mw-opt-img{display:block;width:100%;padding:0;border:0;background:#F6F7F9;border-radius:8px;overflow:hidden;cursor:zoom-in}
 .mw-opt-img img{display:block;width:100%;aspect-ratio:4/3;object-fit:contain}
 .mw-opt-head{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -720,6 +723,10 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .mw-pick{align-self:flex-start}
 .mw-optwrap{display:flex;flex-direction:column;gap:8px}
 .mw-picked{display:flex;flex-direction:column;gap:8px;max-width:360px}
+/* a lone option card takes the whole row, with a larger image (same ratio, contain, capped) */
+.mw-options>.mw-opt:only-child{grid-column:1/-1}
+.mw-options>.mw-opt:only-child .mw-opt-img img{max-height:420px}
+.mw-options>.mw-opt:only-child .mw-opt-desc{-webkit-line-clamp:4}
 .mw-earlier-round{margin-top:8px}
 .tb-earlier{margin-top:12px;border-top:1px dashed var(--line,#E7E9EE);padding-top:8px;font-size:12px}
 .tb-earlier>summary{cursor:pointer;color:var(--ink2,#374151)}
