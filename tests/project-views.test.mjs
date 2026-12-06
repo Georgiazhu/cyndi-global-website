@@ -93,11 +93,9 @@ const hasHandler = (n) => n.listeners.length > 0;
 test('Projects page: tasks on top, one table below with step boxes and a Status column; waiting rows are grey text, not buttons', async () => {
   const ctx = await page();
   const t = texts(ctx.projects);
-  assert.ok(allNodes(ctx.projects).some((n) => n.hasClass('section-title') && n.textContent === 'Action needed'), 'the attention section is called Action needed');
-  assert.match(t, /Kit one · PRJ-26-001.*Pick products/);
-  assert.match(t, /Kit three · PRJ-26-003.*Pick and approve 2 designs/);
-  assert.equal(allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).length, 2);
-  assert.ok(t.indexOf('Action needed') < t.indexOf('All projects'), 'tasks come first, the table below');
+  assert.ok(allNodes(ctx.projects).some((n) => n.hasClass('section-title') && n.textContent === 'Project overview'));
+  assert.equal(allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).length, 0);
+  assert.ok(t.indexOf('Project overview') < t.indexOf('All projects'), 'board comes first, the table below');
   const heads = allNodes(ctx.projects).filter((n) => n.tag === 'th').map((n) => n.textContent);
   assert.deepEqual(heads, ['Project', 'Progress', 'Status', 'Updated'], 'Stage and Progress are one column; the column is called Status');
   assert.ok(!/Waiting on|Needs you\b|Hello,/.test(t), 'old wording is gone');
@@ -131,7 +129,7 @@ test('Projects page: Progress is a mini stepper (five dots on a line) with the s
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-mdot\{[^}]*width:11px;height:11px/);
   assert.match(css, /\.ps-prog\{[^}]*gap:12px 40px;flex-wrap:wrap/, 'about 40px between the stepper and the text, wraps on narrow screens');
-  assert.match(css, /margin-left:12px\}\n\.ps-mdot:first-child/, 'connector length unchanged (12px)');
+  assert.match(css, /margin-left:12px\}\s*\.ps-mdot:first-child/, 'connector length unchanged (12px)');
   assert.match(css, /\.ps-mini\{[^}]*flex:0 0 126px;width:126px/, 'fixed-width stepper block');
   assert.match(css, /\.ps-tr td\{padding-top:15px;padding-bottom:15px\}/);
   assert.match(css, /\.ps-prog-txt\{[^}]*text-align:left/);
@@ -139,13 +137,13 @@ test('Projects page: Progress is a mini stepper (five dots on a line) with the s
 });
 test('Projects page: a task button opens the project (the step it is at shows by itself); with nothing to do it says so', async () => {
   const ctx = await page();
-  const task = allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Pick and approve 2 designs'));
-  click(buttonsWithText(task, /Open/)[0]);
+  const task = allNodes(ctx.projects).find((n) => n.hasClass('ps-card') && n.textContent.includes('Pick and approve 2 designs'));
+  click(task);
   await flush();
   assert.equal(ctx.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-003', 'no step in the address: the project opens on its current step');
   const quiet = await page({ routes: (url) => (url === '/api/client/projects' ? J({ projects: listOf(ADMIN).projects.filter((p) => p.waitingOn === 'cyndi'), tasks: [], truncated: false }) : undefined) });
-  assert.match(texts(quiet.projects), /You are all caught up/);
-  assert.match(texts(quiet.projects), /pending Cyndi right now/);
+  assert.match(texts(quiet.projects), /Nothing here/);
+  assert.match(texts(quiet.projects), /Pending Cyndi/);
 });
 test('Projects page: a role without project access sees a plain note and the list is never requested', async () => {
   const buyer = capsForRole('client_buyer');
@@ -536,8 +534,8 @@ test('visual refresh: segmented tabs with count chips, soft status pills with a 
   const tabs = allNodes(list.projects).filter((n) => n.hasClass('ps-tab'));
   assert.deepEqual(tabs.map((t) => allNodes(t).filter((n) => n.hasClass('ps-count')).map((n) => n.textContent)[0]), ['5', '2', '2', '1']);
   assert.ok(allNodes(list.projects).filter((n) => n.hasClass('pill')).every((n) => n.hasClass('ps-st')), 'every status label has the dot style');
-  const task = allNodes(list.projects).find((n) => n.hasClass('ps-task'));
-  assert.match(task.children[0].children[0].textContent, /PRJ-26-/, 'muted project line first, task title below');
+  const task = allNodes(list.projects).find((n) => n.hasClass('ps-card'));
+  assert.match(task.textContent, /PRJ-26-/, 'board card includes the project number');
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-tasks\{display:grid;grid-template-columns:repeat\(auto-fill,minmax\(300px,1fr\)\)/);
   assert.match(css, /\.ps-tabs\{display:inline-flex[^}]*border-radius:999px/);
@@ -545,15 +543,10 @@ test('visual refresh: segmented tabs with count chips, soft status pills with a 
   assert.match(css, /\.ps-search:focus-visible/, 'focus rings stay');
   assert.ok(!/<link[^>]*(fontawesome|material-icons|lucide)/i.test(read('portal/dashboard/index.html')), 'no icon library');
 });
-test('Board: List stays the default; the toggle switches and is remembered per user; three columns with counts; Closed sits under Completed; search applies; a card opens the project', async () => {
-  const key = 'cyndi.projectsView.mia@example.com';
+test('Board and list are visible together with three status columns', async () => {
   const c = await page();
-  const toggle = () => allNodes(c.projects).filter((n) => n.hasClass('ps-vt'));
-  assert.deepEqual(toggle().map((b) => [b.textContent, b.attrs['aria-pressed']]), [['List', 'true'], ['Board', 'false']]);
-  assert.ok(allNodes(c.projects).some((n) => n.hasClass('ps-tr')) && !allNodes(c.projects).some((n) => n.hasClass('ps-board')), 'list by default');
-  click(toggle()[1]);
-  assert.equal(c.store[key], 'board', 'the choice is stored per user');
-  assert.ok(!allNodes(c.projects).some((n) => n.hasClass('ps-tr')) && !allNodes(c.projects).some((n) => n.hasClass('ps-tab')), 'no table and no status tabs in the board');
+  assert.ok(allNodes(c.projects).some((n) => n.hasClass('ps-tr')) && allNodes(c.projects).some((n) => n.hasClass('ps-board')), 'board and list are both visible');
+  assert.equal(allNodes(c.projects).filter((n) => n.hasClass('ps-vt')).length, 0);
   const cols = () => allNodes(c.projects).filter((n) => n.hasClass('ps-col'));
   const head = (col) => allNodes(col).find((n) => n.hasClass('ps-col-head')).textContent;
   assert.deepEqual(cols().map(head), ['Action needed2', 'Pending Cyndi2', 'Completed1']);
@@ -567,18 +560,13 @@ test('Board: List stays the default; the toggle switches and is remembered per u
   assert.ok(card.attrs.tabindex === '0' && card.attrs.role === 'link');
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
   input.value = 'five'; fire(input, 'input');
-  assert.deepEqual(cols().map(head), ['Action needed0', 'Pending Cyndi1', 'Completed0'], 'the search filters the board');
+  assert.deepEqual(cols().map(head), ['Action needed2', 'Pending Cyndi2', 'Completed1'], 'search filters the list, not the overview');
   input.value = ''; fire(input, 'input');
   click(allNodes(cols()[0]).find((n) => n.hasClass('ps-card') && n.textContent.includes('Kit one')));
   await flush();
   assert.equal(c.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-001');
-  // next visit: the stored choice opens the board; switching back to List stores list
-  const again = await page({ storage: { [key]: 'board' } });
-  assert.ok(allNodes(again.projects).some((n) => n.hasClass('ps-board')));
-  click(allNodes(again.projects).filter((n) => n.hasClass('ps-vt'))[0]);
-  assert.equal(again.store[key], 'list');
-  assert.ok(allNodes(again.projects).some((n) => n.hasClass('ps-tr')) && allNodes(again.projects).some((n) => n.hasClass('ps-tab')));
   const css = read('portal/dashboard/tabs.css');
+  assert.match(css, /\.ps-col-body\{[^}]*grid-auto-rows:168px;max-height:346px;overflow-y:auto/);
   assert.match(css, /\.ps-board\{display:grid;grid-template-columns:repeat\(3,minmax\(260px,1fr\)\)[^}]*overflow-x:auto/);
   assert.match(css, /\.ps-col-you \.ps-col-dot\{background:var\(--amber\)\}/);
 });
@@ -593,8 +581,8 @@ test('Board: Closed projects are listed under Completed with their grey Closed p
 });
 test('attention cards keep the PRJ number unbroken (project name is the part that is cut) and use a small amber dot', async () => {
   const c = await page();
-  const task = allNodes(c.projects).find((n) => n.hasClass('ps-task'));
-  assert.ok(allNodes(task).some((n) => n.hasClass('ps-task-name')) && /^ · PRJ-26-\d+$/.test(allNodes(task).find((n) => n.hasClass('ps-task-no')).textContent));
+  const task = allNodes(c.projects).find((n) => n.hasClass('ps-card'));
+  assert.ok(allNodes(task).some((n) => n.hasClass('ps-row-sub') && /^PRJ-26-\d+$/.test(n.textContent)));
   const css = read('portal/dashboard/tabs.css');
   assert.match(css, /\.ps-task-no\{flex:0 0 auto;white-space:pre\}/);
   assert.match(css, /\.ps-task-name\{[^}]*text-overflow:ellipsis/);
@@ -662,8 +650,8 @@ test('Showcase step: the top window goes to the full-page Showcase (project mode
   assert.ok(!/iframe|embed=1|mountShowcase/.test(code), 'no frame code');
   // the attention card "Pick products" and the project page button take the same way
   const list = await page();
-  const task = allNodes(list.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Pick products'));
-  click(buttonsWithText(task, /Open/)[0]); await flush();
+  const task = allNodes(list.projects).find((n) => n.hasClass('ps-card') && n.textContent.includes('Pick products'));
+  click(task); await flush();
   assert.equal(list.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-001', 'the card opens the project');
   const pick = allNodes(list.project).find((n) => n.tag === 'a' && /Pick products/.test(n.textContent));
   assert.equal(pick.attrs.href, '/showcase/?project=PRJ-26-001&return=%2Fportal%2Fdashboard%2F%3Fproject%3DPRJ-26-001', 'the Showcase step shows a panel whose button opens the full-page Showcase');
@@ -709,7 +697,7 @@ test('project page without a step shows the step the project is at: Shortlist to
 });
 test('attention cards and list rows open the project without a step; the Shortlist banner says submitted date and revision', () => {
   const code = read('portal/dashboard/project-views.js');
-  assert.match(code, /onclick: function \(\) \{ go\(t\.projectNo, 'overview'\); \}/, 'attention card');
+  assert.match(code, /go\(p\.projectNo, 'overview'\)/, 'board card');
   assert.ok(!/go\(t\.projectNo, t\.step\)/.test(code));
   assert.ok(!/Your next step/.test(code));
   assert.match(read('portal/dashboard/shortlist-tab.js'), /' \\u00b7 revision ' \+ sheet\.revision/);

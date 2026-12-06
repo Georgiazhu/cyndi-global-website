@@ -490,7 +490,12 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px #F3F4F6}
 .ps-col-you .ps-col-dot{background:var(--amber)}
 .ps-col-cyndi .ps-col-dot{background:var(--blue)}
 .ps-col-done .ps-col-dot{background:var(--ok)}
-.ps-col-body{display:grid;gap:10px}
+.ps-col-body{display:grid;gap:10px;grid-auto-rows:168px;max-height:346px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;padding:2px}
+.ps-col-body .ps-card{min-height:0;overflow:auto}
+.ps-col-body:focus-visible{outline:2px solid #111418;outline-offset:2px}
+.ps-board-heading{display:flex;align-items:baseline;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ps-board-heading .hint{margin:0;font-size:11px}
+.ps-list-heading{margin-top:26px}
 .ps-card{background:#fff;border:1px solid #E7E9EE;border-radius:12px;padding:14px 16px;cursor:pointer;box-shadow:0 1px 2px rgba(17,20,24,.04);display:flex;flex-direction:column;gap:6px}
 .ps-card:hover{border-color:#D1D5DB;box-shadow:0 2px 8px rgba(17,20,24,.08)}
 .ps-card-title{font-size:13.5px;font-weight:600;color:#111418}

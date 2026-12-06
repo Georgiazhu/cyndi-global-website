@@ -802,7 +802,7 @@
     return S.listFailed ? T.stateBox(S.listFailed, { onRetry: retry }) : null;
   }
 
-  // ---------- Projects page: tasks on top, the project table below ----------
+  // ---------- Projects page: status board above the project list ----------
   function matchesTab(p, tab) { return tab === 'all' || (tab === 'done' ? p.waitingOn === 'completed' || p.waitingOn === 'closed' : p.waitingOn === tab); }
   var VIEW_KEY = function () { return 'cyndi.projectsView.' + S.userKey; };
   function viewMode() {
@@ -836,7 +836,7 @@
       var kids = items.length ? items.map(boardCard) : [h('p', { class: 'hint ps-empty', text: 'Nothing here' })];
       cols.appendChild(h('section', { class: 'ps-col ps-col-' + c[0], 'aria-label': c[1] }, [
         h('header', { class: 'ps-col-head' }, [h('i', { class: 'ps-col-dot', 'aria-hidden': 'true' }), h('b', { text: c[1] }), h('span', { class: 'ps-count', text: String(items.length) })]),
-        h('div', { class: 'ps-col-body' }, kids)]));
+        h('div', { class: 'ps-col-body', tabindex: '0', role: 'region', 'aria-label': c[1] + ' projects; scroll for more' }, kids)]));
     });
     body.appendChild(cols);
   }
@@ -850,31 +850,18 @@
     if (!S.list) { sec.appendChild(S.listFailed ? listProblem(refreshList) : T.skeleton(4)); return; }
     if (S.listFailed) sec.appendChild(h('div', { class: 'tb-msg tb-msg-warn', role: 'status', text: 'Could not refresh. Showing the last data.' }));
     var all = S.list.projects || [];
-    var tasks = S.list.tasks || [];
-    sec.appendChild(h('h2', { class: 'section-title', text: 'Action needed' }));
-    if (tasks.length) {
-      sec.appendChild(h('div', { class: 'ps-tasks' }, tasks.map(function (t) {
-        return h('div', { class: 'ps-task' }, [h('div', { class: 'ps-task-main' }, [h('span', { class: 'ps-task-sub' }, [h('span', { class: 'ps-task-name', text: t.title }), h('span', { class: 'ps-task-no', text: ' \u00b7 ' + t.projectNo })]), h('b', { class: 'ps-task-title', text: t.label })]),
-          h('button', { type: 'button', class: 'btn small', text: 'Open', onclick: function () { go(t.projectNo, 'overview'); } })]);
-      })));
-    } else {
-      var cyndi = all.filter(function (p) { return p.waitingOn === 'cyndi'; }).length;
-      sec.appendChild(T.emptyBox('You are all caught up', cyndi ? cyndi + (cyndi === 1 ? ' project is' : ' projects are') + ' pending Cyndi right now.' : 'Nothing needs you right now.'));
-    }
-    sec.appendChild(h('h2', { class: 'section-title', text: 'All projects' }));
+    sec.appendChild(h('div', { class: 'ps-board-heading' }, [h('h2', { class: 'section-title', text: 'Project overview' }), h('span', { class: 'hint', text: 'Scroll within a column to see more' })]));
+    var overview = all.slice().sort(function (a, b) { return String(b.updatedAt).localeCompare(String(a.updatedAt)); });
+    renderBoard(sec, overview);
+    sec.appendChild(h('h2', { class: 'section-title ps-list-heading', text: 'All projects' }));
     var tabs = h('div', { class: 'ps-tabs', role: 'tablist' }, TABS.map(function (t) {
       var n = all.filter(function (p) { return matchesTab(p, t[0]); }).length;
       return h('button', { type: 'button', role: 'tab', class: 'ps-tab' + (S.tab === t[0] ? ' on' : ''), 'aria-selected': S.tab === t[0] ? 'true' : 'false', onclick: function () { S.tab = t[0]; renderProjects(); } }, [t[1] + ' ', h('span', { class: 'ps-count', text: String(n) })]);
     }));
     var search = h('input', { type: 'search', id: 'psSearch', class: 'ps-search', placeholder: 'Search by name or number', 'aria-label': 'Search projects', value: S.q });
     search.addEventListener('input', function () { S.q = search.value; renderProjectRows(); });
-    var mode = viewMode();
-    var toggle = h('div', { class: 'ps-vtoggle', role: 'group', 'aria-label': 'View' }, [['list', 'List'], ['board', 'Board']].map(function (v) {
-      return h('button', { type: 'button', class: 'ps-vt ps-vt-' + v[0] + (mode === v[0] ? ' on' : ''), 'aria-pressed': mode === v[0] ? 'true' : 'false', text: v[1], onclick: function () { if (S.view !== v[0]) setViewMode(v[0]); } });
-    }));
-    // The board already groups by status, so the status tabs are only shown in the list.
-    sec.appendChild(h('div', { class: 'ps-toolbar' }, [mode === 'list' ? tabs : h('span', { class: 'ps-toolbar-gap' }), h('div', { class: 'ps-toolbar-right' }, [toggle, search])]));
-    S.ui.rows = h('div', { class: mode === 'board' ? 'ps-board-wrap' : 'section' }, h('div', { class: 'body tight' }));
+    sec.appendChild(h('div', { class: 'ps-toolbar' }, [tabs, h('div', { class: 'ps-toolbar-right' }, [search])]));
+    S.ui.rows = h('div', { class: 'section' }, h('div', { class: 'body tight' }));
     sec.appendChild(S.ui.rows);
     if (S.list.truncated) sec.appendChild(h('p', { class: 'hint', text: 'Showing your 200 newest projects.' }));
     renderProjectRows();
@@ -882,8 +869,7 @@
   function renderProjectRows() {
     if (!S.ui.rows) return;
     var q = S.q.trim().toLowerCase();
-    var board = viewMode() === 'board';
-    var list = (S.list.projects || []).filter(function (p) { return (board || matchesTab(p, S.tab)) && (!q || (p.title + ' ' + p.projectNo).toLowerCase().indexOf(q) >= 0); });
+    var list = (S.list.projects || []).filter(function (p) { return matchesTab(p, S.tab) && (!q || (p.title + ' ' + p.projectNo).toLowerCase().indexOf(q) >= 0); });
     // Active projects first (Action needed, then Pending Cyndi), then Completed and Closed; newest first inside each group.
     list.sort(function (a, b) { return (ORDER[a.waitingOn] === undefined ? 9 : ORDER[a.waitingOn]) - (ORDER[b.waitingOn] === undefined ? 9 : ORDER[b.waitingOn]) || String(b.updatedAt).localeCompare(String(a.updatedAt)); });
     var body = S.ui.rows.querySelector('.body');
@@ -895,7 +881,6 @@
       } else body.appendChild(h('p', { class: 'hint ps-empty', text: (S.list.projects || []).length ? 'No project matches.' : 'No projects yet. Cyndi Global sets up your projects.' }));
       return;
     }
-    if (board) { renderBoard(body, list); return; }
     var head = h('tr', null, ['Project', 'Progress', 'Status', 'Updated'].map(function (t) { return h('th', { text: t }); }));
     var trs = list.map(function (p) {
       var open = function () { go(p.projectNo, 'overview'); };

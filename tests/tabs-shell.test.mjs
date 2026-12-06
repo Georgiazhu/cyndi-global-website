@@ -5,6 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { boot, click, fire, flush, html, allNodes, buttonsWithText, src } from './helpers/tabs-dom-stub.mjs';
 
 const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
@@ -58,7 +59,7 @@ const stripComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'
 
 // ---------------------------------------------------------------- static checks
 test('every new .js file passes node --check', () => {
-  for (const f of NEW_JS) execFileSync(process.execPath, ['--check', new URL(f, PUBLIC).pathname]);
+  for (const f of NEW_JS) execFileSync(process.execPath, ['--check', fileURLToPath(new URL(f, PUBLIC))]);
 });
 
 test('innerHTML audit: no hit in the new files writes server data (S0a-style classification)', () => {
@@ -95,8 +96,8 @@ test('no inline event handler attributes and no direct href/src assignment outsi
 
 test('esc() and safeUrl() in tabs-common.js behave exactly like the dashboard versions', () => {
   const page = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
-  const pageEsc = new Function('return (' + page.match(/const esc = ([^\n]+);\n/)[1] + ')')();
-  const pageSafe = new Function('return (' + page.match(/const safeUrl = ([^\n]+);\n/)[1] + ')')();
+  const pageEsc = new Function('return (' + page.match(/const esc = ([^\r\n]+);\r?\n/)[1] + ')')();
+  const pageSafe = new Function('return (' + page.match(/const safeUrl = ([^\r\n]+);\r?\n/)[1] + ')')();
   const { T } = boot();
   const vectors = ['<img src=x onerror=alert(1)>', '"><svg onload=alert(1)>', "' onmouseover='alert(1)", 'a&b', null, undefined, 5];
   vectors.forEach((v) => assert.equal(T.esc(v), pageEsc(v)));
