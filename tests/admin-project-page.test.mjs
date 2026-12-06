@@ -60,7 +60,7 @@ test('parseQuery, stepHref and the confirm copy of each lifecycle action', () =>
   assert.equal(P.parseQuery('?project=bad&step=nope').project, ''); assert.equal(P.parseQuery('?project=bad&step=nope').step, '');
   assert.equal(P.parseQuery(`?project=${NO}&step=invoice`).step, 'invoice');
   assert.equal(P.stepHref(NO, 'brief'), `/admin/project.html?project=${NO}&step=brief`);
-  assert.equal(P.workbenchHref(NO, 'order'), `/admin/project-workbench.html#project=${NO}&tab=orders`);
+  assert.equal(P.workbenchHref, undefined, 'the workbench is gone');
   for (const a of ['complete', 'reopen', 'cancel', 'delete']) { const c = P.confirmCopy(a, detail()); assert.ok(c.title.includes(NO) && c.text.length > 30 && c.confirm, a); }
   assert.match(P.confirmCopy('cancel', detail()).text, /reason/);
   assert.match(P.confirmCopy('reopen', detail({ project: { phase: 'COMPLETED' } })).text, /purchase order step/);
@@ -359,7 +359,7 @@ async function bootReal(b, step = 'showcase', extra = '') {
 
 test('project-tabs.js on the new page: exports the panels, wires nothing of the old page (no to-do card, no list observers)', async () => {
   const b = await bootReal(realPanels());
-  assert.deepEqual(Object.keys(b.sandbox.CyndiTabs.adminPanels).sort(), ['mockups', 'shortlist', 'showcase']);
+  assert.deepEqual(Object.keys(b.sandbox.CyndiTabs.adminPanels).sort(), ['shortlist', 'showcase']);
   assert.equal(b.doc.body.querySelector('.mk-todo, #mkTodoCard'), null);
   assert.equal(b.calls.filter((c) => /mockup-todos/.test(c.url)).length, 0, 'the old to-do card is not loaded on the project page');
   assert.ok(b.root.querySelector('.tb-adm'), 'the Showcase panel is drawn');

@@ -45,7 +45,7 @@ test('every admin page and old URL has an active group; no page is left without 
   const pages = readdirSync(ADMIN_DIR).filter((f) => f.endsWith('.html'));
   const b = shellPage();
   const S = b.sandbox.CyndiAdminShell;
-  for (const f of pages) assert.ok(S.activeGroup(`/admin/${f}`), `${f} belongs to a navigation group`);
+  for (const f of pages.filter((x) => x !== 'project-workbench.html')) assert.ok(S.activeGroup(`/admin/${f}`), `${f} belongs to a navigation group`);
   assert.equal(S.activeGroup('/admin/').label, 'Dashboard');
   assert.equal(S.activeGroup('/admin').label, 'Dashboard');
   // the host serves /admin/projects.html as /admin/projects: both forms are the same page
@@ -54,7 +54,6 @@ test('every admin page and old URL has an active group; no page is left without 
   assert.equal(S.activeSub(S.activeGroup('/admin/product-requests'), '/admin/product-requests').label, 'Product requests');
   assert.equal(S.activeGroup('/admin/users').label, 'Clients & users');
   assert.equal(S.activeGroup('/admin/index').label, 'Dashboard');
-  assert.equal(S.activeGroup('/admin/project-workbench.html').label, 'Projects');
   assert.equal(S.activeGroup('/admin/product-requests.html').label, 'Projects');
   assert.equal(S.activeSub(S.activeGroup('/admin/product-requests.html'), '/admin/product-requests.html').label, 'Product requests');
   assert.equal(S.activeGroup('/admin/showcase.html').label, 'Catalog');
@@ -127,7 +126,7 @@ test('no poll on the Dashboard (its own fetch feeds the badges), in preview, or 
   assert.equal(o.clock.timers.at(-1).ms, 1000);
 });
 
-test('projectUrl: every step has a tab on the project page (Mockups and Purchase order are placeholders that link to the workbench); no step opens the default step; a bad number goes to the list', () => {
+test('projectUrl: every step has a tab on the project page (no step links to the deleted workbench; a step without a tab opens the default step); a bad number goes to the list', () => {
   const S = shellPage().sandbox.CyndiAdminShell;
   assert.deepEqual(Object.keys(S.SHIPPED_STEPS).sort(), ['brief', 'mockups', 'order', 'shortlist', 'showcase']);
   assert.equal(S.projectUrl('PRJ-26-002', 'showcase', { panel: 'requests' }), '/admin/project.html?project=PRJ-26-002&step=showcase&panel=requests');
@@ -137,16 +136,13 @@ test('projectUrl: every step has a tab on the project page (Mockups and Purchase
   assert.equal(S.projectUrl('PRJ-26-002', 'brief'), '/admin/project.html?project=PRJ-26-002&step=brief');
   assert.equal(S.projectUrl('PRJ-26-002'), '/admin/project.html?project=PRJ-26-002');
   assert.equal(S.projectUrl('x', 'order'), '/admin/projects.html');
-  assert.equal(S.workbenchUrl('PRJ-26-002', 'order'), '/admin/project-workbench.html#project=PRJ-26-002&tab=orders');
-  assert.equal(S.workbenchUrl('PRJ-26-002', 'mockups'), '/admin/project-workbench.html#project=PRJ-26-002&tab=mockups');
-  assert.equal(S.workbenchUrl('PRJ-26-002'), '/admin/project-workbench.html#project=PRJ-26-002');
-  assert.equal(S.workbenchUrl('x', 'order'), '/admin/projects.html');
+  assert.equal(S.workbenchUrl, undefined);
+  assert.equal(S.projectUrl('PRJ-26-002', 'invoice'), '/admin/project.html?project=PRJ-26-002');
 });
 
-test('static: no module-level promise or in-flight cache in the shell; a busy flag only; the old badge aliases stay', () => {
+test('static: no module-level promise or in-flight cache in the shell; a busy flag only; the old badge aliases are gone', () => {
   const code = readFileSync(new URL('admin-shell.js', ADMIN_DIR), 'utf8');
   assert.ok(!/\b(inflight|inFlight|pendingPromise|cachedPromise)\b/.test(code));
   assert.ok(!/^\s*var\s+\w+\s*=\s*(?:global\.)?fetch\(/m.test(code));
-  assert.match(code, /CyndiMockupBadge = \{ refresh/);
-  assert.match(code, /CyndiRequestBadge = \{ refresh/);
+  assert.doesNotMatch(code, /CyndiMockupBadge|CyndiRequestBadge/);
 });

@@ -393,9 +393,18 @@
           var tiers = (pr.tiers || []).length ? 'Tier prices: ' + pr.tiers.map(function (t) { return t.quantity + '+ ' + money(t.price); }).join(' \u00b7 ') + (pr.moq ? ' \u00b7 MOQ ' + pr.moq : '') : 'No tier price set for this product: enter a unit price.';
           var up = h('input', { type: 'number', min: '0.01', step: '0.01', placeholder: pr.tierUnitPrice == null ? 'required' : 'tier price', 'aria-label': 'Unit price for ' + pr.name, 'data-up': String(pi) });
           unit[pi] = up;
-          var img = safeImg(pr.image);
+          // Thumbnail: the picked design's main image (admin file route), else the catalogue image, else none.
+          var cands = [];
+          if (pr.design && pr.design.fileId != null) cands.push('/api/admin/mockup-files/' + encodeURIComponent(String(pr.design.fileId)));
+          if (safeImg(pr.image)) cands.push(safeImg(pr.image));
+          var thumb = null;
+          if (cands.length) {
+            var ti = 0;
+            thumb = h('img', { class: 'as-ow-thumb', src: cands[0], alt: '' });
+            thumb.addEventListener('error', function () { ti += 1; if (ti < cands.length) thumb.setAttribute('src', cands[ti]); else if (thumb.parentNode) thumb.parentNode.removeChild(thumb); });
+          }
           return h('div', { class: 'as-ow-prod' }, [
-            h('div', null, [img ? h('img', { class: 'as-ow-thumb', src: img, alt: '' }) : null, h('strong', { text: pr.name }), h('span', { class: 'as-muted', text: ' ' + pr.sku }), pr.design && pr.design.label ? h('div', { class: 'as-muted', text: 'Design: option ' + pr.design.label }) : null]),
+            h('div', null, [thumb, h('strong', { text: pr.name }), h('span', { class: 'as-muted', text: ' ' + pr.sku }), pr.design && pr.design.label ? h('div', { class: 'as-muted', text: 'Design: option ' + pr.design.label }) : null]),
             h('div', { class: 'as-muted', text: tiers }),
             h('table', null, [h('thead', null, h('tr', null, [h('th', { text: 'Colour' })].concat(sizes.map(function (sz) { return h('th', { text: sz || 'Qty' }); })))), h('tbody', null, rows)]),
             h('label', { class: 'as-muted' }, ['Unit price ($, optional) ', up]),

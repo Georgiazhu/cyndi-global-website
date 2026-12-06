@@ -399,3 +399,28 @@ a.as-slink:hover{background:var(--as-soft)}
 .as-shp .shp-msg.ok{background:var(--as-green-bg);color:var(--as-green-tx)}
 .as-shp .shp-msg.err{background:#FEF2F2;color:#B91C1C}
 @media(max-width:860px){.as-shp .ship-grid{grid-template-columns:1fr}}
+/* The Showcase, Shortlist and Mockups panels of project-tabs.js (hosted in .as-panel) were written for the old workbench page and use its plain class names:
+   button (.primary .line .sm .danger), .pill (.s1 .s2 .done), .msg (.ok .err), .thumb, .hint. They get the same ink and white look here, scoped to the panel. */
+.as-panel .tb-adm button{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--as-ink);background:var(--as-ink);color:#fff;border-radius:999px;padding:6px 14px;font:inherit;font-size:13px;font-weight:600;cursor:pointer}
+.as-panel .tb-adm button:hover{background:#2B3038}
+.as-panel .tb-adm button.line{background:#fff;color:var(--as-ink2);border-color:#D1D5DB}
+.as-panel .tb-adm button.line:hover{background:var(--as-soft)}
+.as-panel .tb-adm button.primary{background:var(--as-ink);border-color:var(--as-ink)}
+.as-panel .tb-adm button.danger{background:#fff;color:#9a3d22;border-color:#E7BDB0}
+.as-panel .tb-adm button.sm{padding:4px 11px;font-size:12px}
+.as-panel .tb-adm button:disabled{background:#F9FAFB;border-color:var(--as-line);color:var(--as-grey);cursor:default}
+.as-panel .tb-adm button:focus-visible{outline:2px solid var(--as-ink);outline-offset:2px}
+.as-panel .tb-adm input[type=text],.as-panel .tb-adm input[type=number],.as-panel .tb-adm select,.as-panel .tb-adm textarea{padding:7px 10px;border:1px solid #D1D5DB;border-radius:8px;font:inherit;font-size:13px;max-width:100%}
+.as-panel .tb-adm .pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:11px;font-weight:600;background:var(--as-soft);color:var(--as-ink2)}
+.as-panel .tb-adm .pill.s1{background:var(--as-amber-bg);color:var(--as-amber-tx)}
+.as-panel .tb-adm .pill.s2{background:var(--as-blue-bg);color:var(--as-blue-tx)}
+.as-panel .tb-adm .pill.done{background:var(--as-green-bg);color:var(--as-green-tx)}
+.as-panel .tb-adm .msg{padding:9px 12px;border-radius:10px;font-size:12.5px;margin:0 0 10px}
+.as-panel .tb-adm .msg.err{background:#FFF1EB;color:#9a3d22}
+.as-panel .tb-adm .msg.ok{background:var(--as-green-bg);color:var(--as-green-tx)}
+.as-panel .tb-adm .thumb{width:28px;height:28px;border-radius:6px;object-fit:cover;background:var(--as-soft);display:inline-block;vertical-align:middle}
+.as-panel .tb-adm .hint{color:var(--as-muted);font-size:12px}
+.as-panel .tb-adm table{width:100%;border-collapse:collapse;font-size:12px}
+.as-panel .tb-adm th,.as-panel .tb-adm td{text-align:left;padding:8px;border-bottom:1px solid var(--as-line);vertical-align:top}
+.as-panel .tb-adm th{font-size:10.5px;text-transform:uppercase;color:var(--as-muted)}
+.as-panel .tb-adm .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}

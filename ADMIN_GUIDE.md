@@ -101,6 +101,21 @@ Cyndi Global 后台控制台，用于管理 **Swag 商品** 和 **物流记录**
 - 只有选择单仍是草稿（draft）、清单已发布的项目才会出现在可选项目里；选择单确认后需客户在 Shortlist 重新打开才能继续选。
 - 其他角色只能浏览，看不到添加按钮；隐藏的商品任何情况下都不会出现。
 
+## 三·补二、新版后台导航与项目页（Dashboard / Projects / Project page）
+顶部导航分组：**Dashboard / Projects / Catalog / Logistics / Inventory / Clients & users / Settings**。徽标（数字）每 60 秒刷新一次，只在页面可见时请求。
+| 页面 | 地址 | 用途 |
+|---|---|---|
+| Dashboard | `/admin/` | 十张卡片，列出“需要 Cyndi 处理”的事项（产品请求、Mockup 待做/被退回、客户评论、价格、发货等），点击进入对应项目步骤 |
+| Projects | `/admin/projects.html` | 项目列表 / 看板，按等待方、客户、步骤筛选；“New project” 抽屉新建项目 |
+| 项目页 | `/admin/project.html?project=PRJ-yy-nnn&step=brief|showcase|shortlist|mockups|order` | 一个项目的全部工作：Brief（可编辑）、Showcase 清单（含产品请求）、Shortlist（只读）、Mockups 工作区（方案、图片、提交、评论）、采购单（建单、费用、最终价、采购单状态、发货）；右上 More 可 Complete / Cancel / Reopen / Delete（Delete 仅限空项目）|
+| Product requests | `/admin/product-requests.html` | 所有项目的产品请求总表 |
+| Settings | `/admin/settings.html` | 当前账号、退出登录、外部入口、Legacy tools（旧的三阶段进度页 `portal-projects.html`）|
+旧地址仍然有效：
+- `/admin/project-workbench.html`（以及 `#project=PRJ-..&tab=showcase|shortlist|mockups|orders`、`#mockup-todo`、`#create`）会跳到 Projects 列表，列表再把旧 hash 转到项目页对应步骤、待办筛选或 New project 抽屉。
+- `/admin/projects.html#project=PRJ-..&tab=…` 同样转到项目页；`/admin/customers.html`、`/admin/client-users.html` 跳到 `/admin/users.html`（保留查询参数）。
+- 没有客户的旧项目（`client_id` 为空）在列表里标 “No client”，项目页只读，只能 Cancel 或 Delete。
+- 订单号年份取自**项目号**：`PRJ-26-014` 的采购单永远是 `ORD-26-014-NN`（即使 2027 年下单）；新项目号 `PRJ-yy-nnn` 用当前年份。
+
 ## 四、常见操作对照
 
 | 想做的事 | 去哪 |
@@ -112,6 +127,9 @@ Cyndi Global 后台控制台，用于管理 **Swag 商品** 和 **物流记录**
 | 开启批发阶梯价 | Products → 该行勾选 tiered |
 | 看商品前台效果 | Products → 点该行 SPU（新标签打开 PDP）|
 | 维护物流轨迹 | Shipping → 输产品编号 → 编辑 JSON → 保存 |
+| 新建项目 | Projects → New project |
+| 处理 Mockup | 项目页 → Mockups 步骤；或 Dashboard 卡片 3/4/5 |
+| 给客户建采购单、发最终价 | 项目页 → Order 步骤 |
 
 ---
 

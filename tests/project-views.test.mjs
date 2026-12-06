@@ -1153,14 +1153,14 @@ test('Order detail: each line carries the product thumbnail (design, else image,
   assert.equal(imgsOf(cards(ctx)[0]).length, 0); assert.equal(dotsOf(cards(ctx)[0]).length, 0, 'no image and no colour: icon, no swatch');
   assert.equal(allNodes(cards(ctx)[0]).filter((n) => n.hasClass('ps-thumb-ph')).length, 1);
 });
-test('Admin "Create order for client": thumbnail with the same fallback order, swatch on every colour row, none for a product without colours', () => {
-  const src = read('admin/project-workbench.html');
-  assert.match(src, /function ofcThumb\(/); assert.match(src, /\/api\/admin\/mockup-files\//); assert.match(src, /ofc-ph/);
-  assert.match(src, /ofcColour\(c\)/); assert.match(src, /c\.name\?ofcColour\(c\):/, 'a colour row starts with the swatch; a product without colours gets none');
-  assert.match(src, /ofcWireThumbs\(back,prods\)/);
-  assert.ok(src.lastIndexOf('ofcThumb(pr,pi)') > src.indexOf('<div class="ofc-prod"'), 'the thumbnail sits in the product block header next to the name and SKU');
+test('Admin "Create order for client": thumbnail from the picked design with the catalogue image as fallback, swatch on every colour row, none for a product without colours', () => {
+  const src = read('admin/admin-orders-panel.js');
+  assert.match(src, /\/api\/admin\/mockup-files\//); assert.match(src, /pr\.design\.fileId/);
+  assert.match(src, /cands\.push\(safeImg\(pr\.image\)\)/, 'the catalogue image is the fallback');
+  assert.match(src, /thumb\.addEventListener\('error'/, 'a failing image moves to the next candidate');
+  assert.match(src, /c\.name \? \[\/\^#\[0-9a-f\]\{3,8\}\$\/i\.test\(c\.hex/, 'a colour row starts with the swatch; a product without colours gets none');
+  assert.ok(src.indexOf("class: 'as-ow-thumb'") < src.indexOf("h('strong', { text: pr.name })"), 'the thumbnail sits in the product block header before the name and SKU');
 });
-
 test('project stepper circle keeps its 32px size: no other rule may style .ps-dot, and mini-stepper / swatch rules never reach it', () => {
   const css = read('portal/dashboard/tabs.css');
   const rules = css.split('}').map((r) => r.split('{')).filter((p) => p.length === 2).map(([sel, body]) => ({ sel: sel.replace(/\/\*[\s\S]*?\*\//g, '').trim(), body }));

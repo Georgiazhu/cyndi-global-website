@@ -146,11 +146,10 @@ test('the endpoints are guarded in the first awaited call and never read the com
     assert.doesNotMatch(src, /requireClientCapability/, f);
   }
 });
-test('admin project page: the Showcase tab lists the requests with Add to project Showcase and Dismiss; counts badge the project list and the tab; no raw HTML', () => {
+test('admin project page: the Showcase step lists the requests with Add to project Showcase and Dismiss; the shell badge is refreshed after a change; no raw HTML', () => {
   const src = readFileSync(new URL('../product-showcase/public/admin/project-tabs.js', import.meta.url), 'utf8');
   for (const t of ["aurl(proj, '/product-requests')", "'/product-requests/' + enc(String(q.id))", "{ action: 'add' }", "{ action: 'dismiss' }", "'Add to project Showcase'", "'Dismiss'",
-    "'Product requests (' + list.length + ')'", "['Product', 'Requested by', 'Note', 'Date', '']", "T.request('GET', '/api/admin/product-requests')", "'#projList .proj[data-id]'", 'data-req-tab']) assert.ok(src.includes(t), t);
-  const block = src.slice(src.indexOf('function paintCounts'), src.indexOf('function schedule()'));
-  assert.doesNotMatch(block, /innerHTML/);
+    "'Product requests (' + list.length + ')'", "['Product', 'Requested by', 'Note', 'Date', '']", 'refreshBadges()']) assert.ok(src.includes(t), t);
+  assert.doesNotMatch(src, /paintCounts|refreshCounts|#projList|data-req-tab/, 'the old project-list badges are gone');
   assert.doesNotMatch(src.slice(src.indexOf('function loadRequests'), src.indexOf('function render(d)')), /innerHTML/);
 });

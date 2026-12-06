@@ -336,7 +336,7 @@ test('values from the server stay text; the script has no innerHTML; every write
   const code = readFileSync(new URL('../product-showcase/public/admin/admin-orders-panel.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(code));
   const urls = [...code.matchAll(/'(\/api\/admin\/[^']*)'/g)].map((m) => m[1]);
-  assert.deepEqual([...new Set(urls)].sort(), ['/api/admin/orders', '/api/admin/projects', '/api/admin/projects/']);
+  assert.deepEqual([...new Set(urls)].sort(), ['/api/admin/mockup-files/', '/api/admin/orders', '/api/admin/projects', '/api/admin/projects/']);
 });
 
 test('styles: the order workspace and the shared shipments panel have their rules, and both stack at 860 px', () => {

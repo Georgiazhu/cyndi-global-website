@@ -15,7 +15,7 @@ const script = page.match(/<script>([\s\S]*?)<\/script>\s*<\/body>/)[1];
 const noComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1');
 const CUSTOMERS = '../api/admin/customers';
 const USERS = '../api/admin/client-users';
-const OLD_PAGES = ['customers', 'client-users'];
+const OLD_PAGES = ['customers', 'client-users', 'project-workbench']; // redirect stubs
 const adminPages = readdirSync(ADMIN_DIR).filter((f) => f.endsWith('.html'));
 
 // ---------------------------------------------------------------- static checks
@@ -54,7 +54,7 @@ test('the nav of EVERY admin page has exactly one Users entry and none for the t
   for (const f of adminPages) {
     const text = readFileSync(new URL(f, ADMIN_DIR), 'utf8');
     if (OLD_PAGES.includes(f.replace('.html', ''))) continue;
-    assert.match(text, /<script src="\/admin\/admin-shell\.js\?v=d1"><\/script>/, `${f}: the shared header script`);
+    assert.match(text, /<script src="\/admin\/admin-shell\.js\?v=e1"><\/script>/, `${f}: the shared header script`);
     if (/data-as-page/.test(text)) continue; // the shell draws the header of the new pages; the legacy markup below is replaced by it at load
     const navs = [...text.matchAll(/<header[\s\S]*?<\/header>/g)].map((m) => m[0]);
     assert.equal(navs.length, 1, `${f}: one header nav block`);
@@ -75,7 +75,7 @@ test('the nav of EVERY admin page has exactly one Users entry and none for the t
   }
 });
 test('the old URLs still work: both pages redirect to /admin/users.html and keep the query string', () => {
-  for (const name of OLD_PAGES) {
+  for (const name of OLD_PAGES.filter((n) => n !== 'project-workbench')) {
     const text = src(`admin/${name}.html`);
     assert.match(text, /<meta http-equiv="refresh" content="0; url=\/admin\/users\.html">/);
     assert.match(text, /location\.replace\('\/admin\/users\.html' \+ location\.search \+ location\.hash\)/);
@@ -87,6 +87,14 @@ test('the old URLs still work: both pages redirect to /admin/users.html and keep
   }
 });
 
+test('the old project workbench URL redirects to the Projects list and keeps the hash, which the list sends on to the project page', () => {
+  const text = src('admin/project-workbench.html');
+  assert.match(text, /<meta http-equiv="refresh" content="0; url=\/admin\/projects\.html">/);
+  assert.doesNotMatch(text, /\/api\//, 'a redirect page calls nothing');
+  const ctx = vm.createContext({ location: { search: '', hash: '#project=PRJ-26-002&tab=mockups', replace(u) { this.to = u; } } });
+  vm.runInContext(text.match(/<script>([\s\S]*?)<\/script>/)[1], ctx);
+  assert.equal(ctx.location.to, '/admin/projects.html#project=PRJ-26-002&tab=mockups');
+});
 // The request shapes of the old pages (action + body keys). The table is the contract; the next test checks it against the old pages in git history.
 const SHAPES = {
   [CUSTOMERS]: {

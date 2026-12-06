@@ -829,8 +829,7 @@ test('mockup pages: the latest design URL is built only from the access-checked 
   assert.doesNotMatch(items.slice(items.indexOf('function latestDesign'), items.indexOf('// ---------- table frame')), /\/api\/media|f\.url|\.image/);
   assert.match(read('portal/dashboard/mockups-tab.js'), /I\.latestDesign\(v, \{ fileUrl: function \(id\) \{ return fileUrl\(id\); \} \}\)/);
   assert.match(read('portal/dashboard/mockups-tab.js'), /FILE_ROUTE = '\/api\/client\/mockup-files\/'/);
-  assert.match(read('admin/project-tabs.js'), /I\.latestDesign\(m, \{ fileUrl: function \(id\) \{ return adminFileUrl\(id\); \} \}\)/);
-  assert.match(read('admin/project-tabs.js'), /ADMIN_FILE = '\/api\/admin\/mockup-files\/'/);
+  assert.match(read('admin/admin-mockups.js'), /\/api\/admin\/mockup-files\//);
 });
 // =====================================================================================================
 // "Waiting for Cyndi": todo and returned mockups are shown to the client but the server refuses every client write on them

@@ -24,11 +24,11 @@
     if (body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
     return global.fetch(url, init).then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return { status: r.status, ok: r.ok, data: d }; }); }, function () { return { status: 0, ok: false, data: null }; });
   }
-  // The link to a request's project: through the shell's one link builder (project page, or the workbench until that page exists).
+  // The link to a request's project: through the shell's one link builder.
   function projectLink(projectNo) {
     var S = global.CyndiAdminShell;
     if (S && typeof S.projectUrl === 'function') return S.projectUrl(projectNo, 'showcase', { panel: 'requests' });
-    return '/admin/project-workbench.html#project=' + encodeURIComponent(projectNo) + '&tab=showcase';
+    return '/admin/project.html?project=' + encodeURIComponent(projectNo) + '&step=showcase&panel=requests';
   }
   /*
    * opts.source: an optional function returning a promise of { status, ok, data } in the shape of the list endpoint. The Dashboard passes
@@ -81,7 +81,7 @@
         addB.disabled = true; disB.disabled = true;
         call('POST', '/api/admin/projects/' + encodeURIComponent(q.projectNo) + '/product-requests/' + encodeURIComponent(String(q.id)), { action: action }).then(function (r) {
           if (r.status === 401 && global.AdminAuth && global.AdminAuth.requireLogin) { global.AdminAuth.requireLogin(); return; }
-          if (r.ok) { live.textContent = okText; if (tr.parentNode) tr.parentNode.removeChild(tr); load(); if (global.CyndiRequestBadge) global.CyndiRequestBadge.refresh(); return; }
+          if (r.ok) { live.textContent = okText; if (tr.parentNode) tr.parentNode.removeChild(tr); load(); if (global.CyndiAdminShell && global.CyndiAdminShell.refreshBadges) global.CyndiAdminShell.refreshBadges(); return; }
           // 409: already handled elsewhere. Reload so the row goes away; other errors keep the buttons.
           live.textContent = (r.data && r.data.error) || 'Could not save. Try again.';
           if (r.status === 409 || r.status === 404) load(); else { addB.disabled = false; disB.disabled = false; }

@@ -66,7 +66,7 @@ function comment(no, product, kind, body, at) {
 }
 let seq = 0;
 function order(no, status, priceState, { at = day(4), qty = 100, unit = 30, product = 'demo-hoodie-001' } = {}) {
-  const orderNo = `ORD-26-${no.slice(-3)}-${String(++seq % 90 + 1).padStart(2, '0')}`;
+  const orderNo = `ORD-${no.slice(4, 6)}-${no.slice(-3)}-${String(++seq % 90 + 1).padStart(2, '0')}`;
   const items = JSON.stringify([{ id: product, sku: product.toUpperCase(), name: 'Demo item', quantity: qty, unitPrice: unit, selectedColor: 'Black', selectedSize: 'M' }]);
   run(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, project_no, client_id, price_state)
     VALUES (?1, 7, 'Demo client admin', 'hrt-admin@example.com', ?2, ?3, ?4, ?5, ?6, ?6, ?7, ?8, ?9)`, orderNo, items, qty, qty * unit, status, at, no, HRT, priceState);

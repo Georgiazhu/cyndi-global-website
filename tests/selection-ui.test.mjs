@@ -11,7 +11,8 @@ const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
 const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
 const read = (rel, base = PUBLIC) => readFileSync(new URL(rel, base), 'utf8');
 const portal = read('portal/dashboard/index.html');
-const adminPage = read('admin/project-workbench.html');
+const adminPage = ['admin/projects.html', 'admin/project.html', 'admin/admin-mockups.js', 'admin/admin-orders-panel.js', 'admin/admin-project.js'].map((f) => read(f)).join('\n'); // the pages that replaced the old workbench
+const newProjectJs = read('admin/admin-new-project.js');
 const adminTabs = read('admin/project-tabs.js');
 const tab = read('portal/dashboard/shortlist-tab.js');
 const stripComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1');
@@ -56,26 +57,23 @@ test('portal: preview data is not loaded by the page and uses the real response 
 });
 
 // ---------------------------------------------------------------- E: admin
-test('admin: the old 01 Shortlist pane, its picker and the customer pool editor are gone from the page', () => {
+test('admin: the old 01 Shortlist pane, its picker and the customer pool editor are gone; the old workbench is deleted', () => {
+  assert.ok(!existsSync(new URL('admin/project-workbench.html', PUBLIC)) || !/id="poolCard"|<main/.test(read('admin/project-workbench.html')), 'the workbench page is only a redirect stub');
   assert.ok(!/>01 Shortlist</.test(adminPage));
   assert.ok(!/publishShortlist|saveShortlist|setStage/.test(adminPage));
   assert.ok(!/id="pushSL"|id="saveSL"|id="picker"|pickerFilter|Pick from/.test(adminPage));
   assert.ok(!/action:'publishShortlist'/.test(adminPage));
-  assert.match(adminPage, /id="poolCard" hidden aria-hidden="true"/, 'pool editor hidden (D30)');
-  // close-legacy-gates: the old 02 Mockup pane is read-only history that points to the Mockups tab; the 03 pane keeps only the fee editor
-  // of existing orders (no "Create order", no "Confirm & push to client").
-  assert.match(adminPage, /data-tab="2"[^>]*>02 Mockup</);
-  assert.match(adminPage, /data-tab="3"[^>]*>03 Order & Activity</);
-  assert.ok(!/publishMockups|action:'createOrder'|id="saveMK"|id="pushMK"|Design mockups for client review|Create order(?! for client)|id="orderBtn"/.test(adminPage));
-  assert.match(adminPage, /Earlier designs \(read-only history\)/);
+  assert.ok(!/poolCard|saveCustomerShowcase|resetCustomerShowcase/.test(adminPage), 'no pool editor (D30)');
+  // close-legacy-gates: no "Create order" / "Confirm & push to client" / publishMockups any more; the fee editor of existing orders stays
+  assert.ok(!/publishMockups|action:'createOrder'|id="saveMK"|id="pushMK"|Design mockups for client review|id="orderBtn"/.test(adminPage));
+  assert.match(adminPage, /Earlier designs \(read-only/);
   assert.match(adminPage, /updateOrderPricing/);
 });
-test('admin: the create form (the only way to create a project) has the step 1 fields and sends them with the create call', () => {
-  for (const id of ['newQty', 'newNeededBy', 'newBudget', 'newCats', 'newCity', 'newBrief']) assert.match(adminPage, new RegExp(`id="${id}"`), id);
-  assert.match(adminPage, /post\(\{action:'createProject',customerId,title,brief,deliveryCity,\.\.\.extra\}\)/);
-  assert.doesNotMatch(adminPage, /method:'PATCH'/, 'no second write after the create');
-  assert.match(adminPage, /qtyEstimate=n/);
-  assert.match(adminPage, /Next: build its Showcase list/);
+test('admin: the New project drawer (the only way to create a project) has the step 1 fields and sends them with the create call', () => {
+  for (const id of ['np-title', 'np-brief', 'np-city', 'np-qty', 'np-date', 'np-budget']) assert.match(newProjectJs, new RegExp(`id: '${id}'`), id);
+  assert.match(newProjectJs, /action: 'createProject'/);
+  assert.doesNotMatch(newProjectJs, /method: 'PATCH'/, 'no second write after the create');
+  assert.match(newProjectJs, /out\.qtyEstimate = Number\(q\)/);
 });
 test('admin tabs: Showcase and Shortlist use the real routes; Shortlist stays read-only', () => {
   for (const needle of ["'/showcase'", "'/showcase/items'", "'/showcase/publish'", "'/showcase/unpublish'", "'/showcase/from-legacy'", "'/selection'", '/api/admin/shortlists?']) assert.ok(adminTabs.includes(needle), needle);

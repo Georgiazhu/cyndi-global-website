@@ -2500,7 +2500,7 @@ test('pages (P3): admin Users page (replaces Customers and Client users): nav li
   for (const needle of ['AdminAuth.require', "'closeShared'", "'extendShared'", "'setRole'", "'setStatus'", "'resetAccess'", "'resendInvite'", "'revokeInvite'", 'What can they do?', 'capabilityCatalog', 'lastAdmin', 'Keep at least one administrator', 'Shut down', 'Change expiry', 'confirm:true']) {
     assert.ok(page.includes(needle), needle);
   }
-  for (const f of ['inventory', 'logistics', 'orders', 'portal-projects', 'products', 'project-workbench', 'showcase']) {
+  for (const f of ['inventory', 'logistics', 'orders', 'portal-projects', 'products', 'showcase']) {
     assert.match(src(`${PUBLIC_DIR}/admin/${f}.html`), /href="\/admin\/users\.html"/, `${f}.html links to Users`);
   }
   // the new pages draw their header with the shell, whose navigation has the Clients & users entry

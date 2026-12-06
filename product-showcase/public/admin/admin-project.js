@@ -15,7 +15,6 @@
   var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order'];
   var STEP_NAMES = { brief: 'Brief', showcase: 'Showcase', shortlist: 'Shortlist', mockups: 'Mockups', order: 'Purchase order', invoice: 'Invoice' };
   var STATE_TEXT = { done: 'Done', current: 'Action needed', waiting: 'Pending client', locked: 'Not yet', unavailable: 'Not available yet' };
-  var WORKBENCH_TAB = { mockups: 'mockups', order: 'orders' };
   var CLOSED_PHASES = ['ORDER_CONFIRMED', 'COMPLETED', 'CANCELLED'];
   var PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
   var ERROR_TEXT = {
@@ -38,7 +37,6 @@
     return out;
   }
   function stepHref(no, step) { return '/admin/project.html?project=' + encodeURIComponent(no) + (step ? '&step=' + encodeURIComponent(step) : ''); }
-  function workbenchHref(no, step) { return '/admin/project-workbench.html#project=' + encodeURIComponent(no) + (WORKBENCH_TAB[step] ? '&tab=' + WORKBENCH_TAB[step] : ''); } // same scheme as CyndiAdminShell.workbenchUrl
   // What the confirm dialog says each action does (the effect, in one or two sentences).
   function confirmCopy(action, data) {
     var no = data && data.project ? data.project.projectNo : '';
@@ -274,5 +272,5 @@
     function begin() { return load(); }
     return { begin: begin, load: load, state: st, render: render };
   }
-  global.CyndiAdminProject = { start: start, parseQuery: parseQuery, stepHref: stepHref, workbenchHref: workbenchHref, confirmCopy: confirmCopy, ERROR_TEXT: ERROR_TEXT };
+  global.CyndiAdminProject = { start: start, parseQuery: parseQuery, stepHref: stepHref, confirmCopy: confirmCopy, ERROR_TEXT: ERROR_TEXT };
 })(typeof window !== 'undefined' ? window : globalThis);

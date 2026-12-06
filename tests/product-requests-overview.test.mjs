@@ -88,7 +88,7 @@ test('landing card: a table with client, project link to the Showcase tab, produ
   const row = b.root.querySelector('tr[data-request-id]');
   const text = row.textContent;
   for (const s of ['Acme', 'PRJ-26-002', 'Mug 2', 'MUG-2', 'Dana', '2026-11-24 10:05']) assert.ok(text.includes(s), s);
-  assert.equal(row.querySelector('a').attrs.href, '/admin/project-workbench.html#project=PRJ-26-002&tab=showcase', 'no shell in this page: the workbench link (the project page link comes from CyndiAdminShell.projectUrl)');
+  assert.equal(row.querySelector('a').attrs.href, '/admin/project.html?project=PRJ-26-002&step=showcase&panel=requests', 'no shell in this page: the fallback link is the project page too (the shell builds the same link)');
   assert.equal(buttonsWithText(row, /^Add to project Showcase$/).length, 1); assert.equal(buttonsWithText(row, /^Dismiss$/).length, 1);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'the note is text, not markup');
   assert.deepEqual(b.calls.map((c) => c.url), ['/api/admin/product-requests?list=1&status=pending&limit=20&offset=0']);
@@ -123,28 +123,14 @@ test('full list: client and project filters go to the query, newest first paging
   assert.ok(b.calls.pop().url.includes('project=PRJ-26-002'));
   assert.equal(buttonsWithText(b.root, /^Older$/).length, 1);
 });
-test('nav badge: a Requests link after Projects with the pending count, hidden at 0 and on errors, nothing while signed out or in preview', async () => {
-  const calls = [];
-  const mkB = async (resp, extra) => { const b = page(); b.sandbox.setTimeout = () => 0; b.sandbox.fetch = (u) => { calls.push(u); return Promise.resolve(resp); }; if (extra?.out) b.sandbox.AdminAuth.user = () => null; if (extra?.search) b.sandbox.location.search = extra.search; run(b, 'request-badge.js'); b.doc.listeners.filter((l) => l.type === 'DOMContentLoaded').forEach((l) => l.fn()); await flush(); return b; };
-  const ok = (total) => ({ ok: true, json: () => Promise.resolve({ total, projects: [] }) });
-  let b = await mkB(ok(3));
-  const links = b.nav.querySelectorAll('a'); assert.deepEqual(links.map((a) => a.textContent.replace(/\d+$/, '')), ['Projects', 'Requests']);
-  assert.equal(links[1].attrs.href, '/admin/product-requests.html'); assert.equal(links[1].querySelector('.rq-badge').textContent, '3');
-  assert.equal(calls[0], '/api/admin/product-requests');
-  b = await mkB(ok(250)); assert.equal(b.nav.querySelector('.rq-badge').textContent, '99+');
-  for (const r of [ok(0), { ok: false, json: () => Promise.resolve({}) }, ok('many')]) { b = await mkB(r); assert.equal(b.nav.querySelector('.rq-badge').hidden, true); }
-  calls.length = 0;
-  await mkB(ok(2), { out: true }); await mkB(ok(2), { search: '?preview=1' });
-  assert.equal(calls.length, 0);
-});
 test('wiring: the Dashboard mounts the request list on the card data, the full page loads the shell, polling is not faster than 60 s', () => {
   const dir = new URL('../product-showcase/public/admin/', import.meta.url);
   const idx = readFileSync(new URL('index.html', dir), 'utf8');
   assert.match(idx, /product-requests\.js/); assert.match(idx, /admin-dashboard\.js/);
   assert.match(readFileSync(new URL('admin-dashboard.js', dir), 'utf8'), /CyndiRequests\.mount\(holders\.requestsRoot[\s\S]*source:/);
   assert.match(readFileSync(new URL('product-requests.html', dir), 'utf8'), /full: true/);
-  for (const f of ['index.html', 'products.html', 'orders.html', 'users.html', 'projects.html', 'project-workbench.html', 'showcase.html', 'inventory.html', 'logistics.html', 'portal-projects.html', 'product-requests.html', 'settings.html']) {
-    assert.match(readFileSync(new URL(f, dir), 'utf8'), /admin-shell\.js\?v=d1"><\/script>/, f);
+  for (const f of ['index.html', 'products.html', 'orders.html', 'users.html', 'projects.html', 'showcase.html', 'inventory.html', 'logistics.html', 'portal-projects.html', 'product-requests.html', 'settings.html']) {
+    assert.match(readFileSync(new URL(f, dir), 'utf8'), /admin-shell\.js\?v=e1"><\/script>/, f);
   }
   const code = readFileSync(new URL('admin-shell.js', dir), 'utf8');
   assert.match(code, /POLL_MS = 60000/); assert.match(code, /MIN_GAP_MS = 60000/); assert.ok(!/innerHTML/.test(code));

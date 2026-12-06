@@ -650,13 +650,12 @@ test('create order for client: a project that already has an order takes another
   assert.equal(y.orders().length, 0);
   assert.equal(snapshot(y.sqlite), before);
 });
-test('create order for client: the admin page has the button (disabled with the reason unless the project is at MOCKUP_APPROVED) and the confirm dialog with unit price inputs', () => {
-  const page = readFileSync(new URL('../product-showcase/public/admin/project-workbench.html', import.meta.url), 'utf8');
-  assert.match(page, /id="createForClient"'\+\(gate\.ok\?'':' disabled'\)/);
-  assert.match(page, /Waiting for the client to approve all mockups/);
-  assert.match(page, /p\.phase==='MOCKUP_APPROVED'\|\|p\.phase==='ORDER_CONFIRMED'/);
-  assert.match(page, /action:'previewClientOrder'/); assert.match(page, /action:'createOrderForClient'/);
-  assert.match(page, /data-up=/); assert.match(page, /data-q=/); assert.match(page, /Mark project as completed/);
+test('create order for client: the project page has the button (disabled with the reason unless the server says the project can create) and the confirm dialog with unit price inputs', () => {
+  const page = readFileSync(new URL('../product-showcase/public/admin/admin-orders-panel.js', import.meta.url), 'utf8');
+  assert.match(page, /if \(!data\.canCreate\) \{ create\.disabled = true;/);
+  assert.match(page, /data\.gate\.message/);
+  assert.match(page, /admin\('previewClientOrder'/); assert.match(page, /createOrderForClient/);
+  assert.match(page, /data-up/); assert.match(page, /data-q/); assert.match(page, /Mark project completed/);
   assert.match(page, /Created by Cyndi on behalf of/);
   // the Portal marks such an order in the project's Purchase order step (project-views.js), not on a separate Purchase Orders tab
   const portal = readFileSync(new URL('../product-showcase/public/portal/dashboard/project-views.js', import.meta.url), 'utf8');

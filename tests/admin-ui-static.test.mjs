@@ -2,7 +2,7 @@
 // no innerHTML with server data in the new scripts, the page skeletons. Run: node --test tests/admin-ui-static.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { readdirSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 
 const DIR = new URL('../product-showcase/public/admin/', import.meta.url);
 const read = (f) => readFileSync(new URL(f, DIR), 'utf8');
@@ -52,21 +52,23 @@ test('page skeletons: Dashboard, Projects and Settings are new-style pages (head
     assert.match(page, /<body class="as-page" data-as-page/, f);
     assert.match(page, /<meta name="viewport" content="width=device-width,initial-scale=1">/, f);
     assert.match(page, /<meta name="robots" content="noindex,nofollow">/, f);
-    assert.match(page, /<link rel="stylesheet" href="\/admin\/admin-ui\.css\?v=d1">/, f);
+    assert.match(page, /<link rel="stylesheet" href="\/admin\/admin-ui\.css\?v=e1">/, f);
     assert.match(page, /AdminAuth\.require\(/, f);
     assert.doesNotMatch(page, /\son(click|change|submit|load|error)\s*=/i, f);
   }
   assert.match(read('index.html'), /data-as-feeds-badges/, 'the Dashboard feeds the badges itself');
   assert.match(read('projects.html'), /id="newProject"/, 'creating a project stays reachable (the New project drawer)');
-  assert.match(read('projects.html'), /admin-new-project\.js\?v=d1/);
+  assert.match(read('projects.html'), /admin-new-project\.js\?v=e1/);
 });
 
-test('the old project page is kept as the workbench and still has every old part; old URLs and pages are untouched', () => {
+test('old URLs: the workbench, customers and client-users pages are redirect stubs; the badge scripts and the workbench wiring are deleted', () => {
   const w = read('project-workbench.html');
-  assert.match(w, /<title>Project workbench/);
-  assert.match(w, /project-tabs\.js/);
-  assert.match(w, /\/portal\/dashboard\/tabs\.css/);
+  assert.match(w, /location\.replace\('\/admin\/projects\.html' \+ location\.search \+ location\.hash\)/);
+  assert.doesNotMatch(w, /<script src=/, 'the stub loads no script');
   for (const f of ['customers.html', 'client-users.html']) assert.match(read(f), /location\.replace\('\/admin\/users\.html'/);
+  for (const f of ['mockup-badge.js', 'request-badge.js']) assert.ok(!existsSync(new URL(f, DIR)), f + ' is deleted');
+  const tabs = read('project-tabs.js');
+  assert.doesNotMatch(tabs, /getElementById\('(detail|projList|tabBody)'\)|todoCard|previewCard|openFromHash|MutationObserver/, 'the legacy page wiring is gone');
 });
 test('project.html: Portal panel styles first, admin-ui.css last, the panel scripts in order, one ?v= token on every admin script it loads, project-tabs.js included', () => {
   const page = read('project.html');
@@ -75,17 +77,15 @@ test('project.html: Portal panel styles first, admin-ui.css last, the panel scri
   assert.match(page, /<meta name="viewport" content="width=device-width,initial-scale=1">/);
   assert.doesNotMatch(page, /\son(click|change|submit|load|error)\s*=/i);
   const css = [...page.matchAll(/<link rel="stylesheet" href="([^"]+)"/g)].map((m) => m[1]);
-  assert.deepEqual(css, ['/portal/dashboard/tabs.css', '/admin/admin-ui.css?v=d1'], 'tabs.css first, admin-ui.css last');
+  assert.deepEqual(css, ['/portal/dashboard/tabs.css', '/admin/admin-ui.css?v=e1'], 'tabs.css first, admin-ui.css last');
   const js = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1].replace(/\?v=\w+$/, ''));
   assert.deepEqual(js, ['/admin/admin-auth.js', '/admin/admin-shell.js', '/admin/admin-steps.js', '/portal/dashboard/tabs-common.js', '/portal/dashboard/item-views.js',
     '/admin/project-tabs.js', '/admin/admin-brief-panel.js', '/admin/admin-mockups.js', '/admin/admin-shipments-panel.js', '/admin/admin-orders-panel.js', '/admin/admin-project.js']);
-  for (const m of page.matchAll(/<script src="\/admin\/(?!admin-auth)([^"?]+)(\?v=\w+)?"/g)) assert.equal(m[2], '?v=d1', m[1]);
+  for (const m of page.matchAll(/<script src="\/admin\/(?!admin-auth)([^"?]+)(\?v=\w+)?"/g)) assert.equal(m[2], '?v=e1', m[1]);
   assert.match(page, /AdminAuth\.require\(/);
 });
-test('the old workbench and the project page load the same project-tabs.js version token', () => {
-  const tok = (f) => /project-tabs\.js\?v=(\w+)/.exec(read(f))[1];
-  assert.equal(tok('project.html'), tok('project-workbench.html'));
-  assert.equal(tok('project.html'), 'd1');
+test('project.html loads project-tabs.js with the shared version token', () => {
+  assert.equal(/project-tabs\.js\?v=(\w+)/.exec(read('project.html'))[1], 'e1');
 });
 test('project page styles: stepper states, panel grid, the 860 px stacking and the 1100 px single column', () => {
   const css = read('admin-ui.css');

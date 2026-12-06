@@ -73,7 +73,7 @@ WHEN NEW.status = 'approved' AND OLD.status <> 'approved' AND NEW.picked_option_
 BEGIN SELECT RAISE(ABORT, 'MOCKUP_PICK_REQUIRED'); END;
 -- VERIFICATION (read-only). found must equal expected.
 SELECT 'D edge trigger with the undo-approval edge' AS check_name, COUNT(*) AS found, 1 AS expected
-  FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_mockups_edges' AND sql LIKE '%OLD.status = ''approved'' AND NEW.status = ''submitted''%'
+  FROM sqlite_master WHERE type = 'trigger' AND name = 'trg_mockups_edges' AND instr(sql, 'OLD.status = ''approved'' AND NEW.status = ''submitted''') > 0
 UNION ALL
 SELECT 'D option triggers', COUNT(*), 7
   FROM sqlite_master WHERE type = 'trigger' AND name IN ('trg_mockup_options_ins', 'trg_mockup_options_upd', 'trg_mockup_options_del',

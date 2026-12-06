@@ -117,8 +117,8 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css(\?v=\w+)?"/);
   for (const f of ['tabs-common.js', 'project-views.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
   assert.ok(!/preview-data/.test(page), 'preview data must not be referenced by the page');
-  const admin = readFileSync(new URL('admin/project-workbench.html', PUBLIC), 'utf8');
-  assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js(\?v=\w+)?"><\/script>/);
+  const admin = readFileSync(new URL('admin/project.html', PUBLIC), 'utf8');
+  assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js(\?v=\w+)?"><\/script>\s*<script src="\/admin\/project-tabs\.js(\?v=\w+)?"><\/script>/);
   assert.ok(!/preview-data/.test(admin));
 });
 
@@ -464,30 +464,35 @@ test('preview mode: off by default; on with ?preview=1 it makes no network call 
 
 // ---------------------------------------------------------------- admin project tabs
 async function adminPage({ routes, current = 'PRJ-26-002', search = '' } = {}) {
-  const state = { current, projects: [{ id: 'PRJ-26-002', title: 'Summit', customerId: 7, shortlist: [] }], customers: [{ id: 7, clientId: 7, name: 'A' }], showcase: { products: [{ sku: 'A-1', name: 'Alpha' }] } };
   const authCalls = [];
-  const ctx = boot({ page: 'admin', search, files: ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'], state, routes, globals: { AdminAuth: { requireLogin: () => authCalls.push('login') } } });
-  ctx.T._adminTabs.sync();
+  const ctx = boot({ page: 'admin', search, files: ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'], routes, globals: { AdminAuth: { requireLogin: () => authCalls.push('login') } } });
   ctx.authCalls = authCalls;
-  ctx.open = async (name) => { click(ctx.nodes.tabs.children.find((b) => b.attrs['data-ptab'] === name)); await flush(); };
+  const proj = { no: current, name: 'Summit', clientId: 7, catalog: [{ sku: 'A-1', name: 'Alpha' }] };
+  // the project page mounts a panel into a holder with class tb-adm (admin-project.js)
+  ctx.open = async (name) => {
+    T_clear(ctx.nodes.tabBody);
+    const holder = ctx.doc.createElement('div'); holder.setAttribute('class', 'tb-adm'); ctx.nodes.tabBody.appendChild(holder);
+    ctx.T.adminPanels[name](holder, proj, name === 'showcase' ? {} : undefined);
+    await flush();
+  };
   ctx.body = () => ctx.nodes.tabBody;
   return ctx;
 }
-
-test('admin: three tabs are added; Showcase, Shortlist and Mockups end in "Not available yet" without endpoints', async () => {
+const T_clear = (n) => { while (n.firstChild) n.removeChild(n.firstChild); };
+test('admin panels: Showcase and Shortlist are exported for the project page; the old page wiring is gone; each ends in "Not available yet" without endpoints', async () => {
   const c = await adminPage({ routes: () => ({ status: 404, json: {} }) });
-  const tabs = c.nodes.tabs.children.filter((b) => b.attrs['data-ptab']).map((b) => b.attrs['data-ptab']);
-  assert.deepEqual(tabs, ['showcase', 'shortlist', 'mockups']);
-  for (const name of tabs) {
+  assert.deepEqual(Object.keys(c.T.adminPanels).sort(), ['shortlist', 'showcase']);
+  assert.equal(c.T._adminTabs, undefined); assert.equal(c.T._adminTodo, undefined);
+  assert.ok(!c.nodes.tabs.children.some((b) => b.attrs && b.attrs['data-ptab']), 'no tab buttons are injected into a page');
+  for (const name of ['showcase', 'shortlist']) {
     await c.open(name);
     assert.match(c.body().textContent, /Not available yet/, name);
     assert.ok(buttonsWithText(c.body(), /^Retry$/).length);
   }
   assert.ok(c.calls.some((x) => x.url === '/api/admin/projects/PRJ-26-002/showcase'));
   assert.ok(c.calls.some((x) => x.url === '/api/admin/projects/PRJ-26-002/selection'));
-  assert.ok(c.calls.some((x) => x.url === '/api/admin/mockups?projectNo=PRJ-26-002'));
+  assert.ok(!c.calls.some((x) => /mockup-todos|product-requests\?|\/api\/admin\/product-requests$/.test(x.url) && x.method === 'GET' && x.url === '/api/admin/product-requests'), 'no request-count poll of its own');
 });
-
 test('admin Showcase tab: ONE list per project (draft/published chip, Publish or Unpublish, add and remove a product); no versions, no reuse marker', async () => {
   let list = { showcase: { status: 'published', publishedAt: '2026-11-08T12:00:00.000Z' }, items: [{ sku: 'A-1', name: 'Alpha', note: 'hero' }, { sku: 'B-2', name: 'Beta', note: '' }] };
   const c = await adminPage({ routes: (url, method) => {
@@ -538,50 +543,15 @@ test('admin Shortlist is read-only: no confirm, edit or reopen; shows confirmati
   }
   assert.match(confirmed.body().textContent, /Confirmed \(revision 2\)\. Mockups can start\. Confirmed by Fei on 2026-11-18 14:30\. Fingerprint a41f09c2/);
   assert.doesNotMatch(confirmed.body().textContent, /Version history|Superseded/);
-  // "All projects of this client"
-  const all = await adminPage({ routes: (u) => (u.startsWith('/api/admin/shortlists') ? J({ projects: [project([sheet()])] }) : J({ sheet: null })) });
-  await all.open('shortlist');
-  const cb = allNodes(all.body()).find((n) => n.tag === 'input' && n.attrs.type === 'checkbox');
-  cb.checked = true; fire(cb, 'change'); await flush();
-  assert.ok(all.calls.some((x) => x.url === '/api/admin/shortlists?clientId=7'));
-  assert.match(all.body().textContent, /Q4 Kit/);
+  // the project page shows one project; the all-projects view of a client is the Projects list filter (GET /api/admin/shortlists stays for it)
+  assert.ok(!allNodes(draft.body()).some((n) => n.tag === 'input' && n.attrs.type === 'checkbox'), 'no "All projects of this client" box on the project page');
 });
 
 const adminGroup = (mockups, extra = {}) => ({ project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', clientId: 1 }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false, progress: { ready: 0, total: mockups.length }, mockups, removed: [], assets: [], ...extra });
-test('admin Mockups: no approve or return; upload and submit are blocked before Gate 1; upload and submit exist for a todo mockup', async () => {
-  const blocked = await adminPage({ routes: () => J({ groups: [adminGroup([mockVersion({ id: 5, status: 'todo', round: 0, files: [] })], { selectionConfirmed: false, selectionStatus: 'draft' })] }) });
-  await blocked.open('mockups');
-  assert.match(blocked.body().textContent, /Shortlist is not confirmed yet \(Gate 1\)/);
-  assert.equal(buttonsWithText(blocked.body(), /^Upload file$/).length, 0, 'no upload before Gate 1');
-  const ok = await adminPage({ routes: (u, m) => (m === 'GET' ? J({ groups: [adminGroup([mockVersion({ id: 303, status: 'todo', round: 0, files: [] }), mockVersion()], { assets: [{ id: 1, name: 'logo.png', by: 'Megan' }] })] }) : J({ error: 'Shortlist not confirmed', code: 'GATE1_NOT_CONFIRMED' }, 409)) });
-  await ok.open('mockups');
-  assert.ok(buttonsWithText(ok.body(), /^Upload file$/).length === 1 && buttonsWithText(ok.body(), /^Submit round 1 to client$/)[0].disabled === true, 'submit needs a file first');
-  assert.ok(!buttonsWithText(ok.body(), /Approve|Return|Push|Reply/i).length);
-  assert.match(ok.body().textContent, /Client brand assets \(read-only\)/);
-  click(buttonsWithText(ok.body(), /^Check for new products$/)[0]); await flush();
-  assert.match(ok.body().textContent, /Shortlist is not confirmed yet \(Gate 1\)/, 'server error is shown');
-  assert.deepEqual(ok.calls.filter((x) => x.method !== 'GET').map((x) => [x.url, x.body]), [['/api/admin/mockups/ensure', { projectNo: 'PRJ-26-002' }]]);
-});
-test('admin: clicking one of the page\'s own tabs forgets our tab; preview card needs no project or network', async () => {
-  const c = await adminPage({ routes: () => J({ versions: [] }) });
-  await c.open('showcase');
-  assert.equal(c.T._adminTabs.state.tab, 'showcase');
-  click(c.nodes.tabs.children[0]);
-  assert.equal(c.T._adminTabs.state.tab, null);
-  const p = await adminPage({ current: '', search: '?preview=1', routes: () => { throw new Error('network used in preview'); } });
-  await flush();
-  const card = p.doc.body.querySelector('#tbPreviewCard');
-  assert.ok(card, 'preview card exists');
-  assert.equal(p.calls.length, 0);
-  assert.match(card.textContent, /Waiting for client to confirm|Confirmed/);
-  assert.match(html(p.doc.body), /PREVIEW – sample data, not saved/);
-});
-
 // ---------------------------------------------------------------- item views reuse the existing Portal / admin item markup
 const has = (n, ...cls) => cls.every((c) => n.hasClass(c));
 const byTag = (root, tag) => allNodes(root).filter((n) => n.tag === tag);
 const PAGE = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
-const ADMIN_PAGE = readFileSync(new URL('admin/project-workbench.html', PUBLIC), 'utf8');
 
 test('item views: every class the shared helpers use for one item is defined by the existing page (reuse, not a new look)', () => {
   const views = src('portal/dashboard/item-views.js') + src('portal/dashboard/tabs-common.js');
@@ -598,10 +568,9 @@ test('item views: every class the shared helpers use for one item is defined by 
   // (the old openShortlist row and its inline Remove button were retired in S3a; the shared row keeps their classes)
   // close-legacy-gates: the old Mockup page of index.html (thumb MK, PDF link, mkFile upload) is retired; the classes stay defined in the CSS above.
   assert.doesNotMatch(PAGE, /id="mkFile"|id="view-mockup"/);
-  // Admin: the admin page's own classes.
-  const adminCss = ADMIN_PAGE.match(/<style>([\s\S]*?)<\/style>/)[1];
-  for (const sel of ['.thumb{', '.pill{', '.pill.done{', '.pill.s1{', '.pill.s2{', 'button.line{', 'button.sm{', '.msg.ok', '.msg.err', '.hint']) assert.ok(adminCss.includes(sel), `projects.html must define ${sel}`);
-  assert.match(ADMIN_PAGE, /<img class="thumb" src="'\+esc\(o\.image\)\+'">/);
+  // Admin: the project page hosts the panels in .as-panel .tb-adm; admin-ui.css gives the old page's plain classes their look there.
+  const adminCss = readFileSync(new URL('admin/admin-ui.css', PUBLIC), 'utf8');
+  for (const sel of ['.tb-adm .thumb{', '.tb-adm .pill{', '.tb-adm .pill.done{', '.tb-adm .pill.s1{', '.tb-adm .pill.s2{', '.tb-adm button.line{', '.tb-adm button.sm{', '.tb-adm .msg.ok', '.tb-adm .msg.err', '.tb-adm .hint']) assert.ok(adminCss.includes(sel), `admin-ui.css must define ${sel}`);
   // The old tab-level chip classes are gone; nothing renders a bespoke item look any more.
   const css = src('portal/dashboard/tabs.css');
   for (const gone of ['.tb-thumb{', '.tb-file{', '.tb-ph{', '.tb-assetlist', '.tb-chip-ok', '.tb-decision']) assert.ok(!css.includes(gone), `tabs.css must no longer define ${gone}`);
@@ -814,13 +783,6 @@ test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.
   assert.ok(has(body.querySelector('tbody img'), 'thumb'));
   assert.ok(!body.querySelector('.section') && !body.querySelector('.link-btn') && !body.querySelector('.btn'));
   assert.ok(body.querySelector('.tb-tablewrap table'));
-  await c.open('mockups');
-  body = c.body();
-  assert.ok(body.querySelector('.pill.tb-warn') && body.querySelector('.pill.s2'), 'returned and todo pills');
-  assert.ok(body.querySelector('.msg.err'), 'returned decision uses the page .msg.err');
-  assert.equal(body.querySelector('.tb-vcard .tb-latestimg').attrs.src, '/api/admin/mockup-files/1');
-  assert.ok(!body.querySelector('.btn') && !body.querySelector('.info'));
-  assert.match(body.querySelector('.tb-assets').textContent, /logo\.png/); assert.match(body.querySelector('.tb-assets').textContent, /by Megan/);
 });
 test('Shortlist review: one row per product with a Products tile; a designer edits the draft but Submit to Cyndi is greyed with the reason; the admin submits', async () => {
   const lines = [

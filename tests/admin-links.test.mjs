@@ -12,9 +12,9 @@ const ADMIN = new URL('../product-showcase/public/admin/', import.meta.url);
 const exists = (p) => existsSync(new URL(p.replace(/^\/admin\//, ''), ADMIN));
 const STEPS = ['brief', 'showcase', 'shortlist', 'mockups', 'order'];
 const EXTRAS = [{}, { mockup: 3 }, { order: 'ORD-26-002-01' }, { panel: 'requests' }, { mockup: 3, anchor: 'thread' }];
-// the hash the old workbench understands: the regular expression of openFromHash in project-tabs.js
-const tabsSrc = readFileSync(new URL('project-tabs.js', ADMIN), 'utf8');
-const hashRe = new RegExp(/var m = \/(.+?)\/\.exec\(String\(\(global\.location/.exec(tabsSrc)[1]);
+// the old hash links (#project=PRJ-..&tab=...): the regular expression of oldHashTarget in admin-projects.js, which sends them to the project page
+const listSrc = readFileSync(new URL('admin-projects.js', ADMIN), 'utf8');
+const hashRe = new RegExp(/var m = \/(.+?)\/\.exec\(h\);/.exec(listSrc)[1]);
 
 function shell(shipped = {}) {
   const b = boot({ page: 'admin', files: [], globals: { AdminAuth: { user: () => null } } });
@@ -23,16 +23,16 @@ function shell(shipped = {}) {
   return b.sandbox.CyndiAdminShell;
 }
 
-test('phase A: every project link from every step and extra opens an existing page; workbench hashes match the old page regular expression', () => {
+test('phase A: every project link from every step and extra opens an existing page; no link points at the deleted workbench', () => {
   const S = shell();
   for (const step of STEPS) for (const extra of EXTRAS) {
     const url = S.projectUrl('PRJ-26-002', step, extra);
     const [pathAndQuery, hash = ''] = url.split('#');
     const path = pathAndQuery.split('?')[0];
     assert.ok(exists(path), `${url}: ${path} exists`);
-    if (path.endsWith('project-workbench.html')) assert.match('#' + hash, hashRe, url);
+    assert.ok(!path.endsWith('project-workbench.html'), url);
   }
-  assert.ok(hashRe.test('#project=PRJ-26-002&tab=orders'), 'the workbench accepts tab=orders');
+  assert.ok(hashRe.test('#project=PRJ-26-002&tab=orders'), 'the list accepts the old tab=orders hash');
 });
 
 test('every footer link of a card opens an existing page with filter keys the list understands', () => {
@@ -64,18 +64,15 @@ test('later phases: a step in SHIPPED_STEPS links to project.html, so SHIPPED_ST
   const shipped = Object.keys(shell().SHIPPED_STEPS);
   if (shipped.length) assert.ok(exists('/admin/project.html'), `SHIPPED_STEPS names ${shipped} but project.html does not exist`);
 });
-test('phase B: every step opens project.html; the Mockups and Purchase order placeholders link to workbench hashes the old page understands', () => {
+test('phase B: every step opens project.html; no helper builds a workbench link any more', () => {
   const S = shell({ brief: true, showcase: true, shortlist: true, mockups: true, order: true });
   for (const step of STEPS) for (const extra of EXTRAS) {
     const url = S.projectUrl('PRJ-26-002', step, extra);
     assert.ok(url.startsWith('/admin/project.html?project=PRJ-26-002&step=' + step), url);
     assert.ok(exists(url.split('?')[0]), url);
   }
-  for (const step of [undefined, 'brief', 'showcase', 'shortlist', 'mockups', 'order']) {
-    const url = S.workbenchUrl('PRJ-26-002', step);
-    assert.ok(exists(url.split('#')[0]), url);
-    assert.match(url.slice(url.indexOf('#')), hashRe, url);
-  }
+  assert.equal(S.workbenchUrl, undefined);
+  assert.equal(S.projectUrl('PRJ-26-002', 'invoice'), '/admin/project.html?project=PRJ-26-002', 'a step without a tab opens the default step');
   assert.equal(S.projectUrl('PRJ-26-002'), '/admin/project.html?project=PRJ-26-002');
   assert.deepEqual(Object.keys(shell().SHIPPED_STEPS).sort(), ['brief', 'mockups', 'order', 'shortlist', 'showcase']);
   const page = readFileSync(new URL('admin-project.js', ADMIN), 'utf8');
