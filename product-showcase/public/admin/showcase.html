@@ -721,7 +721,7 @@ function openEditor(id){
     +'<div id="e_sc_preview" style="margin-top:10px"></div>'
     +'<div class="field" style="margin-top:10px"><label>Size chart image URLs (one per line)</label><textarea id="e_sc_url">'+esc((p.sizeChart||[]).join('\n'))+'</textarea></div>'
     +'</div>'
-    +'<div class="preview"><div class="preview-head">Price options · label is the text shown on the card (size / style)</div><div id="e_pricing"></div>'
+    +'<div class="preview"><div class="preview-head">Price options · label only when it adds info (e.g. Blank / Black); sizes are already shown above</div><div id="e_pricing"></div>'
     +'<button class="ghost small" id="e_addprice" type="button">+ Add price tier</button></div>'
     +'<div class="grid2">'
     +'<div class="field"><label>Price includes (decoration)</label><input id="e_pi" value="'+esc(p.priceIncludes||'')+'"></div>'
@@ -808,7 +808,7 @@ function openEditor(id){
   function drawPricing(){
     $('e_pricing').innerHTML=state.pricing.map((t,i)=>
       '<div class="row" style="margin-bottom:6px">'
-      +'<input value="'+esc(t.label||'')+'" placeholder="Label (e.g. XS-5XL, One size)" data-pidx="'+i+'" data-pfield="label" style="width:200px">'
+      +'<input value="'+esc(t.label||'')+'" placeholder="Label (e.g. Blank, Black)" data-pidx="'+i+'" data-pfield="label" style="width:200px">'
       +'<input value="'+esc(t.price)+'" placeholder="Price" data-pidx="'+i+'" data-pfield="price" style="width:100px">'
       +'<button class="secondary small" data-pdel="'+i+'">✕</button></div>').join('')
       ||'<p class="hint">No price options yet.</p>';
