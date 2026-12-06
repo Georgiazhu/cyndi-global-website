@@ -14,15 +14,12 @@ const read = (rel) => readFileSync(new URL(rel, SHOWCASE), 'utf8');
 const sel = have ? await import(new URL('src/data/selection.js', SHOWCASE).href) : null;
 const pk = have ? await import(new URL('src/data/picking.js', SHOWCASE).href) : null;
 const ITEM = { productId: 'tee', colors: [{ id: 'black', name: 'Black' }, { id: 'navy', name: 'Navy' }], sizes: ['S', 'M', 'L'] };
-test('setLineQty: one update of one line with the draft revision; bad numbers never reach the network', { skip }, async () => {
-  const calls = [];
-  globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true, sheet: { status: 'draft', revision: 4, lines: [] } }) }; };
-  await pk.setLineQty('PRJ-26-004', 3, 25, 4);
-  assert.equal(calls[0].url, '/api/client/projects/PRJ-26-004/selection');
-  assert.equal(calls[0].init.method, 'PUT');
-  assert.deepEqual(JSON.parse(calls[0].init.body), { revision: 4, lines: [{ op: 'update', lineNo: 3, qty: 25 }] });
-  for (const [no, q] of [[0, 5], [3, 0], [3, 1.5], [3, 100001], ['3', 5]]) await assert.rejects(() => pk.setLineQty('PRJ-26-004', no, q, 4), { code: 'INVALID_INPUT' });
-  assert.equal(calls.length, 1);
+test('the Shortlist holds products only: no quantity helper, no colour x size grid module in the Showcase app', { skip }, () => {
+  assert.equal(pk.setLineQty, undefined);
+  assert.ok(!existsSync(new URL('src/data/pickgrid.js', SHOWCASE)), 'the grid moved to the Portal order drawer');
+  const app = read('src/App.jsx');
+  assert.ok(!/draftPcs|setLineQty|doSetQty|pcs`/.test(app), 'no piece counts in project mode');
+  assert.match(app, /const summaryRight = draftProducts > 0 \? `Your Shortlist: \$\{plural\(draftProducts, 'product'\)\}` : ''/);
 });
 test('project mode has no cart: no cart, order or checkout controls, the Shortlist button and drawer take their place', { skip }, () => {
   const app = read('src/App.jsx');
@@ -37,13 +34,14 @@ test('project mode has no cart: no cart, order or checkout controls, the Shortli
   const drawer = read('src/components/ShortlistDrawer.jsx');
   assert.match(drawer, /Shortlist · \{projectNo\}/);
   assert.match(drawer, /Review &amp; submit/);
-  assert.match(drawer, /est\. \$\{formatMoney\(t\.est\)\}/);
+  assert.ok(!/formatMoney|pcs|qty/.test(drawer.replace(/\/\*[\s\S]*?\*\//g, '')), 'no quantities or amounts on the Shortlist');
+  assert.match(drawer, /\{t\.products\} \{t\.products === 1 \? 'product' : 'products'\}/);
   assert.ok(!/checkout|shipping|payment|placeOrder/i.test(drawer.replace(/\/\*[\s\S]*?\*\//g, '')), 'no checkout in the Shortlist drawer');
-  assert.match(drawer, /onQty\(l, n\)/); assert.match(drawer, /onRemove\(l\)/);
+  assert.match(drawer, /onRemove\(l\)/);
 });
 test('project cards: all the product information of the normal card, one button, no ordering inputs', { skip }, () => {
   const card = read('src/components/ProjectProductCard.jsx');
-  assert.match(card, /'View'/); assert.match(card, /On shortlist · \$\{pick\.pcs\} \$\{pick\.pcs === 1 \? 'pc' : 'pcs'\} · Edit/); assert.match(card, /'Add to shortlist'/);
+  assert.match(card, /'View'/); assert.match(card, /'On shortlist · Edit'/); assert.match(card, /'Add to shortlist'/);
   assert.ok(!/<input|<select|<textarea|✓ Added|Optional: pick a colour|AddToCartDialog|PickButton/.test(card), 'no inline size, quantity or colour-pick fields, no cart');
   const det = read('src/components/CardDetails.jsx'); const parts = read('src/components/CardParts.jsx');
   for (const t of ['product.description', 'product.features', 'product.moq', 'product.leadTime', 'product.materials', 'product.spec', 'product.sizeChart', '<ColorSwatches', '<TierPills', 'product.priceNotes', 'product.priceIncludes', 'onOpenGallery']) assert.ok(det.includes(t), t);
@@ -64,32 +62,24 @@ test('project cards: all the product information of the normal card, one button,
   assert.ok(!existsSync(new URL('src/components/VariantFields.jsx', SHOWCASE)));
   assert.match(read('src/components/ProductCard.jsx'), /<AskCyndiButton ask=\{ask\} \/>/, 'the Catalog cards keep their layout, with Ask Cyndi instead of Add');
 });
-test('add drawer wiring: one right panel at a time; Confirm sends the difference with the draft revision; a stale draft asks for a new review', { skip }, () => {
+test('add drawer wiring: one right panel at a time; add, note and remove each send ONE request with the draft revision; a stale draft asks to check again', { skip }, () => {
   const app = read('src/App.jsx');
   assert.match(app, /useState\(null\) \/\/ null \| \{ type: 'shortlist' \} \| \{ type: 'add', productId \}/);
   assert.match(app, /panel\?\.type === 'add' && projectNo && projectCtx\?\.status === 'ready'/);
-  assert.match(app, /await applyOps\(no, ops, rev\)/);
-  assert.match(app, /changed in the meantime/); assert.match(app, /please review the quantities again/);
-  assert.match(app, /onRemoveAll=\{\(\) => applyProduct\(panel\.productId, lines\.map\(\(l\) => \(\{ op: 'remove', lineNo: l\.lineNo \}\)\)\)\}/);
+  assert.match(app, /const r = await send\(no, rev\)/);
+  assert.match(app, /changed in the meantime/); assert.match(app, /please check it again/);
+  assert.match(app, /onRemove=\{\(\) => productAction\(panel\.productId, \(no, rev\) => removeProduct\(no, \[line\.lineNo\], rev\)\)\}/);
   assert.match(app, /editable=\{editor && !confirmed\}/);
   const d = read('src/components/ProductPickDrawer.jsx');
-  for (const t of ['Back', 'Quantity prices', 'Enter a quantity to add', 'No changes', 'Below the minimum order of', 'Confirm and add to shortlist', 'Confirm changes', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Shortlist updated', ]) assert.ok(d.includes(t), t);
+  for (const t of ['Back', 'Add to shortlist', 'On shortlist', 'Save note', 'Remove from shortlist', 'Continue browsing', 'Open Shortlist', 'Added to your Shortlist', 'Note (optional)',
+    'Colours, sizes and quantities are chosen when you place a purchase order']) assert.ok(d.includes(t), t);
   assert.match(d, /role="dialog"/); assert.match(d, /aria-modal="true"/); assert.match(d, /Escape/);
   assert.match(d, /if \(!editable\)|!editable/, 'a read-only branch');
   assert.ok(!/dangerouslySetInnerHTML|innerHTML/.test(d));
-  assert.match(d, /showPrice \? tierPrice/, 'the est. amount only with price.view');
-  assert.match(d, /const tiers = showPrice \? tiersOf\(product\.pricing\) : \[\]/, 'tiers only with price.view');
-  assert.match(d, /aria-current=\{i === activeTier/, 'the tier that applies is marked');
-  assert.match(d, /\$\{diff\.total\} \$\{diff\.total === 1 \? 'pc' : 'pcs'\} × \$\{formatMoney\(unit\)\} = est\. /, 'pcs × unit = est. total');
-  assert.ok(!/view === 'confirm'|setView\('confirm'\)/.test(d), 'no separate confirmation view: the list sits below the inputs');
-  assert.ok(!/setReviewed|reviewed|>Review</.test(d), 'no Review button: the list is live');
-  assert.match(d, /setTimeout\(\(\) => setSettled\(sig\), 200\)/, 'debounced about 200 ms'); assert.match(d, /const showList = canReview && live/);
-  assert.match(d, /\{showList && \(/); assert.match(d, /disabled=\{!showList \|\| busy\}/, 'one primary button, disabled when nothing would change');
-  assert.match(d, /Note:/, 'the note is listed');
-  assert.match(d, /Math\.max\(Number\(product\.moq\) \|\| 0, tierMins\.length \? Math\.min\(\.\.\.tierMins\) : 0\)/, 'minimum = MOQ or the lowest tier, whichever is higher');
-  assert.match(d, /Below the minimum order of \{minOrder\} pcs; Cyndi will confirm the price\./); assert.ok(!/belowMin[^\n]*disabled/.test(d), 'a warning, never a block');
+  assert.ok(!/<input|type="number"|qty|tierPrice|formatMoney/.test(d), 'no quantity, size, tier or amount input in the add drawer');
+  assert.match(d, /maxLength=\{MAX_NOTE \+ 50\}/); assert.match(d, /A note can have at most \{MAX_NOTE\} characters\./);
+  assert.match(d, /if \(draftNote\.trim\(\)\) setView\('remove'\)/, 'a line with a note asks before it is removed');
   assert.match(d, /function Thumb/); assert.match(d, /onError=\{\(\) => setFailed\(true\)\}/, 'a broken header image becomes the neutral tile');
-  assert.ok(!/onApply\(/.test(d.slice(0, d.indexOf('onClick={confirm}') > 0 ? d.indexOf('const confirm') : 0)) || true);
 });
 test('applyOps: one PUT with the draft revision; no changes or more than 50 never reach the network', { skip }, async () => {
   const calls = [];
@@ -100,32 +90,6 @@ test('applyOps: one PUT with the draft revision; no changes or more than 50 neve
   assert.deepEqual(JSON.parse(calls[0].init.body), { revision: 4, lines: ops });
   for (const bad of [[], null, Array.from({ length: 51 }, () => ({ op: 'remove', lineNo: 1 }))]) await assert.rejects(() => pk.applyOps('PRJ-26-004', bad, 4), { code: 'INVALID_INPUT' });
   assert.equal(calls.length, 1);
-});
-const grid = have ? await import(new URL('src/data/pickgrid.js', SHOWCASE).href) : null;
-const L = (lineNo, colorId, colorName, size, qty, note = '') => ({ lineNo, productId: 'tee', colorId, colorName, size, qty, note });
-test('buildGrid / diffLines: new, changed, removed, note only, invalid, extra lines and the single-field product', { skip }, () => {
-  const g = grid.buildGrid(ITEM, []);
-  assert.deepEqual(g.rows.map((r) => r.id), ['black', 'navy']); assert.deepEqual(g.cols, ['S', 'M', 'L']); assert.deepEqual(g.extra, []);
-  const k = grid.keyOf;
-  let d = grid.diffLines({ productId: 'tee', grid: g, lines: [], values: { [k('navy', 'M')]: '50', [k('black', 'S')]: '' }, note: '', noteTouched: false });
-  assert.deepEqual(d.ops, [{ op: 'add', productId: 'tee', qty: 50, colorId: 'navy', size: 'M' }]); assert.deepEqual(d.text, ['Navy · M × 50 (new)']); assert.equal(d.total, 50);
-  const lines = [L(1, 'black', 'Black', 'S', 40), L(2, 'white', 'White', 'M', 10)];
-  const g2 = grid.buildGrid(ITEM, lines);
-  assert.deepEqual(g2.extra.map((l) => l.lineNo), [2], 'a line that fits no cell is kept as an extra row');
-  d = grid.diffLines({ productId: 'tee', grid: g2, lines, values: { [k('black', 'S')]: '30', [k('white', 'M')]: '0', [k('navy', 'M')]: '5' }, note: 'logo', noteTouched: true });
-  assert.deepEqual(d.ops, [{ op: 'update', lineNo: 1, qty: 30, note: 'logo' }, { op: 'remove', lineNo: 2 }, { op: 'add', productId: 'tee', qty: 5, colorId: 'navy', size: 'M', note: 'logo' }]);
-  assert.deepEqual(d.text, ['Black · S 40 → 30', 'Navy · M × 5 (new)', 'White · M removed']); assert.equal(d.total, 35);
-  d = grid.diffLines({ productId: 'tee', grid: g2, lines, values: { [k('black', 'S')]: '40', [k('white', 'M')]: '10' }, note: 'x', noteTouched: true });
-  assert.deepEqual(d.ops, [{ op: 'update', lineNo: 1, note: 'x' }, { op: 'update', lineNo: 2, note: 'x' }]); assert.equal(d.text[0], 'Black · S note updated');
-  d = grid.diffLines({ productId: 'tee', grid: g2, lines, values: { [k('black', 'S')]: '40', [k('white', 'M')]: '10' }, note: 'x', noteTouched: false });
-  assert.deepEqual(d.ops, [], 'untouched draft means no change');
-  for (const bad of ['-1', '2.5', 'abc', '100001']) assert.equal(grid.diffLines({ productId: 'tee', grid: g, lines: [], values: { [k('navy', 'M')]: bad }, note: '', noteTouched: false }).invalid, true, bad);
-  const g3 = grid.buildGrid({ productId: 'pad', colors: [], sizes: [] }, []);
-  d = grid.diffLines({ productId: 'pad', grid: g3, lines: [], values: { [k('', '')]: '12' }, note: '', noteTouched: false });
-  assert.deepEqual(d.ops, [{ op: 'add', productId: 'pad', qty: 12 }]); assert.deepEqual(d.text, ['Quantity × 12 (new)']);
-  assert.equal(grid.sizeLabel('OS'), 'One size'); assert.equal(grid.sizeLabel('M'), 'M');
-  const gos = grid.buildGrid({ productId: 'cap', colors: [{ id: 'black', name: 'Black' }], sizes: ['OS'] }, []);
-  assert.deepEqual(grid.diffLines({ productId: 'cap', grid: gos, lines: [], values: { [k('black', 'OS')]: '30' }, note: '', noteTouched: false }).text, ['Black · One size × 30 (new)']);
 });
 test('full-page project mode: a header bar with Back to PRJ-.., the title and number and a read-only mini stepper; no frame mode is left', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx');
@@ -180,7 +144,7 @@ test('project summary line: one muted line instead of the cover (no eyebrow, big
   const app = read('src/App.jsx');
   assert.match(app, /<ProjectHero left=\{summaryLeft\} right=\{summaryRight\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\)\}\s*\{mode === 'catalog' && \(\s*<CatalogHeader/, 'the Catalog has its own slim header');
   assert.match(app, /Delivery target \$\{projectCtx\.neededBy\}/); assert.match(app, /Curated by Cyndi \$\{String\(projectCtx\.publishedAt\)\.slice\(0, 10\)\}/);
-  assert.match(app, /Your Shortlist: \$\{plural\(draftProducts, 'product'\)\} · \$\{draftPcs\.toLocaleString\('en-US'\)\} pcs/);
+  assert.match(app, /Your Shortlist: \$\{plural\(draftProducts, 'product'\)\}`/);
   const hero = read('src/components/ProjectHero.jsx');
   assert.ok(!/Project Showcase<|pm-eyebrow|pm-stat|<h1/.test(hero), 'no eyebrow, title or tiles'); assert.match(hero, /left\.filter\(Boolean\)/); assert.match(hero, /parts\.join\(' · '\)/);
   assert.match(read('src/index.css'), /\.pm \.pm-summary-in \{[^}]*min-height: 40px; font-size: 13px; color: #6b7280/);
@@ -219,17 +183,11 @@ test('a product without photographs: the image area is only the "Image pending" 
   const gm = read('src/components/GalleryModal.jsx');
   assert.match(gm, /\{images\.length > 1 && \(/, 'prev / next only with several photographs');
 });
-test('add drawer: wide on desktop, compact grid, stacked blocks under 700 px, helper text without Review', { skip }, () => {
-  const d = read('src/components/ProductPickDrawer.jsx'); const css = read('src/index.css');
-  assert.match(css, /\.pm \.sc-drawer\.sc-wide \{ width: min\(760px, 92vw\)/); assert.match(d, /sc-drawer sc-wide/);
-  assert.match(d, /h-9 w-14/, 'inputs 56 x 36 px'); assert.match(d, /title=\{r\.name\}/, 'long colour names truncate with a tooltip');
-  assert.match(css, /th\.sc-colname \{ position: sticky; left: 0/, 'sticky colour column');
-  assert.match(css, /@media \(max-width: 699px\)[\s\S]*td\.sc-cell::before \{ content: attr\(data-size\)/, 'stacked layout with size labels');
-  assert.match(d, /data-size=/);
-  assert.ok(d.includes('Enter a quantity for each colour and size you want.') && d.includes('Change the quantities you want.'));
-  assert.ok(!/then review/.test(d));
+test('add drawer: the normal drawer width (no grid any more), the colours and sizes the product comes in are listed', { skip }, () => {
+  const d = read('src/components/ProductPickDrawer.jsx');
+  assert.ok(!/sc-wide|sc-matrix|data-size=/.test(d));
+  assert.match(d, /Colours: /); assert.match(d, /Sizes: /); assert.match(d, /'One size'/);
 });
-
 test('one project bar: back link + title + mini stepper on the left, search and Shortlist (n) on the right; the category pills sit under the cover, not in a sticky bar', { skip }, () => {
   const bar = read('src/components/ProjectBar.jsx'); const head = read('src/components/ProjectHeaderBar.jsx'); const nav = read('src/components/ShowcaseNav.jsx'); const app = read('src/App.jsx');
   assert.match(head, /<MiniStepper steps=\{steps\} \/>/); assert.match(head, /pm-headname/);

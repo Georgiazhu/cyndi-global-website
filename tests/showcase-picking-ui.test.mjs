@@ -65,7 +65,7 @@ test('Ask Cyndi requests: GET and POST /api/client/product-requests; a note over
   globalThis.fetch = async () => ({ ok: false, status: 403, json: async () => ({ error: 'x', code: 'NO_CAPABILITY' }) });
   await assert.rejects(rq.fetchRequestable(), (e) => e.noCapability === true);
 });
-test('remove requests: one op per line in ONE request; the Catalog-side add helpers are gone', { skip }, async () => {
+test('add, note and remove requests: one request each with the draft revision; products only; the Catalog-side add helpers are gone', { skip }, async () => {
   const calls = [];
   globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true, sheet: { status: 'draft', revision: 2, lines: [] } }) }; };
   await pk.removeProduct('PRJ-26-004', [4, 7], 3);
@@ -73,13 +73,23 @@ test('remove requests: one op per line in ONE request; the Catalog-side add help
   assert.equal(calls[0].init.method, 'PUT');
   assert.deepEqual(JSON.parse(calls[0].init.body), { revision: 3, lines: [{ op: 'remove', lineNo: 4 }, { op: 'remove', lineNo: 7 }] });
   await assert.rejects(pk.removeProduct('PRJ-26-004', [], 3), /Nothing to remove/);
+  await pk.pickProduct('PRJ-26-004', 'p1', '  logo left  ', 3);
+  assert.deepEqual(JSON.parse(calls[1].init.body), { revision: 3, lines: [{ op: 'add', productId: 'p1', note: 'logo left' }] }, 'no colour, size or quantity');
+  await pk.pickProduct('PRJ-26-004', 'p2', '', 3);
+  assert.deepEqual(JSON.parse(calls[2].init.body).lines, [{ op: 'add', productId: 'p2' }]);
+  await pk.setLineNote('PRJ-26-004', 4, 'navy', 3);
+  assert.deepEqual(JSON.parse(calls[3].init.body).lines, [{ op: 'update', lineNo: 4, note: 'navy' }]);
+  await assert.rejects(pk.pickProduct('PRJ-26-004', 'p1', 'n'.repeat(301), 3), { code: 'INVALID_INPUT' });
+  await assert.rejects(pk.setLineNote('PRJ-26-004', 0, 'x', 3), { code: 'INVALID_INPUT' });
+  assert.equal(calls.length, 4);
+  assert.equal(pk.setLineQty, undefined, 'no quantity on the Shortlist');
   for (const gone of ['addProduct', 'fetchPickable', 'resolveStoredProject', 'clearStoredProject', 'CHOOSE_PROJECT_TEXT']) assert.equal(pk[gone], undefined, gone);
 });
 test('selected products helper: products still on the list and not hidden, one row per product with all its line numbers', { skip }, () => {
   const sheet = { status: 'draft', revision: 2, lines: [
     { lineNo: 1, productId: 'p1', name: 'Hoodie', image: '/h.png', qty: 1, note: '' },
     { lineNo: 2, productId: 'p3', name: 'Tote', image: '', qty: 1, note: '' },
-    { lineNo: 3, productId: 'p1', name: 'Hoodie', image: '/h.png', qty: 20, note: '' },
+    { lineNo: 3, productId: 'p1', name: 'Hoodie', image: '/h.png', qty: 20, note: '' }, // an old two-line product (before 0025): asked first
     { lineNo: 4, productId: 'p5', name: 'Gone', image: '', qty: 1, note: '' },
     { lineNo: 5, productId: 'p6', name: 'Hidden', image: '', qty: 1, note: '' },
     { lineNo: 6, productId: '12', name: 'Mug', image: '', qty: 1, note: 'logo left' },
@@ -89,8 +99,8 @@ test('selected products helper: products still on the list and not hidden, one r
   assert.deepEqual(rows.map((r) => [r.productId, r.lineNos, r.needsConfirm]), [['p1', [1, 3], true], ['p3', [2], false], ['12', [6], true]]);
   assert.equal(rows[0].name, 'Hoodie'); assert.equal(rows[0].image, '/h.png');
   assert.deepEqual(pk.selectedProducts(null, items), []);
-  assert.equal(pk.removalNeedsConfirm([{ qty: 1, note: '' }]), false, 'a plain default line goes at once');
-  assert.equal(pk.removalNeedsConfirm([{ qty: 2, note: '' }]), true);
+  assert.equal(pk.removalNeedsConfirm([{ note: '' }]), false, 'a plain line goes at once');
+  assert.equal(pk.removalNeedsConfirm([{ note: 'logo left' }]), true, 'a note would be lost: ask first');
   assert.deepEqual(Object.keys(pk.linesByProduct(sheet)).sort(), ['12', 'p1', 'p3', 'p5', 'p6']);
 });
 test('texts of the owner decision are exact', { skip }, () => {
@@ -122,6 +132,7 @@ test('App: the Catalog is browse-only for every role; Ask Cyndi only with select
   assert.match(app, /if \(!projectNo \|\| projectCtx\?\.status !== 'ready' \|\| !can\('shortlist\.view'\)\) return undefined/, 'no picking button on the Catalog');
   assert.match(app, /const projectNo = params\.projectNo/, 'only ?project= opens project mode; the remembered project never does');
   assert.ok(!/resolveStoredProject|fetchPickable|refreshPickable|ProjectPickerDialog|addProduct\(/.test(app));
+  assert.match(app, /pickProduct\(no, panel\.productId, note, rev\)/, 'the project-mode add sends the product and the note only');
   assert.match(app, /else if \(editor\) await refreshRequestable\(\)/, 'the request list is only asked for by editors');
   assert.match(app, /remembered=\{readStoredProject\(user\?\.email\)\}/);
   assert.match(app, /panel\?\.type === 'shortlist' && projectNo/);

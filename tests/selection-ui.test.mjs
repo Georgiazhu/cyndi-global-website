@@ -86,6 +86,7 @@ test('admin tabs: Showcase and Shortlist use the real routes; Shortlist stays re
 // ---------------------------------------------------------------- F: Showcase app
 const haveShowcase = existsSync(new URL('src/data/selection.js', SHOWCASE));
 const sel = haveShowcase ? await import(new URL('src/data/selection.js', SHOWCASE).href) : null;
+const pk = haveShowcase ? await import(new URL('src/data/picking.js', SHOWCASE).href) : null;
 test('showcase app: ?project= and ?return= are read and validated; the back link is the Shortlist tab with the project', { skip: !haveShowcase }, () => {
   assert.deepEqual(sel.readProjectParams('?project=PRJ-26-001&return=shortlist'), { projectNo: 'PRJ-26-001', invalid: false, returnTo: 'shortlist', returnUrl: '/portal/dashboard/?project=PRJ-26-001&step=shortlist' });
   assert.deepEqual(sel.readProjectParams(''), { projectNo: '', invalid: false, returnTo: '', returnUrl: '' });
@@ -103,15 +104,16 @@ test('showcase app: ?project= and ?return= are read and validated; the back link
   assert.equal(sel.backToShortlistUrl('PRJ-26-001'), '/portal/dashboard/?project=PRJ-26-001&step=shortlist');
   assert.equal(sel.backToProjectUrl('PRJ-26-001'), '/portal/dashboard/?project=PRJ-26-001');
 });
-test('showcase app: an add is one PUT with an add operation, the revision of a draft, and no price or stock', { skip: !haveShowcase }, async () => {
+test('showcase app: an add is one PUT with an add operation (product and note only), the revision of a draft, and no price or stock', { skip: !haveShowcase }, async () => {
   const calls = [];
   globalThis.fetch = async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ ok: true, sheet: { status: 'draft', revision: 1, lines: [] } }) }; };
-  await sel.addSelectionLine('PRJ-26-001', { revision: 3, productId: 'p1', colorId: 'black', size: 'M', qty: 24 });
-  await sel.addSelectionLine('PRJ-26-001', { productId: 'p2', qty: 1 });
+  await pk.pickProduct('PRJ-26-001', 'p1', 'logo left', 3);
+  await pk.pickProduct('PRJ-26-001', 'p2');
   assert.equal(calls[0].url, '/api/client/projects/PRJ-26-001/selection');
   assert.equal(calls[0].init.method, 'PUT');
-  assert.deepEqual(JSON.parse(calls[0].init.body), { revision: 3, lines: [{ op: 'add', productId: 'p1', qty: 24, colorId: 'black', size: 'M' }] });
-  assert.deepEqual(JSON.parse(calls[1].init.body), { lines: [{ op: 'add', productId: 'p2', qty: 1 }] });
+  assert.deepEqual(JSON.parse(calls[0].init.body), { revision: 3, lines: [{ op: 'add', productId: 'p1', note: 'logo left' }] });
+  assert.deepEqual(JSON.parse(calls[1].init.body), { lines: [{ op: 'add', productId: 'p2' }] });
+  assert.equal(sel.addSelectionLine, undefined, 'the colour / size / quantity add is gone');
   assert.equal(calls[0].init.credentials, 'same-origin');
   // a malformed project number never reaches the URL unencoded
   await sel.fetchProjectShowcase('PRJ-26-001/../x');
@@ -120,7 +122,7 @@ test('showcase app: an add is one PUT with an add operation, the revision of a d
 test('showcase app: server refusals map to one plain sentence; a stale or confirmed sheet reloads the page data', { skip: !haveShowcase }, async () => {
   const fail = async (status, body) => {
     globalThis.fetch = async () => ({ ok: false, status, json: async () => body });
-    try { await sel.addSelectionLine('PRJ-26-001', { productId: 'p1', qty: 1 }); } catch (e) { return e; }
+    try { await pk.pickProduct('PRJ-26-001', 'p1'); } catch (e) { return e; }
     assert.fail('should have thrown');
   };
   const stale = await fail(409, { error: 'x', code: 'STALE_VERSION', currentRevision: 5 });
@@ -130,8 +132,7 @@ test('showcase app: server refusals map to one plain sentence; a stale or confir
   const confirmed = sel.addErrorMessage(await fail(409, { error: 'x', code: 'NOT_DRAFT' }));
   assert.match(confirmed.text, /Submitted to Cyndi\. Reopen it in the Shortlist step to make changes\./);
   assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'NOT_IN_SHOWCASE' })).text, /off the Showcase/);
-  assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'DUPLICATE_LINE' })).text, /already on the Shortlist/);
-  assert.match(sel.addErrorMessage(await fail(400, { error: 'x', code: 'INVALID_COLOUR' })).text, /Ask Cyndi/);
+  assert.match(sel.addErrorMessage(await fail(409, { error: 'x', code: 'NO_PUBLISHED_SHOWCASE' })).text, /Ask Cyndi/);
   const denied = await fail(403, { error: 'x', code: 'NO_CAPABILITY' });
   assert.equal(denied.noCapability, true); assert.ok(!denied.authRequired, '403 NO_CAPABILITY is not a sign-out');
   assert.match(sel.addErrorMessage(denied).text, /Ask your company admin/);
