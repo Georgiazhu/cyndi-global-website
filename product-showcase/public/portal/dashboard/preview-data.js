@@ -27,9 +27,9 @@
   var newHash = function () { hashSeq++; return ('0000000' + (0x1badc0de + hashSeq * 7919).toString(16)).slice(-8) + 'cafe'; };
 
   var COLORS = [{ id: 'black', name: 'Black', hex: '#111111' }, { id: 'navy', name: 'Navy', hex: '#1f2a44' }, { id: 'grey', name: 'Heather Grey', hex: '#9a9a9a' }], SIZES = ['S', 'M', 'L', 'XL'];
-  function colorName(id) { for (var i = 0; i < COLORS.length; i++) if (COLORS[i].id === id) return COLORS[i].name; return id; }
-  function line(no, sku, name, colorId, size, qty, note, price, notOffered) {
-    var l = { lineNo: no, productId: 'p-' + sku, sku: sku, name: name, image: '', colorId: colorId, colorName: colorName(colorId), size: size, qty: qty, note: note, unitPrice: price, lineTotal: Math.round(price * qty * 100) / 100 };
+  // Shortlist lines are products and notes only; colour, size and quantity are chosen when an order is placed.
+  function line(no, sku, name, note, notOffered) {
+    var l = { lineNo: no, productId: 'p-' + sku, sku: sku, name: name, image: '', note: note };
     if (notOffered !== undefined) l.notOffered = notOffered;
     return l;
   }
@@ -41,14 +41,14 @@
   var DB = {
     shortlist: [
       { projectNo: 'PRJ-26-001', title: 'Q4 Onboarding Kit', phase: 'SHOWCASE', createdBy: 'Mia Chen', showcase: { status: 'published' }, sheet: sheetOf(1, 'draft', [
-          line(1, 'CW-HOOD-01', 'Heavyweight Hoodie', 'black', 'M', 60, 'Left chest logo', 38, false),
-          line(2, 'KP-CAP-02', 'Embroidered Cap', 'navy', 'S', 120, '', 14, false)]) },
+          line(1, 'CW-HOOD-01', 'Heavyweight Hoodie', 'Left chest logo', false),
+          line(2, 'KP-CAP-02', 'Embroidered Cap', '', false)]) },
       { projectNo: 'PRJ-26-002', title: 'Global Sales Summit 2027', phase: 'SELECTION_CONFIRMED', createdBy: 'Daniel Wu', showcase: { status: 'published' }, sheet: sheetOf(2, 'confirmed', [
-          line(1, 'BG-TP-12', 'Recycled Tote Bag', 'black', 'S', 150, 'Pack flat', 18),
-          line(2, 'BT-BTL-08', 'Insulated Bottle', 'black', 'S', 36, 'Laser engraving', 22)], { confirmedAt: '2026-11-18T14:30', confirmedByName: 'Fei Zhang', canReopen: true }) },
+          line(1, 'BG-TP-12', 'Recycled Tote Bag', 'Pack flat'),
+          line(2, 'BT-BTL-08', 'Insulated Bottle', 'Laser engraving')], { confirmedAt: '2026-11-18T14:30', confirmedByName: 'Fei Zhang', canReopen: true }) },
       { projectNo: 'PRJ-26-006', title: 'Spring Volunteer Day', phase: 'SHOWCASE', createdBy: 'Fei Zhang', showcase: { status: 'published' }, sheet: sheetOf(1, 'draft', [
-          line(1, 'CW-HOOD-01', 'Heavyweight Hoodie', 'grey', 'L', 40, 'Back print', 38, false),
-          line(2, 'MG-ST-03', 'Steel Mug', 'black', 'S', 40, '', 12, true)]) },
+          line(1, 'CW-HOOD-01', 'Heavyweight Hoodie', 'Back print', false),
+          line(2, 'MG-ST-03', 'Steel Mug', '', true)]) },
       { projectNo: 'PRJ-26-007', title: 'Welcome Kit Refresh', phase: 'SHOWCASE', createdBy: 'Mia Chen', showcase: { status: 'published' }, sheet: sheetOf(1, 'draft', []) },
       { projectNo: 'PRJ-26-003', title: 'APAC Employee Care Package', phase: 'BRIEF', createdBy: 'Sofia Tan', showcase: null, sheet: null },
       { projectNo: 'PRJ-26-004', title: 'Brand Refresh Merch Drop', phase: 'BRIEF', createdBy: 'Mia Chen', showcase: null, sheet: null,
@@ -60,25 +60,29 @@
       { projectNo: 'PRJ-26-002', name: 'Global Sales Summit 2027', phase: 'SELECTION_CONFIRMED', clientId: 1, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
         items: [
           { id: 3001, productId: 'p1', productName: 'Recycled Tote Bag', sku: 'BG-TP-12', status: 'submitted', round: 2, submittedAt: '2026-11-24T10:05', note: '', contentHash: 'd00dfeed1234abcd', linesChanged: false,
-            lines: [{ colorName: 'Natural', size: 'OS', qty: 150, note: 'Pack flat' }], decision: null,
+            lines: [{ note: 'Pack flat' }], decision: null,
             files: [{ id: 30011, label: 'Tote front logo', contentType: 'image/png', size: 183400, round: 1, createdAt: '2026-11-20T08:00' }, { id: 30012, label: 'Tote front logo, bigger', contentType: 'image/png', size: 201000, round: 2, createdAt: '2026-11-24T10:00' }, { id: 30013, label: 'Tote back', contentType: 'image/webp', size: 98000, round: 2, createdAt: '2026-11-24T10:01' }],
             comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Logo enlarged by 15% as requested.' }, { id: 2, author: 'Fei Zhang', side: 'client', at: '2026-11-24T16:40', body: 'Looks good. Can we see the back in matte black?' }] },
           { id: 3002, productId: 'p2', productName: 'Insulated Bottle', sku: 'BT-BTL-08', status: 'returned', round: 1, submittedAt: '2026-11-20T08:00', note: '', contentHash: null, linesChanged: false,
-            lines: [{ colorName: 'Black', size: 'OS', qty: 36, note: 'Laser engraving' }], decision: { by: 'Fei Zhang', at: '2026-11-21T09:00', reason: 'The engraving is too small. Please enlarge it.' },
+            lines: [{ note: 'Laser engraving' }], decision: { by: 'Fei Zhang', at: '2026-11-21T09:00', reason: 'The engraving is too small. Please enlarge it.' },
             files: [{ id: 30021, label: 'Bottle engraving', contentType: 'image/png', size: 150000, round: 1, createdAt: '2026-11-20T07:50' }], comments: [] },
           { id: 3003, productId: 'p3', productName: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', status: 'approved', round: 1, submittedAt: '2026-11-19T09:00', note: '', contentHash: null, linesChanged: false,
-            lines: [{ colorName: 'Black', size: 'M', qty: 60, note: 'Left chest logo' }], decision: { by: 'Fei Zhang', at: '2026-11-19T15:10', reason: null },
-            files: [{ id: 30031, label: 'Hoodie chest logo', contentType: 'image/jpeg', size: 240000, round: 1, createdAt: '2026-11-19T08:50' }], comments: [] },
+            lines: [{ note: 'Left chest logo' }], decision: { by: 'Fei Zhang', at: '2026-11-19T15:10', reason: null },
+            // two design options in round 1; the client picked B
+            options: [{ id: 601, label: 'A', description: 'White logo, left chest.', createdAt: '2026-11-19T08:50', files: [{ id: 30031, label: 'Hoodie chest logo', contentType: 'image/jpeg', size: 240000, round: 1, createdAt: '2026-11-19T08:50' }] },
+              { id: 602, label: 'B', description: 'Tone-on-tone logo, left chest.', createdAt: '2026-11-19T08:55', files: [{ id: 30032, label: 'Hoodie chest logo, tone on tone', contentType: 'image/jpeg', size: 230000, round: 1, createdAt: '2026-11-19T08:55' }] }],
+            pickedOptionId: 602, picked: { label: 'B', by: 'Fei Zhang', at: '2026-11-19T15:10' },
+            files: [{ id: 30031, label: 'Hoodie chest logo', contentType: 'image/jpeg', size: 240000, round: 1, createdAt: '2026-11-19T08:50' }, { id: 30032, label: 'Hoodie chest logo, tone on tone', contentType: 'image/jpeg', size: 230000, round: 1, createdAt: '2026-11-19T08:55' }], comments: [] },
           { id: 3004, productId: 'p4', productName: 'Embroidered Cap', sku: 'KP-CAP-02', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false,
-            lines: [{ colorName: 'Navy', size: 'OS', qty: 120, note: '' }], decision: null, files: [{ id: 30041, label: 'Cap front (draft)', contentType: 'image/png', size: 90000, round: null, createdAt: '2026-11-25T09:00' }], comments: [] },
+            lines: [{ note: '' }], decision: null, files: [{ id: 30041, label: 'Cap front (draft)', contentType: 'image/png', size: 90000, round: null, createdAt: '2026-11-25T09:00' }], comments: [] },
           { id: 3005, productId: 'p5', productName: 'Steel Mug', sku: 'MG-ST-03', status: 'void', round: 1, submittedAt: '2026-11-18T09:00', note: '', contentHash: null, linesChanged: false,
             lines: [], decision: null, files: [{ id: 30051, label: 'Mug wrap', contentType: 'image/png', size: 120000, round: 1, createdAt: '2026-11-18T08:50' }], comments: [] }],
         assets: [{ id: 901, name: 'hrt-logo-primary.png', contentType: 'image/png', by: 'Megan Fox', at: '2026-11-19T11:00', size: 183400 }, { id: 902, name: 'brand-guidelines.webp', contentType: 'image/webp', by: 'Mia Chen', at: '2026-11-19T11:05', size: 2410000 }] },
       { projectNo: 'PRJ-26-001', name: 'Q4 Onboarding Kit', phase: 'SELECTION_DRAFT', clientId: 1, selectionStatus: 'draft', selectionConfirmed: false, selectionOpen: false, items: [], assets: [] },
       { projectNo: 'PRJ-26-005', name: 'EMEA Client Gifts', phase: 'SELECTION_CONFIRMED', clientId: 1, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
         items: [
-          { id: 3101, productId: 'p6', productName: 'Insulated Bottle', sku: 'BT-BTL-08', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false, lines: [{ colorName: 'Black', size: 'OS', qty: 40, note: '' }], decision: null, files: [], comments: [] },
-          { id: 3102, productId: 'p7', productName: 'Organic Cotton Tee', sku: 'CW-TEE-04', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false, lines: [{ colorName: 'White', size: 'L', qty: 80, note: '' }], decision: null, files: [], comments: [] }],
+          { id: 3101, productId: 'p6', productName: 'Insulated Bottle', sku: 'BT-BTL-08', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false, lines: [{ note: '' }], decision: null, files: [], comments: [] },
+          { id: 3102, productId: 'p7', productName: 'Organic Cotton Tee', sku: 'CW-TEE-04', status: 'todo', round: 0, submittedAt: null, note: '', contentHash: null, linesChanged: false, lines: [{ note: '' }], decision: null, files: [], comments: [] }],
         assets: [] }
     ],
     // products of the sample Showcase (client colour / size options and the admin catalogue)
@@ -208,12 +212,7 @@
           if (at < 0) return { status: 404, data: { error: 'Line not found', code: 'NOT_FOUND', applied: applied, failedIndex: k } };
           if (op.op === 'remove') cur.lines.splice(at, 1);
           else {
-            var ln = cur.lines[at];
-            if (op.qty !== undefined) ln.qty = op.qty;
-            if (op.note !== undefined) ln.note = op.note;
-            if (op.colorId !== undefined) { ln.colorId = op.colorId; ln.colorName = colorName(op.colorId); }
-            if (op.size !== undefined) ln.size = op.size;
-            ln.lineTotal = Math.round((ln.unitPrice || 0) * ln.qty * 100) / 100;
+            if (op.note !== undefined) cur.lines[at].note = op.note;
           }
           applied++;
         }
@@ -234,6 +233,12 @@
       if (v.status !== 'submitted') return { status: 409, data: { error: 'Only a submitted design can be decided', code: 'WRONG_STATUS' } };
       if (body.round !== v.round || (m[2] === 'approve' && body.contentHash !== v.contentHash)) return { status: 409, data: { error: 'Content changed', code: 'STALE_VERSION', currentRound: v.round } };
       if (m[2] === 'return' && !String(body.reason || '').trim()) return { status: 400, data: { error: 'A reason is required', code: 'INVALID_INPUT', field: 'reason' } };
+      var opts = v.options || [];
+      if (m[2] === 'approve' && opts.length > 1) {
+        var chosen = opts.filter(function (o) { return String(o.id) === String(body.optionId); })[0];
+        if (!chosen) return { status: 400, data: { error: 'Pick one of the design options', code: 'INVALID_INPUT', field: 'optionId' } };
+        v.pickedOptionId = chosen.id; v.picked = { label: chosen.label, by: 'You (preview)', at: NOW() };
+      }
       v.status = m[2] === 'approve' ? 'approved' : 'returned';
       v.decision = { by: 'You (preview)', at: NOW(), reason: m[2] === 'return' ? String(body.reason).trim() : null }; v.contentHash = null;
       var allDone = g.items.filter(function (x) { return x.status !== 'void'; }).every(function (x) { return x.status === 'approved'; });
