@@ -99,7 +99,7 @@ export async function readUpload(request, headers = CLIENT_NO_STORE) {
   const file = files[0];
   if (file.size > MOCKUP_LIMITS.FILE_BYTES) return { error: json({ error: 'The file must be smaller than 10 MB', code: 'FILE_TOO_LARGE' }, 413, headers) };
   const str = (name) => { const v = form.get(name); return typeof v === 'string' ? v : undefined; };
-  return { bytes: new Uint8Array(await file.arrayBuffer()), label: str('label'), fileName: str('fileName') ?? (typeof file.name === 'string' ? file.name : undefined) };
+  return { bytes: new Uint8Array(await file.arrayBuffer()), label: str('label'), optionId: str('optionId'), fileName: str('fileName') ?? (typeof file.name === 'string' ? file.name : undefined) };
 }
 
 /**

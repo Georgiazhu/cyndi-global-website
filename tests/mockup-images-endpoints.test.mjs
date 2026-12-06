@@ -94,7 +94,7 @@ test('reorder over HTTP: the whole new order in one request, the first image bec
   const client = await w.view('admin', id);
   assert.deepEqual(client.files.map((f) => f.id), [c, a, b]); assert.equal(client.latestFile.id, c);
 });
-test('resubmit replaces the set over HTTP: the client sees only the new images, the old image ids are 404 on both file routes, the old hash is a 409', async () => {
+test('resubmit replaces the set over HTTP: the client sees the new images as the current design, the old ones stay readable as an earlier round, the old hash is a 409', async () => {
   const w = await world();
   const id = mockupIds(w).p1;
   const r1 = await w.design(id, [png(1), jpeg(2)]);
@@ -105,8 +105,9 @@ test('resubmit replaces the set over HTTP: the client sees only the new images, 
   const now = (await w.view('admin', id)).files.map((f) => f.id);
   assert.equal(now.length, 1); assert.ok(!old.includes(now[0]));
   for (const oldId of old) {
-    assert.equal((await w.readFile(oldId, 'admin')).status, 404); assert.equal((await w.adminRead(oldId)).status, 404);
+    assert.equal((await w.readFile(oldId, 'admin')).status, 200); assert.equal((await w.adminRead(oldId)).status, 200);
   }
+  assert.deepEqual((await w.view('admin', id)).earlierRounds.map((x) => x.round), [1]);
   assert.equal((await w.readFile(now[0], 'admin')).status, 200);
   const stale = await w.call(cApprove.onRequestPost, `/api/client/mockups/${id}/approve`, { cookie: w.cookies.admin, method: 'POST', params: { id: String(id) }, body: { round: 2, contentHash: r1.contentHash } });
   assert.equal(stale.status, 409); assert.equal((await jsonOf(stale)).code, 'STALE_VERSION');

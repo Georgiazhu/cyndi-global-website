@@ -26,6 +26,8 @@ function checkPlaceholders(...params) {
 /**
  * Gate 2 (D34): the project's selection sheet is confirmed at exactly (revision, hash), there is at least one live (non-void)
  * mockup, EVERY live mockup is approved and bound to that same pair, and every product of the sheet has a live mockup.
+ * Design options (0027): an approved mockup whose round has options also needs a picked option (a design approved before
+ * options existed has none and counts as it always did; part C of 0027 gives those a pick anyway).
  * A returned mockup does not stop the others from being approved; it only keeps this predicate false.
  * The three parameters are placeholders like '?1', never values.
  */
@@ -35,7 +37,8 @@ export function gate2ConditionSql(projectNoParam, revisionParam, hashParam) {
     AND s.status = 'confirmed' AND s.revision = ${revisionParam} AND s.content_hash = ${hashParam}
     AND EXISTS (SELECT 1 FROM mockups m WHERE m.project_no = s.project_no AND m.status <> 'void')
     AND NOT EXISTS (SELECT 1 FROM mockups m WHERE m.project_no = s.project_no AND m.status <> 'void'
-      AND (m.status <> 'approved' OR m.selection_revision <> s.revision OR m.selection_hash <> s.content_hash))
+      AND (m.status <> 'approved' OR m.selection_revision <> s.revision OR m.selection_hash <> s.content_hash
+        OR (m.picked_option_id IS NULL AND EXISTS (SELECT 1 FROM mockup_options o WHERE o.mockup_id = m.id AND o.round = m.round))))
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = s.project_no
       AND NOT EXISTS (SELECT 1 FROM mockups m WHERE m.project_no = s.project_no AND m.product_id = l.product_id AND m.status <> 'void')))`;
 }

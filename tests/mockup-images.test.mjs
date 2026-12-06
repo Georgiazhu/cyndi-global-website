@@ -92,7 +92,7 @@ test('reorder works without any trigger, and a database with 0021c but without 0
   assert.match(err.message, /0022/);
   assert.deepEqual((await cyndiView(old, m2)).files.map((f) => f.id), [x, y], 'the failed batch changed nothing');
 });
-test('resubmit replaces the whole set: the client sees only the new images, old file ids are gone from both read paths, the hash changes, the old hash is stale', async () => {
+test('resubmit replaces the current set: the client sees the new images as the current design, the old ones only under earlier rounds (read only), the hash changes, the old hash is stale', async () => {
   const w = await mockupWorld({ world: { E: true } });
   const m = mockupIds(w).p1;
   const [a, b] = [(await up(w, m, png(1))).file.id, (await up(w, m, png(2))).file.id];
@@ -106,15 +106,17 @@ test('resubmit replaces the whole set: the client sees only the new images, old 
   assert.equal(r2.mockup.round, 2); assert.notEqual(r2.mockup.contentHash, r1.mockup.contentHash);
   assert.deepEqual((await clientView(w, m)).files.map((f) => f.id), [c]);
   assert.deepEqual((await cyndiView(w, m)).files.map((f) => f.id), [c]);
+  // design options (0027): earlier rounds stay visible read only, collapsed; their images can be opened
+  assert.deepEqual((await clientView(w, m)).earlierRounds.map((x) => [x.round, x.options.map((o) => o.files.map((f) => f.id))]), [[1, [[a, b]]]]);
   for (const old of [a, b]) {
-    await rejects(getFileForRead(w.db, { ...asAdminA(), kind: 'mockup', fileId: old }), 'NOT_FOUND');
-    await rejects(getFileForRead(w.db, { ...asCyndi(), kind: 'mockup', fileId: old }), 'NOT_FOUND');
+    assert.ok(await getFileForRead(w.db, { ...asAdminA(), kind: 'mockup', fileId: old }));
+    assert.ok(await getFileForRead(w.db, { ...asCyndi(), kind: 'mockup', fileId: old }));
   }
   assert.equal((await getFileForRead(w.db, { ...asAdminA(), kind: 'mockup', fileId: c })).contentType, 'image/jpeg');
   await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: r1.mockup.contentHash }), 'STALE_VERSION');
   await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 2, contentHash: r1.mockup.contentHash }), 'STALE_VERSION');
   assert.equal((await approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 2, contentHash: r2.mockup.contentHash })).mockup.status, 'approved');
-  // the older rounds stay in the table (the freeze triggers forbid deleting them) but nobody can list or read them
+  // the older rounds stay in the table (the freeze triggers forbid deleting them)
   assert.equal(count(w.sqlite, 'mockup_files', 'mockup_id = ?', m), 3);
 });
 test('approve and return apply to the whole set: one status change, one decision, Gate 2 counts the mockup once', async () => {

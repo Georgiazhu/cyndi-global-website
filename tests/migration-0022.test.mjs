@@ -36,7 +36,7 @@ test('0022: A -> B (one by one) -> C -> D succeed in order after 0019..0021 and 
   assert.equal(count(sqlite, 'sqlite_master', "type = 'trigger' AND name LIKE 'trg_mockup%'"), 13, 'ten triggers of 0021c + the three of the comment images');
 });
 test('0022: replaying A, C and D changes nothing; B only reports duplicate column name', () => {
-  const sqlite = selSqlite({ E: true, F: true, G: true });
+  const sqlite = selSqlite({ E: true, F: true, G: true, P: false });
   const before = snapshot(sqlite);
   for (let i = 0; i < 2; i += 1) {
     applyWhole(sqlite, MIGRATIONS_0022.A); applyWhole(sqlite, MIGRATIONS_0022.C); applyWhole(sqlite, MIGRATIONS_0022.D);

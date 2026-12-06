@@ -1,4 +1,6 @@
-// POST /api/client/mockups/:id/approve  { round, contentHash }  — the client approves ONE mockup (Gate 2 input).
+// POST /api/client/mockups/:id/approve  { round, contentHash, optionId? }  — the client picks ONE design option of ONE mockup ("Pick this";
+// Gate 2 input). optionId may be left out when the round has one option. The same call on an approved mockup with another option
+// changes the pick (409 ORDER_EXISTS once a purchase order exists).
 // Capability mockup.approve (client_admin only). The body names the round and the file-set hash the person looked at: a different
 // round, hash or selection version is 409 STALE_VERSION. In the same batch Gate 2 (D34) is recomputed: when this was the last live
 // mockup to approve, the project moves to MOCKUP_APPROVED (`gate2.ok`). A returned mockup does not block approving the others.
@@ -29,7 +31,7 @@ export async function onRequestPost(reqCtx) {
   try {
     const out = await approveMockup(env.DB, {
       actor: { kind: 'client_user', id: ctx.customer.id }, clientId: ctx.clientId, caps: ctx.caps, mockupId,
-      round: parsed.body.round, contentHash: parsed.body.contentHash, ipHash: await requestIpHash(env, request),
+      round: parsed.body.round, contentHash: parsed.body.contentHash, optionId: parsed.body.optionId, ipHash: await requestIpHash(env, request),
     });
     return json({ ok: true, ...out }, 200, CLIENT_NO_STORE);
   } catch (e) {

@@ -182,6 +182,28 @@ export const MOCKUP_COLUMNS = [
   ['mockup_comments', 'kind', "TEXT NOT NULL DEFAULT 'comment'"],
 ];
 
+// Migration 0027 A: design options of a mockup (several per product and round; the client picks one).
+export const MOCKUP_OPTIONS_DDL = [
+  `CREATE TABLE IF NOT EXISTS mockup_options (
+  id          INTEGER PRIMARY KEY AUTOINCREMENT,
+  mockup_id   INTEGER NOT NULL REFERENCES mockups(id),
+  round       INTEGER CHECK (round IS NULL OR round >= 1),
+  label       TEXT NOT NULL CHECK (length(label) BETWEEN 1 AND 4),
+  description TEXT NOT NULL DEFAULT '' CHECK (length(description) <= 300),
+  position    INTEGER NOT NULL DEFAULT 0,
+  created_by  TEXT NOT NULL,
+  created_at  TEXT NOT NULL
+)`,
+  'CREATE INDEX IF NOT EXISTS idx_mockup_options_mockup ON mockup_options(mockup_id, round, position)',
+];
+// Migration 0027 B: [table, column, definition].
+export const MOCKUP_OPTION_COLUMNS = [
+  ['mockup_files', 'option_id', 'INTEGER'],
+  ['mockups', 'picked_option_id', 'INTEGER'],
+  ['mockups', 'picked_by', 'INTEGER'],
+  ['mockups', 'picked_at', 'TEXT'],
+];
+
 // Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).
 export const SEL_COLUMNS = [
   ['client_projects', 'phase', "TEXT NOT NULL DEFAULT 'BRIEF'"],
@@ -241,13 +263,13 @@ async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
 }
 
 const SELECTION_PROBE = {
-  objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS]),
-  columns: SEL_COLUMNS.map(([t, c]) => `${t}.${c}`),
+  objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS, ...MOCKUP_OPTIONS_DDL]),
+  columns: [...SEL_COLUMNS, ...MOCKUP_OPTION_COLUMNS.filter(([t]) => t === 'mockups')].map(([t, c]) => `${t}.${c}`),
   absent: SEL_OLD_SHAPE_COLUMNS.map(([t, c]) => `${t}.${c}`),
 };
 const MOCKUP_PROBE = {
   objects: [...SELECTION_PROBE.objects, ...ddlObjectNames([...MOCKUP_FILES_DDL, ...MOCKUP_IMAGES_DDL])],
-  columns: [...SELECTION_PROBE.columns, ...MOCKUP_COLUMNS.map(([t, c]) => `${t}.${c}`)],
+  columns: [...SELECTION_PROBE.columns, ...[...MOCKUP_COLUMNS, ...MOCKUP_OPTION_COLUMNS.filter(([t]) => t === 'mockup_files')].map(([t, c]) => `${t}.${c}`)],
   absent: [...SELECTION_PROBE.absent, ...MOCKUP_OLD_SHAPE_COLUMNS.map(([t, c]) => `${t}.${c}`)],
 };
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
@@ -267,7 +289,10 @@ export function ensureSelectionSchema(db) {
       await assertNotOldShape(db); // before the DDL: an index on a new column would fail on an old-shape table
       for (const sql of SEL_TABLES_DDL) await db.prepare(sql).run();
       for (const sql of SEL_MOCKUPS_DDL) await db.prepare(sql).run();
+      // Gate 2 (confirmSheet moves the phase with it) reads the picks and the options of 0027
+      for (const sql of MOCKUP_OPTIONS_DDL) await db.prepare(sql).run();
       await tenAddMissingColumns(db, SEL_COLUMNS);
+      await tenAddMissingColumns(db, MOCKUP_OPTION_COLUMNS.filter(([t]) => t === 'mockups'));
       for (const sql of SEL_INDEXES_AFTER_COLUMNS) {
         try { await db.prepare(sql).run(); } catch (e) { console.error('selection schema (index):', e?.message); }
       }
@@ -291,5 +316,6 @@ export function ensureMockupSchema(db) {
       for (const sql of MOCKUP_FILES_DDL) await db.prepare(sql).run();
       for (const sql of MOCKUP_IMAGES_DDL) await db.prepare(sql).run();
       await tenAddMissingColumns(db, MOCKUP_COLUMNS); // a database that only has 0021 (no 0022 B yet) gets the columns here
+      await tenAddMissingColumns(db, MOCKUP_OPTION_COLUMNS.filter(([t]) => t === 'mockup_files')); // 0027 B (the mockups columns come with ensureSelectionSchema)
   });
 }

@@ -3,8 +3,8 @@
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/migration-0025.test.mjs   Every name and id below is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { applyWhole, readMigration, snapshot, verificationRows } from './helpers/apply-migration.mjs';
-import { CLIENT_A, MIGRATIONS_0021, MIGRATIONS_0025, T0, count, d1, insertProject, one, rows, selSqlite } from './helpers/selection-fixture.mjs';
+import { applyOneByOne, applyWhole, readMigration, snapshot, verificationRows } from './helpers/apply-migration.mjs';
+import { CLIENT_A, MIGRATIONS_0021, MIGRATIONS_0025, MIGRATIONS_0027, T0, count, d1, insertProject, one, rows, selSqlite } from './helpers/selection-fixture.mjs';
 import { SEL_TABLES_DDL, ensureSelectionSchema } from '../functions/_lib/selection-schema.js';
 import {
   addLine, computeContentHash, computeLegacyContentHash, confirmSheet, getProjectSelection, listShortlist, reopenSheet,
@@ -46,6 +46,8 @@ async function prodBefore0025() {
   sqlite.prepare("UPDATE mockups SET status = 'submitted', round = 1, content_hash = ?, lines_hash = ?, submitted_at = ? WHERE product_id = 'p1'").run('c'.repeat(64), await lh('p1'), T0);
   sqlite.prepare("UPDATE mockups SET status = 'approved', decided_by = 6, decided_at = ? WHERE product_id = 'p1'").run(T0);
   sqlite.prepare("UPDATE mockups SET status = 'submitted', round = 1, content_hash = ?, lines_hash = ?, submitted_at = ? WHERE product_id = 'p3'").run('d'.repeat(64), await lh('p3'), T0);
+  // production pastes 0027 A and B before the deploy as well (the Gate 2 SQL of the new code reads the picks)
+  applyWhole(sqlite, MIGRATIONS_0027.A); applyOneByOne(sqlite, MIGRATIONS_0027.B);
   sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, project_no, client_id)
     VALUES ('ORD-26-007-01', 6, 'N', 'n@example.com', '[{"name":"Hoodie","quantity":10,"unitPrice":38,"lineTotal":380}]', 10, 380, 'shipped', 't', 't', 'PRJ-26-007', 7)`).run();
   return { sqlite, hash };

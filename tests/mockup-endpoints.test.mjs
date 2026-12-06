@@ -158,7 +158,7 @@ test('Cyndi has no approve or return endpoint, and no route file of the admin tr
     const src = readFileSync(f, 'utf8');
     assert.doesNotMatch(src.split('\n').filter((l) => !l.trim().startsWith('//')).join('\n'), /approveMockup|returnMockup/, f.pathname);
   }
-  assert.deepEqual(readdirSync(new URL('mockups/[id]/', dir)).sort(), ['comments.js', 'files.js', 'reorder.js', 'submit.js']);
+  assert.deepEqual(readdirSync(new URL('mockups/[id]/', dir)).sort(), ['comments.js', 'files.js', 'options.js', 'reorder.js', 'submit.js']);
   assert.deepEqual(readdirSync(new URL('mockups/', dir)).sort(), ['[id]', 'ensure.js']);
 });
 test('every client mockup handler calls requireClientCapability before anything else, with the capability the spec names; the admin ones requireCyndiAdmin', () => {

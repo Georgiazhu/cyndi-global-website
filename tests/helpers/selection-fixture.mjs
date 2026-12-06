@@ -23,6 +23,7 @@ export const MIGRATIONS_0023 = { A: '0023_mockup_comment_images_limit.sql' }; //
 // New ordering flow: product-level Shortlist (A tables, copy = data copy, C swap) and the order price offers.
 export const MIGRATIONS_0025 = { A: '0025_product_shortlist.sql', B: '0025_product_shortlist_copy.sql', C: '0025_product_shortlist_finish.sql' };
 export const MIGRATIONS_0026 = { A: '0026_order_price_offers.sql', B: '0026_order_price_offers_columns.sql', C: '0026_order_price_offers_finish.sql' };
+export const MIGRATIONS_0027 = { A: '0027_mockup_options.sql', B: '0027_mockup_options_columns.sql', C: '0027_mockup_options_finish.sql', D: '0027_mockup_options_after_deploy.sql' };
 export const T0 = '2026-03-01T10:00:00.000Z';
 // Accounts of tenancy-fixture: 6 admin-a (client 7), 8 viewer-a (client 7), 10 admin-b (client 8).
 export const A_ADMIN = { kind: 'client_user', id: '6' };
@@ -72,20 +73,29 @@ export function selSqlite({ A = true, B = true, C = true, D = true, E = false, F
   if (F && !E) sqlite.exec('DROP TRIGGER IF EXISTS trg_mockup_files_frozen_upd');
   if (G) applyWhole(sqlite, MIGRATIONS_0022.D);
   if (P && A) {
-    applyNewFlow(sqlite);
+    applyNewFlow(sqlite, { F, G });
     // 0025 C recreates the three line-freeze triggers of 0021b; a world without 0021b (D: false) must not have them
     if (!D) sqlite.exec('DROP TRIGGER IF EXISTS trg_selection_lines_frozen_ins; DROP TRIGGER IF EXISTS trg_selection_lines_frozen_upd; DROP TRIGGER IF EXISTS trg_selection_lines_frozen_del;');
+    // 0027 C recreates the file-update trigger (like 0022 C): the trigger-free worlds want none
+    if (F && !E) sqlite.exec('DROP TRIGGER IF EXISTS trg_mockup_files_frozen_upd');
   }
   return sqlite;
 }
-/** 0025 (product-level Shortlist) and 0026 (price offers) on a database that has the 0021 line table and the orders table. */
-export function applyNewFlow(sqlite) {
+/**
+ * 0025 (product-level Shortlist), 0026 (price offers) and 0027 (design options) on a database that has the 0021 line table and the
+ * orders table. 0027 C needs the 0022 columns (F) and replaces the file trigger like 0022 C; its D triggers come with G.
+ */
+export function applyNewFlow(sqlite, { F = true, G = true } = {}) {
   applyWhole(sqlite, MIGRATIONS_0025.A);
   applyWhole(sqlite, MIGRATIONS_0025.B);
   applyWhole(sqlite, MIGRATIONS_0025.C);
   applyWhole(sqlite, MIGRATIONS_0026.A);
   applyOneByOne(sqlite, MIGRATIONS_0026.B);
   applyWhole(sqlite, MIGRATIONS_0026.C);
+  applyWhole(sqlite, MIGRATIONS_0027.A);
+  applyOneByOne(sqlite, MIGRATIONS_0027.B);
+  if (F) applyWhole(sqlite, MIGRATIONS_0027.C);
+  if (F && G) applyWhole(sqlite, MIGRATIONS_0027.D);
 }
 export function selWorld(opts) {
   const sqlite = selSqlite(opts);

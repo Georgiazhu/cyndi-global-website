@@ -1,5 +1,6 @@
 // /api/admin/mockups/:id/files — Cyndi's design files of ONE mockup (a mockup in `todo` or `returned`; the round in preparation).
-//   POST    multipart/form-data: file (exactly one), label? (<= 80)  -> { ok, file, mockup }
+//   POST    multipart/form-data: file (exactly one), label? (<= 80), optionId? (the design option; omitted: the only option in
+//           preparation, or a new option A when there is none; several options: 400 OPTION_REQUIRED)  -> { ok, file, option, mockup }
 //   DELETE  ?fileId=N   remove a file of the round in preparation (a submitted round is read-only)
 // PNG / JPEG / WebP recognised by their leading bytes, <= 10 MB, R2 only (503 without the MEDIA bucket, nothing in D1). Admin cookie
 // only, same origin, rate limited. The client sees the files only after POST .../submit.
@@ -26,6 +27,7 @@ export async function onRequestPost({ request, env, params }) {
   try {
     const out = await uploadMockupFile(env.DB, {
       actor: { kind: 'cyndi_admin', id: admin.username }, bucket: env.MEDIA, mockupId, bytes: upload.bytes, label: upload.label,
+      optionId: upload.optionId || undefined,
     });
     return json({ ok: true, ...out }, 201, ADMIN_NO_STORE);
   } catch (e) {

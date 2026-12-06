@@ -1,10 +1,11 @@
-// POST /api/admin/mockups/:id/reorder  { fileIds: [N, ...] }  — Cyndi sets the order of the images of the round in preparation.
-// The list must name every image of the design exactly once; the first one is the main image. Admin cookie only, same origin,
-// JSON only, <= 4 KB, rate limited.
+// POST /api/admin/mockups/:id/reorder  { fileIds: [N, ...], optionId? }  — Cyndi sets the order of the images of ONE option of the
+// round in preparation (the list names every image of that option exactly once; the first one is the main image; optionId may be left
+// out while there is only one option), or { optionIds: [N, ...] } — the order of the options of the round in preparation.
+// Admin cookie only, same origin, JSON only, <= 4 KB, rate limited.
 import { json } from '../../../../_lib/auth.js';
 import { authErrorResponse, requireCyndiAdmin } from '../../../../_lib/client-auth.js';
 import { ADMIN_NO_STORE, JSON_BODY_BYTES, MOCKUP_RATE, mockupErrorResponse, mockupThrottle, notFoundResponse, parseId } from '../../../../_lib/mockup-http.js';
-import { reorderMockupFiles } from '../../../../_lib/mockups.js';
+import { reorderMockupFiles, reorderMockupOptions } from '../../../../_lib/mockups.js';
 import { readCappedJson, sameOriginOk } from '../../../../_lib/public-guard.js';
 export async function onRequestPost({ request, env, params }) {
   let admin;
@@ -21,7 +22,10 @@ export async function onRequestPost({ request, env, params }) {
   const parsed = await readCappedJson(request, JSON_BODY_BYTES.small);
   if (parsed.error) return json({ error: parsed.error }, parsed.status, ADMIN_NO_STORE);
   try {
-    const out = await reorderMockupFiles(env.DB, { actor: { kind: 'cyndi_admin', id: admin.username }, mockupId, fileIds: parsed.body.fileIds });
+    const actor = { kind: 'cyndi_admin', id: admin.username };
+    const out = parsed.body?.optionIds !== undefined
+      ? await reorderMockupOptions(env.DB, { actor, mockupId, optionIds: parsed.body.optionIds })
+      : await reorderMockupFiles(env.DB, { actor, mockupId, fileIds: parsed.body?.fileIds, optionId: parsed.body?.optionId });
     return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
   } catch (e) {
     return mockupErrorResponse(e, ADMIN_NO_STORE);

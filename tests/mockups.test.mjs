@@ -10,7 +10,9 @@ import { ROLES, ROLE_CAPS } from '../functions/_lib/capabilities.js';
 import {
   MOCKUP_ERROR_CODES, MOCKUP_LIMITS, MockupError, addComment, approveMockup, assertGate2, deleteMockupFile, ensureMockupTodos, gate2ConditionSql,
   getFileForRead, getMockup, listAssets, listMockupTodos, listMockups, returnMockup, submitMockup, uploadAsset, uploadMockupFile,
+  addMockupOption, deleteMockupOption, reorderMockupFiles, reorderMockupOptions, updateMockupOption,
 } from '../functions/_lib/mockups.js';
+import { createHash } from 'node:crypto';
 import {
   addLine, assertGate1, confirmSheet, createProject, ensureDraftSheet, removeLine, reopenSheet, SelectionError, updateLine,
   computeContentHash, publishShowcase, setShowcaseItems,
@@ -196,7 +198,7 @@ test('the run-time schema creates the mockup tables without triggers, and the do
   assert.equal(count(sqlite, 'sqlite_master', "type = 'table' AND name IN ('mockups', 'mockup_files', 'mockup_comments', 'project_assets')"), 4);
   // the file table holds no data of the file: no blob / base64 column
   assert.deepEqual(rows(sqlite, "SELECT name FROM pragma_table_info('mockup_files') ORDER BY cid").map((r) => r.name),
-    ['id', 'mockup_id', 'label', 'r2_key', 'content_type', 'size_bytes', 'sha256', 'round', 'uploaded_by', 'created_at', 'position']);
+    ['id', 'mockup_id', 'label', 'r2_key', 'content_type', 'size_bytes', 'sha256', 'round', 'uploaded_by', 'created_at', 'position', 'option_id']);
 });
 
 // =====================================================================================================
@@ -507,7 +509,7 @@ test('Gate 2: the function and the SQL fragment agree over a truth table (no moc
   await check('an extra VOID mockup does not count', true);
   w.sqlite.prepare("UPDATE mockups SET status = 'todo' WHERE product_id = 'p2'").run();
   await check('an extra live mockup that is not approved', false);
-  w.sqlite.exec('DELETE FROM mockup_files; DELETE FROM mockups');
+  w.sqlite.exec('DELETE FROM mockup_files; DELETE FROM mockup_options; DELETE FROM mockups');
   await check('no mockups at all', false);
 });
 
@@ -889,7 +891,8 @@ test('the 0021c triggers keep the state machine and the files honest even when t
   sqlThrows(w.sqlite, "UPDATE mockups SET selection_hash = ? WHERE id = ?", /GATE1_NOT_CONFIRMED/, 'f'.repeat(64), ids.p3);
   sqlThrows(w.sqlite, "UPDATE mockups SET selection_revision = 9 WHERE id = ?", /GATE1_NOT_CONFIRMED/, ids.p3);
   // approve by SQL needs the same binding, and the allowed edge works
-  assert.doesNotThrow(() => w.sqlite.prepare("UPDATE mockups SET status = 'approved', decided_by = 6, decided_at = ? WHERE id = ?").run(T0, ids.p1));
+  sqlThrows(w.sqlite, "UPDATE mockups SET status = 'approved', decided_by = 6, decided_at = ? WHERE id = ?", /MOCKUP_PICK_REQUIRED/, T0, ids.p1); // 0027 D: a round with options needs a pick
+  assert.doesNotThrow(() => w.sqlite.prepare("UPDATE mockups SET status = 'approved', decided_by = 6, decided_at = ?, picked_option_id = (SELECT id FROM mockup_options WHERE mockup_id = ?2 AND round = 1) WHERE id = ?2").run(T0, ids.p1));
   sqlThrows(w.sqlite, "UPDATE mockups SET note = 'edited' WHERE id = ?", /MOCKUP_EDGE_NOT_ALLOWED/, ids.p1); // an approved mockup keeps its note
   assert.equal(mockupRow(w, ids.p1).content_hash, s.contentHash);
   // file triggers: a new file only on todo / returned and only without a round; comments only for live mockups of the same client
@@ -1174,7 +1177,7 @@ test('audit rows of steps 4-5 hold ids, rounds, counts and hashes only: no names
     assert.ok(['client_user', 'cyndi_admin'].includes(r.actor_kind));
     assert.equal(r.client_id, CLIENT_A);
   }
-  assert.deepEqual([...new Set(mine.map((r) => r.action))].sort(), ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.file_add', 'mockup.return', 'mockup.submit', 'mockups.sync']);
+  assert.deepEqual([...new Set(mine.map((r) => r.action))].sort(), ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.file_add', 'mockup.option_add', 'mockup.pick', 'mockup.return', 'mockup.submit', 'mockups.sync']);
   const ret = JSON.parse(all.find((r) => r.action === 'mockup.return').after_json);
   assert.deepEqual(ret, { status: 'returned', round: 1, reasonLength: 'Reason with Ünïcode and name Megan'.length });
   assert.equal(all.find((r) => r.action === 'mockup.return').ip_hash, 'a'.repeat(64));
@@ -1202,6 +1205,86 @@ test('SCHEMA_MISSING when a table disappears under the code; CONFLICT when the s
   w.sqlite.exec('DROP TABLE project_assets');
   await rejects(uploadAsset(w.db, { ...asAdminA(), bucket: w.bucket, projectNo: w.projectNo, bytes: png(1) }), 'SCHEMA_MISSING', (e) => assert.equal(e.status, 503));
   assert.ok(ids.p1);
+});
+test('design options (0027): several options per round, labels A, B, C, per-option images, one submit, the client picks one, Gate 2 needs the pick, re-pick until an order exists', async () => {
+  const w = await mockupWorld({ world: { E: true } });
+  const ids = mockupIds(w);
+  const m = ids.p1;
+  const a = await addMockupOption(w.db, { ...asCyndi(), mockupId: m, description: 'Front print' });
+  const b = await addMockupOption(w.db, { ...asCyndi(), mockupId: m, description: 'Back print' });
+  const c = await addMockupOption(w.db, { ...asCyndi(), mockupId: m });
+  assert.deepEqual([a.option.label, b.option.label, c.option.label], ['A', 'B', 'C']);
+  await rejects(addMockupOption(w.db, { ...asCyndi(), mockupId: m, description: 'x'.repeat(301) }), 'INVALID_INPUT');
+  await rejects(addMockupOption(w.db, { ...asAdminA(), mockupId: m }), 'NO_CAPABILITY');
+  // with several options an image must name its option; each option has its own images
+  await rejects(uploadMockupFile(w.db, { ...asCyndi(), bucket: w.bucket, mockupId: m, bytes: png(1) }), 'OPTION_REQUIRED');
+  await uploadMockupFile(w.db, { ...asCyndi(), bucket: w.bucket, mockupId: m, bytes: png(1), optionId: a.option.id });
+  await uploadMockupFile(w.db, { ...asCyndi(), bucket: w.bucket, mockupId: m, bytes: png(2), optionId: a.option.id });
+  await uploadMockupFile(w.db, { ...asCyndi(), bucket: w.bucket, mockupId: m, bytes: png(3), optionId: b.option.id });
+  await rejects(submitMockup(w.db, { ...asCyndi(), mockupId: m }), 'NO_FILES', (e) => assert.match(e.message, /Option C/));
+  await deleteMockupOption(w.db, { ...asCyndi(), optionId: c.option.id, bucket: w.bucket });
+  const d = await addMockupOption(w.db, { ...asCyndi(), mockupId: m });
+  assert.equal(d.option.label, 'C', 'the next label after the highest one in preparation');
+  await deleteMockupOption(w.db, { ...asCyndi(), optionId: d.option.id });
+  await updateMockupOption(w.db, { ...asCyndi(), optionId: b.option.id, description: 'Back print, large' });
+  await reorderMockupOptions(w.db, { ...asCyndi(), mockupId: m, optionIds: [b.option.id, a.option.id] });
+  await rejects(reorderMockupFiles(w.db, { ...asCyndi(), mockupId: m, fileIds: [1] }), 'OPTION_REQUIRED');
+  const s = await submitMockup(w.db, { ...asCyndi(), mockupId: m });
+  assert.equal(s.options, 2);
+  const shas = (label) => rows(w.sqlite, "SELECT f.sha256 FROM mockup_files f JOIN mockup_options o ON o.id = f.option_id WHERE o.label = ? AND o.mockup_id = ? ORDER BY f.position, f.id", label, m).map((r) => r.sha256);
+  const expected = createHash('sha256').update(JSON.stringify(['mk3', 1, [['B', 'Back print, large', shas('B')], ['A', 'Front print', shas('A')]]])).digest('hex');
+  assert.equal(s.mockup.contentHash, expected, 'mk3: options in position order with label, description and image hashes');
+  await rejects(updateMockupOption(w.db, { ...asCyndi(), optionId: a.option.id, description: 'late' }), 'WRONG_STATUS');
+  // the client sees both options of the round; the picked one is not set yet
+  const view = await getMockup(w.db, { ...asAdminA(), mockupId: m });
+  assert.deepEqual(view.options.map((o) => [o.label, o.files.length, !!o.main]), [['B', 1, true], ['A', 2, true]]);
+  assert.equal(view.pickedOptionId, null);
+  await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: s.mockup.contentHash }), 'OPTION_REQUIRED');
+  await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: s.mockup.contentHash, optionId: 99999 }), 'NOT_FOUND');
+  const picked = await approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: s.mockup.contentHash, optionId: b.option.id });
+  assert.equal(picked.mockup.pickedOptionId, b.option.id);
+  assert.deepEqual({ status: mockupRow(w, m).status, picked: mockupRow(w, m).picked_option_id, by: mockupRow(w, m).picked_by }, { status: 'approved', picked: b.option.id, by: 6 });
+  const after = await getMockup(w.db, { ...asAdminA(), mockupId: m });
+  assert.equal(after.picked.label, 'B'); assert.equal(after.picked.by, 'admin-a'); assert.equal(after.latestFile.id, after.options[0].files[0].id, 'the preview is the picked option');
+  // the other products (one option each) need no optionId; Gate 2 opens with the last pick
+  await designAndApprove(w, ids.p3); await designAndApprove(w, ids.p5);
+  assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
+  // a pick that disappears (direct SQL) closes Gate 2 again: approved alone is not enough when the round has options
+  const sheet = await sheetOf(w);
+  w.sqlite.exec('DROP TRIGGER IF EXISTS trg_mockups_pick_valid');
+  w.sqlite.prepare('UPDATE mockups SET picked_option_id = NULL WHERE id = ?').run(m);
+  assert.equal(w.sqlite.prepare(`SELECT ${gate2ConditionSql('?1', '?2', '?3')} AS ok`).get(w.projectNo, sheet.revision, sheet.contentHash).ok, 0);
+  w.sqlite.prepare('UPDATE mockups SET picked_option_id = ? WHERE id = ?').run(b.option.id, m);
+  // re-pick: only picked_* change, Gate 2 stays, audit mockup.repick
+  const before = mockupRow(w, m);
+  const re = await approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, optionId: a.option.id });
+  assert.equal(re.repicked, true);
+  const now = mockupRow(w, m);
+  assert.equal(now.picked_option_id, a.option.id);
+  assert.deepEqual([now.status, now.round, now.content_hash, now.decided_at], [before.status, before.round, before.content_hash, before.decided_at]);
+  assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.repick'"), 1);
+  await rejects(approveMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
+  // once a live purchase order exists the pick is final
+  w.sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, project_no, client_id)
+    VALUES ('ORD-26-901-01', 6, 'N', 'n@example.com', '[]', 1, 1, 'confirmed', 't', 't', ?, 7)`).run(w.projectNo);
+  await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, optionId: b.option.id }), 'ORDER_EXISTS');
+  assert.equal(mockupRow(w, m).picked_option_id, a.option.id);
+});
+test('design options: a design prepared before options existed (images without option) is adopted as option A; a return keeps the round as an earlier round', async () => {
+  const w = await mockupWorld({ world: { E: true } });
+  const m = mockupIds(w).p3;
+  // what the old code wrote between part C and the deploy: an image in preparation without option
+  w.sqlite.prepare("INSERT INTO mockup_files (mockup_id, label, r2_key, content_type, size_bytes, sha256, round, uploaded_by, created_at, position) VALUES (?, '', 'k-old', 'image/png', 5, ?, NULL, 'x', 't', 1)").run(m, 'a'.repeat(64));
+  const s = await submitMockup(w.db, { ...asCyndi(), mockupId: m });
+  assert.equal(s.options, 1);
+  assert.deepEqual(rows(w.sqlite, 'SELECT label, round FROM mockup_options WHERE mockup_id = ?', m), [{ label: 'A', round: 1 }]);
+  await returnMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, reason: 'Bigger' });
+  await submitDesign(w, m, { n: 7 });
+  const v = await getMockup(w.db, { ...asAdminA(), mockupId: m });
+  assert.equal(v.round, 2);
+  assert.deepEqual(v.earlierRounds.map((x) => [x.round, x.options.map((o) => o.label)]), [[1, ['A']]]);
+  assert.deepEqual(v.options.map((o) => o.label), ['A'], 'labels restart at A each round');
 });
 test('every error code of the mockup layer was reached by a test above; errors carry a suggested HTTP status', () => {
   const missing = MOCKUP_ERROR_CODES.filter((c) => !seen.has(c));
