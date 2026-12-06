@@ -565,6 +565,7 @@ body.in-project #view-tab-shortlist .tb-group,body.in-project #view-tab-shortlis
 .mw-decide{display:grid;gap:10px}
 .mw-actions{display:flex;gap:8px;flex-wrap:wrap}.mw-actions .btn{flex:1 1 0;min-width:0;text-align:center}
 .mw-decide .footbar{margin:0}
+.mw-decide .mw-ret-hint{margin:0;font-size:11px}.mw-decide .mw-ret-hint[hidden]{display:none}
 .mw-change{display:grid;gap:4px;border-top:1px solid var(--line,#E7E9EE);padding-top:10px}
 .mw-change .tb-field{margin:0}.mw-change label{font-size:12px}
 .mw-change .tb-hint{margin:0;font-size:11px}

@@ -490,9 +490,13 @@
     var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
     var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request', compact: true, maxTotal: MAX_IMAGES_TOTAL });
     var ret = I.button('Request changes', 'gray');
-    ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; ta.removeAttribute('aria-invalid'); });
+    var retHint = h('p', { class: 'tb-hint mw-ret-hint', text: 'Write what should be different' });
+    function syncRet() { var none = !ta.value.trim(); ret.disabled = none; if (none) ret.setAttribute('aria-disabled', 'true'); else ret.removeAttribute('aria-disabled'); retHint.hidden = !none; }
+    ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; ta.removeAttribute('aria-invalid'); syncRet(); });
+    syncRet();
     approve.addEventListener('click', function () { if (approve.disabled) return; approveDialog(g, v, [approve, ret], showMsg); });
     ret.addEventListener('click', function () {
+      if (ret.disabled) return;
       var reason = ta.value.trim();
       if (!reason) { ta.setAttribute('aria-invalid', 'true'); showMsg('Tell Cyndi what to change before you request changes.', 'err'); return; }
       if (reason.length > MAX_REASON) { showMsg('The reason can be at most ' + MAX_REASON + ' characters.', 'err'); return; }
@@ -504,8 +508,9 @@
     return h('div', { class: 'mw-decide' }, [
       locked ? h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }) : null,
       several ? h('p', { class: 'tb-hint mw-pickhint', text: lab ? 'Option ' + lab + ' is picked, not approved yet. Approve it, or pick another option on the left. None of these work? Request changes.' : 'Pick one of the options on the left, then approve it. None of these work? Request changes.' }) : null,
+      h('div', { class: 'mw-change' }, [T.field(id + 'r', 'To request changes, say what should be different', ta), count, pick.el]),
       h('div', { class: 'footbar' + ' mw-actions' }, [approve, ret]),
-      h('div', { class: 'mw-change' }, [T.field(id + 'r', 'To request changes, say what should be different', ta), count, pick.el])
+      retHint
     ]);
   }
   // ---------- images: always through the signed-in file route (never /api/media) ----------

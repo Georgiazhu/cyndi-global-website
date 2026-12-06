@@ -113,7 +113,7 @@ test('Mockups tab: approve and request changes send round, hash and reason; the 
   const c = await portal({ groups: [group([card({ round: 3 })])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: false } }) : undefined) });
   const ta = c.section.querySelector('.mw-change textarea');
   click(c.btn(/^Request changes$/)); await flush();
-  assert.match(c.text(), /Tell Cyndi what to change before you request changes\./);
+  assert.ok(c.btn(/^Request changes$/).disabled, 'disabled until a reason is entered'); assert.match(c.text(), /Write what should be different/);
   ta.value = '   '; fire(ta, 'input');
   click(c.btn(/^Request changes$/)); await flush();
   assert.equal(c.posts().length, 0, 'nothing is sent without a reason');
@@ -969,6 +969,10 @@ test('workspace rows: the full name and subtitle are tooltips; the panel has App
   assert.equal(row.querySelector('.mw-itext b').attrs.title, long); assert.ok(row.querySelector('.mw-isub').attrs.title);
   const bar = c.section.querySelector('.mw-actions');
   assert.deepEqual(bar.querySelectorAll('button').map((b) => b.textContent), ['Approve', 'Request changes']);
+  const t = c.section.querySelector('.mw-panel').textContent;
+  assert.ok(t.indexOf('To request changes, say what should be different') < t.indexOf('ApproveRequest changes'), 'the buttons come after the request-changes form');
+  assert.ok(t.indexOf('Action needed') < t.indexOf('To request changes'), 'status first');
+  assert.ok(c.btn(/^Request changes$/).disabled, 'Request changes is disabled without a reason');
   assert.equal(c.section.querySelector('.mw-change textarea').attrs.rows, '3');
   assert.ok(c.btn(/^Add images$/, c.section.querySelector('.mw-change')), 'a small Add images button');
 });

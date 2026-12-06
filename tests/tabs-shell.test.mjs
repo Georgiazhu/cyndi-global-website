@@ -392,7 +392,7 @@ test('Mockups: images use the signed-in file route, never /api/media', async () 
 test('Mockups: request changes needs a reason (nothing sent), then sends {round, reason, contentHash}', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
   click(c.btn(/^Request changes$/)); await flush();
-  assert.match(c.text(), /Tell Cyndi what to change before you request changes\./);
+  assert.ok(c.btn(/^Request changes$/).disabled, 'disabled until a reason is entered'); assert.match(c.text(), /Write what should be different/);
   assert.equal(c.posts().length, 0);
   const ta = c.section.querySelector('.mw-change textarea');
   assert.equal(ta.attrs.maxlength, '600');
