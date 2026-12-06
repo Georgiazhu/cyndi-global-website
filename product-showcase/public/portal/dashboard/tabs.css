@@ -244,6 +244,7 @@ span.tb-waiting{display:inline-block;font-size:11px;font-weight:600;background:#
 a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px var(--accent-soft,#F3F4F6)}
 .ps-viewing .ps-label{text-decoration:underline;text-underline-offset:3px}
 .ps-waiting,.ps-locked,.ps-unavailable{cursor:default}
+a.ps-waiting{cursor:pointer}
 .ps-next-title{font-size:13.7px;font-weight:600;margin:0 0 8px}
 .ps-kvs{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:12px}
 .ps-kv{display:flex;flex-direction:column;gap:2px}
@@ -284,7 +285,7 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px var(--accent-soft,#F3F4F6)}
 /* Project pages mount the existing Shortlist and Mockups tabs: the project is already chosen, so their own title and project picker go. */
 body.in-project #view-tab-shortlist>.band,body.in-project #view-tab-mockups>.band,
 body.in-project #view-tab-shortlist .tb-field:has(#tbSlProject),body.in-project #view-tab-mockups .tb-field:has(#tbMkProject),
-body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #view-orderform>.backbar{display:none}
+body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus){display:none}
 @media(max-width:860px){.ps-label{font-size:10.5px}.ps-row,.ps-task{flex-wrap:wrap}.ps-row-next{text-align:left}}
 @media(max-width:520px){.ps-dot{width:26px;height:26px;font-size:11px}.ps-stepper li+li::before{top:12px}.ps-label{font-size:9.5px}}
 
@@ -329,7 +330,7 @@ body{font-size:13px;background:#F6F7F9}
 .wrap{padding-top:30px}
 .mainnav{border-bottom:1px solid #E7E9EE}
 .mainnav nav a,.mainnav nav button{font-size:13px}
-#view-projects .section,#view-project .section,#view-orderform .section,.tb-group,.tb-state{border-radius:14px;border-color:#E7E9EE;box-shadow:0 1px 2px rgba(28,25,23,.04)}
+#view-projects .section,#view-project .section,.tb-group,.tb-state{border-radius:14px;border-color:#E7E9EE;box-shadow:0 1px 2px rgba(28,25,23,.04)}
 #view-project .section{margin-bottom:24px}
 #view-project .section>h2,#view-projects .section>h2{font-size:14px;font-weight:600;padding:16px 20px;border-bottom:1px solid #EEF0F3}
 #view-project .section .body{padding:20px}
@@ -455,7 +456,7 @@ a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px #F3F4F6}
 .ps-task-no{flex:0 0 auto;white-space:pre}
 .ps-task .btn{background:#111418;border-color:#111418}
 /* surfaces: cool hairlines */
-.mainnav,#view-projects .section,#view-project .section,#view-orderform .section,.tb-group,.tb-state,.ps-task,.ps-stepper{border-color:#E7E9EE}
+.mainnav,#view-projects .section,#view-project .section,.tb-group,.tb-state,.ps-task,.ps-stepper{border-color:#E7E9EE}
 .project-block{border-top-color:#D9DCE3}
 .tb-group{border-top:1px solid #E7E9EE}
 .project-block>.section-title:before,.project-block.past-block>.section-title:before{background:#9CA3AF}
@@ -635,14 +636,12 @@ details.mw-group>summary.mw-gh{cursor:pointer}
 .ps-ship-photos{display:flex;flex-wrap:wrap;gap:8px}
 .ps-ship-photos img{width:88px;height:88px;object-fit:cover;border-radius:10px;border:1px solid #EEF0F3;display:block}
 
-/* Purchase order step: progress card, order cards, New order drawer */
+/* Purchase order step: progress card, order cards (read only) */
 .ps-progress{border:1px solid var(--line,#E7E9EE);border-radius:12px;background:#fff;padding:14px 16px;margin-bottom:14px;display:flex;flex-direction:column;gap:10px}
 .ps-prog-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
 .ps-prog-text{font-size:14px;font-weight:700;color:var(--ink,#111418)}
 .ps-bar{height:6px;border-radius:999px;background:#E5E7EB;overflow:hidden}
 .ps-bar-fill{display:block;height:100%;background:var(--accent,#111418);border-radius:999px}
-.ps-prog-actions{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
-.ps-prog-actions .ps-why{margin:0}
 .ps-ocards{display:flex;flex-direction:column;gap:10px}
 .ps-ocard{border:1px solid var(--line,#E7E9EE);border-radius:12px;background:#fff;overflow:hidden}
 .ps-ocard-on{border-color:#C9D3E0}
@@ -658,21 +657,8 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .ps-ocard-ship{font-weight:600;color:var(--ink2,#374151)}
 .ps-ocard-body{border-top:1px solid var(--line,#E7E9EE);padding:14px;display:flex;flex-direction:column;gap:12px}
 .ps-sub{font-size:13px;margin:0 0 8px}
-.ps-drawer-ov{position:fixed;inset:0;background:rgba(28,25,23,.45);z-index:200;display:flex;justify-content:flex-end}
-.ps-drawer{background:#fff;width:min(620px,100%);height:100%;display:flex;flex-direction:column;box-shadow:-12px 0 40px rgba(0,0,0,.2)}
-.ps-drawer-head{display:flex;align-items:center;justify-content:space-between;padding:16px 20px;border-bottom:1px solid var(--line,#E7E9EE)}
-.ps-drawer-head h2{margin:0;font-size:16px}
-.ps-drawer-x{border:0;background:transparent;font-size:24px;line-height:1;cursor:pointer;padding:2px 8px;border-radius:8px}
-.ps-drawer-x:focus-visible,.ps-drawer button:focus-visible,.ps-drawer input:focus-visible{outline:2px solid var(--accent,#111418);outline-offset:2px}
-.ps-drawer-body{padding:16px 20px;overflow:auto;flex:1;display:flex;flex-direction:column;gap:12px}
 .ps-drawer-tbl{overflow-x:auto}
-.ps-drawer-tbl input[type=number]{width:72px}
 .ps-line-off{opacity:.5}
-.ps-drawer-totals{font-weight:700;font-size:13px}
-.ps-review{border:1px solid var(--line,#E7E9EE);border-radius:10px;padding:12px 14px;background:#FAFAF9}
-.ps-review h3{margin:0 0 6px;font-size:13px}
-.ps-review-list{margin:0 0 8px;padding-left:18px;font-size:12.5px}
-.ps-drawer-actions{display:flex;justify-content:flex-end;gap:8px}
 
 .ps-head{flex-wrap:wrap}
 .ps-head-side{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-left:auto}

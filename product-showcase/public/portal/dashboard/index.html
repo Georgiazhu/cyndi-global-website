@@ -198,7 +198,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261213d" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261214a" />
 </head>
 <body>
 
@@ -231,14 +231,6 @@ tr:last-child td{border-bottom:0}
 <section class="view active" id="view-projects" aria-label="Projects"></section>
 <section class="view" id="view-project" aria-label="Project"></section>
 
-<!-- GO TO ORDER -->
-<section class="view" id="view-orderform">
-  <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
-  <div class="band"><h1>Go To Purchase Order</h1><div class="meta" id="ofMeta"></div></div>
-  <div class="info">The purchase order is made from your <b>confirmed Shortlist</b>: colours, sizes and quantities are exactly what you confirmed there, and prices come from your catalogue tiers. It can only be confirmed after <b>every design is approved</b> in the Mockups tab. Cyndi adds setup and per-piece decoration fees afterwards.</div>
-  <div class="section"><h2>Products in your purchase order</h2><div class="body tight"><table><thead><tr><th></th><th>Product</th><th>SKU</th></tr></thead><tbody id="ofRows"></tbody></table></div></div>
-  <div class="footbar"><button class="btn" id="ofConfirm" onclick="confirmOrder()">Confirm Purchase Order</button><span class="note" id="ofNote"></span></div>
-</section>
 <!-- SHORTLIST TAB / MOCKUPS TAB (filled by shortlist-tab.js / mockups-tab.js) -->
 <section class="view" id="view-tab-shortlist" aria-label="Shortlist"></section>
 <section class="view" id="view-tab-mockups" aria-label="Mockups"></section>
@@ -400,7 +392,6 @@ function apply(d){
   showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
   live=!!d.user;
   renderAll();
-  if(pendingOrder&&projects.some(x=>x.id===pendingOrder))openOrderForm(pendingOrder);
 }
 async function load(){
   try{
@@ -442,7 +433,7 @@ async function act(body,after){
 function navKeyOf(v,project){
   if(project)return 'projects';
   if(v==='order-history')return ''; // reached from the user menu, not from the top nav
-  return {portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
+  return {portals:'requisitions',projects:'projects',inventory:'inventory',team:'team','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
 }
 function setView(v,opts){
   // New labels use requisitions; keep old deep links working. The old Purchase Orders screen is gone: orders live in their project (Purchase order step).
@@ -487,31 +478,6 @@ async function portalExit(e){
   location.replace('/portal/login/');
 }
 
-// Read-only: the server builds the order from the confirmed Shortlist and refuses it unless every design is approved (Gate 1 and Gate 2).
-let pendingOrder=null;
-function openOrderForm(id){
-  currentProject=id;
-  setView('orderform',{project:id,step:'order'});
-  const p=projects.find(x=>x.id===id);
-  // The dashboard payload may still be on its way when the project page asks for this screen: draw it as soon as it arrives (apply()).
-  if(!p){pendingOrder=id;$('ofMeta').textContent='Loading…';$('ofNote').textContent='';$('ofConfirm').disabled=true;$('ofRows').textContent='';return;}
-  pendingOrder=null;
-  $('ofMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · this will be order #'+esc((Number(p.orderCount)||0)+1);
-  // ready = every design approved: the project phase says so (the legacy stage number is only a fallback)
-  const ready=!p.done&&(p.phase?p.phase==='MOCKUP_APPROVED':Number(p.stage)>=3);
-  $('ofNote').textContent=ready?'Quantities and prices are fixed from your confirmed Shortlist.':(p.done?'This project already has a purchase order.':'Approve every design in the Mockups tab first.');
-  $('ofConfirm').disabled=!ready;
-  $('ofRows').innerHTML=(p.shortlist||[]).map(s=>{
-    const image=s[3]||'';
-    return '<tr><td>'+(image?'<img class="thumb" src="'+esc(safeUrl(image))+'" alt="">':'<span class="thumb">'+esc(String(s[1]||'').slice(0,2))+'</span>')+'</td><td><b>'+esc(s[0]||'Product')+'</b></td><td>'+esc(s[1]||'')+'</td></tr>';
-  }).join('')||'<tr><td colspan="3" style="color:var(--muted)">No products in this shortlist.</td></tr>';
-}
-function confirmOrder(){
-  const p=projects.find(x=>x.id===currentProject);if(!p)return;
-  // Only the project number travels: the server ignores lines, prices and channel.
-  // then back to the project's Purchase order step, which now lists the new order
-  act({action:'confirmOrder',projectNo:p.id},()=>{if(window.CyndiPortal)window.CyndiPortal.go(p.id,'order');else setView('projects');});
-}
 const CHANNEL_NAMES={M1:'M1 · Bulk',M2:'M2 · Rewards',M3:'M3 · Personal',M4:'M4 · Open'};
 function channelPill(ch){const c=['M3','M4'].includes(ch)?'individual':'company';return '<span class="pill '+c+'">'+esc(CHANNEL_NAMES[ch]||ch||'M1')+'</span>';}
 function approvalPill(status){
@@ -819,7 +785,7 @@ function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(re
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
-const CLICK_ACTIONS={openOrderForm,openPortalDetail,editPortal,copyInviteLink,portalState,clearTest,rotateLink};
+const CLICK_ACTIONS={openPortalDetail,editPortal,copyInviteLink,portalState,clearTest,rotateLink};
 document.addEventListener('click',e=>{
   const t=e.target&&e.target.closest?e.target:null;if(!t)return;
   const act=t.closest('[data-act]');
@@ -835,7 +801,7 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 // so nothing flashes.
 (function(){const q=new URLSearchParams(location.search),v=q.get('view');
   if(q.get('project')!==null){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-project'));return;}
-  if(v&&!['showcase','project','orderform'].includes(v)&&!/^tab-/.test(v)&&document.getElementById('view-'+v))setView(v);})();
+  if(v&&!['showcase','project'].includes(v)&&!/^tab-/.test(v)&&document.getElementById('view-'+v))setView(v);})();
 </script>
 <script>
 /* Portal session guard: this dashboard is only available after sign-in. */
@@ -851,13 +817,13 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261213d"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261213d"></script>
-<script src="/portal/dashboard/project-views.js?v=20261213d"></script>
-<script src="/portal/dashboard/item-views.js?v=20261213d"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261213d"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261213d"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261213d"></script>
-<script src="/portal/dashboard/user-menu.js?v=20261213d"></script>
+<script src="/portal/dashboard/access.js?v=20261214a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261214a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261214a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261214a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261214a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261214a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261214a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20261214a"></script>
 </body>
 </html>

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { reopenSheet } from '../functions/_lib/selection.js';
 import { capsForRole } from '../functions/_lib/capabilities.js';
-import { mutateDashboard } from '../functions/_lib/dashboard.js';
+import { adminCreateOrderForClient, mutateDashboard } from '../functions/_lib/dashboard.js';
 import { getProjectOrders } from '../functions/_lib/project-orders.js';
 import { listClientProjects } from '../functions/_lib/project-overview.js';
 import { loadAllocation } from '../functions/_lib/order-allocation.js';
@@ -20,7 +20,8 @@ const DASH = '/api/portal/dashboard/';
 async function world() {
   const w = await httpWorld();
   w.post = (who, body, envOver) => w.call(dash.onRequestPost, DASH, { cookie: w.cookies[who], method: 'POST', body, envOver });
-  w.order = (items, who = 'admin', envOver) => w.post(who, { action: 'confirmOrder', projectNo: w.projectNo, ...(items === undefined ? {} : { items }) }, envOver);
+  // Cyndi's "Create order for client" is the only way to make an order; `who` is kept for the call sites and ignored.
+  w.order = (items, _who, envOver) => w.call(adminProjects.onRequestPost, '/api/admin/projects', { cookie: w.cookies.cyndi, method: 'POST', body: { action: 'createOrderForClient', projectNo: w.projectNo, ...(items === undefined ? {} : { items }) }, envOver });
   w.complete = (who = 'admin') => w.post(who, { action: 'completeProject', projectNo: w.projectNo });
   w.admin = (body) => w.call(adminProjects.onRequestPost, '/api/admin/projects', { cookie: w.cookies.cyndi, method: 'POST', body: { projectNo: w.projectNo, ...body } });
   w.approveAll = async () => {
@@ -66,7 +67,7 @@ test('a project takes several orders: each is a batch of the confirmed Shortlist
   const p = w.sqlite.prepare('SELECT phase, status FROM client_projects WHERE project_no = ?').get(w.projectNo);
   assert.deepEqual({ ...p }, { phase: 'ORDER_CONFIRMED', status: 'active' });
   assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
-  const audit = rows(w.sqlite, "SELECT * FROM audit_log WHERE action = 'order.confirm' ORDER BY id");
+  const audit = rows(w.sqlite, "SELECT * FROM audit_log WHERE action = 'order.create_on_behalf' ORDER BY id");
   assert.equal(audit.length, 3);
   assert.deepEqual(JSON.parse(audit[0].after_json).batch, [{ lineNo: l1.lineNo, qty: 4 }, { lineNo: l3.lineNo, qty: 3 }]);
   assert.equal(JSON.parse(audit[1].before_json).phase, 'ORDER_CONFIRMED');
@@ -123,7 +124,7 @@ test('two orders placed at the same moment: pieces are never over-allocated and 
   const [n] = y.lines();
   let captured = null;
   const spy = { prepare: (sql) => y.db.prepare(sql), async batch(st) { captured = st; throw new Error('stop here (test)'); } };
-  await assert.rejects(mutateDashboard(spy, { id: 6, email: 'admin@example.com' }, { action: 'confirmOrder', projectNo: y.projectNo, items: [{ lineNo: n.lineNo, qty: 7 }] }, { clientId: CLIENT_A, caps: capsForRole('client_admin') }), /stop here/);
+  await assert.rejects(adminCreateOrderForClient(spy, y.projectNo, undefined, 'ops-a', [{ lineNo: n.lineNo, qty: 7 }]), /stop here/);
   assert.equal((await y.order([{ lineNo: n.lineNo, qty: 5 }])).status, 200);
   const insert = captured.find((s) => /^\s*INSERT INTO orders/.test(s.sql));
   assert.equal(Number(y.sqlite.prepare(insert.sql).run(...insert.args).changes), 0, 'the guard inside the INSERT refuses 7 of the 5 that are left');
@@ -144,7 +145,7 @@ test('Cyndi "Create order for client" also makes further orders: preview shows c
   assert.equal(res.status, 200);
   const out = await jsonOf(res);
   assert.match(out.orderNo, /-02$/); assert.equal(out.total, 22);
-  assert.equal(count(w.sqlite, 'audit_log', "action = 'order.create_on_behalf'"), 1);
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'order.create_on_behalf'"), 2, 'one audit row per order, marked as the admin\'s');
   assert.equal(count(w.sqlite, 'audit_log', "action = 'project.phase' AND after_json LIKE '%ORDER_CONFIRMED%'"), 1);
   assert.equal((await w.admin({ action: 'createOrderForClient', items: [{ lineNo: l2.lineNo, qty: 9 }], unitPrices: [{ lineNo: l2.lineNo, unitPrice: 11 }] })).status, 409);
   assert.equal((await w.admin({ action: 'createOrderForClient' })).status, 200, 'no items: everything that is left');
@@ -216,28 +217,29 @@ test('the Purchase order step payload: ordering says what may happen next, lines
   const get = (caps) => getProjectOrders(w.db, { clientId: CLIENT_A, caps, projectNo: w.projectNo });
   const ADMIN = capsForRole('client_admin');
   let d = await get(ADMIN);
-  assert.equal(d.ordering.phase, 'MOCKUP_APPROVED'); assert.equal(d.ordering.canOrder, true); assert.equal(d.ordering.canComplete, false);
+  assert.equal(d.ordering.phase, 'MOCKUP_APPROVED'); assert.equal(d.ordering.canComplete, false);
+  for (const k of ['canOrder', 'allOrdered', 'gate2']) assert.equal(d.ordering[k], undefined, `${k} is gone: clients do not order`);
   assert.deepEqual(d.ordering.lines.map((l) => [l.confirmed, l.ordered, l.remaining]), [[10, 0, 10], [5, 0, 5], [3, 0, 3], [2, 0, 2]]);
   assert.equal(d.ordering.lines[0].name, 'Hoodie'); assert.equal(d.ordering.lines[2].color, 'Red');
   const l = w.lines();
   assert.equal((await w.order([{ lineNo: l[0].lineNo, qty: 4 }, { lineNo: l[1].lineNo, qty: 5 }])).status, 200);
   d = await get(ADMIN);
-  assert.equal(d.ordering.phase, 'ORDER_CONFIRMED'); assert.equal(d.ordering.canOrder, true); assert.equal(d.ordering.canComplete, true);
+  assert.equal(d.ordering.phase, 'ORDER_CONFIRMED'); assert.equal(d.ordering.canComplete, true);
   assert.deepEqual(d.ordering.lines.map((x) => [x.ordered, x.remaining]), [[4, 6], [5, 0], [0, 3], [0, 2]]);
   assert.deepEqual(d.ordering.lines[0].orders, [{ orderNo: d.orders[0].orderNo, qty: 4 }]);
   assert.deepEqual(d.ordering.pieces, { confirmed: 20, ordered: 9, left: 11 });
   // a role without order.view: no lines; without order.confirm: nothing to act on
   const designer = capsForRole('client_designer');
   d = await get(designer);
-  assert.equal(d.ordering.lines, undefined); assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.canComplete, false);
+  assert.equal(d.ordering.lines, undefined); assert.equal(d.ordering.canComplete, false);
   assert.equal(d.ordering.phase, 'ORDER_CONFIRMED');
   assert.deepEqual(d.ordering.pieces, { confirmed: 20, ordered: 9, left: 11 }, 'piece counts (no amounts) for every member');
   await w.order();
   d = await get(ADMIN);
-  assert.equal(d.ordering.canOrder, false); assert.equal(d.ordering.allOrdered, true); assert.equal(d.ordering.canComplete, true, 'closing stays manual even when everything is ordered');
+  assert.equal(d.ordering.pieces.left, 0); assert.equal(d.ordering.canComplete, true, 'closing stays manual even when everything is ordered');
   await w.complete();
   d = await get(ADMIN);
-  assert.deepEqual([d.ordering.completed, d.ordering.canOrder, d.ordering.canComplete], [true, false, false]);
+  assert.deepEqual([d.ordering.completed, d.ordering.canComplete], [true, false]);
 });
 
 test('project lists: a project with orders is open (Pending Cyndi) until it is closed by hand; an older single-order project (status completed, phase ORDER_CONFIRMED) is open too', async () => {
@@ -247,7 +249,8 @@ test('project lists: a project with orders is open (Pending Cyndi) until it is c
   const list = async () => (await jsonOf(await w.call((await import('../functions/api/client/projects.js')).onRequestGet, '/api/client/projects', { cookie: w.cookies.admin }))).projects.find((p) => p.projectNo === w.projectNo);
   let p = await list();
   assert.deepEqual([p.waitingOn, p.badge.text, p.stage, p.closed], ['cyndi', 'Pending Cyndi', 'Orders in progress', false]);
-  assert.equal(p.steps.find((s) => s.key === 'order').state, 'current');
+  assert.equal(p.steps.find((s) => s.key === 'order').state, 'waiting', 'read only: nothing for the client to do');
+  assert.equal(p.nextAction, null);
   w.sqlite.prepare("UPDATE client_projects SET status = 'completed' WHERE project_no = ?").run(w.projectNo);
   p = await list();
   assert.equal(p.waitingOn, 'cyndi');
@@ -257,7 +260,7 @@ test('project lists: a project with orders is open (Pending Cyndi) until it is c
   p = await list();
   assert.deepEqual([p.waitingOn, p.badge.text, p.stage], ['completed', 'Completed', 'Completed']);
 });
-test('phase says MOCKUP_APPROVED but a design is not approved: the payload says canOrder false with the Gate 2 numbers, the project list keeps the Mockups step open, and the server refuses the order', async () => {
+test('phase says MOCKUP_APPROVED but a design is not approved: the project list keeps the Mockups step open and Cyndi\'s create is refused with GATE2_NOT_APPROVED', async () => {
   const w = await world();
   await w.approveAll();
   const ids = Object.values(mockupIds(w));
@@ -267,8 +270,6 @@ test('phase says MOCKUP_APPROVED but a design is not approved: the payload says 
   assert.equal(w.phase(), 'MOCKUP_APPROVED');
   const ADMIN = capsForRole('client_admin');
   const d = await getProjectOrders(w.db, { clientId: CLIENT_A, caps: ADMIN, projectNo: w.projectNo });
-  assert.equal(d.ordering.canOrder, false);
-  assert.deepEqual(d.ordering.gate2, { ok: false, approved: ids.length - 1, total: ids.length });
   const list = await listClientProjects(w.db, { clientId: CLIENT_A, caps: ADMIN, companyName: 'Acme' });
   const p = list.projects.find((x) => x.projectNo === w.projectNo);
   assert.equal(p.steps.find((s) => s.key === 'order').state, 'locked');

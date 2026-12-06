@@ -18,7 +18,7 @@ export const CAPABILITIES = Object.freeze([
   'mockup.approve',      // step 5 Gate 2
   'order.view',          // quotes, orders, receiving progress
   'order.place',         // Showcase cart orders
-  'order.confirm',       // step 6 re-confirmation
+  'order.confirm',       // closes a project by hand; no client screen places orders any more (Cyndi creates them)
   'delivery.plan',       // M1 delivery orders
   'redemption.manage',   // M2/M3/M4 channels, recipient lists, invitations
   'redemption.approve',

@@ -137,7 +137,7 @@ export async function onRequestPost({ request, env }) {
         break;
       }
       case 'createOrderForClient': {
-        // Cyndi creates the order on behalf of the client: the same gated path as the client's confirmOrder. Only projectNo and the unit prices are read.
+        // Cyndi creates the order on behalf of the client: the gated path that is the only way to create an ORD- order. Only projectNo and the unit prices are read.
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
         out = await adminCreateOrderForClient(env.DB, body.projectNo, body.unitPrices, sessionUser, body.items);
         break;
