@@ -566,7 +566,8 @@ test('Board and list are visible together with three status columns', async () =
   await flush();
   assert.equal(c.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-001');
   const css = read('portal/dashboard/tabs.css');
-  assert.match(css, /\.ps-col-body\{[^}]*grid-auto-rows:168px;max-height:346px;overflow-y:auto/);
+  assert.match(css, /\.ps-col-body\{[^}]*grid-auto-rows:max-content;max-height:346px;overflow-y:auto/);
+  assert.doesNotMatch(css, /\.ps-col-body \.ps-card\{[^}]*overflow\s*:\s*(auto|scroll)/);
   assert.match(css, /\.ps-board\{display:grid;grid-template-columns:repeat\(3,minmax\(260px,1fr\)\)[^}]*overflow-x:auto/);
   assert.match(css, /\.ps-col-you \.ps-col-dot\{background:var\(--amber\)\}/);
 });
