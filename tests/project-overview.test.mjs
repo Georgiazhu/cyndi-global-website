@@ -60,8 +60,8 @@ test('list: the caller\'s company only, every project with five steps, waiting o
   assert.equal(p[w.waiting].nextAction, null);
   assert.match(p[w.waiting].waitingText, /^Waiting for Cyndi: preparing your showcase/);
   assert.equal(p[w.draft].nextAction.label, 'Confirm Shortlist');
-  assert.equal(p[w.review].nextAction.label, 'Review 1 mockup');
-  assert.deepEqual(p[w.review].mockups, { submitted: 1, withCyndi: 1, approved: 0 });
+  assert.equal(p[w.review].nextAction.label, 'Pick and approve 1 design');
+  assert.deepEqual(p[w.review].mockups, { submitted: 1, withCyndi: 1, approved: 0, picked: 0 });
   assert.equal(p[w.review].company, 'HRT', 'the company name of the membership');
   assert.ok(p[w.review].badge.text && p[w.review].stage);
   assert.deepEqual(body.tasks.map((t) => [t.type, t.projectNo]).sort(), [['confirm_shortlist', w.draft], ['pick', w.projectNo], ['review_mockups', w.review]].sort());
@@ -151,7 +151,7 @@ test('detail: the activity of priced actions is left out without price.view and 
 test('mockup counts of the detail follow mockup.view', async () => {
   const w = await world();
   const d = await jsonOf(await one(w, 'designer', w.review));
-  assert.deepEqual(d.project.mockups, { submitted: 1, withCyndi: 1, approved: 0 });
+  assert.deepEqual(d.project.mockups, { submitted: 1, withCyndi: 1, approved: 0, picked: 0 });
   const v = await jsonOf(await one(w, 'viewer', w.review));
   assert.equal(v.project.mockups, undefined);
   assert.equal(v.project.steps[2].state, 'current');

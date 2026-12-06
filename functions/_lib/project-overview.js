@@ -39,6 +39,9 @@ async function loadFacts(db, clientId, projectRows) {
   (f, r) => { f.sheet = { status: r.status, revision: Number(r.revision) || 0, lines: Number(r.lines) || 0 }; });
   each(await rows(db, 'SELECT project_no, status, COUNT(*) AS n FROM mockups WHERE client_id = ?1 GROUP BY project_no, status', clientId),
     (f, r) => { f.mockups[r.status] = Number(r.n) || 0; });
+  // submitted designs with a picked option (picked, not approved yet)
+  each(await rows(db, "SELECT project_no, COUNT(*) AS n FROM mockups WHERE client_id = ?1 AND status = 'submitted' AND picked_option_id IS NOT NULL GROUP BY project_no", clientId),
+    (f, r) => { f.mockups.picked = Number(r.n) || 0; });
   // Gate 2 for projects at the order step, with the same predicate the server uses when an order is placed.
   for (const r of projectRows) {
     if (r.phase === 'MOCKUP_APPROVED' || r.phase === 'ORDER_CONFIRMED') facts.get(r.project_no).gate2 = await gate2Summary(db, r.project_no);
@@ -71,7 +74,7 @@ function shapeProject(r, facts, caps, companyName) {
   const progress = orderProgress(facts.orderStatus);
   if (progress) project.orderProgress = progress;
   // Counts of mockups are part of the payload only with mockup.view; the stepper state itself carries only the status.
-  if (caps.has('mockup.view')) project.mockups = { submitted: facts.mockups.submitted || 0, withCyndi: (facts.mockups.todo || 0) + (facts.mockups.returned || 0), approved: facts.mockups.approved || 0 };
+  if (caps.has('mockup.view')) project.mockups = { submitted: facts.mockups.submitted || 0, withCyndi: (facts.mockups.todo || 0) + (facts.mockups.returned || 0), approved: facts.mockups.approved || 0, picked: facts.mockups.picked || 0 };
   return project;
 }
 

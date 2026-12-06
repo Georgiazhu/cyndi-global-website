@@ -189,7 +189,7 @@
   function mockupsStatusPanel(p, s) {
     var m = p.mockups;
     return [panel('Mockups', [h('p', { class: 'ps-next-title', text: STEP_SUB[s.state] || '' }),
-      h('p', { class: 'hint', text: m ? m.submitted + ' to review · ' + m.withCyndi + ' pending Cyndi · ' + m.approved + ' approved' : 'Designs are visible to members with mockup access.' })])];
+      h('p', { class: 'hint', text: m ? m.submitted + ' to review' + (m.picked ? ' (' + m.picked + ' picked)' : '') + ' · ' + m.withCyndi + ' pending Cyndi · ' + m.approved + ' approved' : 'Designs are visible to members with mockup access.' })])];
   }
 
   // ---------- Purchase order step: one progress card, an order card per order (expands to lines and shipments), New order in a drawer ----------

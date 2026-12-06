@@ -16,6 +16,8 @@ import * as aFiles from '../functions/api/admin/mockups/[id]/files.js';
 import * as aReorder from '../functions/api/admin/mockups/[id]/reorder.js';
 import * as aSubmit from '../functions/api/admin/mockups/[id]/submit.js';
 import * as cApprove from '../functions/api/client/mockups/[id]/approve.js';
+import * as cPick from '../functions/api/client/mockups/[id]/pick.js';
+import * as cUnapprove from '../functions/api/client/mockups/[id]/unapprove.js';
 const allOk = (r) => r.length > 0 && r.every((x) => x.found === x.expected);
 
 test('0027 A, B, C, D on a fresh chain: every verification row matches; A, C and D replay without a change; B only reports duplicates', () => {
@@ -115,11 +117,23 @@ test('admin option routes over HTTP: add options, upload per option, reorder opt
   const sub = await jsonOf(await call(aSubmit.onRequestPost, 'POST', `/api/admin/mockups/${id}/submit`, { params: { id: String(id) } }));
   assert.equal(sub.mockup.round, 1);
   assert.equal((await call(aOption.onRequestPut, 'PUT', `/api/admin/mockup-options/${a.id}`, { params: { id: String(a.id) }, body: { description: 'late' } })).status, 409);
-  const pick = (optionId) => w.call(cApprove.onRequestPost, `/api/client/mockups/${id}/approve`, { cookie: w.cookies.admin, method: 'POST', params: { id: String(id) }, body: { round: 1, contentHash: sub.mockup.contentHash, ...(optionId ? { optionId } : {}) } });
-  assert.equal((await jsonOf(await pick(null))).code, 'OPTION_REQUIRED');
+  const post = (mod, name, body, cookie = w.cookies.admin) => w.call(mod.onRequestPost, `/api/client/mockups/${id}/${name}`, { cookie, method: 'POST', params: { id: String(id) }, body });
+  const pick = (optionId, cookie) => post(cPick, 'pick', { round: 1, contentHash: sub.mockup.contentHash, ...(optionId ? { optionId } : {}) }, cookie);
+  const approve = (extra) => post(cApprove, 'approve', { round: 1, contentHash: sub.mockup.contentHash, ...extra });
+  const unapprove = (cookie) => post(cUnapprove, 'unapprove', { round: 1 }, cookie);
+  assert.equal((await jsonOf(await approve({}))).code, 'OPTION_REQUIRED', 'approve needs a pick first');
+  assert.equal((await pick(null)).status, 400, 'pick names the option');
+  assert.equal((await pick(a.id, w.cookies.designer)).status, 403, 'a designer cannot pick');
   const ok = await pick(a.id);
   assert.equal(ok.status, 200, JSON.stringify(await jsonOf(ok)));
-  assert.equal((await jsonOf(ok)).mockup.pickedOptionId, a.id);
-  const again = await pick(b.id);
-  assert.equal(again.status, 200); assert.equal((await jsonOf(again)).repicked, true);
+  const okBody = await jsonOf(ok);
+  assert.equal(okBody.mockup.pickedOptionId, a.id); assert.equal(okBody.mockup.status, 'submitted', 'a pick is not an approval');
+  assert.equal((await pick(b.id)).status, 200, 'the pick can change any number of times');
+  assert.equal((await approve({})).status, 200);
+  assert.equal((await unapprove(w.cookies.designer)).status, 403);
+  const un = await unapprove();
+  assert.equal(un.status, 200); assert.equal((await jsonOf(un)).mockup.status, 'submitted');
+  assert.equal((await approve({ optionId: b.id })).status, 200);
+  const again = await pick(a.id);
+  assert.equal(again.status, 200); assert.equal((await jsonOf(again)).mockup.status, 'submitted', 'picking another option takes the approval back');
 });

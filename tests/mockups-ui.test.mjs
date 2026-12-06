@@ -128,6 +128,67 @@ test('Mockups tab: approve and request changes send round, hash and reason; the 
   assert.deepEqual(d.posts(), [{ url: '/api/client/mockups/11/approve', method: 'POST', body: { round: 3, contentHash: HASH } }]);
   assert.match(d.live(), /Mockup approved\. Every design of this project is now approved\./);
 });
+// ---- several options: Pick and Approve are two steps
+const opt = (id, label, fileId) => ({ id, label, description: 'Option ' + label + ' text', createdAt: '2026-11-24T10:05', files: [{ id: fileId, label: 'f' + fileId, contentType: 'image/png', size: 100, round: 1 }], main: { id: fileId, contentType: 'image/png' } });
+const optCard = (extra = {}) => card({ options: [opt(601, 'A', 101), opt(602, 'B', 102)], pickedOptionId: null, picked: null, ...extra });
+const picked = (id, label) => ({ pickedOptionId: id, picked: { label, by: 'Fei', at: '2026-11-25T09:00' } });
+test('Mockups tab, options: "Pick this" only selects (POST pick, no approve); the card says Picked, the row says "not approved yet"; Approve option B is disabled until a pick', async () => {
+  const c = await portal({ groups: [group([optCard()])] });
+  const approve0 = c.btn(/^Approve$/);
+  assert.ok(approve0 && approve0.disabled, 'no pick yet: the primary button is disabled');
+  assert.match(c.text(), /Pick and approve|Pick one of the options/);
+  assert.match(c.section.querySelector('.mw-isub').textContent, /Design ready for your review/);
+  const pickBtns = buttonsWithText(c.section, /^Pick this$/);
+  assert.equal(pickBtns.length, 2);
+  const d = await portal({ groups: [group([optCard(picked(602, 'B'))])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: false } }) : undefined) });
+  assert.match(d.section.querySelector('.mw-isub').textContent, /Option B picked · not approved yet/);
+  assert.equal(d.section.querySelectorAll('.mw-opt-on').length, 1);
+  assert.match(d.section.querySelector('.mw-opt-on').textContent, /Option BPicked/);
+  assert.equal(buttonsWithText(d.section, /^Pick this$/).length, 1, 'the picked card has no Pick button; another can be picked (re-pick, no confirm)');
+  click(buttonsWithText(d.section, /^Pick this$/)[0]); await flush();
+  assert.deepEqual(d.posts(), [{ url: '/api/client/mockups/11/pick', method: 'POST', body: { round: 1, contentHash: HASH, optionId: 601 } }]);
+  assert.match(d.live(), /not approved yet/);
+  assert.match(d.text(), /3 approved|1 product, 0 approved, 1 picked/);
+});
+test('Mockups tab, options: "Approve option B" asks to confirm, sends the picked option, then the group is the compact summary with Change and Undo approval', async () => {
+  const c = await portal({ groups: [group([optCard(picked(602, 'B'))])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: true } }) : undefined) });
+  const approve = c.btn(/^Approve option B$/);
+  assert.ok(approve && !approve.disabled);
+  click(approve); await flush();
+  assert.match(overlay(c).textContent, /Approve option B for Hoodie\? Cyndi will use this design for production\./);
+  click(c.btn(/^Approve$/, overlay(c))); await flush();
+  assert.deepEqual(c.posts(), [{ url: '/api/client/mockups/11/approve', method: 'POST', body: { round: 1, contentHash: HASH, optionId: 602 } }]);
+  // approved: compact summary, Change and Undo approval, no Pick buttons
+  const d = await portal({ groups: [group([optCard({ status: 'approved', ...picked(602, 'B'), decision: { by: 'Fei', at: '2026-11-25T09:05', reason: null } })], { project: { phase: 'MOCKUP_APPROVED' } })] });
+  assert.ok(d.btn(/^Change$/) && d.btn(/^Undo approval$/));
+  assert.ok(!buttonsWithText(d.section, /^Pick this$/).length, 'collapsed after approval');
+  assert.match(d.section.querySelector('.mw-isub').textContent, /Approved · option B/);
+  assert.match(d.text(), /1 product, 1 approved, 0 picked/);
+  click(d.btn(/^Change$/)); await flush();
+  assert.equal(buttonsWithText(d.section, /^Pick this$/).length, 1, 'Change re-opens the options');
+});
+test('Mockups tab, options: "Undo approval" posts unapprove; a picked-after-approval change posts pick; an order locks everything and shows the reason', async () => {
+  const appr = optCard({ status: 'approved', ...picked(602, 'B'), decision: { by: 'Fei', at: '2026-11-25T09:05', reason: null } });
+  const u = await portal({ groups: [group([appr], { project: { phase: 'MOCKUP_APPROVED' } })], extra: (url, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: false } }) : undefined) });
+  click(u.btn(/^Undo approval$/)); await flush();
+  assert.deepEqual(u.posts(), [{ url: '/api/client/mockups/11/unapprove', method: 'POST', body: { round: 1 } }]);
+  assert.match(u.live(), /Approval taken back/);
+  const locked = await portal({ groups: [group([appr], { project: { phase: 'ORDER_CONFIRMED' }, orderLocked: true })] });
+  assert.ok(!locked.btn(/^Change$|^Undo approval$/) && !buttonsWithText(locked.section, /^Pick this$/).length);
+  assert.match(locked.text(), /A purchase order exists, so picks and approvals are locked\./);
+  // the server says ORDER_EXISTS although the page was loaded before the order: readable message
+  const race = await portal({ groups: [group([appr], { project: { phase: 'MOCKUP_APPROVED' } })], extra: (url, m) => (m === 'POST' ? J({ error: 'x', code: 'ORDER_EXISTS' }, 409) : undefined) });
+  click(race.btn(/^Undo approval$/)); await flush();
+  assert.match(race.text(), /A purchase order exists, so picks and approvals are locked\./);
+});
+test('Mockups tab, options: a designer sees the options and the pick but no Pick, Approve or Undo; a single-option design still approves at once', async () => {
+  const d = await portal({ caps: CAPS.designer, groups: [group([optCard(picked(602, 'B'))])] });
+  assert.ok(!buttonsWithText(d.section, /^Pick this$|^Approve|^Undo approval$|^Change$/).length);
+  assert.equal(d.section.querySelectorAll('.mw-opt-on').length, 1, 'the current pick is visible');
+  assert.match(d.section.querySelector('.mw-isub').textContent, /Option B picked · not approved yet/);
+  const one = await portal({ groups: [group([card()])], extra: (u, m) => (m === 'POST' ? J({ ok: true, gate2: { ok: false } }) : undefined) });
+  assert.ok(!one.btn(/^Approve$/).disabled);
+});
 test('Mockups tab: after Approve or Request changes the workspace moves on to the next pending product; with none left it stays on the one just handled', async () => {
   const three = (statuses) => [card({ id: 11 }), card({ id: 12, productId: 'p2', productName: 'Cap', sku: 'KP-CAP-02' }), card({ id: 13, productId: 'p3', productName: 'Tote', sku: 'BG-TP-12' })].map((m, i) => ({ ...m, status: statuses[i] }));
   let phase = 0;
@@ -409,6 +470,17 @@ test('admin Mockups tab: one card per product; images from the admin file route;
   assert.match(done.body().textContent, /Every design is approved by the client \(Gate 2\)/);
 });
 
+test('admin Mockups tab: Cyndi sees "picked (not approved yet)" and "approved" per product', async () => {
+  const two = () => [opt(601, 'A', 21), opt(602, 'B', 22)];
+  const c = await admin({ open: 'mockups', routes: () => J({ groups: [adminGroup([
+    adminMock({ id: 401, productName: 'Hoodie', status: 'submitted', round: 1, contentHash: HASH, options: two(), pickedOptionId: 602, picked: { label: 'B', by: 'Fei', at: '2026-11-25T09:00' }, files: [{ id: 22, label: 'B', contentType: 'image/png', size: 10, round: 1 }] }),
+    adminMock({ id: 402, productName: 'Mug', status: 'approved', round: 1, options: two(), pickedOptionId: 601, picked: { label: 'A', by: 'Fei', at: '2026-11-25T09:00' }, files: [{ id: 21, label: 'A', contentType: 'image/png', size: 10, round: 1 }] }),
+  ])] }) });
+  const lines = c.body().querySelectorAll('.mw-picked-by').map((n) => n.textContent);
+  assert.match(lines[0], /^Picked \(not approved yet\): option B by Fei/);
+  assert.match(lines[1], /^Approved: option A by Fei/);
+  assert.match(c.body().textContent, /picked by the client, not approved yet/);
+});
 test('admin Mockups tab: upload (png/jpeg/webp, 10 MB), remove, submit with confirmation and ensure send the right requests', async () => {
   let prep = false;
   const routes = (u, m) => {

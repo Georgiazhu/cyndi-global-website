@@ -9,10 +9,11 @@ import { readFileSync } from 'node:fs';
 import { ROLES, ROLE_CAPS } from '../functions/_lib/capabilities.js';
 import {
   MOCKUP_ERROR_CODES, MOCKUP_LIMITS, MockupError, addComment, approveMockup, assertGate2, deleteMockupFile, ensureMockupTodos, gate2ConditionSql,
-  getFileForRead, getMockup, listAssets, listMockupTodos, listMockups, returnMockup, submitMockup, uploadAsset, uploadMockupFile,
+  getFileForRead, getMockup, listAssets, listMockupTodos, listMockups, pickMockup, returnMockup, unapproveMockup, submitMockup, uploadAsset, uploadMockupFile,
   addMockupOption, deleteMockupOption, reorderMockupFiles, reorderMockupOptions, updateMockupOption,
 } from '../functions/_lib/mockups.js';
 import { createHash } from 'node:crypto';
+import { listClientProjects } from '../functions/_lib/project-overview.js';
 import {
   addLine, assertGate1, confirmSheet, createProject, ensureDraftSheet, removeLine, reopenSheet, SelectionError, updateLine,
   computeContentHash, publishShowcase, setShowcaseItems,
@@ -399,7 +400,7 @@ test('D35 re-confirm: a product that left becomes void (file, comment, approval 
   assert.deepEqual(list.groups[0].removed.map((m) => m.productId), ['p5']);
   assert.equal(list.groups[0].removed[0].files.length, 1);
   assert.equal(list.groups[0].mockups.length, 2);
-  assert.deepEqual(list.groups[0].progress, { ready: 2, total: 2 });
+  assert.deepEqual(list.groups[0].progress, { ready: 2, total: 2, approved: 2, picked: 0 });
 });
 test('D35 re-confirm: a new product gets a new todo and Gate 2 closes; a returning product revives the SAME void row with its round and files, decision cleared', async () => {
   const w = await mockupWorld({ world: { E: true } });
@@ -949,7 +950,7 @@ test('client list: no todo, no file of a round in preparation, progress {ready,t
   let g = list.groups[0];
   assert.deepEqual(g.mockups.map((m) => m.status), ['todo', 'todo', 'todo']); assert.deepEqual(g.removed, []);
   assert.ok(g.mockups.every((m) => m.files.length === 0 && m.comments.length === 0 && m.contentHash === null && m.latestFile == null));
-  assert.deepEqual(g.progress, { ready: 0, total: 3 });
+  assert.deepEqual(g.progress, { ready: 0, total: 3, approved: 0, picked: 0 });
   assert.equal(g.selectionConfirmed, true); assert.equal(g.selectionOpen, false); assert.equal(g.selectionStatus, 'confirmed');
   assert.deepEqual(g.project, { projectNo: w.projectNo, name: 'Autumn kit', phase: 'SELECTION_CONFIRMED' });
   assert.deepEqual(list.counts, { toReview: 0 });
@@ -960,7 +961,7 @@ test('client list: no todo, no file of a round in preparation, progress {ready,t
   g = list.groups[0];
   assert.deepEqual(g.mockups.filter((m) => m.status !== 'todo').map((m) => m.productId), ['p3'], 'one submitted card; the others are bare todo cards');
   assert.deepEqual(g.mockups.find((m) => m.productId === 'p1').files, [], 'the file in preparation stays hidden');
-  assert.deepEqual(g.progress, { ready: 1, total: 3 });
+  assert.deepEqual(g.progress, { ready: 1, total: 3, approved: 0, picked: 0 });
   assert.deepEqual(list.counts, { toReview: 1 });
   const card = g.mockups.find((m) => m.productId === 'p3');
   assert.equal(card.status, 'submitted'); assert.equal(card.round, 1); assert.equal(card.contentHash, s3.contentHash);
@@ -1028,7 +1029,7 @@ test('a project with no selection and a project whose selection is open show the
   const byNo = Object.fromEntries(list.groups.map((g) => [g.project.projectNo, g]));
   assert.equal(byNo[cancelled.projectNo], undefined);
   assert.deepEqual({ s: byNo[empty.projectNo].selectionStatus, c: byNo[empty.projectNo].selectionConfirmed, o: byNo[empty.projectNo].selectionOpen, p: byNo[empty.projectNo].progress },
-    { s: 'none', c: false, o: false, p: { ready: 0, total: 0 } });
+    { s: 'none', c: false, o: false, p: { ready: 0, total: 0, approved: 0, picked: 0 } });
   assert.deepEqual({ s: byNo[w.projectNo].selectionStatus, o: byNo[w.projectNo].selectionOpen }, { s: 'draft', o: true });
   assert.equal(byNo[w.projectNo].mockups[0].status, 'submitted', 'the card stays as it was');
   const todos = await listMockupTodos(w.db, { projectNo: w.projectNo });
@@ -1177,7 +1178,7 @@ test('audit rows of steps 4-5 hold ids, rounds, counts and hashes only: no names
     assert.ok(['client_user', 'cyndi_admin'].includes(r.actor_kind));
     assert.equal(r.client_id, CLIENT_A);
   }
-  assert.deepEqual([...new Set(mine.map((r) => r.action))].sort(), ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.file_add', 'mockup.option_add', 'mockup.pick', 'mockup.return', 'mockup.submit', 'mockups.sync']);
+  assert.deepEqual([...new Set(mine.map((r) => r.action))].sort(), ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.file_add', 'mockup.option_add', 'mockup.return', 'mockup.submit', 'mockups.sync']);
   const ret = JSON.parse(all.find((r) => r.action === 'mockup.return').after_json);
   assert.deepEqual(ret, { status: 'returned', round: 1, reasonLength: 'Reason with Ünïcode and name Megan'.length });
   assert.equal(all.find((r) => r.action === 'mockup.return').ip_hash, 'a'.repeat(64));
@@ -1239,14 +1240,44 @@ test('design options (0027): several options per round, labels A, B, C, per-opti
   const view = await getMockup(w.db, { ...asAdminA(), mockupId: m });
   assert.deepEqual(view.options.map((o) => [o.label, o.files.length, !!o.main]), [['B', 1, true], ['A', 2, true]]);
   assert.equal(view.pickedOptionId, null);
-  await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: s.mockup.contentHash }), 'OPTION_REQUIRED');
-  await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: s.mockup.contentHash, optionId: 99999 }), 'NOT_FOUND');
-  const picked = await approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: s.mockup.contentHash, optionId: b.option.id });
+  const hash = s.mockup.contentHash;
+  const pickIt = (optionId, extra = {}) => pickMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, optionId, ...extra });
+  const approveIt = (extra = {}) => approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, contentHash: hash, ...extra });
+  // approve needs a pick first (two options)
+  await rejects(approveIt(), 'OPTION_REQUIRED');
+  await rejects(pickIt(undefined), 'INVALID_INPUT');
+  await rejects(pickIt(99999), 'NOT_FOUND');
+  await rejects(pickMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
+  await rejects(pickMockup(w.db, { ...asCyndi(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
+  // "Pick this" only selects: the status stays submitted, nothing is approved, Gate 2 stays closed
+  const picked = await pickIt(b.option.id);
   assert.equal(picked.mockup.pickedOptionId, b.option.id);
-  assert.deepEqual({ status: mockupRow(w, m).status, picked: mockupRow(w, m).picked_option_id, by: mockupRow(w, m).picked_by }, { status: 'approved', picked: b.option.id, by: 6 });
+  assert.deepEqual({ status: mockupRow(w, m).status, picked: mockupRow(w, m).picked_option_id, by: mockupRow(w, m).picked_by, decided: mockupRow(w, m).decided_at }, { status: 'submitted', picked: b.option.id, by: 6, decided: null });
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.approve'"), 0);
+  // pick again, any number of times (the same pick again changes nothing)
+  assert.equal((await pickIt(a.option.id)).changed, true);
+  assert.equal((await pickIt(a.option.id)).changed, false);
+  await pickIt(b.option.id);
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.pick'"), 3);
+  const view1 = await getMockup(w.db, { ...asAdminA(), mockupId: m });
+  assert.equal(view1.status, 'submitted'); assert.equal(view1.picked.label, 'B'); assert.equal(view1.latestFile.id, view1.options[0].files[0].id, 'the preview is the picked option');
+  // the project list counts the pick: "Approve 1 design" once something is picked, and the group progress says picked / approved
+  const overview = (await listClientProjects(w.db, { clientId: 7, caps: ROLE_CAPS.client_admin ? new Set(ROLE_CAPS.client_admin) : caps('client_admin'), companyName: 'HRT' })).projects.find((x) => x.projectNo === w.projectNo);
+  assert.equal(overview.nextAction.label, 'Approve 1 design');
+  assert.equal(overview.mockups.picked, 1);
+  assert.equal((await listMockups(w.db, asAdminA())).groups[0].progress.picked, 1);
+  // a stale approve (another option than the stored pick) is refused
+  await rejects(approveIt({ optionId: a.option.id }), 'STALE_VERSION');
+  await rejects(approveMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1, contentHash: hash }), 'NO_CAPABILITY');
+  // approve: status approved with the picked option, who and when recorded
+  const done = await approveIt({ optionId: b.option.id });
+  assert.equal(done.mockup.status, 'approved');
+  assert.deepEqual({ status: mockupRow(w, m).status, picked: mockupRow(w, m).picked_option_id, by: mockupRow(w, m).decided_by }, { status: 'approved', picked: b.option.id, by: 6 });
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.approve'"), 1);
   const after = await getMockup(w.db, { ...asAdminA(), mockupId: m });
-  assert.equal(after.picked.label, 'B'); assert.equal(after.picked.by, 'admin-a'); assert.equal(after.latestFile.id, after.options[0].files[0].id, 'the preview is the picked option');
-  // the other products (one option each) need no optionId; Gate 2 opens with the last pick
+  assert.equal(after.picked.label, 'B'); assert.equal(after.picked.by, 'admin-a');
+  // the other products (one option each) need no pick; Gate 2 opens with the last approval
+  assert.notEqual(phaseOf(w), 'MOCKUP_APPROVED');
   await designAndApprove(w, ids.p3); await designAndApprove(w, ids.p5);
   assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
   // a pick that disappears (direct SQL) closes Gate 2 again: approved alone is not enough when the round has options
@@ -1255,21 +1286,36 @@ test('design options (0027): several options per round, labels A, B, C, per-opti
   w.sqlite.prepare('UPDATE mockups SET picked_option_id = NULL WHERE id = ?').run(m);
   assert.equal(w.sqlite.prepare(`SELECT ${gate2ConditionSql('?1', '?2', '?3')} AS ok`).get(w.projectNo, sheet.revision, sheet.contentHash).ok, 0);
   w.sqlite.prepare('UPDATE mockups SET picked_option_id = ? WHERE id = ?').run(b.option.id, m);
-  // re-pick: only picked_* change, Gate 2 stays, audit mockup.repick
+  // change before an order: another pick takes the approval back (picked, not approved), Gate 2 closes, the project leaves MOCKUP_APPROVED
   const before = mockupRow(w, m);
-  const re = await approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, optionId: a.option.id });
-  assert.equal(re.repicked, true);
+  const re = await pickIt(a.option.id);
+  assert.equal(re.mockup.status, 'submitted');
   const now = mockupRow(w, m);
-  assert.equal(now.picked_option_id, a.option.id);
-  assert.deepEqual([now.status, now.round, now.content_hash, now.decided_at], [before.status, before.round, before.content_hash, before.decided_at]);
+  assert.deepEqual([now.status, now.picked_option_id, now.decided_at, now.round, now.content_hash], ['submitted', a.option.id, null, before.round, before.content_hash]);
+  assert.equal(phaseOf(w), 'SELECTION_CONFIRMED');
+  assert.equal((await assertGate2(w.db, w.projectNo)).ok, false, 'a pick alone is not an approval');
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.unapprove'"), 1);
+  // approve again, then "Undo approval": back to picked, not approved, the pick is kept
+  await approveIt();
   assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
-  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.repick'"), 1);
-  await rejects(approveMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
-  // once a live purchase order exists the pick is final
+  const un = await unapproveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1 });
+  assert.equal(un.mockup.status, 'submitted'); assert.equal(un.gate2.ok, false);
+  assert.deepEqual([mockupRow(w, m).status, mockupRow(w, m).picked_option_id, phaseOf(w)], ['submitted', a.option.id, 'SELECTION_CONFIRMED']);
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.unapprove'"), 2);
+  await rejects(unapproveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1 }), 'WRONG_STATUS');
+  await rejects(unapproveMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1 }), 'NO_CAPABILITY');
+  await approveIt();
+  assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
+  // once a live purchase order exists, picks, approvals and undo are locked
   w.sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, project_no, client_id)
     VALUES ('ORD-26-901-01', 6, 'N', 'n@example.com', '[]', 1, 1, 'confirmed', 't', 't', ?, 7)`).run(w.projectNo);
-  await rejects(approveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1, optionId: b.option.id }), 'ORDER_EXISTS');
-  assert.equal(mockupRow(w, m).picked_option_id, a.option.id);
+  await rejects(pickIt(b.option.id), 'ORDER_EXISTS');
+  await rejects(unapproveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1 }), 'ORDER_EXISTS');
+  assert.deepEqual([mockupRow(w, m).status, mockupRow(w, m).picked_option_id], ['approved', a.option.id]);
+  assert.equal((await listMockups(w.db, asAdminA())).groups[0].orderLocked, true);
+  // a cancelled order does not lock
+  w.sqlite.prepare("UPDATE orders SET status = 'cancelled' WHERE order_no = 'ORD-26-901-01'").run();
+  assert.equal((await pickIt(b.option.id)).mockup.status, 'submitted');
 });
 test('design options: a design prepared before options existed (images without option) is adopted as option A; a return keeps the round as an earlier round', async () => {
   const w = await mockupWorld({ world: { E: true } });

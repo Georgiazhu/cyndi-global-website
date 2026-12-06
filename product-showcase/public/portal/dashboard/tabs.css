@@ -733,3 +733,6 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .ps-colour{display:inline-flex;align-items:center;gap:8px;font-weight:500}
 .ps-dot{display:inline-block;flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:1px solid rgba(0,0,0,.15);background:#D6D3D1 center/cover no-repeat}
 .ps-dot-light{border-color:rgba(0,0,0,.35)}
+.mw-picked .mw-actions,.mw-panel>.mw-actions{display:flex;gap:8px;flex-wrap:wrap}
+.mw-locked{color:var(--ink2,#374151);background:#F6F7F9;border-radius:8px;padding:8px 10px}
+.mw-decide button:disabled{opacity:.5;cursor:not-allowed}

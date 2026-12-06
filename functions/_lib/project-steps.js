@@ -4,7 +4,7 @@
 //   projectTasks(project)     -> the dashboard tasks of one project (at most one), already filtered by what the caller may do
 //
 // facts: { phase, status, showcase: { published, itemCount }, sheet: { status, lines, revision } | null,
-//          mockups: { todo, submitted, returned, approved, void }, order: boolean }
+//          mockups: { todo, submitted, returned, approved, picked (submitted ones with a picked option), void }, order: boolean }
 // caps: a Set of the caller's capabilities (null = unknown: nothing is actionable).
 // The project list, the project page, the Dashboard tasks and the stepper all call this one function, so they cannot disagree.
 //
@@ -96,8 +96,17 @@ export function projectSteps(rawFacts, caps = null) {
     state.showcase = 'done'; state.shortlist = 'done';
     if (submitted > 0) {
       state.mockups = 'current';
-      next = { label: countsVisible ? `Review ${plural(submitted, 'mockup', 'mockups')}` : 'Review mockups', step: 'mockups' };
-      if (countsVisible && withCyndi > 0) next.note = `${withCyndi} more pending Cyndi`;
+      // Gate 2 needs every design APPROVED; a pick alone is not enough. Picks exist -> "Approve N designs"; nothing picked yet -> "Pick and approve N designs".
+      const picked = Math.min(n(m.picked), submitted);
+      const notes = [];
+      if (picked > 0) {
+        next = { label: countsVisible ? `Approve ${plural(picked, 'design', 'designs')}` : 'Review mockups', step: 'mockups' };
+        if (countsVisible && submitted > picked) notes.push(`${submitted - picked} still to pick`);
+      } else {
+        next = { label: countsVisible ? `Pick and approve ${plural(submitted, 'design', 'designs')}` : 'Review mockups', step: 'mockups' };
+      }
+      if (countsVisible && withCyndi > 0) notes.push(`${withCyndi} more pending Cyndi`);
+      if (notes.length) next.note = notes.join(' · ');
     } else {
       mockupsFromCyndi();
     }

@@ -25,11 +25,11 @@ const TABLE = [
   ['draft with lines', facts({ phase: 'SHOWCASE', showcase: published, sheet: draft(2) }), ['done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
   ['confirmed, mockups still pending Cyndi', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { todo: 2 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
   ['confirmed, mockups returned', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { returned: 1, approved: 1 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
-  ['confirmed, one mockup submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1, todo: 1 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
-  ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 3 mockups', 'mockups'],
+  ['confirmed, one mockup submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1, todo: 1 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Pick and approve 1 design', 'mockups'],
+  ['confirmed, three submitted', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Pick and approve 3 designs', 'mockups'],
   ['reopened after confirm (draft with lines)', facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: draft(2) }), ['done', 'current', 'locked', 'locked', 'unavailable'], 'you', 'Confirm Shortlist', 'shortlist'],
   ['all mockups approved', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ['done', 'done', 'done', 'current', 'unavailable'], 'you', 'Confirm order', 'order'],
-  ['phase MOCKUP_APPROVED but one mockup is not approved (counts)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, submitted: 1 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Review 1 mockup', 'mockups'],
+  ['phase MOCKUP_APPROVED but one mockup is not approved (counts)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, submitted: 1 } }), ['done', 'done', 'current', 'locked', 'unavailable'], 'you', 'Pick and approve 1 design', 'mockups'],
   ['phase MOCKUP_APPROVED but a mockup is still with Cyndi', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 2, returned: 1 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
   ['phase MOCKUP_APPROVED but the project has no mockup at all', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: {} }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
   ['phase MOCKUP_APPROVED, the server says Gate 2 is closed (all approved but another revision)', facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 }, gate2: { ok: false, approved: 0, total: 3 } }), ['done', 'done', 'waiting', 'locked', 'unavailable'], 'cyndi', null, null],
@@ -74,8 +74,24 @@ test('steps: with orders placed the project says "Waiting for Cyndi: producing y
 test('steps: a submitted mockup takes priority over mockups still pending Cyndi, and says how many are pending Cyndi', () => {
   const r = projectSteps(facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 2, todo: 1, returned: 1 } }), ADMIN);
   assert.equal(r.waitingOn, 'you');
-  assert.equal(r.nextAction.label, 'Review 2 mockups');
+  assert.equal(r.nextAction.label, 'Pick and approve 2 designs');
   assert.equal(r.nextAction.note, '2 more pending Cyndi');
+});
+test('steps: attention card follows picks: "Approve N designs" when picks exist but are not approved, "Pick and approve N designs" otherwise; a pick alone never opens Gate 2', () => {
+  const base = { phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed };
+  const nothing = projectSteps(facts({ ...base, mockups: { submitted: 3, approved: 1 } }), ADMIN);
+  assert.equal(nothing.nextAction.label, 'Pick and approve 3 designs');
+  const some = projectSteps(facts({ ...base, mockups: { submitted: 3, approved: 1, picked: 2 } }), ADMIN);
+  assert.equal(some.nextAction.label, 'Approve 2 designs');
+  assert.equal(some.nextAction.note, '1 still to pick');
+  assert.equal(projectSteps(facts({ ...base, mockups: { submitted: 1, picked: 1 } }), ADMIN).nextAction.label, 'Approve 1 design');
+  assert.equal(projectSteps(facts({ ...base, mockups: { submitted: 2, picked: 2, todo: 1 } }), ADMIN).nextAction.note, '1 more pending Cyndi');
+  // Gate 2 = every live design approved: submitted-with-pick keeps the order step closed
+  const picked = projectSteps(facts({ ...base, mockups: { submitted: 1, picked: 1, approved: 2 } }), ADMIN);
+  assert.equal(picked.steps[3].state, 'locked');
+  assert.equal(picked.steps[2].state, 'current');
+  // the designer sees no action (permission), the viewer no counts
+  assert.equal(projectSteps(facts({ ...base, mockups: { submitted: 1, picked: 1 } }), VIEWER).nextAction.label, 'Review mockups');
 });
 test('steps: if the list is unpublished again after a draft exists, picking stops (Showcase waits) and a confirmed sheet is not affected', () => {
   const back = projectSteps(facts({ phase: 'SHOWCASE', showcase: { published: false, itemCount: 4 }, sheet: draft(2) }), ADMIN);
@@ -123,7 +139,7 @@ test('steps: roles - the same state, but canAct and the reason follow the capabi
 });
 test('steps: mockup counts appear in text only for a role with mockup.view', () => {
   const f = facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 2, todo: 1 } });
-  assert.equal(projectSteps(f, ADMIN).nextAction.label, 'Review 2 mockups');
+  assert.equal(projectSteps(f, ADMIN).nextAction.label, 'Pick and approve 2 designs');
   const viewer = projectSteps(f, VIEWER);
   assert.equal(viewer.nextAction.label, 'Review mockups');
   assert.equal(viewer.nextAction.note, undefined);
@@ -139,7 +155,7 @@ test('steps: junk facts are an early project, never an exception', () => {
 test('tasks: one task per project from its next action, only when the caller may do it', () => {
   const mk = (f, caps) => ({ projectNo: 'PRJ-26-001', title: 'Kit', ...projectSteps(f, caps) });
   const review = facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } });
-  assert.deepEqual(projectTasks(mk(review, ADMIN)), [{ type: 'review_mockups', label: 'Review 3 mockups', step: 'mockups', projectNo: 'PRJ-26-001', title: 'Kit' }]);
+  assert.deepEqual(projectTasks(mk(review, ADMIN)), [{ type: 'review_mockups', label: 'Pick and approve 3 designs', step: 'mockups', projectNo: 'PRJ-26-001', title: 'Kit' }]);
   assert.deepEqual(projectTasks(mk(review, DESIGNER)), [], 'a designer cannot approve');
   assert.deepEqual(projectTasks(mk(facts(), ADMIN)), [], 'waiting for Cyndi: no task');
   assert.equal(projectTasks(mk(facts({ showcase: published }), DESIGNER))[0].type, 'pick');

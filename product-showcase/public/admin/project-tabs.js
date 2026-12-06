@@ -425,7 +425,8 @@
       card.appendChild(I.cardHead(m, { selection: linesText(m.lines), roundText: open ? 'Next: round ' + (num(m.round) + 1) : 'Round ' + num(m.round), when: m.updatedAt || m.submittedAt }));
       var right = h('div', { class: 'tb-vstack' });
       if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) right.appendChild(h('p', { class: 'hint', text: 'The client changed the Shortlist note of this product after this round was submitted.' }));
-      if (m.picked) right.appendChild(h('p', { class: 'tb-sub mw-picked-by', text: 'Picked: ' + (m.picked.label ? 'option ' + m.picked.label : 'an option') + (m.picked.by ? ' by ' + m.picked.by : '') + (m.picked.at ? ' on ' + T.when(m.picked.at) : '') }));
+      // the client's two steps: "picked (not approved)" while the design waits, "approved" once the client admin approved the pick
+      if (m.picked) right.appendChild(h('p', { class: 'tb-sub mw-picked-by', text: (m.status === 'approved' ? 'Approved: ' : 'Picked (not approved yet): ') + (m.picked.label ? 'option ' + m.picked.label : 'an option') + (m.picked.by ? ' by ' + m.picked.by : '') + (m.picked.at ? ' on ' + T.when(m.picked.at) : '') }));
       var dec = I.decision(m, { commentUrl: function (id) { return adminFileUrl(id, 'comment'); } });
       if (dec) right.appendChild(dec);
       var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
@@ -445,7 +446,7 @@
       card.appendChild(I.cardBody(I.latestDesign(m, { fileUrl: function (id) { return adminFileUrl(id); } }), right));
       if (tables.firstChild) card.appendChild(tables);
       var sent = objs(m.options);
-      if (sent.length > 1) card.appendChild(optionList('Options sent in round ' + num(m.round), sent, m.pickedOptionId));
+      if (sent.length > 1) card.appendChild(optionList('Options sent in round ' + num(m.round), sent, m.pickedOptionId, m.status === 'approved'));
       var earlier = objs(m.earlierRounds);
       if (earlier.length) {
         var ed = h('details', { class: 'tb-history mw-earlier' }, h('summary', { text: 'Earlier rounds (' + earlier.length + ')' }));
@@ -478,11 +479,11 @@
       return h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), pick.el, post]);
     }
     // Read-only list of submitted options: label, description, images (links to the admin file route), the client's pick.
-    function optionList(title, opts, pickedId) {
+    function optionList(title, opts, pickedId, pickedApproved) {
       var box = h('div', { class: 'mw-admin-opts' }, h('h4', { text: title }));
       opts.forEach(function (o) {
         var on = pickedId != null && String(pickedId) === String(o.id);
-        box.appendChild(I.table({ title: 'Option ' + o.label + (on ? ' (picked by the client)' : '') + (o.description ? ': ' + o.description : ''), head: I.MOCKUP_HEAD, caption: 'Option ' + o.label,
+        box.appendChild(I.table({ title: 'Option ' + o.label + (on ? (pickedApproved ? ' (approved by the client)' : ' (picked by the client, not approved yet)') : '') + (o.description ? ': ' + o.description : ''), head: I.MOCKUP_HEAD, caption: 'Option ' + o.label,
           rows: objs(o.files).map(function (x) { return I.mockupRow({ label: x.label || 'Design', contentType: x.contentType }, { url: adminFileUrl(x.id), sub: [[T.when(x.createdAt), T.bytes(x.size)].filter(Boolean).join(' · ')] }); }) }));
       });
       return box;

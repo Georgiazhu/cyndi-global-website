@@ -39,7 +39,9 @@
 //   submitMockup(db, {actor:cyndi, mockupId, note?, clientId?, now?}) -> {mockup, files}
 //        the files in preparation become the new round; a resubmit replaces the whole set (older rounds are kept in storage but
 //        never shown or served again; approve / return always apply to the whole set)
-//   approveMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash, ipHash?, now?}) -> {mockup, project, gate2}
+//   pickMockup(db, {actor:client, caps, clientId, mockupId, round, optionId, contentHash?, now?}) -> {mockup, project, gate2}  (selects only; on an approved mockup it takes the approval back)
+//   approveMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash, optionId?, ipHash?, now?}) -> {mockup, project, gate2}  (approves the picked option)
+//   unapproveMockup(db, {actor:client, caps, clientId, mockupId, round, now?}) -> {mockup, project, gate2}
 //   returnMockup(db, {actor:client, caps, clientId, mockupId, round, contentHash?, reason, images?, bucket?, ipHash?, now?}) -> {mockup, project}
 //        also records the reason as a comment (kind 'return') with up to 10 images
 //   addComment(db, {actor, caps?, clientId?, mockupId, body, images?, bucket?, now?}) -> {comment}   up to 10 images (bytes, 25 MB together) per comment
@@ -454,7 +456,7 @@ async function buildViews(db, rows, { admin }) {
       productName: product ? product.name : null, sku: product ? product.sku : null, image: product ? product.image : null,
       status: r.status, round: Number(r.round), submittedAt: r.submitted_at || null, note: !admin && r.status === 'todo' ? null : r.note,
       // the approve request carries it together with `round`; only a submitted mockup can be approved
-      contentHash: admin || r.status === 'submitted' ? r.content_hash || null : null,
+      contentHash: admin || r.status === 'submitted' || r.status === 'approved' ? r.content_hash || null : null,
       // computed, not stored: the product's lines changed after the mockup was submitted (D35)
       linesChanged: r.lines_hash ? hash !== r.lines_hash && legacy !== r.lines_hash : false,
       lines: lines.map((l) => ({ note: l.note })),
@@ -540,7 +542,7 @@ export async function listMockups(db, args) {
   const visible = who.admin ? rows : rows.filter((r) => r.status !== 'void' || Number(r.round) >= 1);
   const wantsCount = who.admin || capsOf(args?.caps).has('mockup.approve');
   // sheets, views, assets and the review count read different tables and need only `rows`: they run together
-  const [sheetRows, viewList, assets, reviewAll] = await Promise.all([
+  const [sheetRows, viewList, assets, reviewAll, lockedRows] = await Promise.all([
     inChunks(nos, async (part) => (await db.prepare(`SELECT project_no, status, revision FROM selection_sheets WHERE project_no IN (${marks(part.length)})`).bind(...part).all()).results || []),
     buildViews(db, visible, { admin: who.admin }),
     assetsByProject(db, nos),
@@ -548,7 +550,15 @@ export async function listMockups(db, args) {
     wantsCount && !who.admin && who.clientId != null
       ? db.prepare("SELECT COUNT(*) AS n FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.client_id = ?1 AND m.status = 'submitted' AND p.phase <> 'CANCELLED'").bind(who.clientId).first()
       : null,
+    // projects with a live purchase order: picks and approvals are locked there
+    inChunks(nos, async (part) => {
+      try {
+        return (await db.prepare(`SELECT DISTINCT project_no FROM orders WHERE project_no IN (${marks(part.length)}) AND order_no LIKE 'ORD-%'
+          AND LOWER(COALESCE(status, '')) <> 'cancelled'`).bind(...part).all()).results || [];
+      } catch (e) { if (/no such table/i.test(String(e?.message))) return []; throw e; }
+    }),
   ]);
+  const lockedSet = new Set(lockedRows.map((r) => r.project_no));
   const sheets = new Map();
   for (const r of sheetRows) sheets.set(r.project_no, r);
   const views = new Map(viewList.map((v) => [v.id, v]));
@@ -569,7 +579,13 @@ export async function listMockups(db, args) {
       selectionConfirmed: !!sheet && sheet.status === 'confirmed',
       // the client reopened a selection that was confirmed once (a first draft has revision 1): Gate 1 is closed
       selectionOpen: !!sheet && sheet.status === 'draft' && Number(sheet.revision) > 1,
-      progress: { ready: live.filter((r) => ['submitted', 'approved', 'returned'].includes(r.status)).length, total: live.length },
+      progress: {
+        ready: live.filter((r) => ['submitted', 'approved', 'returned'].includes(r.status)).length, total: live.length,
+        approved: live.filter((r) => r.status === 'approved').length,
+        picked: live.filter((r) => r.status === 'submitted' && r.picked_option_id != null).length,
+      },
+      // a purchase order exists: picks and approvals are read only
+      orderLocked: lockedSet.has(p.project_no),
       mockups: main, removed, assets: assets.get(p.project_no) || [],
     };
   });
@@ -1073,26 +1089,114 @@ async function hasLiveOrder(db, projectNo) {
     throw e;
   }
 }
+const NO_ORDER_SQL = "NOT EXISTS (SELECT 1 FROM orders o JOIN mockups mk ON mk.project_no = o.project_no WHERE mk.id = ?1 AND o.order_no LIKE 'ORD-%' AND LOWER(COALESCE(o.status, '')) <> 'cancelled')";
+const LOCKED_MSG = 'A purchase order exists; the design can no longer be changed';
+// Gate 2 backwards (a design is not approved any more): the project goes back from MOCKUP_APPROVED, in the same batch as the change.
+const gate2BackStatements = (db, { projectNo, clientId, revision, hash, now, actor }) => [
+  phaseStmt(db, { projectNo, clientId, from: 'MOCKUP_APPROVED', to: 'SELECTION_CONFIRMED', now, cond: `NOT ${gate2ConditionSql('?1', '?5', '?6')}`, condBinds: [revision, hash] }),
+  auditStatement(db, {
+    at: now, ...actor, clientId, entity: 'project', entityId: projectNo, action: 'project.phase',
+    before: { phase: 'MOCKUP_APPROVED' }, after: { phase: 'SELECTION_CONFIRMED' },
+  }, 'changes() > 0'),
+];
+/** Shared checks of pick and unapprove: a client_admin, a live mockup that is submitted or approved, bound to the confirmed selection, the round the person saw. */
+async function loadForPick(db, args, statuses) {
+  actorOf(args?.actor, ['client_user']);
+  needCap(args?.caps, 'mockup.approve');
+  const clientId = posInt(args?.clientId, 'clientId');
+  const customerId = posInt(args?.actor?.id, 'actor.id');
+  const mockupId = posInt(args?.mockupId, 'mockupId');
+  const round = posInt(args?.round, 'round');
+  const m = await loadMockup(db, mockupId, clientId);
+  if (m.status === 'void') throw fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  if (!statuses.includes(m.status)) throw fail('WRONG_STATUS', 'This design is not waiting for your decision', { status: m.status });
+  assertBound(m, await sheetOf(db, m.project_no));
+  if (Number(m.round) !== round) throw fail('STALE_VERSION', 'The mockup changed, please reload', { currentRound: Number(m.round) });
+  if (args?.contentHash !== undefined && args.contentHash !== null && args.contentHash !== m.content_hash) throw fail('STALE_VERSION', 'The mockup changed, please reload');
+  if (await hasLiveOrder(db, m.project_no)) throw fail('ORDER_EXISTS', LOCKED_MSG);
+  return { m, clientId, customerId, mockupId, round };
+}
+/** Why a pick / unapprove batch was refused: from a fresh read. */
+async function pickFailure(db, e, mockupId, clientId, round, before) {
+  if (!(e instanceof GuardFailure)) return e;
+  if (await hasLiveOrder(db, before.project_no)) return fail('ORDER_EXISTS', LOCKED_MSG);
+  const now = await loadMockup(db, mockupId, clientId);
+  if (now.status === 'void') return fail('MOCKUP_VOID', 'This product is no longer in the selection');
+  if (now.status !== 'submitted' && now.status !== 'approved') return fail('WRONG_STATUS', 'Somebody else already decided this mockup', { status: now.status });
+  if (Number(now.round) !== round || now.content_hash !== before.content_hash) return fail('STALE_VERSION', 'The mockup changed, please reload');
+  return fail('CONFLICT', 'The design changed at the same moment, please reload');
+}
 /**
- * client_admin (capability mockup.approve) picks ONE option of ONE mockup ("Pick this"): submitted -> approved with picked_option_id,
- * bound to its round and content_hash and to the CURRENT confirmed selection. `optionId` may be left out when the round has one option.
- * In the same batch Gate 2 is recomputed: when this was the last live mockup to pick, the project goes to MOCKUP_APPROVED. A returned
- * mockup does not stop the others (D34). Called again on an APPROVED mockup with another option, it changes the pick (re-pick):
- * only while the project has no live purchase order (ORDER_EXISTS); status, round, decision and hashes stay. Cyndi cannot call this.
+ * client_admin (capability mockup.approve) PICKS one option of one mockup ("Pick this"). A pick is not an approval: the mockup stays
+ * `submitted` (Action needed) with picked_option_id, and the pick can be changed any number of times. Called on an APPROVED mockup it
+ * takes the approval back and picks the new option (status back to submitted, Gate 2 no longer met, the project leaves
+ * MOCKUP_APPROVED), so a "Change" before an order needs no extra step. Locked (409 ORDER_EXISTS) once a purchase order exists.
+ * `optionId` must be an option of the current round. Cyndi cannot call this.
+ */
+export async function pickMockup(db, args) {
+  await prep(db);
+  const { m, clientId, customerId, mockupId, round } = await loadForPick(db, args, ['submitted', 'approved']);
+  const options = await roundOptions(db, mockupId, round);
+  if (!options.length) throw fail('OPTION_REQUIRED', 'This design has no options to pick from');
+  if (args?.optionId === undefined || args?.optionId === null || args?.optionId === '') throw invalid('optionId', 'required');
+  const picked = pickFrom(options, args.optionId);
+  const pickedId = Number(picked.id);
+  const wasApproved = m.status === 'approved';
+  if (!wasApproved && Number(m.picked_option_id) === pickedId) {
+    return { mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'submitted', round, pickedOptionId: pickedId }, project: { projectNo: m.project_no, phase: m.project_phase }, gate2: { ok: false }, changed: false };
+  }
+  const actor = { actorKind: 'client_user', actorId: String(customerId) };
+  const now = args?.now || nowIso();
+  const revision = Number(m.selection_revision);
+  const hash = m.selection_hash;
+  const statements = [
+    guardStmt(db, `${BOUND_SQL} AND m.client_id = ?2 AND m.status IN ('submitted', 'approved') AND m.round = ?3 AND m.content_hash = ?5)
+      AND EXISTS (SELECT 1 FROM mockup_options WHERE id = ?4 AND mockup_id = ?1 AND round = ?3) AND ${NO_ORDER_SQL}`, [mockupId, clientId, round, pickedId, m.content_hash]),
+    rdxBind(db, `UPDATE mockups SET status = 'submitted', picked_option_id = ?4, picked_by = ?5, picked_at = ?6, decided_by = NULL, decided_at = NULL, decided_ip_hash = NULL,
+        decision_note = NULL, updated_at = ?6
+      WHERE id = ?1 AND client_id = ?2 AND status IN ('submitted', 'approved') AND round = ?3 AND content_hash = ?7`, [mockupId, clientId, round, pickedId, customerId, now, m.content_hash]),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.pick',
+      before: { status: m.status, option: m.picked_option_id == null ? null : Number(m.picked_option_id) }, after: { status: 'submitted', round, option: pickedId, label: picked.label },
+    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'submitted' AND picked_option_id = ?13 AND picked_at = ?14)", [mockupId, pickedId, now]),
+    ...(wasApproved ? [auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.unapprove',
+      before: { status: 'approved', round }, after: { status: 'submitted', round, reason: 'another option picked' },
+    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'submitted' AND picked_at = ?13)", [mockupId, now])] : []),
+    ...gate2BackStatements(db, { projectNo: m.project_no, clientId, revision, hash, now, actor }),
+    guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'submitted' AND round = ?2 AND picked_option_id = ?3 AND picked_at = ?4)", [mockupId, round, pickedId, now]),
+  ];
+  try { await runBatch(db, statements); } catch (e) { throw await pickFailure(db, e, mockupId, clientId, round, m); }
+  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  await touch(db, m.project_no, args?.actorName, 'mockup_picked', `Design option ${picked.label} picked, not approved yet (round ${round})`, 'client');
+  return {
+    mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'submitted', round, pickedOptionId: pickedId },
+    project: { projectNo: m.project_no, phase: project?.phase }, gate2: { ok: project?.phase === 'MOCKUP_APPROVED' }, changed: true,
+  };
+}
+/**
+ * client_admin (capability mockup.approve) APPROVES the product's design with the option already picked: submitted -> approved, bound to
+ * its round and content_hash and to the CURRENT confirmed selection. Needs a pick (409 OPTION_REQUIRED) unless the round has exactly one
+ * option (that one is used) or none (a design made before options existed). `optionId`, when sent, must be the stored pick
+ * (409 STALE_VERSION otherwise). In the same batch Gate 2 is recomputed: when this was the last live mockup to approve, the project goes
+ * to MOCKUP_APPROVED. A returned mockup does not stop the others (D34). Locked (409 ORDER_EXISTS) once a purchase order exists.
  */
 export async function approveMockup(db, args) {
   await prep(db);
-  if (args?.optionId !== undefined && args?.optionId !== null && capsOf(args?.caps).has('mockup.approve')) {
-    // a re-pick: the mockup is approved already (every other case, and every error, goes through the normal checks below)
-    let peek = null;
-    try { peek = await loadMockup(db, posInt(args?.mockupId, 'mockupId'), posInt(args?.clientId, 'clientId')); } catch { peek = null; }
-    if (peek && peek.status === 'approved') return repickMockup(db, args, peek);
-  }
   const { m, clientId, customerId, mockupId, round } = await loadForDecision(db, args, 'mockup.approve');
   if (typeof args?.contentHash !== 'string' || !HASH_RE.test(args.contentHash)) throw invalid('contentHash', 'format');
   if (args.contentHash !== m.content_hash) throw fail('STALE_VERSION', 'The mockup changed, please reload');
-  const picked = pickFrom(await roundOptions(db, mockupId, round), args?.optionId);
-  const pickedId = picked ? Number(picked.id) : null;
+  if (await hasLiveOrder(db, m.project_no)) throw fail('ORDER_EXISTS', LOCKED_MSG);
+  const options = await roundOptions(db, mockupId, round);
+  const stored = m.picked_option_id == null ? null : Number(m.picked_option_id);
+  let pickedId = stored;
+  if (pickedId == null && options.length === 1) pickedId = Number(options[0].id);
+  if (pickedId == null && options.length > 1) throw fail('OPTION_REQUIRED', 'Pick an option first, then approve it');
+  if (args?.optionId !== undefined && args?.optionId !== null && args?.optionId !== '' && pickedId != null && Number(args.optionId) !== pickedId) {
+    throw fail('STALE_VERSION', 'The picked option changed, please reload');
+  }
+  const picked = pickedId == null ? null : options.find((o) => Number(o.id) === pickedId) || null;
+  if (pickedId != null && !picked) throw fail('STALE_VERSION', 'The mockup changed, please reload');
   const actor = { actorKind: 'client_user', actorId: String(customerId) };
   const ipHash = args?.ipHash == null ? null : String(args.ipHash).slice(0, 64);
   const now = args?.now || nowIso();
@@ -1100,19 +1204,20 @@ export async function approveMockup(db, args) {
   const hash = m.selection_hash;
   const statements = [
     guardStmt(db, `${DECIDE_GUARD}
+      AND (SELECT picked_option_id FROM mockups WHERE id = ?1) IS ?9
       AND (?5 IS NULL OR EXISTS (SELECT 1 FROM mockup_options WHERE id = ?5 AND mockup_id = ?1 AND round = ?3))
-      AND (?5 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM mockup_options WHERE mockup_id = ?1 AND round = ?3))`, [mockupId, clientId, round, m.content_hash, pickedId]),
+      AND (?5 IS NOT NULL OR NOT EXISTS (SELECT 1 FROM mockup_options WHERE mockup_id = ?1 AND round = ?3))
+      AND ${NO_ORDER_SQL}`, [mockupId, clientId, round, m.content_hash, pickedId, null, null, null, stored]),
     rdxBind(db, `UPDATE mockups SET status = 'approved', decided_by = ?5, decided_at = ?6, decided_ip_hash = ?7, decision_note = NULL, updated_at = ?6,
-        picked_option_id = ?8, picked_by = CASE WHEN ?8 IS NULL THEN NULL ELSE ?5 END, picked_at = CASE WHEN ?8 IS NULL THEN NULL ELSE ?6 END
+        picked_by = CASE WHEN ?8 IS NULL THEN NULL WHEN picked_option_id IS ?8 THEN picked_by ELSE ?5 END,
+        picked_at = CASE WHEN ?8 IS NULL THEN NULL WHEN picked_option_id IS ?8 THEN picked_at ELSE ?6 END,
+        picked_option_id = ?8
       WHERE id = ?1 AND client_id = ?2 AND status = 'submitted' AND round = ?3 AND content_hash = ?4`, [mockupId, clientId, round, m.content_hash, customerId, now, ipHash, pickedId]),
     auditStatement(db, {
       at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.approve',
       before: { status: 'submitted', round }, after: { status: 'approved', round, revision, hash: m.content_hash, ...(picked ? { option: picked.label } : {}) }, ipHash,
     }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'approved' AND round = ?13 AND decided_at = ?14)", [mockupId, round, now]),
-    ...(picked ? [auditStatement(db, {
-      at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.pick', after: { round, option: pickedId },
-    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'approved' AND picked_option_id = ?13)", [mockupId, pickedId])] : []),
-    // Gate 2 (D34) in the same batch: the last pick moves the project, no second action needed
+    // Gate 2 (D34) in the same batch: the last approval moves the project, no second action needed
     phaseStmt(db, { projectNo: m.project_no, clientId, from: 'SELECTION_CONFIRMED', to: 'MOCKUP_APPROVED', now, cond: gate2ConditionSql('?1', '?5', '?6'), condBinds: [revision, hash] }),
     auditStatement(db, {
       at: now, ...actor, clientId, entity: 'project', entityId: m.project_no, action: 'project.phase',
@@ -1122,56 +1227,44 @@ export async function approveMockup(db, args) {
   ];
   try { await runBatch(db, statements); } catch (e) { throw await decisionFailure(db, e, mockupId, clientId, round, m); }
   const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
-  await touch(db, m.project_no, args?.actorName, 'mockup_approved', picked && picked.label ? `Design option ${picked.label} picked (round ${round})` : `Design approved (round ${round})`, 'client');
+  await touch(db, m.project_no, args?.actorName, 'mockup_approved', picked && picked.label ? `Design option ${picked.label} approved (round ${round})` : `Design approved (round ${round})`, 'client');
   return {
     mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'approved', round, decidedAt: now, pickedOptionId: pickedId },
     project: { projectNo: m.project_no, phase: project?.phase },
     gate2: { ok: project?.phase === 'MOCKUP_APPROVED' },
   };
 }
-/** Change the pick of an approved mockup (see approveMockup). Only picked_* change; the project's phase and Gate 2 stay. */
-async function repickMockup(db, args, before) {
-  actorOf(args?.actor, ['client_user']);
-  needCap(args?.caps, 'mockup.approve');
-  const clientId = posInt(args?.clientId, 'clientId');
-  const customerId = posInt(args?.actor?.id, 'actor.id');
-  const mockupId = Number(before.id);
-  const round = posInt(args?.round, 'round');
-  assertBound(before, await sheetOf(db, before.project_no));
-  if (Number(before.round) !== round) throw fail('STALE_VERSION', 'The mockup changed, please reload', { currentRound: Number(before.round) });
-  if (args?.contentHash !== undefined && args.contentHash !== before.content_hash) throw fail('STALE_VERSION', 'The mockup changed, please reload');
-  if (await hasLiveOrder(db, before.project_no)) throw fail('ORDER_EXISTS', 'A purchase order exists; the picked design can no longer be changed');
-  const picked = pickFrom(await roundOptions(db, mockupId, round), args.optionId);
-  const now = args?.now || nowIso();
+/**
+ * client_admin (capability mockup.approve) takes an approval back ("Undo approval", or "Change" and then another pick): approved ->
+ * submitted with the pick kept, so the product is "picked, not approved" again and Gate 2 is no longer met (the project leaves
+ * MOCKUP_APPROVED in the same batch). Only while the project has no live purchase order (409 ORDER_EXISTS).
+ */
+export async function unapproveMockup(db, args) {
+  await prep(db);
+  const { m, clientId, customerId, mockupId, round } = await loadForPick(db, args, ['approved']);
   const actor = { actorKind: 'client_user', actorId: String(customerId) };
-  if (Number(before.picked_option_id) === Number(picked.id)) return { mockup: { id: mockupId, projectNo: before.project_no, productId: before.product_id, status: 'approved', round, pickedOptionId: Number(picked.id) }, project: { projectNo: before.project_no, phase: before.project_phase }, gate2: { ok: before.project_phase === 'MOCKUP_APPROVED' }, repicked: false };
-  try {
-    await runBatch(db, [
-      guardStmt(db, `${BOUND_SQL} AND m.client_id = ?2 AND m.status = 'approved' AND m.round = ?3)
-        AND EXISTS (SELECT 1 FROM mockup_options WHERE id = ?4 AND mockup_id = ?1 AND round = ?3)
-        AND NOT EXISTS (SELECT 1 FROM orders o JOIN mockups mk ON mk.project_no = o.project_no WHERE mk.id = ?1 AND o.order_no LIKE 'ORD-%' AND LOWER(COALESCE(o.status, '')) <> 'cancelled')`,
-      [mockupId, clientId, round, Number(picked.id)]),
-      rdxBind(db, `UPDATE mockups SET picked_option_id = ?4, picked_by = ?5, picked_at = ?6 WHERE id = ?1 AND client_id = ?2 AND status = 'approved' AND round = ?3`,
-        [mockupId, clientId, round, Number(picked.id), customerId, now]),
-      auditStatement(db, {
-        at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.repick',
-        before: { option: before.picked_option_id == null ? null : Number(before.picked_option_id) }, after: { option: Number(picked.id), round },
-      }, 'EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND picked_option_id = ?13)', [mockupId, Number(picked.id)]),
-    ]);
-  } catch (e) {
-    if (e instanceof GuardFailure) {
-      if (await hasLiveOrder(db, before.project_no)) throw fail('ORDER_EXISTS', 'A purchase order exists; the picked design can no longer be changed');
-      throw fail('CONFLICT', 'The design changed at the same moment, please reload');
-    }
-    throw e;
-  }
-  await touch(db, before.project_no, args?.actorName, 'mockup_repicked', `Design option ${picked.label} picked instead (round ${round})`, 'client');
+  const now = args?.now || nowIso();
+  const revision = Number(m.selection_revision);
+  const hash = m.selection_hash;
+  const statements = [
+    guardStmt(db, `${BOUND_SQL} AND m.client_id = ?2 AND m.status = 'approved' AND m.round = ?3 AND m.content_hash = ?4) AND ${NO_ORDER_SQL}`, [mockupId, clientId, round, m.content_hash]),
+    rdxBind(db, `UPDATE mockups SET status = 'submitted', decided_by = NULL, decided_at = NULL, decided_ip_hash = NULL, decision_note = NULL, updated_at = ?5
+      WHERE id = ?1 AND client_id = ?2 AND status = 'approved' AND round = ?3 AND content_hash = ?4`, [mockupId, clientId, round, m.content_hash, now]),
+    auditStatement(db, {
+      at: now, ...actor, clientId, entity: 'mockup', entityId: String(mockupId), action: 'mockup.unapprove',
+      before: { status: 'approved', round }, after: { status: 'submitted', round },
+    }, "EXISTS (SELECT 1 FROM mockups WHERE id = ?12 AND status = 'submitted' AND updated_at = ?13)", [mockupId, now]),
+    ...gate2BackStatements(db, { projectNo: m.project_no, clientId, revision, hash, now, actor }),
+    guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'submitted' AND round = ?2 AND updated_at = ?3)", [mockupId, round, now]),
+  ];
+  try { await runBatch(db, statements); } catch (e) { throw await pickFailure(db, e, mockupId, clientId, round, m); }
+  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  await touch(db, m.project_no, args?.actorName, 'mockup_unapproved', `Design approval taken back (round ${round})`, 'client');
   return {
-    mockup: { id: mockupId, projectNo: before.project_no, productId: before.product_id, status: 'approved', round, pickedOptionId: Number(picked.id) },
-    project: { projectNo: before.project_no, phase: before.project_phase }, gate2: { ok: before.project_phase === 'MOCKUP_APPROVED' }, repicked: true,
+    mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'submitted', round, pickedOptionId: m.picked_option_id == null ? null : Number(m.picked_option_id) },
+    project: { projectNo: m.project_no, phase: project?.phase }, gate2: { ok: false },
   };
 }
-
 /** client_admin returns ONE mockup with a required reason (<= 600 characters): submitted -> returned; back on Cyndi's to do list. */
 export async function returnMockup(db, args) {
   await prep(db);

@@ -95,7 +95,7 @@ test('Projects page: tasks on top, one table below with step boxes and a Status 
   const t = texts(ctx.projects);
   assert.ok(allNodes(ctx.projects).some((n) => n.hasClass('section-title') && n.textContent === 'Action needed'), 'the attention section is called Action needed');
   assert.match(t, /Kit one · PRJ-26-001.*Pick products/);
-  assert.match(t, /Kit three · PRJ-26-003.*Review 2 mockups/);
+  assert.match(t, /Kit three · PRJ-26-003.*Pick and approve 2 designs/);
   assert.equal(allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).length, 2);
   assert.ok(t.indexOf('Action needed') < t.indexOf('All projects'), 'tasks come first, the table below');
   const heads = allNodes(ctx.projects).filter((n) => n.tag === 'th').map((n) => n.textContent);
@@ -124,7 +124,7 @@ test('Projects page: Progress is a mini stepper (five dots on a line) with the s
   assert.ok(two[0].hasClass('ps-mdot-waiting') && /\(pending Cyndi\)/.test(two[0].textContent), 'the first step waits for Cyndi');
   const txt = (r) => allNodes(r).filter((n) => n.hasClass('ps-prog-stage') || n.hasClass('ps-prog-next')).map((n) => n.textContent);
   assert.deepEqual(txt(row('Kit one')), ['Showcase', 'Pick products']);
-  assert.deepEqual(txt(row('Kit three')), ['Mockups', 'Review 2 mockups']);
+  assert.deepEqual(txt(row('Kit three')), ['Mockups', 'Pick and approve 2 designs']);
   assert.deepEqual(txt(row('Kit two')), ['Showcase', 'Cyndi preparing your showcase']);
   assert.deepEqual(txt(row('Kit four')), ['Completed', 'All steps done']);
   assert.ok(!rows.some((r) => allNodes(r).some((n) => n.hasClass('ps-seg') || n.hasClass('ps-pill'))), 'the segmented bar and the boxes are gone');
@@ -139,7 +139,7 @@ test('Projects page: Progress is a mini stepper (five dots on a line) with the s
 });
 test('Projects page: a task button opens the project (the step it is at shows by itself); with nothing to do it says so', async () => {
   const ctx = await page();
-  const task = allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Review 2 mockups'));
+  const task = allNodes(ctx.projects).filter((n) => n.hasClass('ps-task')).find((n) => n.textContent.includes('Pick and approve 2 designs'));
   click(buttonsWithText(task, /Open/)[0]);
   await flush();
   assert.equal(ctx.pushed.at(-1), '/portal/dashboard/?project=PRJ-26-003', 'no step in the address: the project opens on its current step');
@@ -562,7 +562,7 @@ test('Board: List stays the default; the toggle switches and is remembered per u
   assert.deepEqual(titles(cols()[1]).sort(), ['Kit five', 'Kit two']);
   assert.deepEqual(titles(cols()[2]), ['Kit four']);
   const card = allNodes(cols()[0]).find((n) => n.hasClass('ps-card') && n.textContent.includes('Kit three'));
-  assert.ok(card.textContent.includes('PRJ-26-003') && card.textContent.includes('Review 2 mockups') && /Updated 2026-03-0\d/.test(card.textContent), 'title, PRJ line, next action, date');
+  assert.ok(card.textContent.includes('PRJ-26-003') && card.textContent.includes('Pick and approve 2 designs') && /Updated 2026-03-0\d/.test(card.textContent), 'title, PRJ line, next action, date');
   assert.equal(allNodes(card).filter((n) => n.hasClass('ps-mdot')).length, 5, 'the mini stepper');
   assert.ok(card.attrs.tabindex === '0' && card.attrs.role === 'link');
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');

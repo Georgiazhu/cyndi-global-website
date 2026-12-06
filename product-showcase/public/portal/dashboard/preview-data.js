@@ -66,7 +66,7 @@
           { id: 3002, productId: 'p2', productName: 'Insulated Bottle', sku: 'BT-BTL-08', status: 'returned', round: 1, submittedAt: '2026-11-20T08:00', note: '', contentHash: null, linesChanged: false,
             lines: [{ note: 'Laser engraving' }], decision: { by: 'Fei Zhang', at: '2026-11-21T09:00', reason: 'The engraving is too small. Please enlarge it.' },
             files: [{ id: 30021, label: 'Bottle engraving', contentType: 'image/png', size: 150000, round: 1, createdAt: '2026-11-20T07:50' }], comments: [] },
-          { id: 3003, productId: 'p3', productName: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', status: 'approved', round: 1, submittedAt: '2026-11-19T09:00', note: '', contentHash: null, linesChanged: false,
+          { id: 3003, productId: 'p3', productName: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', status: 'approved', round: 1, submittedAt: '2026-11-19T09:00', note: '', contentHash: 'a11ce0de5678abcd', linesChanged: false,
             lines: [{ note: 'Left chest logo' }], decision: { by: 'Fei Zhang', at: '2026-11-19T15:10', reason: null },
             // two design options in round 1; the client picked B
             options: [{ id: 601, label: 'A', description: 'White logo, left chest.', createdAt: '2026-11-19T08:50', files: [{ id: 30031, label: 'Hoodie chest logo', contentType: 'image/jpeg', size: 240000, round: 1, createdAt: '2026-11-19T08:50' }] },
@@ -219,7 +219,7 @@
         cur.contentHash = newHash(); return ok({ ok: true, applied: applied, sheet: clone(cur) });
       }
     }
-    if ((m = path.match(/^\/api\/client\/mockups\/([^/]+)\/(approve|return|comments)$/)) && method === 'POST') {
+    if ((m = path.match(/^\/api\/client\/mockups\/([^/]+)\/(approve|pick|unapprove|return|comments)$/)) && method === 'POST') {
       var hit = findMockup(decodeURIComponent(m[1]));
       if (!hit || hit[1].status === 'todo') return { status: 404, data: { error: 'Not found', code: 'NOT_FOUND' } };
       var g = hit[0], v = hit[1];
@@ -230,17 +230,26 @@
       }
       if (!has('mockup.approve')) return forbid();
       if (!g.selectionConfirmed) return { status: 409, data: { error: 'The selection is not confirmed', code: 'GATE1_NOT_CONFIRMED' } };
+      var opts = v.options || [];
+      if (m[2] === 'unapprove') {
+        if (v.status !== 'approved') return { status: 409, data: { error: 'Only an approved design can be taken back', code: 'WRONG_STATUS' } };
+        v.status = 'submitted'; v.decision = null; g.phase = 'SELECTION_CONFIRMED';
+        return ok({ ok: true, gate2: { ok: false }, project: { phase: g.phase } });
+      }
+      if (m[2] === 'pick') {
+        if (v.status !== 'submitted' && v.status !== 'approved') return { status: 409, data: { error: 'Only a submitted design can be picked', code: 'WRONG_STATUS' } };
+        var chosen1 = opts.filter(function (o) { return String(o.id) === String(body.optionId); })[0];
+        if (!chosen1) return { status: 400, data: { error: 'Pick one of the design options', code: 'INVALID_INPUT', field: 'optionId' } };
+        v.pickedOptionId = chosen1.id; v.picked = { label: chosen1.label, by: 'You (preview)', at: NOW() };
+        v.status = 'submitted'; v.decision = null; g.phase = 'SELECTION_CONFIRMED';
+        return ok({ ok: true, gate2: { ok: false }, project: { phase: g.phase }, mockup: { status: 'submitted', pickedOptionId: chosen1.id } });
+      }
       if (v.status !== 'submitted') return { status: 409, data: { error: 'Only a submitted design can be decided', code: 'WRONG_STATUS' } };
       if (body.round !== v.round || (m[2] === 'approve' && body.contentHash !== v.contentHash)) return { status: 409, data: { error: 'Content changed', code: 'STALE_VERSION', currentRound: v.round } };
       if (m[2] === 'return' && !String(body.reason || '').trim()) return { status: 400, data: { error: 'A reason is required', code: 'INVALID_INPUT', field: 'reason' } };
-      var opts = v.options || [];
-      if (m[2] === 'approve' && opts.length > 1) {
-        var chosen = opts.filter(function (o) { return String(o.id) === String(body.optionId); })[0];
-        if (!chosen) return { status: 400, data: { error: 'Pick one of the design options', code: 'INVALID_INPUT', field: 'optionId' } };
-        v.pickedOptionId = chosen.id; v.picked = { label: chosen.label, by: 'You (preview)', at: NOW() };
-      }
+      if (m[2] === 'approve' && opts.length > 1 && v.pickedOptionId == null) return { status: 400, data: { error: 'Pick an option first', code: 'OPTION_REQUIRED' } };
       v.status = m[2] === 'approve' ? 'approved' : 'returned';
-      v.decision = { by: 'You (preview)', at: NOW(), reason: m[2] === 'return' ? String(body.reason).trim() : null }; v.contentHash = null;
+      v.decision = { by: 'You (preview)', at: NOW(), reason: m[2] === 'return' ? String(body.reason).trim() : null };
       var allDone = g.items.filter(function (x) { return x.status !== 'void'; }).every(function (x) { return x.status === 'approved'; });
       if (allDone) g.phase = 'MOCKUP_APPROVED';
       return ok({ ok: true, gate2: { ok: allDone }, project: { phase: g.phase } });

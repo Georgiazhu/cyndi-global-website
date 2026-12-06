@@ -3,10 +3,12 @@
  *   GET  /api/client/mockups?projectNo=&status=            one group per project: { project, selectionConfirmed, selectionOpen, progress:{ready,total},
  *                                                          mockups (ONE card per product, each with image = product thumbnail and latestFile = the latest design), removed, assets }, counts.toReview (approvers only)
  *   GET  /api/client/mockup-files/:id[?kind=asset]         image bytes, signed-in route only (never /api/media)
- *   POST /api/client/mockups/:id/approve  { round, contentHash, optionId? } (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
- *        Design options (0027): a round may hold several options (A, B, ...): the client admin picks one ("Pick this"); with one option the
- *        old "Approve" stays. The same call on an approved design with another option changes the pick ("Change", 409 ORDER_EXISTS once a
- *        purchase order exists). Earlier rounds are shown read only, collapsed.
+ *   POST /api/client/mockups/:id/pick      { round, optionId, contentHash? } (mockup.approve) SELECTS an option, nothing is approved; any number of times
+ *   POST /api/client/mockups/:id/approve   { round, contentHash, optionId? } (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
+ *   POST /api/client/mockups/:id/unapprove { round } (mockup.approve) "Undo approval": approved -> picked, not approved. 409 ORDER_EXISTS once a purchase order exists (group.orderLocked)
+ *        Design options (0027): a round may hold several options (A, B, ...). Pick and Approve are two steps: "Pick this" on a card, then the primary
+ *        "Approve option B" button (enabled when an option is picked). With one option "Approve" works at once. After approval "Change" re-opens
+ *        the options and "Undo approval" takes it back, until a purchase order exists. Earlier rounds are shown read only, collapsed.
  *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
  *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
@@ -143,12 +145,13 @@
     var removed = objs(g.removed).map(function (v) { return Object.assign({}, v, { status: 'void' }); });
     var cards = live.concat(removed).sort(function (a, b) { return num(a.id) - num(b.id); });
     var confirmed = g.selectionConfirmed === true;
-    var picked = live.filter(function (v) { return v.status === 'approved'; }).length;
+    var approvedN = live.filter(function (v) { return v.status === 'approved'; }).length;
+    var pickedN = live.filter(function (v) { return v.status === 'submitted' && v.pickedOptionId != null; }).length;
     var summary = h('summary', null, [
       h('h3', { text: p.name || p.projectNo || 'Project' }),
       h('span', { class: 'tb-sub', text: p.projectNo || '' }),
       p.phase ? h('span', { class: 'tb-chip tb-chip-muted', text: phaseLabel(p.phase) }) : null,
-      live.length ? h('span', { class: 'tb-sub mw-count', text: live.length + (live.length === 1 ? ' product, ' : ' products, ') + picked + ' picked' }) : null
+      live.length ? h('span', { class: 'tb-sub mw-count', text: live.length + (live.length === 1 ? ' product, ' : ' products, ') + approvedN + ' approved, ' + pickedN + ' picked' }) : null
     ]);
     var body = h('div', { class: 'tb-group-body' });
     var link = function (text) { return can('shortlist.view') && PROJECT_NO.test(String(p.projectNo || '')) ? h('a', { class: 'tb-link', href: '#shortlist?project=' + encodeURIComponent(p.projectNo), text: text }) : null; };
@@ -222,13 +225,21 @@
     paint();
     return root;
   }
+  // The label of the picked option ('B'), or ''.
+  function pickLabel(v) {
+    if (v.pickedOptionId == null) return '';
+    if (v.picked && v.picked.label) return String(v.picked.label);
+    var o = objs(v.options).filter(function (x) { return String(x.id) === String(v.pickedOptionId); })[0];
+    return o ? String(o.label) : '';
+  }
   // Row subtitle: where the product is and what happens next.
   function rowSub(v) {
     var r = num(v.round) > 0 ? ' · round ' + num(v.round) : '';
-    if (v.status === 'submitted') return 'Design ready for your review' + r;
+    var lab = pickLabel(v);
+    if (v.status === 'submitted') return (lab ? 'Option ' + lab + ' picked \u00b7 not approved yet' : 'Design ready for your review') + r;
     if (v.status === 'todo') return 'Cyndi is making the first design';
     if (v.status === 'returned') return 'Cyndi is revising after your feedback' + r;
-    if (v.status === 'approved') return 'Approved' + r;
+    if (v.status === 'approved') return 'Approved' + (lab && objs(v.options).length > 1 ? ' \u00b7 option ' + lab : '') + r;
     return 'No longer in your selection';
   }
   // Three dots "Design → Action needed → Approved": finished steps green, the step the product is at in its group colour, the rest grey.
@@ -297,47 +308,81 @@
     var pic = items.length && !T.preview
       ? h('button', { type: 'button', class: 'tb-thumb-btn mw-opt-img', 'aria-label': 'View option ' + o.label + ' larger', onclick: function () { I.openViewer(items, 0); } }, h('img', { src: items[0].url, alt: items[0].label, loading: 'lazy' }))
       : h('div', { class: 'tb-nodesign', role: 'img', 'aria-label': 'Design not uploaded yet', text: 'Design not uploaded yet' });
-    var kids = [pic, h('div', { class: 'mw-opt-head' }, [h('b', { text: 'Option ' + o.label }), picked ? h('span', { class: 'pill ok', text: 'Picked' }) : null, files.length > 1 ? h('span', { class: 'tb-sub', text: files.length + ' images' }) : null]),
+    var kids = [pic, h('div', { class: 'mw-opt-head' }, [h('b', { text: 'Option ' + o.label }), picked ? h('span', { class: 'pill ok', text: v.status === 'approved' ? 'Approved' : 'Picked' }) : null, files.length > 1 ? h('span', { class: 'tb-sub', text: files.length + ' images' }) : null]),
       o.description ? h('p', { class: 'mw-opt-desc', text: o.description }) : null, o.createdAt ? h('span', { class: 'tb-sub', text: T.when(o.createdAt) }) : null];
     if (onPick && !picked && o.id != null) kids.push(h('button', { type: 'button', class: 'btn small mw-pick', text: 'Pick this', onclick: function () { onPick(o); } }));
     return h('div', { class: 'mw-opt' + (picked ? ' mw-opt-on' : ''), 'data-option': String(o.id == null ? '' : o.id) }, kids);
   }
-  // The options of the current round in a wrapping grid. A picked design collapses to a summary with "Change" (until an order exists).
+  var LOCK_TEXT = 'A purchase order exists, so picks and approvals are locked.';
+  // May this person pick / approve / undo right now? (the server checks again; an order locks everything)
+  function mayDecide(g) {
+    var p = g.project || {};
+    return can('mockup.approve') && g.selectionConfirmed === true && g.orderLocked !== true && ['SELECTION_CONFIRMED', 'MOCKUP_APPROVED'].indexOf(p.phase) >= 0;
+  }
+  // The options of the current round in a wrapping grid. "Pick this" only selects. An approved design collapses to a summary with
+  // "Change" (re-opens the options) and "Undo approval", until a purchase order exists.
   function renderOptions(g, v, opts) {
     var p = g.project || {};
-    var mayPick = can('mockup.approve') && g.selectionConfirmed === true && (v.status === 'submitted' || v.status === 'approved') && ['SELECTION_CONFIRMED', 'MOCKUP_APPROVED'].indexOf(p.phase) >= 0;
+    var mayPick = mayDecide(g) && (v.status === 'submitted' || v.status === 'approved');
     var ws = S.ws[String(p.projectNo || '')] || {};
-    var showAll = v.status !== 'approved' || (ws.change && String(ws.change) === String(v.id));
+    var changing = !!(ws.change && String(ws.change) === String(v.id));
+    var showAll = v.status !== 'approved' || changing;
     var wrap = h('div', { class: 'mw-optwrap' });
     var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
     if (!showAll) {
       var pick = opts.filter(function (o) { return String(o.id) === String(v.pickedOptionId); })[0];
       var sum = h('div', { class: 'mw-picked' }, [pick ? optionCard(v, pick, null, false) : null,
-        h('p', { class: 'tb-sub', text: (v.picked && v.picked.label ? 'Picked: ' + v.picked.label : 'Picked') + (v.picked && v.picked.by ? ' by ' + v.picked.by : '') + (v.picked && v.picked.at ? ' on ' + T.when(v.picked.at) : '') })]);
-      if (mayPick && p.phase !== 'ORDER_CONFIRMED') sum.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Change', onclick: function () { ws.change = v.id; S.ws[String(p.projectNo || '')] = ws; load(); } }));
+        h('p', { class: 'tb-sub', text: (v.picked && v.picked.label ? 'Approved: option ' + v.picked.label : 'Approved') + (v.decision && v.decision.by ? ' by ' + v.decision.by : '') + (v.decision && v.decision.at ? ' on ' + T.when(v.decision.at) : '') })]);
+      if (mayPick) {
+        sum.appendChild(h('div', { class: 'mw-actions' }, [
+          h('button', { type: 'button', class: 'btn line small mw-change-btn', text: 'Change', onclick: function () { ws.change = v.id; S.ws[String(p.projectNo || '')] = ws; load(); } }),
+          undoButton(g, v, msg)
+        ]));
+      } else if (g.orderLocked === true) sum.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
       wrap.appendChild(sum);
+      wrap.appendChild(msg);
       return wrap;
     }
+    if (changing) {
+      wrap.appendChild(h('p', { class: 'tb-hint', text: 'Pick another option to replace the approved one. The product then goes back to "picked, not approved".' }));
+      wrap.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Keep the approved option', onclick: function () { ws.change = null; load(); } }));
+    }
+    if (!mayPick && g.orderLocked === true) wrap.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
     var onPick = mayPick ? function (o) { pickOption(g, v, o, msg, wrap); } : null;
     wrap.appendChild(h('div', { class: 'mw-options' }, opts.map(function (o) { return optionCard(v, o, onPick, false); })));
     wrap.appendChild(msg);
     return wrap;
   }
+  function lockedOrMessage(r, what) {
+    return r.code === 'ORDER_EXISTS' ? LOCK_TEXT : T.actionMessage(r, what);
+  }
+  // "Pick this": selects the option (no approval, no confirm). The product stays open so the person can pick again or approve.
   function pickOption(g, v, o, msg, wrap) {
     var p = g.project || {};
     var btns = [].slice.call(wrap.querySelectorAll('.mw-pick') || []); // busy lock: one pick at a time
-    T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/approve', { round: v.round, contentHash: v.contentHash, optionId: o.id }); }).then(function (r) {
+    T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/pick', { round: v.round, contentHash: v.contentHash, optionId: o.id }); }).then(function (r) {
       if (r.kind === 'ok') {
         var ws = S.ws[String(p.projectNo || '')]; if (ws) ws.change = null;
-        S.advance = { project: String(p.projectNo || ''), from: v.id };
-        var all = r.data && r.data.gate2 && r.data.gate2.ok === true;
-        load(all ? 'Option ' + o.label + ' picked. Every product of this project has a picked design.' : 'Option ' + o.label + ' picked. Next product \u2192');
+        load('Option ' + o.label + ' picked. It is not approved yet: approve it when you are ready.');
         return;
       }
       T.clear(msg); msg.className = 'tb-msg tb-msg-err';
-      msg.appendChild(h('span', { text: r.code === 'ORDER_EXISTS' ? 'A purchase order exists, so the picked design can no longer be changed.' : T.actionMessage(r, 'pick this option') }));
+      msg.appendChild(h('span', { text: lockedOrMessage(r, 'pick this option') }));
       T.show(msg, true);
     });
+  }
+  // "Undo approval": approved -> picked, not approved (Gate 2 is no longer met).
+  function undoButton(g, v, msg) {
+    var btn = h('button', { type: 'button', class: 'btn line small mw-undo', text: 'Undo approval' });
+    btn.addEventListener('click', function () {
+      T.runAction([btn], function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/unapprove', { round: v.round }); }).then(function (r) {
+        if (r.kind === 'ok') { load('Approval taken back. The design is picked, not approved yet.'); return; }
+        T.clear(msg); msg.className = 'tb-msg tb-msg-err';
+        msg.appendChild(h('span', { text: lockedOrMessage(r, 'take the approval back') }));
+        T.show(msg, true);
+      });
+    });
+    return btn;
   }
   // The decision panel: waiting note, decision record, Approve, Request changes (comment + up to 10 pictures), the thread and the comment box.
   function renderPanel(g, v) {
@@ -362,6 +407,10 @@
       if (can('mockup.approve') && canAct) box.appendChild(decisionControls(g, v, showMsg));
       else if (can('mockup.approve')) box.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
       else if (S.caps.known) box.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
+    } else if (v.status === 'approved') {
+      var one = objs(v.options).length <= 1;
+      if (g.orderLocked === true) box.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
+      else if (one && mayDecide(g) && (g.selectionConfirmed === true)) box.appendChild(h('div', { class: 'mw-actions' }, [undoButton(g, v, msg)]));
     } else if (v.status === 'void') {
       box.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
     } else if (v.status === 'returned') {
@@ -374,28 +423,33 @@
     return box;
   }
   // Approve (asks to confirm) and Request changes (a reason is required; up to 10 pictures show the change).
+  // Several options: the primary button is "Approve option B" and stays disabled until an option is picked ("Pick this" on a card).
   function decisionControls(g, v, showMsg) {
     var id = 'mw' + String(v.id == null ? '' : v.id).replace(/[^A-Za-z0-9_-]/g, '');
-    var several = objs(v.options).length > 1; // several options: "Pick this" on each card replaces Approve
-    var approve = I.button('Approve', '');
+    var several = objs(v.options).length > 1;
+    var lab = pickLabel(v);
+    var locked = g.orderLocked === true;
+    var approve = I.button(several ? (lab ? 'Approve option ' + lab : 'Approve') : 'Approve', '');
+    if ((several && !lab) || locked) { approve.disabled = true; approve.setAttribute('aria-disabled', 'true'); }
     var ta = h('textarea', { id: id + 'r', maxlength: MAX_REASON, rows: 3, 'aria-required': 'true' });
     var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
     var pick = I.imagePicker({ max: MAX_IMAGES, id: id + 'i', label: 'Attach images to your change request', compact: true, maxTotal: MAX_IMAGES_TOTAL });
     var ret = I.button('Request changes', 'gray');
     ta.addEventListener('input', function () { count.textContent = ta.value.length + ' / ' + MAX_REASON; ta.removeAttribute('aria-invalid'); });
-    approve.addEventListener('click', function () { approveDialog(g, v, [approve, ret], showMsg); });
+    approve.addEventListener('click', function () { if (approve.disabled) return; approveDialog(g, v, [approve, ret], showMsg); });
     ret.addEventListener('click', function () {
       var reason = ta.value.trim();
       if (!reason) { ta.setAttribute('aria-invalid', 'true'); showMsg('Tell Cyndi what to change before you request changes.', 'err'); return; }
       if (reason.length > MAX_REASON) { showMsg('The reason can be at most ' + MAX_REASON + ' characters.', 'err'); return; }
       T.runAction([approve, ret], function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/return', withImages({ round: v.round, reason: reason, contentHash: v.contentHash }, pick.files())); }).then(function (r) {
         if (r.kind === 'ok') { S.advance = { project: String((g.project || {}).projectNo || ''), from: v.id }; load('Changes requested. Cyndi will work on a new round.'); return; }
-        showMsg(T.actionMessage(r, 'request changes'), 'err', r.code === 'STALE_VERSION');
+        showMsg(lockedOrMessage(r, 'request changes'), 'err', r.code === 'STALE_VERSION');
       });
     });
     return h('div', { class: 'mw-decide' }, [
-      several ? h('p', { class: 'tb-hint', text: 'Pick one of the options on the left. None of these work? Request changes:' }) : null,
-      h('div', { class: 'footbar' + ' mw-actions' }, several ? [ret] : [approve, ret]),
+      locked ? h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }) : null,
+      several ? h('p', { class: 'tb-hint mw-pickhint', text: lab ? 'Option ' + lab + ' is picked, not approved yet. Approve it, or pick another option on the left. None of these work? Request changes.' : 'Pick one of the options on the left, then approve it. None of these work? Request changes.' }) : null,
+      h('div', { class: 'footbar' + ' mw-actions' }, [approve, ret]),
       h('div', { class: 'mw-change' }, [T.field(id + 'r', 'To request changes, say what should be different', ta), count, pick.el])
     ]);
   }
@@ -459,11 +513,17 @@
   // so a design that changed in the meantime is refused by the server (STALE_VERSION) instead of being approved blind.
   function approveDialog(g, v, btns, showMsg) {
     var p = g.project || {};
+    var several = objs(v.options).length > 1;
+    var lab = several ? pickLabel(v) : '';
+    var name = v.productName || 'this product';
+    var payload = { round: v.round, contentHash: v.contentHash };
+    if (several && v.pickedOptionId != null) payload.optionId = v.pickedOptionId;
     T.openModal({
-      title: 'Approve ' + (v.productName || 'mockup'), confirmLabel: 'Approve',
-      body: h('div', null, [h('p', { text: 'Approve the design of ' + (v.productName || 'this product') + ' (round ' + num(v.round) + ') for ' + (p.name || p.projectNo) + '?' }), h('p', { class: 'tb-hint', text: 'If you reopen the selection afterwards, this approval becomes outdated.' })]),
+      title: lab ? 'Approve option ' + lab : 'Approve ' + (v.productName || 'mockup'), confirmLabel: 'Approve',
+      body: h('div', null, [h('p', { text: lab ? 'Approve option ' + lab + ' for ' + name + '? Cyndi will use this design for production.' : 'Approve the design for ' + name + '? Cyndi will use this design for production.' }),
+        h('p', { class: 'tb-hint', text: 'You can still change it until the first purchase order is placed for ' + (p.name || p.projectNo || 'this project') + '.' })]),
       onConfirm: function () {
-        return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/approve', { round: v.round, contentHash: v.contentHash }); }).then(function (r) {
+        return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/approve', payload); }).then(function (r) {
           if (r.kind === 'ok') {
             S.advance = { project: String(p.projectNo || ''), from: v.id };
             var all = r.data && r.data.gate2 && r.data.gate2.ok === true;
@@ -471,7 +531,7 @@
             return { ok: true };
           }
           if (r.code === 'STALE_VERSION') { showMsg(T.actionMessage(r), 'err', true); return { ok: true }; }
-          return { ok: false, message: T.actionMessage(r, 'approve this mockup') };
+          return { ok: false, message: lockedOrMessage(r, 'approve this mockup') };
         });
       }
     });

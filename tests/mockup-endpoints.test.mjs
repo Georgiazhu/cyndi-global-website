@@ -199,7 +199,7 @@ test('GET /api/client/mockups: no todo, no file of a round in preparation, progr
   const first = await w.list('admin');
   assert.equal(first.status, 200);
   const g0 = (await jsonOf(first)).groups[0];
-  assert.deepEqual(g0.progress, { ready: 0, total: 3 });
+  assert.deepEqual(g0.progress, { ready: 0, total: 3, approved: 0, picked: 0 });
   assert.deepEqual(g0.mockups.map((m) => m.status), ['todo', 'todo', 'todo'], 'a client sees a todo as a bare "waiting for Cyndi" card');
   assert.ok(g0.mockups.every((m) => m.files.length === 0 && m.comments.length === 0 && m.contentHash === null && m.latestFile == null), 'no files, comments or hash on a todo');
   await w.adminUpload(ids.p1, png(1));                       // a file in preparation
@@ -207,7 +207,7 @@ test('GET /api/client/mockups: no todo, no file of a round in preparation, progr
   await w.design(ids.p3, 2);
   const body = await jsonOf(await w.list('admin'));
   const g = body.groups[0];
-  assert.deepEqual(g.progress, { ready: 1, total: 3 });
+  assert.deepEqual(g.progress, { ready: 1, total: 3, approved: 0, picked: 0 });
   assert.equal(g.mockups.length, 3);
   const m = g.mockups.find((x) => x.status === 'submitted');
   assert.equal(m.productId, 'p3'); assert.equal(m.status, 'submitted'); assert.equal(m.round, 1);
@@ -509,7 +509,7 @@ test('Gate 2 (D34): a returned mockup does not stop the others from being approv
   const d = {};
   for (const [i, pid] of ['p1', 'p3', 'p5'].entries()) d[pid] = await w.design(ids[pid], i + 1);
   const progress = (await jsonOf(await w.list('admin'))).groups[0].progress;
-  assert.deepEqual(progress, { ready: 3, total: 3 });
+  assert.deepEqual(progress, { ready: 3, total: 3, approved: 0, picked: 0 });
   const a1 = await w.approve(ids.p1, d.p1.round, d.p1.contentHash);
   assert.equal(a1.status, 200); assert.equal((await jsonOf(a1)).gate2.ok, false); assert.equal(w.phase(), 'SELECTION_CONFIRMED');
   const r3 = await w.sendBack(ids.p3, d.p3.round, 'Wrong colour');
@@ -593,7 +593,7 @@ test('D35 over HTTP: a reopened selection blocks every write (409 GATE1_NOT_CONF
   const after = (await jsonOf(await w.list('admin'))).groups[0];
   assert.deepEqual(after.removed.map((m) => m.productId), ['p5']);
   assert.deepEqual(after.mockups.map((m) => m.productId).sort(), ['p1', 'p3']);
-  assert.deepEqual(after.progress, { ready: 2, total: 2 });
+  assert.deepEqual(after.progress, { ready: 2, total: 2, approved: 1, picked: 0 });
   const gone = await w.approve(ids.p5, d5.round, d5.contentHash);
   assert.equal(gone.status, 409); assert.equal((await jsonOf(gone)).code, 'MOCKUP_VOID');
   assert.equal((await w.comment(ids.p5, 'x')).status, 409);
