@@ -11,7 +11,7 @@ import { pathToFileURL } from 'node:url';
 import * as scOrders from '../functions/api/showcase/orders.js';
 import * as shopOrders from '../functions/api/orders.js';
 const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
-const haveApp = existsSync(new URL('src/data/orders.js', SHOWCASE));
+const haveApp = existsSync(new URL('src/App.jsx', SHOWCASE));
 const app = (rel) => readFileSync(new URL(rel, SHOWCASE), 'utf8');
 const main = (rel) => readFileSync(new URL(`../${rel}`, import.meta.url), 'utf8');
 test('server: the order endpoints are kept as they are (no retirement)', () => {
@@ -20,13 +20,9 @@ test('server: the order endpoints are kept as they are (no retirement)', () => {
   assert.doesNotMatch(main('functions/api/showcase/orders.js'), /410/, 'no 410 on the Catalog order endpoint');
   assert.match(main('functions/api/showcase/orders.js'), /requireClientCapability\(request, env, 'order\.place'\)/);
 });
-test('Catalog app: no order placement left; reading and cancelling earlier orders stays', { skip: !haveApp }, () => {
-  const orders = app('src/data/orders.js');
-  assert.ok(!/placeOrder|items: \[|JSON\.stringify\(\{ contact/.test(orders), 'no order is placed from the Catalog');
-  assert.match(orders, /op: 'cancel'/); assert.match(orders, /export async function listOrders/); assert.match(orders, /export async function fetchOrder/);
-  assert.ok(!existsSync(new URL('src/data/cart.js', SHOWCASE)) && !existsSync(new URL('src/components/CartView.jsx', SHOWCASE)) && !existsSync(new URL('src/components/AddToCartDialog.jsx', SHOWCASE)));
-  assert.match(app('src/App.jsx'), /const canSeeOrders = can\('order\.place'\) && !projectNo/);
-  assert.match(app('src/components/ShowcaseNav.jsx'), /Your orders/);
+test('Catalog app: no orders UI at all (the server endpoints stay)', { skip: !haveApp }, () => {
+  for (const f of ['src/components/OrderView.jsx', 'src/components/OrdersView.jsx', 'src/data/orders.js', 'src/data/cart.js', 'src/components/CartView.jsx', 'src/components/AddToCartDialog.jsx']) assert.ok(!existsSync(new URL(f, SHOWCASE)), f);
+  assert.ok(!/Your orders|canSeeOrders|OrdersView|OrderView/.test(app('src/App.jsx') + app('src/components/ShowcaseNav.jsx')));
 });
 test('public website shop: its cart and checkout are untouched (it is a different app and posts to /api/orders)', () => {
   assert.match(main('product-showcase/src/components/OrderReview.jsx'), /fetch\('\/api\/orders', \{/);

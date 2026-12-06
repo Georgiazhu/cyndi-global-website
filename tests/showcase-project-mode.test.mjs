@@ -23,14 +23,13 @@ test('the Shortlist holds products only: no quantity helper, no colour x size gr
 });
 test('project mode has no cart: no cart, order or checkout controls, the Shortlist button and drawer take their place', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /const canSeeOrders = can\('order\.place'\) && !projectNo/, 'no Orders button in a project');
-  assert.match(app, /const view = projectNo \? 'catalogue' : viewState/, 'the order pages cannot open in a project');
+  assert.ok(!/canSeeOrders|OrdersView|OrderView/.test(app), 'no Orders button or order pages in the app');
   assert.match(app, /\{projectNo && \(\s*<ProjectBar/); assert.match(app, /shortlist=\{projectCtx\?\.status === 'ready' \?/);
   assert.match(app, /panel\?\.type === 'shortlist' && projectNo && projectCtx\?\.status === 'ready'/);
   assert.match(app, /editable=\{editor && !confirmed\}/, 'viewers and a submitted sheet get the read-only drawer');
   const nav = read('src/components/ShowcaseNav.jsx');
   assert.match(read('src/components/ProjectBar.jsx'), /Shortlist \(\{shortlist\.count\}\)/);
-  assert.ok(!/Cart|onOpenCart|cartCount/.test(nav), 'no cart button anywhere (the Catalog is browse-only)'); assert.match(nav, /\{canSeeOrders && \(/);
+  assert.ok(!/Cart|onOpenCart|cartCount/.test(nav), 'no cart button anywhere (the Catalog is browse-only)'); assert.ok(!/canSeeOrders|Your orders/.test(nav));
   const drawer = read('src/components/ShortlistDrawer.jsx');
   assert.match(drawer, /Shortlist · \{projectNo\}/);
   assert.match(drawer, /Review &amp; submit/);
@@ -142,7 +141,7 @@ test('top navigation: the Portal items in the Portal order for the role, line ic
 });
 test('project summary line: one muted line instead of the cover (no eyebrow, big title or tiles); the pills and the slim price notice stay', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /<ProjectHero left=\{summaryLeft\} right=\{summaryRight\} \/>\s*<CategoryPills categories=\{categories\} \/>\s*<\/>\s*\)\}\s*\{mode === 'catalog' && \(\s*<CatalogHeader/, 'the Catalog has its own slim header');
+  assert.doesNotMatch(app, /<CatalogHeader/, 'the separate Catalog header is gone');
   assert.match(app, /Delivery target \$\{projectCtx\.neededBy\}/); assert.match(app, /Curated by Cyndi \$\{String\(projectCtx\.publishedAt\)\.slice\(0, 10\)\}/);
   assert.match(app, /Your Shortlist: \$\{plural\(draftProducts, 'product'\)\}`/);
   const hero = read('src/components/ProjectHero.jsx');
@@ -192,7 +191,7 @@ test('one project bar: back link + title + mini stepper on the left, search and 
   const bar = read('src/components/ProjectBar.jsx'); const head = read('src/components/ProjectHeaderBar.jsx'); const nav = read('src/components/ShowcaseNav.jsx'); const app = read('src/App.jsx');
   assert.match(head, /<MiniStepper steps=\{steps\} \/>/); assert.match(head, /pm-headname/);
   assert.match(bar, /const actions = \(/); assert.match(bar, /type="search"/); assert.match(bar, /onClick=\{shortlist\.onOpen\}/);
-  assert.match(nav, /projectMode = false/); assert.match(nav, /currentView === 'catalogue' && !projectMode && \(\s*<div className="sc-catrow/, 'no category row in the sticky header in project mode');
+  assert.match(nav, /projectMode = false/); assert.match(nav, /!projectMode && \(\s*<div className="sc-catrow/, 'no category row in the sticky header in project mode');
   assert.ok(!/search|shortlist/.test(nav.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')), 'the Portal nav header no longer carries the search or the Shortlist button');
   assert.match(app, /projectMode=\{!!projectNo\}/); assert.match(app, /search=\{projectCtx\?\.status === 'ready'/);
   const hero = read('src/components/ProjectHero.jsx');
@@ -228,16 +227,16 @@ test('App: the mode is computed before any early return; the Catalog layout and 
   assert.ok(app.indexOf('const mode = pageMode(') < app.indexOf("if (authState === 'checking')"), 'decided before the session check returns');
   assert.match(app, /const \[projectCtx, setProjectCtx\] = useState\(\(\) => \(params\.invalid \? \{ status: 'notfound' \} : params\.projectNo \? \{ status: 'loading' \} : null\)\)/, 'the project context starts as loading when the URL has ?project=');
   assert.match(app, /const \[params\] = useState\(\(\) => readProjectParams\(window\.location\.search\)\)/, 'read from the URL in the first render');
-  assert.match(app, /\{mode === 'catalog' && \(\s*<CatalogHeader/, 'the Catalog header only for the loaded Catalog');
+  assert.match(app, /\{mode === 'catalog' && params\.invalid && \(/, 'the invalid-link note only on the loaded Catalog');
   assert.match(app, /\{mode === 'project-loading' && <GridSkeleton/);
   assert.match(app, /\{mode === 'project-notice' && \(\s*<ProjectNotice/);
   assert.match(app, /\{mode === 'project' && !categories\.length && \(/, 'the "no products" message only for a loaded project list');
   assert.match(app, /canSeePrice && mode === 'catalog'/, 'the Catalog notes only in the Catalog');
   // before the session answer and before the products: a skeleton for both modes, with the project bar placeholder in project mode
   const early = app.slice(app.indexOf("if (authState === 'checking')"), app.indexOf("if (authState === 'error')"));
-  assert.match(early, /<GridSkeleton/); assert.match(early, /\{projectNo \? <BarPlaceholder/); assert.ok(!/CatalogHeader|no products/i.test(early));
+  assert.match(early, /<GridSkeleton/); assert.match(early, /\{projectNo \? <BarPlaceholder/); assert.ok(!/not valid|no products/i.test(early));
   const noData = app.slice(app.indexOf('if (!data) {'), app.indexOf('const { meta } = data'));
-  assert.match(noData, /<GridSkeleton/); assert.match(noData, /projectMode=\{!!projectNo\}/); assert.ok(!/CatalogHeader/.test(noData));
+  assert.match(noData, /<GridSkeleton/); assert.match(noData, /projectMode=\{!!projectNo\}/); assert.ok(!/not valid|no products/i.test(noData));
   // a denied project no longer falls back to the full Catalogue
   assert.match(app, /if \(!projectCtx\) return cats\s+if \(projectCtx\.status !== 'ready'\) return \[\]/);
   // the project and the products load side by side

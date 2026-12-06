@@ -133,6 +133,55 @@ export async function adminRequestCounts(db) {
   const projects = (res.results || []).map((r) => ({ projectNo: r.project_no, count: Number(r.n) }));
   return { total: projects.reduce((n, p) => n + p.count, 0), projects };
 }
+export const ADMIN_REQUEST_LIMIT_MAX = 100;
+const intIn = (v, name, min, max, dflt) => {
+  if (v === undefined || v === null || v === '') return dflt;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < min || n > max) throw invalid(name, 'range');
+  return n;
+};
+/**
+ * Pending requests of all clients, newest first, for Cyndi's overview.
+ * opts: { clientId?, projectNo?, status? ('pending' only), limit? (1..100, default 20), offset? }.
+ * Returns { total, requests:[{ id, projectNo, projectTitle, clientId, clientName, productId, productName, sku, requester, note, status, createdAt }],
+ * clients:[{ id, name }] (clients with a pending request, for the filter), hasMore }. total counts the filtered rows.
+ */
+export async function adminListPendingRequests(db, opts = {}) {
+  await ensureProductRequestSchema(db);
+  const status = opts.status === undefined || opts.status === null || opts.status === '' ? 'pending' : opts.status;
+  if (status !== 'pending') throw invalid('status', 'value');
+  const limit = intIn(opts.limit, 'limit', 1, ADMIN_REQUEST_LIMIT_MAX, 20);
+  const offset = intIn(opts.offset, 'offset', 0, 100000, 0);
+  const where = ["r.status = 'pending'"];
+  const args = [];
+  if (opts.clientId !== undefined && opts.clientId !== null && opts.clientId !== '') {
+    const cid = Number(opts.clientId);
+    if (!Number.isInteger(cid) || cid < 1) throw invalid('client', 'range');
+    args.push(cid); where.push(`r.client_id = ?${args.length}`);
+  }
+  if (opts.projectNo !== undefined && opts.projectNo !== null && opts.projectNo !== '') {
+    if (typeof opts.projectNo !== 'string' || !PROJECT_NO_RE.test(opts.projectNo)) throw invalid('project', 'format');
+    args.push(opts.projectNo); where.push(`r.project_no = ?${args.length}`);
+  }
+  const cond = where.join(' AND ');
+  const total = await db.prepare(`SELECT COUNT(*) AS n FROM project_product_requests r WHERE ${cond}`).bind(...args).first();
+  const rows = await db.prepare(`SELECT r.id, r.project_no, r.client_id, r.product_id, r.product_name, r.requester, r.note, r.status, r.created_at,
+      p.title AS project_title, c.name AS client_name, sp.sku AS sku
+    FROM project_product_requests r
+    LEFT JOIN client_projects p ON p.project_no = r.project_no
+    LEFT JOIN clients c ON c.id = r.client_id
+    LEFT JOIN showcase_products sp ON sp.id = r.product_id AND sp.client_id = r.client_id
+    WHERE ${cond} ORDER BY r.id DESC LIMIT ?${args.length + 1} OFFSET ?${args.length + 2}`).bind(...args, limit, offset).all();
+  const cl = await db.prepare(`SELECT r.client_id AS id, c.name AS name FROM project_product_requests r LEFT JOIN clients c ON c.id = r.client_id
+    WHERE r.status = 'pending' GROUP BY r.client_id ORDER BY c.name`).all();
+  const requests = (rows.results || []).map((r) => ({
+    id: Number(r.id), projectNo: r.project_no, projectTitle: r.project_title || r.project_no, clientId: Number(r.client_id), clientName: r.client_name || '',
+    productId: r.product_id, productName: r.product_name || '', sku: r.sku || r.product_id, requester: r.requester || '', note: r.note || '',
+    status: r.status, createdAt: r.created_at,
+  }));
+  const n = Number(total?.n) || 0;
+  return { total: n, requests, clients: (cl.results || []).map((r) => ({ id: Number(r.id), name: r.name || '' })), hasMore: offset + requests.length < n };
+}
 /**
  * Cyndi's decision on one pending request of a project. action 'add': the product goes onto the project's Showcase list (draft or published,
  * the same function as the Showcase tab) and the request is marked added; 'dismiss': the request is marked dismissed. A request that is not

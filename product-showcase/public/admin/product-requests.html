@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Product requests | Cyndi Global</title>
+<style>
+:root{--navy:#0f1f3a;--blue:#1e5a8a;--sky:#eef6fb;--text:#1a2a3a;--muted:#71849a;--line:#dce8f0}
+*{box-sizing:border-box}body{margin:0;background:var(--sky);color:var(--text);font-family:Arial,sans-serif}
+header{padding:16px 5%;background:var(--navy);color:#fff;display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px}
+.nav{display:flex;gap:18px;flex-wrap:wrap}.nav a{color:#cfe0ee;text-decoration:none;font-size:14px}.nav a.active{color:#fff;font-weight:700}
+main{max-width:1220px;margin:24px auto;padding:0 16px}
+.card{background:#fff;border-radius:14px;padding:22px;box-shadow:0 8px 24px #0f1f3a12}
+h1{margin:0 0 6px;font-size:22px;color:var(--navy)}.sub{color:var(--muted);font-size:13px;margin:0 0 10px}
+.rq-table{width:100%;border-collapse:collapse;font-size:13px}.rq-table th,.rq-table td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.rq-table th{font-size:11px;text-transform:uppercase;color:var(--muted)}
+.rq-sku{color:var(--muted);font-size:11px}.rq-actions{display:flex;gap:6px;flex-wrap:wrap}.rq-actions button,.rq-more button{border:0;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;background:var(--navy);color:#fff}.rq-actions .rq-dismiss,.rq-more button{background:#eef1f4;color:#45566a}.rq-actions button:disabled{opacity:.45;cursor:default}
+.rq-empty{color:var(--muted);margin:8px 0}.rq-live{min-height:16px;margin:6px 0;font-size:12px;color:#176080}.rq-filters{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0;font-size:13px}.rq-filters select,.rq-filters input{padding:6px 8px;border:1px solid var(--line);border-radius:7px;font-size:13px}
+.rq-more{margin-top:10px;display:flex;gap:10px;align-items:center}.rq-viewall{color:var(--blue);font-weight:700;font-size:13px}.rq-table a{color:var(--blue)}
+@media(max-width:700px){.rq-box{overflow-x:auto}}
+.rq-count{display:inline-block;min-width:22px;padding:1px 8px;border-radius:11px;background:#e07a3a;color:#fff;font-size:12px;text-align:center;vertical-align:middle}
+</style>
+</head>
+<body>
+<header>
+  <strong>CYNDI GLOBAL — ADMIN</strong>
+  <nav class="nav" aria-label="Admin" data-admin-auth-slot>
+    <a href="/admin/">Home</a>
+    <a href="/admin/products.html">Products</a>
+    <a href="/admin/orders.html">Orders</a>
+    <a href="/admin/users.html">Users</a>
+    <a href="/admin/projects.html">Projects</a>
+    <a href="/admin/showcase.html">Showcase</a>
+    <a href="/admin/inventory.html">Inventory</a>
+    <a href="/admin/logistics.html">Shipping</a>
+  </nav>
+</header>
+<main>
+  <section class="card">
+    <h1>Product requests <span id="rqCardCount" class="rq-count">0</span></h1>
+    <p class="sub">All pending "Ask Cyndi to add to a project" requests, newest first.</p>
+    <div id="rqRoot"></div>
+  </section>
+</main>
+<script src="/admin/admin-auth.js"></script>
+<script src="/admin/mockup-badge.js"></script>
+<script src="/admin/request-badge.js"></script>
+<script src="/admin/product-requests.js"></script>
+<script>AdminAuth.require({ onReady: function () {
+  var m = CyndiRequests.mount(document.getElementById('rqRoot'), { limit: 25, full: true, onCount: function (n) { document.getElementById('rqCardCount').textContent = String(n); } });
+  m.load();
+} });</script>
+</body>
+</html>
