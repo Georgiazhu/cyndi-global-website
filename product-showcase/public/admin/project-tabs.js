@@ -123,6 +123,7 @@
       (r.data && Array.isArray(r.data.projects) ? r.data.projects : []).forEach(function (x) { if (x && x.projectNo) next[String(x.projectNo)] = Number(x.count) || 0; });
       RQ.counts = next;
       paintCounts();
+      if (global.CyndiRequestBadge && typeof global.CyndiRequestBadge.refresh === 'function') global.CyndiRequestBadge.refresh();
     });
   }
   function schedule() { if (!queued) { queued = true; Promise.resolve().then(sync); } }
@@ -630,7 +631,21 @@
     schedule();
   }
   var listEl = doc.getElementById('projList');
+  // #project=PRJ-26-002&tab=showcase (link from the Product requests overview): open that project on the given tab once the list has loaded
+  var deepDone = false;
+  function openFromHash() {
+    if (deepDone || !listEl) return;
+    var m = /^#project=(PRJ-\d{2}-\d{3,})(?:&tab=(showcase|shortlist|mockups))?$/.exec(String((global.location && global.location.hash) || ''));
+    if (!m) { deepDone = true; return; }
+    var row = doc.querySelector('.proj[data-id="' + m[1] + '"]');
+    if (!row || typeof row.click !== 'function') return;
+    deepDone = true;
+    X.pending = { no: m[1], tab: m[2] || 'showcase' };
+    row.click();
+  }
   if (listEl && !T.preview) {
+    openFromHash();
+    if (typeof global.MutationObserver === 'function') new global.MutationObserver(openFromHash).observe(listEl, { childList: true });
     if (typeof global.MutationObserver === 'function') new global.MutationObserver(function () { paintCounts(); }).observe(listEl, { childList: true });
     refreshCounts();
     if (typeof global.setInterval === 'function') global.setInterval(function () { if (!doc.hidden) refreshCounts(); }, 60000);
