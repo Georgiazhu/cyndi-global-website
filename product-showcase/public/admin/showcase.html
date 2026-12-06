@@ -663,7 +663,7 @@ function openEditor(id){
   const p=id?DATA.products.find(x=>x.id===id):{
     id:'cy-'+Date.now().toString(36),categoryId:(SEL_CAT||DATA.categories[0].id),sku:'',name:'',
     description:'',features:[],materials:'',image:'',gallery:[],colors:[],sizes:[],sizeChart:[],
-    pricing:[{quantity:300,price:''}],priceIncludes:'',priceNotes:[],currency:'$',
+    pricing:[{label:'',quantity:0,price:''}],priceIncludes:'',priceNotes:[],currency:'$',
     spec:'',moq:null,leadTime:null,hidden:false,compact:false
   };
   const d=document.createElement('div');
@@ -721,7 +721,7 @@ function openEditor(id){
     +'<div id="e_sc_preview" style="margin-top:10px"></div>'
     +'<div class="field" style="margin-top:10px"><label>Size chart image URLs (one per line)</label><textarea id="e_sc_url">'+esc((p.sizeChart||[]).join('\n'))+'</textarea></div>'
     +'</div>'
-    +'<div class="preview"><div class="preview-head">Tiered pricing</div><div id="e_pricing"></div>'
+    +'<div class="preview"><div class="preview-head">Price options · label is the text shown on the card (size / style)</div><div id="e_pricing"></div>'
     +'<button class="ghost small" id="e_addprice" type="button">+ Add price tier</button></div>'
     +'<div class="grid2">'
     +'<div class="field"><label>Price includes (decoration)</label><input id="e_pi" value="'+esc(p.priceIncludes||'')+'"></div>'
@@ -740,7 +740,8 @@ function openEditor(id){
   // Deep copy: a shallow copy would share the colour objects with DATA.products,
   // so editing here would leak into the list even when the user hits Cancel.
   const clone=v=>JSON.parse(JSON.stringify(v==null?[]:v));
-  const state={colors:clone(p.colors),sizes:clone(p.sizes),pricing:clone(p.pricing),
+  const state={colors:clone(p.colors),sizes:clone(p.sizes),
+               pricing:clone(p.pricing).map(t=>({...(t||{}),label:String(t?.label??'')})),
                gallery:clone(p.gallery),sizeChart:Array.isArray(p.sizeChart)?clone(p.sizeChart):(p.sizeChart?[String(p.sizeChart)]:[])};
 
   function drawColors(){
@@ -807,13 +808,13 @@ function openEditor(id){
   function drawPricing(){
     $('e_pricing').innerHTML=state.pricing.map((t,i)=>
       '<div class="row" style="margin-bottom:6px">'
-      +'<input value="'+esc(t.quantity)+'" placeholder="Quantity" data-pidx="'+i+'" data-pfield="quantity" style="width:110px">'
-      +'<input value="'+esc(t.price)+'" placeholder="Unit price" data-pidx="'+i+'" data-pfield="price" style="width:110px">'
+      +'<input value="'+esc(t.label||'')+'" placeholder="Label (e.g. XS-5XL, One size)" data-pidx="'+i+'" data-pfield="label" style="width:200px">'
+      +'<input value="'+esc(t.price)+'" placeholder="Price" data-pidx="'+i+'" data-pfield="price" style="width:100px">'
       +'<button class="secondary small" data-pdel="'+i+'">✕</button></div>').join('')
-      ||'<p class="hint">No price tiers yet.</p>';
+      ||'<p class="hint">No price options yet.</p>';
     $('e_pricing').querySelectorAll('[data-pidx]').forEach(inp=>inp.addEventListener('input',()=>{
       const i=+inp.dataset.pidx,f=inp.dataset.pfield;
-      state.pricing[i][f]=f==='price'?(parseFloat(inp.value)||0):(parseInt(inp.value)||0);
+      state.pricing[i][f]=f==='price'?((String(inp.value).trim()==='')?'':(parseFloat(inp.value)||0)):inp.value;
     }));
     $('e_pricing').querySelectorAll('[data-pdel]').forEach(b=>b.addEventListener('click',()=>{
       state.pricing.splice(+b.dataset.pdel,1);drawPricing();
@@ -910,7 +911,7 @@ function openEditor(id){
     state.sizeChart=$('e_sc_url').value.split('\n').map(s=>s.trim()).filter(Boolean);
     drawSizeChart();
   });
-  $('e_addprice').addEventListener('click',()=>{state.pricing.push({quantity:'',price:''});drawPricing()});
+  $('e_addprice').addEventListener('click',()=>{state.pricing.push({label:'',quantity:0,price:''});drawPricing()});
 
   // Image upload
   $('e_upload').addEventListener('click',()=>$('e_file').click());
@@ -952,7 +953,7 @@ function openEditor(id){
       })),
       sizes:state.sizes,
       sizeChart:state.sizeChart,
-      pricing:state.pricing.filter(t=>t.quantity!==''&&t.price!==''),
+      pricing:state.pricing.filter(t=>(String(t.label||'').trim()!==''||(t.quantity!==''&&t.quantity!=null))&&String(t.price).trim()!==''),
       priceIncludes:$('e_pi').value.trim(),
       priceNotes:$('e_pn').value.split('\n').map(s=>s.trim()).filter(Boolean),
       currency:$('e_cur').value,
