@@ -18,7 +18,7 @@ const CAPS = {
 const ME = (caps) => ({ status: 200, json: { capabilities: caps, role: 'x', user: {}, client: {} } });
 const J = (json, status = 200) => ({ status, json });
 // Real shapes of GET /api/client/shortlist (S3a): line = { lineNo, productId, sku, name, image, colorId, colorName, size, qty, note, notOffered }, project.title, showcase:{status}.
-const line = (extra = {}) => ({ lineNo: 1, productId: 'p1', sku: 'CW-HOOD-01', name: 'Hoodie', image: '', colorId: 'black', colorName: 'Black', size: 'M', qty: 60, note: 'Left chest', notOffered: false, ...extra });
+const line = (extra = {}) => ({ lineNo: 1, productId: 'p1', sku: 'CW-HOOD-01', name: 'Hoodie', image: '', note: 'Left chest', notOffered: false, ...extra }); // products only (new ordering flow)
 const sheet = (extra = {}) => ({ revision: 3, status: 'draft', contentHash: 'a41f09c2deadbeef', lines: [line()], ...extra }); // ONE sheet per project, no history (D27)
 const project = (sheetOrList, extra = {}) => ({ projectNo: 'PRJ-26-001', title: 'Q4 Kit', phase: 'SHOWCASE', createdBy: 'Mia', showcase: { status: 'published' }, sheet: Array.isArray(sheetOrList) ? (sheetOrList[0] ?? null) : sheetOrList, ...extra });
 // GET /api/client/projects/:no/showcase (colour and size options for the draft selects)
@@ -205,16 +205,14 @@ test('empty states carry a short explanatory sentence', async () => {
 });
 
 // ---------------------------------------------------------------- price and stock never leak
-test('price: shown only with price.view and only when the row has a price; stock never', async () => {
-  const priced = { projects: [project([sheet({ total: 2280, lines: [line({ unitPrice: 38, lineTotal: 2280 })] })])] };
-  let c = await portal({ caps: CAPS.admin, shortlist: J(priced) });
-  assert.match(c.text(), /\$38\.00/); assert.match(c.text(), /Unit price/);
-  c = await portal({ caps: CAPS.designer, shortlist: J(priced) });
-  assert.ok(!/\$|Unit price|Line total|indicative/i.test(c.text()), 'designer must not see a price even if a buggy response contains one');
-  c = await portal({ caps: CAPS.viewer, shortlist: J(priced) });
-  assert.ok(!/\$|Unit price|Line total/i.test(c.text()));
-  c = await portal({ caps: CAPS.admin, shortlist: J({ projects: [project([sheet()])] }) });
-  assert.ok(!/\$|Unit price|Line total|NaN|undefined|null/.test(c.text()), 'absent price fields render nothing, not 0');
+test('price and stock: the Shortlist never shows a price (products only, quantities come with the order), stock never', async () => {
+  const priced = { projects: [project([sheet({ total: 2280, priceSubtotal: 2280, lines: [line({ unitPrice: 38, lineTotal: 2280 })] })])] };
+  for (const caps of [CAPS.admin, CAPS.designer, CAPS.viewer]) {
+    const c = await portal({ caps, shortlist: J(priced) });
+    assert.ok(!/\$|Unit price|Line total|indicative/i.test(c.text()), 'no price even if a buggy response contains one');
+  }
+  const c = await portal({ caps: CAPS.admin, shortlist: J({ projects: [project([sheet()])] }) });
+  assert.ok(!/NaN|undefined|null/.test(c.text()));
   for (const caps of Object.values(CAPS)) {
     const s = await portal({ caps, shortlist: J({ projects: [project([sheet({ lines: [line({ stock: 12, available: 5, incoming: 3, onHand: 9 })] })])] }) });
     assert.ok(!/stock|available|incoming|on hand|inventory/i.test(s.text()), 'shortlist never shows stock');
@@ -222,7 +220,6 @@ test('price: shown only with price.view and only when the row has a price; stock
     assert.ok(!/stock|available|incoming|on hand|inventory|\$/i.test(m.text()));
   }
 });
-
 // ---------------------------------------------------------------- hostile data
 test('hostile server values stay text: no markup, no on* attributes, no javascript: URLs', async () => {
   const EVIL = '<img src=x onerror=alert(1)>';
@@ -248,7 +245,8 @@ test('Shortlist: only client_admin gets edit, confirm and reopen controls; nobod
   const draft = J({ projects: [project([sheet()])] });
   const confirmed = J({ projects: [project([sheet({ status: 'confirmed', confirmedAt: '2026-11-18T14:30', confirmedBy: 'Fei', canReopen: true })])] });
   const admin = await portal({ shortlist: draft });
-  assert.ok(allNodes(admin.section).some((n) => n.tag === 'input' && n.attrs.type === 'number'), 'quantity input for client_admin');
+  assert.ok(allNodes(admin.section).some((n) => n.tag === 'input' && n.hasClass('tb-note')), 'note input for client_admin');
+  assert.ok(!allNodes(admin.section).some((n) => n.tag === 'input' && n.attrs.type === 'number') && !allNodes(admin.section).some((n) => n.tag === 'select' && /Colour|Size/.test(n.attrs['aria-label'] || '')), 'no quantity, colour or size control');
   assert.ok(admin.btn(/^Submit to Cyndi$/) && admin.btn(/^Save draft$/) && admin.btn(/^Pick (more products|products in Showcase)$/));
   assert.ok(!admin.btn(/Reopen/));
   assert.match(admin.text(), /Draft/); assert.match(admin.text(), /Not submitted yet/);
@@ -283,52 +281,41 @@ test('Shortlist: fingerprint tooltip on the status chip, no revision label, no v
   assert.equal(allNodes(c.section).filter((n) => n.tag === 'details' && /tb-history/.test(n.attrs.class || '')).length, 0);
   assert.ok(!c.html().includes('value="superseded"'), 'no Superseded status filter');
 });
-test('Shortlist: quantity validation shows a message and blocks Save and Confirm', async () => {
+test('Shortlist: note validation shows a message and blocks Save and Confirm', async () => {
   const c = await portal({ shortlist: J({ projects: [project([sheet()])] }) });
-  const qty = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'number');
-  qty.value = '0'; fire(qty, 'input');
-  assert.match(c.text(), /Quantity must be a whole number from 1 to 100000\./);
-  assert.equal(qty.attrs['aria-invalid'], 'true');
+  const note = allNodes(c.section).find((n) => n.tag === 'input' && n.hasClass('tb-note'));
+  note.value = 'n'.repeat(301); fire(note, 'input');
+  assert.match(c.text(), /Note can be at most 300 characters\./);
+  assert.equal(note.attrs['aria-invalid'], 'true');
   assert.equal(c.btn(/^Save draft$/).disabled, true);
   assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true);
-  qty.value = '75'; fire(qty, 'input');
+  note.value = 'Back print'; fire(note, 'input');
   assert.equal(c.btn(/^Save draft$/).disabled, false);
   assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true, 'dirty draft must be saved before confirming');
 });
-
 test('Shortlist: save sends only the changed lines as update / remove operations with the revision; 409 STALE_VERSION says "Content changed, refresh"', async () => {
   let stale = true;
-  const two = sheet({ lines: [line(), line({ lineNo: 2, productId: 'p2', sku: 'KP-CAP-02', name: 'Cap', qty: 5 })] });
+  const two = sheet({ lines: [line(), line({ lineNo: 2, productId: 'p2', sku: 'KP-CAP-02', name: 'Cap', note: '' })] });
   const c = await portal({ shortlist: J({ projects: [project([two])] }), extra: (url, method) => (method === 'PUT' ? (stale ? J({ error: 'x', code: 'STALE_VERSION', currentRevision: 4 }, 409) : J({ ok: true })) : undefined) });
-  const qty = allNodes(c.section).find((n) => n.tag === 'input' && n.attrs.type === 'number');
-  qty.value = '75'; fire(qty, 'input');
+  const note = allNodes(c.section).find((n) => n.tag === 'input' && n.hasClass('tb-note'));
+  note.value = 'Back print'; fire(note, 'input');
   const removes = buttonsWithText(c.section, /^Remove$/);
   click(removes[1]);
   click(c.btn(/^Save draft$/)); await flush();
   const put = c.posts()[0];
   assert.equal(put.method, 'PUT');
   assert.equal(put.url, '/api/client/projects/PRJ-26-001/selection');
-  assert.deepEqual(put.body, { revision: 3, lines: [{ op: 'update', lineNo: 1, qty: 75 }, { op: 'remove', lineNo: 2 }] });
+  assert.deepEqual(put.body, { revision: 3, lines: [{ op: 'update', lineNo: 1, note: 'Back print' }, { op: 'remove', lineNo: 2 }] });
   assert.match(c.text(), /Content changed, refresh\./);
   assert.ok(c.btn(/^Refresh$/, c.section.querySelector('.tb-msg')), 'refresh button in the message');
   assert.equal(c.btn(/^Save draft$/).disabled, false, 'buttons are usable again after the error');
-});
-test('Shortlist: colour and size selects come from the project Showcase; a changed colour is sent as colorId, an unchanged one is not', async () => {
-  const c = await portal({ shortlist: J({ projects: [project([sheet()])] }), extra: (url, method) => (method === 'PUT' ? J({ ok: true }) : undefined) });
-  assert.ok(c.calls.some((x) => x.url === '/api/client/projects/PRJ-26-001/showcase' && x.method === 'GET'));
-  const selects = allNodes(c.section).filter((n) => n.tag === 'select' && /Colour|Size/.test(n.attrs['aria-label'] || ''));
-  assert.equal(selects.length, 2);
-  assert.deepEqual(selects[0].children.map((o) => o.value), ['Black', 'Navy']);
-  selects[0].value = 'Navy'; fire(selects[0], 'change');
-  selects[1].value = 'S'; fire(selects[1], 'change');
-  click(c.btn(/^Save draft$/)); await flush();
-  assert.deepEqual(c.posts()[0].body, { revision: 3, lines: [{ op: 'update', lineNo: 1, colorId: 'navy', size: 'S' }] });
+  assert.ok(!c.calls.some((x) => /\/showcase$/.test(x.url)), 'no colour / size options are loaded any more');
 });
 test('Shortlist: notOffered lines are marked, block Confirm and the server answer LINE_NOT_OFFERED lists the lines', async () => {
   const withOff = sheet({ notOfferedCount: 1, lines: [line(), line({ lineNo: 2, productId: 'p9', sku: 'OLD-1', name: 'Old', notOffered: true })] });
   const c = await portal({ shortlist: J({ projects: [project([withOff])] }) });
   assert.match(c.text(), /No longer offered/);
-  assert.match(c.text(), /1 line is no longer in the Showcase/);
+  assert.match(c.text(), /1 product is no longer in the Showcase/);
   assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true);
   assert.equal(c.section.querySelectorAll('tr').filter((r) => r.attrs['data-not-offered'] === 'true').length, 1);
   // a viewer sees the mark too (read-only)
@@ -466,7 +453,7 @@ test('preview mode: off by default; on with ?preview=1 it makes no network call 
   let c = await run('?preview=1&role=admin');
   assert.equal(c.calls.length, 0, 'no fetch at all');
   assert.match(html(c.doc.body), /PREVIEW – sample data, not saved/);
-  assert.match(c.nodes.secShort.textContent, /Q4 Onboarding Kit/); assert.match(c.nodes.secShort.textContent, /\$38\.00/);
+  assert.match(c.nodes.secShort.textContent, /Q4 Onboarding Kit/); assert.doesNotMatch(c.nodes.secShort.textContent, /\$\d/, 'the Shortlist has no prices');
   assert.ok(buttonsWithText(c.nodes.secShort, /Submit to Cyndi/).length);
   assert.match(c.nodes.secMock.textContent, /Summit|Global Sales Summit/); assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
   c = await run('?preview=1&role=designer');
@@ -553,9 +540,10 @@ test('admin: a 401 asks for the admin sign-in; hostile values stay text', async 
 });
 
 test('admin Shortlist is read-only: no confirm, edit or reopen; shows confirmation record and waiting text', async () => {
-  const draft = await adminPage({ routes: () => J({ sheet: sheet({ total: 1, lines: [line({ unitPrice: 38, lineTotal: 2280 })] }) }) });
+  const draft = await adminPage({ routes: () => J({ sheet: sheet({ lines: [line()], earlierQuantities: [{ productId: 'p1', colorId: 'black', size: 'M', qty: 60, note: '' }] }) }) });
   await draft.open('shortlist');
-  assert.match(draft.body().textContent, /Waiting for client to confirm/); assert.match(draft.body().textContent, /\$38\.00/);
+  assert.match(draft.body().textContent, /Waiting for client to confirm/); assert.match(draft.body().textContent, /Hoodie.*Left chest/);
+  assert.match(draft.body().textContent, /Earlier quantities.*Hoodie · black · M × 60/, 'the migrated variant rows, read only');
   const confirmed = await adminPage({ routes: () => J({ sheet: sheet({ status: 'confirmed', revision: 2, confirmedByName: 'Fei', confirmedAt: '2026-11-18T14:30' }) }) });
   await confirmed.open('shortlist');
   for (const c of [draft, confirmed]) {
@@ -634,12 +622,13 @@ test('item views: every class the shared helpers use for one item is defined by 
   assert.ok(!/class: 'tb-(thumb|file|ph|img|assetlist|prod)[' ]/.test(views + src('portal/dashboard/shortlist-tab.js') + src('portal/dashboard/mockups-tab.js') + src('admin/project-tabs.js')));
 });
 
-test('item view: one shortlist product (client_admin, draft) is the Portal row: thumb, bold name, sku, selects and quantity in .field, link-btn Remove in td.of-actions', async () => {
-  const c = await portal({ shortlist: J({ projects: [project([sheet({ lines: [line({ image: '/api/media/hood.png' }), line({ id: 102, sku: 'CW-TOTE-02', name: 'Tote', image: '', note: '' })] })])] }) });
+test('item view: one shortlist product (client_admin, draft) is the Portal row: thumb, bold name, sku, note in .field, link-btn Remove in td.of-actions', async () => {
+  const c = await portal({ shortlist: J({ projects: [project([sheet({ lines: [line({ image: '/api/media/hood.png' }), line({ lineNo: 2, productId: 'p2', sku: 'CW-TOTE-02', name: 'Tote', image: '', note: '' })] })])] }) });
   const sec = c.section.querySelector('.tb-sheet .section');
   assert.ok(sec, 'table sits in the page .section');
   assert.equal(sec.querySelector('h2').textContent, 'Selected products');
   assert.ok(sec.querySelector('.body.tight table'));
+  assert.deepEqual(byTag(sec, 'th').map((t) => t.textContent), ['', 'Product', 'SKU', 'Note', '']);
   const rows = sec.querySelectorAll('tbody tr');
   assert.equal(rows.length, 2);
   const r = rows[0], tds = r.children;
@@ -647,12 +636,11 @@ test('item view: one shortlist product (client_admin, draft) is the Portal row: 
   assert.ok(has(img, 'thumb') && img.attrs.alt === '' && img.attrs.src === '/api/media/hood.png', 'img.thumb alt="" like index.html');
   assert.equal(tds[1].querySelector('b').textContent, 'Hoodie', 'name in <b>');
   assert.equal(tds[2].textContent, 'CW-HOOD-01', 'sku in its own cell');
-  assert.ok(has(tds[3].querySelector('.field'), 'field') && tds[3].querySelector('select'), 'colour select in div.field');
-  assert.ok(tds[5].querySelector('.field input[type=number]'), 'quantity input in div.field');
+  assert.ok(has(tds[3].querySelector('.field'), 'field') && tds[3].querySelector('input.tb-note'), 'note input in div.field');
   const last = tds[tds.length - 1];
   assert.ok(has(last, 'of-actions'));
   const rm = last.querySelector('button');
-  assert.ok(has(rm, 'link-btn') && rm.textContent === 'Remove' && rm.attrs['aria-label'] === 'Remove Hoodie Black M');
+  assert.ok(has(rm, 'link-btn') && rm.textContent === 'Remove' && rm.attrs['aria-label'] === 'Remove Hoodie');
   // No image: <span class="thumb"> with the first two characters of the sku, as index.html does.
   const ph = rows[1].children[0].querySelector('.thumb');
   assert.equal(ph.tag, 'span'); assert.equal(ph.textContent, 'CW');
@@ -666,21 +654,15 @@ test('item view: one shortlist product (client_admin, draft) is the Portal row: 
   const conf = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed' })])] }) });
   assert.ok(conf.section.querySelector('.tb-sheet-head .pill.ok'), 'confirmed = pill ok');
 });
-
-test('item view: read-only roles see the same row without field, input or link-btn; price and unit columns only when present', async () => {
-  const data = J({ projects: [project([sheet({ lines: [line({ unitPrice: 38, lineTotal: 2280 })] })])] });
+test('item view: read-only roles see the same row without field, input or link-btn; the note is text', async () => {
+  const data = J({ projects: [project([sheet()])] });
   const viewer = await portal({ caps: CAPS.viewer, shortlist: data });
   const row = viewer.section.querySelector('tbody tr');
   assert.ok(row.querySelector('.thumb') && row.querySelector('b'));
   assert.ok(!row.querySelector('.field') && !row.querySelector('.link-btn') && !byTag(row, 'input').length && !byTag(row, 'select').length);
-  assert.ok(!viewer.text().includes('Unit price'), 'viewer has no price.view');
-  const admin = await portal({ shortlist: data });
-  assert.ok(byTag(admin.section, 'th').some((t) => t.textContent === 'Unit price'));
-  assert.equal(admin.section.querySelector('tbody tr').querySelectorAll('b').pop().textContent, '$2280.00', 'line total in <b> like the order form');
-  const noPrice = await portal({ shortlist: J({ projects: [project([sheet()])] }) });
-  assert.ok(!noPrice.text().includes('Unit price') && !noPrice.text().includes('$'));
+  assert.match(row.textContent, /Left chest/);
+  assert.ok(!viewer.text().includes('Unit price'));
 });
-
 test('item view: hostile shortlist values stay text inside the shared row (name, sku, note, colour, image)', async () => {
   const EVIL = '<img src=x onerror=alert(1)>';
   const c = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed', lines: [line({ name: EVIL, sku: EVIL, note: EVIL, color: EVIL, size: EVIL, image: 'javascript:alert(1)' })] })])] }) });
@@ -810,8 +792,8 @@ test('Shortlist: empty draft shows "No products yet" with the same Add products 
   assert.deepEqual(c.assigned, [SHOWCASE_URL]);
   // dirty working copy: a dialog first, nothing happens on Cancel
   const d = watchNav(await portal({ shortlist: J({ projects: [project([sheet()])] }) }));
-  const qty = allNodes(d.section).find((n) => n.tag === 'input' && n.attrs.type === 'number');
-  qty.value = '75'; fire(qty, 'input');
+  const note = allNodes(d.section).find((n) => n.tag === 'input' && n.hasClass('tb-note'));
+  note.value = 'Back print'; fire(note, 'input');
   click(d.btn(/^Pick (more products|products in Showcase)$/)); await flush();
   assert.ok(overlay(d), 'asks before leaving with unsaved changes');
   assert.match(overlay(d).textContent, /unsaved changes/);
@@ -860,7 +842,7 @@ test('Shortlist preview: Add products shows a note and never leaves the preview'
 });
 
 test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.s1/.s2, .msg, .hint, button.line.sm) and no portal classes', async () => {
-  const c = await adminPage({ routes: (u) => (u.endsWith('/selection') ? J({ sheet: sheet({ status: 'confirmed', lines: [line({ image: '/api/media/h.png', unitPrice: 38, lineTotal: 2280 })] }) }) : J({ groups: [adminGroup([mockVersion({ status: 'returned', decision: { by: 'Fei', reason: 'Bigger' }, files: [{ id: 1, label: 'Front', contentType: 'image/png', size: 1024, round: 1, uploadedBy: 'Ana', createdAt: '' }] }), mockVersion({ id: 9, status: 'todo', round: 0, files: [] })], { assets: [{ id: 1, name: 'logo.png', by: 'Megan' }] })] })) });
+  const c = await adminPage({ routes: (u) => (u.endsWith('/selection') ? J({ sheet: sheet({ status: 'confirmed', lines: [line({ image: '/api/media/h.png' })] }) }) : J({ groups: [adminGroup([mockVersion({ status: 'returned', decision: { by: 'Fei', reason: 'Bigger' }, files: [{ id: 1, label: 'Front', contentType: 'image/png', size: 1024, round: 1, uploadedBy: 'Ana', createdAt: '' }] }), mockVersion({ id: 9, status: 'todo', round: 0, files: [] })], { assets: [{ id: 1, name: 'logo.png', by: 'Megan' }] })] })) });
   await c.open('shortlist');
   let body = c.body();
   assert.ok(body.querySelector('.pill.done'), 'confirmed = admin pill done');
@@ -875,18 +857,17 @@ test('item view: admin tabs use the admin page classes (img.thumb, .pill .done/.
   assert.ok(!body.querySelector('.btn') && !body.querySelector('.info'));
   assert.match(body.querySelector('.tb-assets').textContent, /logo\.png/); assert.match(body.querySelector('.tb-assets').textContent, /by Megan/);
 });
-test('Shortlist review: lines are grouped by product with stat tiles; a designer edits the draft but Submit to Cyndi is greyed with the reason; the admin submits', async () => {
+test('Shortlist review: one row per product with a Products tile; a designer edits the draft but Submit to Cyndi is greyed with the reason; the admin submits', async () => {
   const lines = [
-    line({ lineNo: 1, productId: 'p1', name: 'Hoodie', colorName: 'Black', size: 'S', qty: 10 }),
-    line({ lineNo: 2, productId: 'p2', name: 'Cap', colorName: 'Navy', size: 'OS', qty: 5 }),
-    line({ lineNo: 3, productId: 'p1', name: 'Hoodie', colorName: 'Navy', size: 'M', qty: 20 }),
+    line({ lineNo: 1, productId: 'p1', name: 'Hoodie' }),
+    line({ lineNo: 2, productId: 'p2', name: 'Cap', note: '' }),
+    line({ lineNo: 3, productId: 'p3', name: 'Tote', note: '' }),
   ];
   const draft = J({ projects: [project([sheet({ lines })])] });
   const admin = await portal({ shortlist: draft });
-  const rows = allNodes(admin.section).filter((n) => n.tag === 'tr' && (n.hasClass('sl-first') || n.hasClass('sl-more')));
-  assert.deepEqual(rows.map((r) => r.hasClass('sl-first') ? 'first' : 'more'), ['first', 'more', 'first'], 'Hoodie rows together (first, more), then Cap');
-  assert.match(admin.text(), /30 pcs in 2 variants/);
-  assert.match(admin.text(), /Products2Pieces35Variants3/);
+  assert.equal(admin.section.querySelectorAll('tbody tr').length, 3);
+  assert.match(admin.text(), /Products3/);
+  assert.doesNotMatch(admin.text(), /Pieces|Variants|pcs/);
   assert.ok(admin.btn(/^Submit to Cyndi$/) && !admin.btn(/^Submit to Cyndi$/).disabled);
   const designer = await portal({ caps: [...CAPS.designer, 'selection.edit'], shortlist: draft });
   const submit = designer.btn(/^Submit to Cyndi$/);
@@ -897,19 +878,18 @@ test('Shortlist review: lines are grouped by product with stat tiles; a designer
 });
 test('Shortlist review: no technical revision label; a sticky footer shows the live totals and holds the actions', async () => {
   const lines = [
-    line({ lineNo: 1, productId: 'p1', name: 'Hoodie', colorName: 'Black', size: 'S', qty: 10, unitPrice: 20 }),
-    line({ lineNo: 2, productId: 'p2', name: 'Cap', colorName: 'Navy', size: 'OS', qty: 5, unitPrice: 10 }),
+    line({ lineNo: 1, productId: 'p1', name: 'Hoodie' }),
+    line({ lineNo: 2, productId: 'p2', name: 'Cap', note: '' }),
   ];
   const c = await portal({ shortlist: J({ projects: [project([sheet({ lines })])] }) });
   assert.ok(!/revision \d/.test(c.text()), 'the revision number is not shown');
   const footer = allNodes(c.section).find((n) => n.hasClass('sl-footer'));
   assert.ok(footer, 'sticky footer');
   const sum = allNodes(footer).find((n) => n.hasClass('sl-foot-sum'));
-  assert.equal(sum.textContent, '2 products · 15 pcs · est. $250.00');
+  assert.equal(sum.textContent, '2 products');
   assert.ok(buttonsWithText(footer, /^Submit to Cyndi$/).length === 1 && buttonsWithText(footer, /^Save draft$/).length === 1);
-  const qty = allNodes(c.section).filter((n) => n.tag === 'input' && n.attrs.type === 'number')[0];
-  qty.value = '30'; c.fire(qty, 'input');
-  assert.equal(sum.textContent, '2 products · 35 pcs · est. $650.00', 'the totals follow the quantities on screen');
+  click(buttonsWithText(c.section, /^Remove$/)[1]);
+  assert.equal(sum.textContent, '1 product', 'the count follows the products on screen');
   const css = readFileSync(new URL('portal/dashboard/tabs.css', PUBLIC), 'utf8');
   assert.match(css, /\.sl-footer\{position:sticky;bottom:0/);
   assert.match(css, /body\.in-project #view-tab-shortlist \.tb-bar\{display:none\}/, 'no Refresh bar inside a project');

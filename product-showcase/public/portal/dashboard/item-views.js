@@ -278,53 +278,34 @@
 
   // ---------- one shortlist product ----------
   // Columns: '' | Product | SKU | Colour | Size | Quantity | Note | [Unit price | Line total] | [''] (see shortlistHead)
-  function shortlistHead(showPrice, editable) {
-    var head = ['', 'Product', 'SKU', 'Colour', 'Size', 'Quantity', 'Note'];
-    if (showPrice) head.push('Unit price', 'Line total');
+  // The Shortlist holds products only (new ordering flow): colours, sizes and quantities are chosen in the purchase order.
+  function shortlistHead(editable) {
+    var head = ['', 'Product', 'SKU', 'Note'];
     if (editable) head.push('');
     return head;
   }
-  // l: {name, sku, image, color, size, qty, note, unitPrice?, lineTotal?, colorOptions?, sizeOptions?}
-  // o: {editable, showPrice, compact, validate(l), maxQty, maxNote, onEdit(), onRemove(l, tr)}
+  // l: {name, sku, image, note}; o: {editable, compact, validate(l), maxNote, onEdit(), onRemove(l, tr)}
   function shortlistRow(l, o) {
     o = o || {};
     var name = String(l.name || l.productName || l.sku || 'Product');
-    var desc = name + (l.color ? ' ' + l.color : '') + (l.size ? ' ' + l.size : '');
     var tr = h('tr', { 'data-sku': l.sku == null ? null : String(l.sku) });
     var edited = function () { if (o.onEdit) o.onEdit(); };
     tr.appendChild(td('', thumb(l.image, name, { fallback: two(l.sku || name) })));
     tr.appendChild(td('Product', h('b', { text: name })));
     tr.appendChild(td('SKU', l.sku == null ? '' : String(l.sku)));
     if (o.compact) return tr; // legacy shortlist: exactly the old row (thumb | name | sku)
-    var colors = optNames(l.colorOptions), sizes = optNames(l.sizeOptions);
-    if (o.editable && colors.length) tr.appendChild(td('Colour', optionSelect('Colour for ' + desc, colors, l.color, function (v) { l.color = v; edited(); })));
-    else tr.appendChild(td('Colour', l.color || ''));
-    if (o.editable && sizes.length) tr.appendChild(td('Size', optionSelect('Size for ' + desc, sizes, l.size, function (v) { l.size = v; edited(); })));
-    else tr.appendChild(td('Size', l.size || ''));
     if (o.editable) {
       var err = h('div', { class: 'tb-rowerr', role: 'alert' });
-      var qty = h('input', { type: 'number', min: 1, max: o.maxQty, step: 1, value: String(l.qty == null ? '' : l.qty), 'aria-label': 'Quantity for ' + desc });
-      var note = h('input', { type: 'text', class: 'tb-note', maxlength: o.maxNote, value: String(l.note == null ? '' : l.note), 'aria-label': 'Note for ' + desc });
+      var note = h('input', { type: 'text', class: 'tb-note', maxlength: o.maxNote, value: String(l.note == null ? '' : l.note), 'aria-label': 'Note for ' + name });
       var check = function () {
         var m = o.validate ? o.validate(l) : '';
-        if (m) { qty.setAttribute('aria-invalid', String(/Quantity/.test(m))); note.setAttribute('aria-invalid', String(/Note/.test(m))); err.textContent = m; }
-        else { qty.removeAttribute('aria-invalid'); note.removeAttribute('aria-invalid'); err.textContent = ''; }
+        if (m) { note.setAttribute('aria-invalid', 'true'); err.textContent = m; } else { note.removeAttribute('aria-invalid'); err.textContent = ''; }
       };
-      qty.addEventListener('input', function () { l.qty = qty.value === '' ? NaN : Number(qty.value); check(); edited(); });
       note.addEventListener('input', function () { l.note = note.value; check(); edited(); });
-      tr.appendChild(td('Quantity', h('div', { class: 'field' }, [qty, err])));
-      tr.appendChild(td('Note', h('div', { class: 'field' }, note)));
+      tr.appendChild(td('Note', h('div', { class: 'field' }, [note, err])));
+      tr.appendChild(td('', link('Remove', 'Remove ' + name, function () { if (o.onRemove) o.onRemove(l, tr); }), 'of-actions'));
     } else {
-      tr.appendChild(td('Quantity', String(l.qty == null ? '' : l.qty)));
       tr.appendChild(td('Note', l.note || ''));
-    }
-    if (o.showPrice) {
-      tr.appendChild(td('Unit price', T.money(l.unitPrice) || ''));
-      var lt = T.money(l.lineTotal);
-      tr.appendChild(td('Line total', lt === null ? '' : h('b', { text: lt })));
-    }
-    if (o.editable) {
-      tr.appendChild(td('', link('Remove', 'Remove ' + desc, function () { if (o.onRemove) o.onRemove(l, tr); }), 'of-actions'));
     }
     return tr;
   }

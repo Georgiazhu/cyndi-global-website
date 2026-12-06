@@ -29,11 +29,11 @@ test('portal: clients cannot create projects: no new-project form, no create cal
   for (const id of ['npTitle', 'npBrief', 'npCategories', 'npQty', 'npNeededBy', 'npBudget', 'npCity', 'startPicking']) assert.doesNotMatch(portal, new RegExp(`id="${id}"`), id);
   assert.doesNotMatch(portal, /Start a new project|New project|createProject|postProject|showStartPicking/);
   assert.doesNotMatch(views, /method: 'POST'/);
-  assert.equal((views.match(/'POST'/g) || []).length, (views.match(/'POST', '\/api\/portal\/dashboard\/', \{ action: '(confirmOrder|completeProject)'/g) || []).length, 'the project pages write only confirmOrder and completeProject; no create call');
+  assert.equal((views.match(/'POST'/g) || []).length, (views.match(/'POST', '\/api\/portal\/dashboard\/', \{ action: '(confirmOrder|completeProject|acceptPrice|questionPrice)'/g) || []).length, 'the project pages write only confirmOrder, completeProject, acceptPrice and questionPrice; no create call');
   assert.match(views, /Projects are set up by Cyndi Global/);
   assert.match(tab, /Pick products in Showcase/);
   assert.match(tab, /Pick more products/);
-  assert.match(tab, /Check colour, size and quantity on every line/);
+  assert.match(tab, /Colours, sizes and quantities are chosen later, when you place a purchase order\./);
 });
 test('portal: the Showcase step links to the Showcase with that project (the list stays Cyndi-curated; the app enforces it)', () => {
   assert.match(views, /T\.showcaseUrl\(no, stepUrl\(no, 'overview'\)\)/);
@@ -41,7 +41,8 @@ test('portal: the Showcase step links to the Showcase with that project (the lis
 });
 test('portal: the Shortlist tab uses the real endpoints and the real field names', () => {
   const code = stripComments(tab);
-  for (const needle of ['/api/client/shortlist', '/selection', "'/confirm'", "'/reopen'", "op: 'update'", "op: 'remove'", 'LINE_NOT_OFFERED', 'confirmedByName', 'legacyShortlist', 'priceSubtotal', 'notOffered']) assert.ok(code.includes(needle), needle);
+  for (const needle of ['/api/client/shortlist', '/selection', "'/confirm'", "'/reopen'", "op: 'update'", "op: 'remove'", 'LINE_NOT_OFFERED', 'confirmedByName', 'legacyShortlist', 'notOffered']) assert.ok(code.includes(needle), needle);
+  assert.ok(!/priceSubtotal|unitPrice|qty|colorId/.test(code), 'products and notes only: no quantity, colour or price on the Shortlist');
   assert.ok(!/contentHash: sheet\.contentHash, lines/.test(code), 'PUT no longer sends the old whole-sheet body');
   assert.ok(!/innerHTML|onclick=|onchange=/.test(code));
   assert.ok(!/\b(stock|inventory|onHand)\b/i.test(code), 'stock never in the Shortlist tab');

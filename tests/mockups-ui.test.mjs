@@ -25,7 +25,7 @@ const EVIL = '<img src=x onerror=alert(1)>';
 // ---------------------------------------------------------------- Portal: Mockups tab
 const card = (extra = {}) => withLatest({
   id: 11, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'submitted', round: 1, submittedAt: '2026-11-24T10:05', contentHash: HASH, linesChanged: false,
-  lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [{ id: 101, label: 'Chest logo', contentType: 'image/png', size: 2048, round: 1 }], comments: [], decision: null, ...extra,
+  lines: [{ note: 'Left chest logo' }], files: [{ id: 101, label: 'Chest logo', contentType: 'image/png', size: 2048, round: 1 }], comments: [], decision: null, ...extra,
 });
 const group = (mockups, extra = {}) => ({
   project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', ...(extra.project || {}) }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
@@ -81,7 +81,7 @@ test('Mockups tab: the workspace shows ONE product at a time (list left, design 
   assert.equal(c.section.querySelectorAll('.mw-item').length, 2, 'ONE list with every product');
   const pv = c.section.querySelector('.mw-preview');
   assert.match(pv.textContent, /Hoodie/); assert.match(pv.textContent, /SKU CW-HOOD-01/); assert.match(pv.textContent, /Round 2/); assert.ok(pv.querySelector('.pill.wait'));
-  assert.match(pv.textContent, /In your selection: Black M × 60/);
+  assert.match(pv.textContent, /Your note: Left chest logo/);
   assert.ok(!/Round one/.test(c.text()), 'a file of an earlier round is not listed');
   assert.equal(pv.querySelector('.tb-latestimg').attrs.src, '/api/client/mockup-files/102', 'the large latest design is the first file of the newest round');
   assert.deepEqual(pv.querySelectorAll('.tb-latestbox img').map((n) => n.attrs.src), ['/api/client/mockup-files/102', '/api/client/mockup-files/102', '/api/client/mockup-files/103'], 'preview + one thumbnail per image of the current set');
@@ -270,7 +270,7 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
 const FILES = ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'admin/project-tabs.js'];
 const adminMock = (extra = {}) => withLatest({
   id: 303, productId: 'p1', productName: 'Hoodie', sku: 'CW-HOOD-01', status: 'todo', round: 0, submittedAt: null, contentHash: null, linesChanged: false,
-  lines: [{ colorName: 'Black', size: 'M', qty: 60 }], files: [], comments: [], decision: null, ...extra,
+  lines: [{ note: 'Left chest logo' }], files: [], comments: [], decision: null, ...extra,
 });
 const adminGroup = (mockups, extra = {}) => ({
   project: { projectNo: 'PRJ-26-002', name: 'Summit', phase: 'SELECTION_CONFIRMED', clientId: 1 }, selectionStatus: 'confirmed', selectionConfirmed: true, selectionOpen: false,
@@ -587,7 +587,7 @@ test('Mockups tab: the queue and the preview show the product thumbnail (placeho
   assert.match(head.querySelector('.tb-vstatus').textContent, /Updated/);
   assert.equal(head.querySelectorAll('.pill').length, 1, 'one status badge in the preview header');
   assert.ok(!pv().querySelector('.tb-latestmeta') && !/Latest design/.test(pv().textContent), 'status and round are not repeated below the header');
-  assert.match(head.querySelector('.tb-prodhead').textContent, /In your selection:/);
+  assert.match(head.querySelector('.tb-prodhead').textContent, /Your note:/);
   const open = pv().querySelector('.tb-fulllink');
   assert.equal(open.attrs.href, '/api/client/mockup-files/102'); assert.equal(open.attrs.target, '_blank');
   click(pv().querySelector('.tb-latestbtn'));
@@ -811,10 +811,11 @@ test('workspace: a designer sees the queue, the preview and the thread but no de
   assert.match(d.section.querySelector('.mw-panel').textContent, /Waiting for approval by your company admin\./);
   assert.ok(d.section.querySelector('.tb-commentbox'), 'a designer may comment');
 });
-test('workspace: no version compare and no history of earlier rounds, no e-mail promise, no innerHTML', () => {
+test('workspace: no version compare (earlier rounds only as a collapsed read-only list), no e-mail promise, no innerHTML', () => {
   const code = stripComments(src('portal/dashboard/mockups-tab.js'));
   assert.ok(!/innerHTML|insertAdjacentHTML|outerHTML/.test(code));
-  assert.ok(!/compare|history of|earlier round/i.test(code.replace(/removed\.length|tb-history/g, '')), 'nothing to compare');
+  assert.ok(!/compare|history of/i.test(code.replace(/removed\.length|tb-history/g, '')), 'nothing to compare');
+  assert.match(code, /h\('details', \{ class: 'mw-earlier tb-history' \}/, 'earlier rounds are collapsed');
   assert.ok(!/e-?mail/i.test(code));
   const css = src('portal/dashboard/tabs.css');
   assert.match(css, /\.mw\{display:grid;grid-template-columns:minmax\(0,260px\) minmax\(0,1fr\) minmax\(0,280px\)/, 'list 260 | preview (the rest) | panel 280'); assert.ok(!/1360px|#view-tab-mockups\.active\)\{max-width/.test(css), 'the page keeps the normal 1120 px content width'); assert.match(css, /\.mw>\*\{min-width:0\}/); assert.match(css, /\.mw-itext b\{display:-webkit-box;-webkit-line-clamp:2/, 'names clamp to 2 lines'); assert.match(css, /\.mw-preview,\.mw-panel\{position:relative;z-index:1;isolation:isolate/, 'own stacking context'); assert.ok(!/\.mw-bar\{/.test(css));

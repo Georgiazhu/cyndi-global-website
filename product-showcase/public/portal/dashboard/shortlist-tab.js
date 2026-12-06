@@ -1,19 +1,18 @@
 /*
  * Portal "Shortlist" tab (S3a, workflow-redesign.md 14.3.1). Wired to the real endpoints:
  *   GET  /api/client/shortlist?projectNo=&status=       { projects:[{projectNo,title,phase,createdBy,showcase:{status}|null,sheet|null,legacyShortlist?}] }
- *        sheet = { revision, status draft|confirmed, contentHash, confirmedAt, confirmedByName, lineCount, unitCount, notOfferedCount (draft),
- *                  priceSubtotal (price.view), lines:[{lineNo,productId,sku,name,image,colorId,colorName,size,qty,note,notOffered (draft),unitPrice,lineTotal}] }
- *   GET  /api/client/projects/:no/showcase               colour and size options of the project's Showcase (for the colour / size selects)
- *   PUT  /api/client/projects/:no/selection              { revision, lines:[{op:'update',lineNo,qty?,note?,colorId?,size?} | {op:'remove',lineNo}] }  (selection.edit)
+ *        sheet = { revision, status draft|confirmed, contentHash, confirmedAt, confirmedByName, lineCount, notOfferedCount (draft),
+ *                  lines:[{lineNo,productId,sku,name,image,note,notOffered (draft)}] }
+ *   PUT  /api/client/projects/:no/selection              { revision, lines:[{op:'update',lineNo,note} | {op:'remove',lineNo}] }  (selection.edit)
  *   POST /api/client/projects/:no/selection/confirm      { revision, contentHash }   (selection.confirm, Gate 1)
  *   POST /api/client/projects/:no/selection/reopen       { revision }                (selection.edit)
  * ONE selection sheet per project, no history of earlier versions (D27). Reopen turns the same sheet back into a draft; `revision` goes up on
  * every confirm and reopen. Confirm answers 409 LINE_NOT_OFFERED (+ lineNos) while a line's product left the Showcase.
  * Adding products happens only on the Showcase page (D41): "Pick products in Showcase" / "Pick more products" opens /showcase/?project=<no>&return=shortlist
- * (T.showcaseUrl / T.SHOWCASE_LINK in tabs-common.js). This tab only edits what is already on the sheet: colour, size,
- * quantity and note, remove a line, save, confirm, reopen. There is no product picker here.
+ * (T.showcaseUrl / T.SHOWCASE_LINK in tabs-common.js). The Shortlist holds PRODUCTS only (new ordering flow): colours, sizes and
+ * quantities are chosen in the Purchase order step. This tab edits what is already on the sheet: the note of a product, remove a
+ * product, save, confirm, reopen. There is no product picker here, no price and no stock.
  * No comments here (D22); each row has a note that only client_admin can edit.
- * Price shows only when the capability price.view is present AND the row carries a price. Stock never shows.
  */
 (function (global) {
   'use strict';
@@ -23,47 +22,33 @@
   var I = T.items; // item views shared with the Portal's existing Shortlist rows (item-views.js)
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
   var STATUSES = [['', 'All'], ['draft', 'Draft'], ['confirmed', 'Confirmed']];
-  var MAX_QTY = 100000, MAX_NOTE = 300, MAX_OPS = 50;
+  var MAX_NOTE = 300, MAX_OPS = 50;
   var enc = encodeURIComponent;
 
-  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, edits: {}, options: {} };
+  var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, edits: {} };
 
   function can(c) { return S.caps.has(c); }
   function phaseLabel(p) { var s = String(p || '').replace(/_/g, ' ').toLowerCase(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
-  function lineQty(sheet) { return (sheet.lines || []).reduce(function (a, l) { return a + (Number.isFinite(Number(l.qty)) ? Number(l.qty) : 0); }, 0); }
   function validateLine(l) {
-    var q = Number(l.qty);
-    if (!Number.isInteger(q) || q < 1 || q > MAX_QTY) return 'Quantity must be a whole number from 1 to ' + MAX_QTY + '.';
     if (String(l.note == null ? '' : l.note).length > MAX_NOTE) return 'Note can be at most ' + MAX_NOTE + ' characters.';
     return '';
   }
   function showcasePublished(p) { return !!(p.showcase && typeof p.showcase === 'object' && p.showcase.status === 'published'); }
   function objs(a) { return (Array.isArray(a) ? a : []).filter(function (x) { return x && typeof x === 'object'; }); }
 
-  // One line of the server sheet as the shared item row reads it: `color` is the colour name, the options come from the project's Showcase.
-  function normLine(l, opts) {
-    var o = opts && opts[l.productId];
-    var c = Object.assign({}, l, { color: l.colorName == null ? '' : String(l.colorName), size: l.size == null ? '' : String(l.size) });
-    if (o) { c.colorOptions = o.colors; c.sizeOptions = o.sizes; }
-    c._orig = { qty: Number(l.qty), note: String(l.note == null ? '' : l.note), color: c.color, size: c.size };
+  // One product line of the server sheet as the shared item row reads it (a copy, so edits stay on screen until saved).
+  function normLine(l) {
+    var c = Object.assign({}, l);
+    c._orig = { note: String(l.note == null ? '' : l.note) };
     return c;
   }
-  function colorIdOf(l) {
-    var list = Array.isArray(l.colorOptions) ? l.colorOptions : [];
-    for (var i = 0; i < list.length; i++) if (list[i] && typeof list[i] === 'object' && String(list[i].name) === l.color && list[i].id) return String(list[i].id);
-    return '';
-  }
-  // The operations that turn the server's lines into the edited copy: updates for changed fields, then removes. Untouched lines send nothing.
+  // The operations that turn the server's lines into the edited copy: note updates, then removes. Untouched lines send nothing.
   function buildOps(wc, sheet) {
     var ops = [], kept = {};
     wc.lines.forEach(function (l) {
       kept[l.lineNo] = true;
-      var o = l._orig, u = { op: 'update', lineNo: l.lineNo };
-      if (Number(l.qty) !== o.qty) u.qty = Number(l.qty);
-      if (String(l.note == null ? '' : l.note) !== o.note) u.note = String(l.note == null ? '' : l.note);
-      if (l.color !== o.color) { var id = colorIdOf(l); if (id) u.colorId = id; }
-      if (String(l.size || '') !== o.size && l.size) u.size = String(l.size);
-      if (Object.keys(u).length > 2) ops.push(u);
+      var note = String(l.note == null ? '' : l.note);
+      if (note !== l._orig.note) ops.push({ op: 'update', lineNo: l.lineNo, note: note });
     });
     objs(sheet.lines).forEach(function (o) { if (!kept[o.lineNo]) ops.push({ op: 'remove', lineNo: o.lineNo }); });
     return ops;
@@ -87,7 +72,7 @@
     setIntro();
   }
   function setIntro() {
-    var t = 'Your selection sheet for each project. Quantities here are what Cyndi will quote. Confirming a sheet lets Cyndi start the mockups.';
+    var t = 'The products you picked for each project. Submitting the Shortlist lets Cyndi start the mockups. Colours, sizes and quantities are chosen later, in the Purchase order step.';
     if (S.caps.known && !can('selection.edit')) t += ' You can view the sheets; your company admin edits and confirms them.';
     S.ui.intro.textContent = t;
   }
@@ -119,7 +104,7 @@
   // ---------- loading ----------
   function load() {
     var my = ++S.seq;
-    S.loaded = true; S.lastLoad = Date.now(); S.options = {};
+    S.loaded = true; S.lastLoad = Date.now();
     var c = S.ui.content;
     c.setAttribute('aria-busy', 'true');
     T.clear(c); c.appendChild(T.skeleton(3));
@@ -135,24 +120,6 @@
       if (r.kind === 'forbidden') T.show(S.ui.bar, false);
       c.appendChild(T.stateBox(r.kind, { onRetry: load, message: r.kind === 'invalid' ? (r.message || undefined) : undefined }));
       S.ui.live.say(r.kind === 'forbidden' ? 'You do not have access to this section.' : r.kind === 'unavailable' ? 'Not available yet.' : 'Could not load the shortlist.', 'err');
-    });
-  }
-
-  // Colour and size choices of one project: the products of its Showcase. null when they cannot be read (the row then shows the text only).
-  function loadOptions(p) {
-    var no = String(p.projectNo);
-    if (S.options[no] !== undefined) return Promise.resolve(S.options[no]);
-    return T.request('GET', '/api/client/projects/' + enc(no) + '/showcase').then(function (r) {
-      var out = null;
-      if (r.kind === 'ok' && Array.isArray(r.data.items)) {
-        out = {};
-        r.data.items.forEach(function (it) {
-          if (!it || typeof it !== 'object' || !it.productId) return;
-          out[String(it.productId)] = { colors: objs(it.colors), sizes: (Array.isArray(it.sizes) ? it.sizes : []).filter(function (x) { return typeof x === 'string'; }) };
-        });
-      } else if (r.kind === 'auth') T.goLogin();
-      S.options[no] = out;
-      return out;
     });
   }
 
@@ -190,15 +157,8 @@
       return h('details', { class: 'tb-group ' + T.WAITING_CLASS, open: true }, [summary, h('div', { class: 'tb-group-body' }, h('p', { class: 'tb-waiting-label', role: 'status', text: T.SHOWCASE_WAIT_TEXT }))]);
     }
     var body = h('div', { class: 'tb-group-body' });
-    if (latest) {
-      var needOptions = latest.status === 'draft' && can('selection.edit') && objs(latest.lines).length > 0;
-      if (needOptions) {
-        var holder = h('div', null, T.skeleton(2));
-        body.appendChild(holder);
-        var my = S.seq;
-        loadOptions(p).then(function (opts) { if (my !== S.seq) return; T.clear(holder); holder.appendChild(renderSheet(p, latest, opts)); });
-      } else body.appendChild(renderSheet(p, latest, null));
-    } else if (legacy.length) body.appendChild(renderLegacy(legacy));
+    if (latest) body.appendChild(renderSheet(p, latest));
+    else if (legacy.length) body.appendChild(renderLegacy(legacy));
     else body.appendChild(renderNoSheet(p));
     if (latest && legacy.length) body.appendChild(renderLegacy(legacy));
     return h('details', { class: 'tb-group', open: true }, [summary, body]);
@@ -223,31 +183,28 @@
   }
 
   // ---------- one selection sheet ----------
-  function workingCopy(p, sheet, opts) {
+  function workingCopy(p, sheet) {
     var e = S.edits[p.projectNo];
     if (!e || e.baseHash !== sheet.contentHash || e.baseRevision !== sheet.revision) {
-      e = S.edits[p.projectNo] = { baseHash: sheet.contentHash, baseRevision: sheet.revision, dirty: false, lines: objs(sheet.lines).map(function (l) { return normLine(l, opts); }) };
+      e = S.edits[p.projectNo] = { baseHash: sheet.contentHash, baseRevision: sheet.revision, dirty: false, lines: objs(sheet.lines).map(normLine) };
     }
     return e;
   }
 
-  function renderSheet(p, sheet, opts) {
+  function renderSheet(p, sheet) {
     var box = h('div', { class: 'tb-sheet', 'data-sheet': String(p.projectNo == null ? '' : p.projectNo) });
     var status = String(sheet.status || '');
     var editable = status === 'draft' && can('selection.edit');
-    var wc = editable ? workingCopy(p, sheet, opts) : null;
-    var lines = wc ? wc.lines : objs(sheet.lines).map(function (l) { return normLine(l, null); });
+    var wc = editable ? workingCopy(p, sheet) : null;
+    var lines = wc ? wc.lines : objs(sheet.lines).map(normLine);
     var fp = sheet.contentHash ? 'Fingerprint ' + String(sheet.contentHash).slice(0, 8) : null;
     var count = lines.length;
     box.appendChild(h('div', { class: 'tb-sheet-head' }, [
       h('span', { title: fp || '' }, T.chip(status)),
-      h('span', { class: 'tb-sub', text: count + (count === 1 ? ' line · ' : ' lines · ') + lineQty({ lines: lines }) + ' pcs' }),
+      h('span', { class: 'tb-sub', text: count + (count === 1 ? ' product' : ' products') }),
       sheet.confirmedAt ? h('span', { class: 'tb-sub', text: 'Confirmed ' + T.when(sheet.confirmedAt) + (sheet.confirmedByName ? ' by ' + sheet.confirmedByName : '') }) : null
     ]));
-    var distinct = {}; lines.forEach(function (l) { distinct[l.productId] = true; });
-    var tiles = [['Products', String(Object.keys(distinct).length)], ['Pieces', String(lineQty({ lines: lines }))], ['Variants', String(count)]];
-    var tileTotal = can('price.view') ? (T.money(sheet.priceSubtotal) !== null ? sheet.priceSubtotal : sheet.total) : null;
-    if (can('price.view') && T.money(tileTotal) !== null) tiles.push(['Indicative total', T.money(tileTotal)]);
+    var tiles = [['Products', String(count)]];
     box.appendChild(h('div', { class: 'ps-kvs sc-stats' }, tiles.map(function (t) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: t[0] }), h('b', { text: t[1] })]); })));
     if (status === 'draft') {
       box.appendChild(h('div', { class: 'tb-banner tb-banner-draft', text: can('selection.confirm') ? 'Draft. Not submitted yet. Cyndi cannot start the mockups until you submit it to Cyndi.' : can('selection.edit') ? 'Draft. You can edit it. Your company admin submits it to Cyndi.' : 'Draft. Waiting for your company admin to submit it to Cyndi.' }));
@@ -256,7 +213,7 @@
     }
     var offered = status === 'draft' ? lines.filter(function (l) { return l.notOffered === true; }).length : 0;
     if (offered) {
-      box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', role: 'status', text: offered + (offered === 1 ? ' line is' : ' lines are') + ' no longer in the Showcase (marked "No longer offered"). ' + (can('selection.edit') ? 'Remove ' + (offered === 1 ? 'it' : 'them') + ', then save, before you submit.' : 'Your company admin has to remove ' + (offered === 1 ? 'it' : 'them') + ' before submitting.') }));
+      box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', role: 'status', text: offered + (offered === 1 ? ' product is' : ' products are') + ' no longer in the Showcase (marked "No longer offered"). ' + (can('selection.edit') ? 'Remove ' + (offered === 1 ? 'it' : 'them') + ', then save, before you submit.' : 'Your company admin has to remove ' + (offered === 1 ? 'it' : 'them') + ' before submitting.') }));
     }
     var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
     box.appendChild(msg);
@@ -301,17 +258,10 @@
     }
     if (row.firstChild) box.appendChild(h('div', { class: 'sl-footer' }, [sumEl, row]));
     function buttons() { return [saveBtn, confirmBtn, reopenBtn, addBtn]; }
-    // "2 products · 185 pcs · est. $5,250" follows the quantities on screen; the estimate needs price.view and a unit price on the lines.
+    // "3 products" follows the products on screen.
     function drawSum() {
-      var cur = wc ? wc.lines : lines;
-      var prods = {}; cur.forEach(function (l) { prods[l.productId] = true; });
-      var n = Object.keys(prods).length;
-      var text = n + (n === 1 ? ' product' : ' products') + ' · ' + lineQty({ lines: cur }) + ' pcs';
-      if (can('price.view')) {
-        var priced = cur.filter(function (l) { return T.money(l.unitPrice) !== null && Number.isFinite(Number(l.qty)); });
-        if (priced.length) text += ' · est. ' + T.money(priced.reduce(function (a, l) { return a + Number(l.unitPrice) * Number(l.qty); }, 0));
-      }
-      T.clear(sumEl); sumEl.appendChild(global.document.createTextNode(text));
+      var n = (wc ? wc.lines : lines).length;
+      T.clear(sumEl); sumEl.appendChild(global.document.createTextNode(n + (n === 1 ? ' product' : ' products')));
     }
     function updateButtons() {
       drawSum();
@@ -327,30 +277,19 @@
     return box;
   }
 
-  // Rows come from item-views.js shortlistRow(): the same cells and classes as the Portal's Shortlist / order-form rows.
+  // Rows come from item-views.js shortlistRow(): picture, product, SKU, note (editable on a draft), remove.
   function renderTable(sheet, lines, editable, wc, onChange) {
-    var showPrice = can('price.view') && lines.some(function (l) { return T.money(l.unitPrice) !== null; });
-    // One group per product: the product is shown on its first row only, its other rows are variants (colour, size).
-    var order = [], byProduct = {};
-    lines.forEach(function (l) { var k = String(l.productId); if (!byProduct[k]) { byProduct[k] = []; order.push(k); } byProduct[k].push(l); });
-    var shown = [];
-    order.forEach(function (k) { byProduct[k].forEach(function (l, i) { shown.push({ l: l, first: i === 0, group: byProduct[k] }); }); });
-    var rows = shown.map(function (entry) {
-      var l = entry.l;
+    var rows = lines.map(function (l) {
       var tr = I.shortlistRow(l, {
-        editable: editable, showPrice: showPrice, validate: validateLine, maxQty: MAX_QTY, maxNote: MAX_NOTE,
+        editable: editable, validate: validateLine, maxNote: MAX_NOTE,
         onEdit: function () { wc.dirty = true; onChange(); },
         onRemove: function (line, row) { var i = wc.lines.indexOf(line); if (i >= 0) wc.lines.splice(i, 1); wc.dirty = true; if (row.parentNode) row.parentNode.removeChild(row); onChange(); }
       });
       // A draft line whose product left the Showcase: marked in the Product cell, the client has to remove it (D26).
       if (l.notOffered === true && tr.children[1]) { tr.setAttribute('data-not-offered', 'true'); tr.children[1].appendChild(h('div', { class: 'tb-subline tb-notoffered', text: 'No longer offered' })); }
-      tr.className = (tr.className ? tr.className + ' ' : '') + (entry.first ? 'sl-first' : 'sl-more');
-      if (entry.first && entry.group.length > 1 && tr.children[1]) tr.children[1].appendChild(h('div', { class: 'tb-subline', text: lineQty({ lines: entry.group }) + ' pcs in ' + entry.group.length + ' variants' }));
       return tr;
     });
-    var wrap = h('div', null, I.table({ title: 'Selected products', head: I.shortlistHead(showPrice, editable), rows: rows, caption: 'Selection sheet' }));
-    if (showPrice) wrap.appendChild(h('div', { class: 'tb-hint', text: 'Prices are indicative, not a quote.' }));
-    return wrap;
+    return h('div', null, I.table({ title: 'Selected products', head: I.shortlistHead(editable), rows: rows, caption: 'Selection sheet' }));
   }
 
   // ---------- actions ----------
@@ -371,13 +310,11 @@
     if (code === 'ORDER_EXISTS') return 'A purchase order already exists for this project, so the selection cannot be reopened.';
     if (code === 'WRONG_PHASE') return 'The project is not at a step where the selection can change. Ask Cyndi.';
     if (code === 'NOT_IN_SHOWCASE' || code === 'NO_PUBLISHED_SHOWCASE') return 'A product is no longer in the Showcase. Refresh.';
-    if (code === 'DUPLICATE_LINE') return 'Two lines would have the same product, colour and size. Change or remove one of them.';
-    if (code === 'INVALID_COLOUR' || code === 'INVALID_SIZE') return 'That colour or size is not available for this product. Refresh.';
     var base = T.actionMessage(r, what);
     var applied = r.data && Number(r.data.applied) > 0;
     return applied ? base + ' Part of your changes were saved; refresh to see them.' : base;
   }
-  var REFRESH_CODES = { STALE_VERSION: 1, NOT_DRAFT: 1, DRAFT_EXISTS: 1, LINE_NOT_OFFERED: 1, NOT_IN_SHOWCASE: 1, NO_PUBLISHED_SHOWCASE: 1, WRONG_PHASE: 1, DUPLICATE_LINE: 1, INVALID_COLOUR: 1, INVALID_SIZE: 1 };
+  var REFRESH_CODES = { STALE_VERSION: 1, NOT_DRAFT: 1, DRAFT_EXISTS: 1, LINE_NOT_OFFERED: 1, NOT_IN_SHOWCASE: 1, NO_PUBLISHED_SHOWCASE: 1, WRONG_PHASE: 1 };
   function needsRefresh(r) { return !!REFRESH_CODES[r.code] || !!(r.data && Number(r.data.applied) > 0); }
 
   function saveDraft(p, sheet, wc, btns, showMsg) {
@@ -394,7 +331,7 @@
   }
 
   function confirmSheet(p, sheet, btns, showMsg) {
-    var body = h('div', null, [h('p', { text: 'Submit the Shortlist of ' + (p.title || p.projectNo) + ' to Cyndi? Cyndi will start the mockups from exactly these lines and quantities.' }), h('p', { class: 'tb-hint', text: 'Check colour, size and quantity on every line before you submit.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
+    var body = h('div', null, [h('p', { text: 'Submit the Shortlist of ' + (p.title || p.projectNo) + ' to Cyndi? Cyndi will start the mockups for exactly these products.' }), h('p', { class: 'tb-hint', text: 'Colours, sizes and quantities are chosen later, when you place a purchase order.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
     T.openModal({
       title: 'Submit to Cyndi', body: body, confirmLabel: 'Submit to Cyndi',
       onConfirm: function () {

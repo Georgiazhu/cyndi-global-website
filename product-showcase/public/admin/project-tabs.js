@@ -285,26 +285,33 @@
   function sheetBlock(sheet, titleSuffix) {
     var box = h('div', { class: 'tb-sheet' });
     var lines = Array.isArray(sheet.lines) ? sheet.lines : [];
-    var qty = lines.reduce(function (a, l) { return a + (Number.isFinite(Number(l.qty)) ? Number(l.qty) : 0); }, 0);
     box.appendChild(h('div', { class: 'tb-sheet-head' }, [
       h('b', { class: 'tb-ver', title: sheet.contentHash ? 'Fingerprint ' + String(sheet.contentHash).slice(0, 8) : null, text: 'revision ' + sheet.revision }), T.chip(sheet.status),
-      h('span', { class: 'tb-sub', text: lines.length + (lines.length === 1 ? ' line · ' : ' lines · ') + qty + ' pcs' }), titleSuffix || null
+      h('span', { class: 'tb-sub', text: lines.length + (lines.length === 1 ? ' product' : ' products') }), titleSuffix || null
     ]));
     if (sheet.status === 'draft') box.appendChild(h('div', { class: 'tb-banner tb-banner-wait', text: 'Waiting for client to confirm.' }));
-    if (sheet.status === 'draft' && Number(sheet.notOfferedCount) > 0) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: sheet.notOfferedCount + (Number(sheet.notOfferedCount) === 1 ? ' line is' : ' lines are') + ' no longer in the Showcase. The client has to remove ' + (Number(sheet.notOfferedCount) === 1 ? 'it' : 'them') + ' before confirming.' }));
+    if (sheet.status === 'draft' && Number(sheet.notOfferedCount) > 0) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: sheet.notOfferedCount + (Number(sheet.notOfferedCount) === 1 ? ' product is' : ' products are') + ' no longer in the Showcase. The client has to remove ' + (Number(sheet.notOfferedCount) === 1 ? 'it' : 'them') + ' before confirming.' }));
     if (sheet.status === 'confirmed') {
       box.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', text: 'Confirmed (revision ' + sheet.revision + '). Mockups can start.' + (sheet.confirmedByName ? ' Confirmed by ' + sheet.confirmedByName : '') + (sheet.confirmedAt ? ' on ' + T.when(sheet.confirmedAt) : '') + (sheet.contentHash ? '. Fingerprint ' + String(sheet.contentHash).slice(0, 8) : '') + '.' }));
     }
     if (!lines.length) { box.appendChild(h('p', { class: 'hint', text: 'No lines on this sheet.' })); return box; }
-    // One product = the admin page's existing shortlist row (projects.html renderTab: thumb | name | sku | price | action), read-only here.
-    var showPrice = lines.some(function (l) { return T.money(l.unitPrice) !== null; });
+    // One product = the admin page's existing shortlist row (thumb | name | sku | note), read-only here. Products only: colours, sizes
+    // and quantities are chosen in the purchase order.
     var rows = lines.map(function (l) {
-      // the shared row reads the colour name as `color`; a draft line whose product left the Showcase carries the mark
-      var tr = I.shortlistRow(Object.assign({}, l, { color: l.colorName == null ? '' : l.colorName }), { showPrice: showPrice });
+      var tr = I.shortlistRow(l, {});
       if (l.notOffered === true && tr.children[1]) { tr.setAttribute('data-not-offered', 'true'); tr.children[1].appendChild(h('div', { class: 'hint tb-notoffered', text: 'No longer in the Showcase' })); }
       return tr;
     });
-    box.appendChild(I.table({ head: I.shortlistHead(showPrice, false), rows: rows, caption: 'Selection sheet, revision ' + sheet.revision }));
+    box.appendChild(I.table({ head: I.shortlistHead(false), rows: rows, caption: 'Selection sheet, revision ' + sheet.revision }));
+    // A Shortlist made before the product-level Shortlist (migration 0025): its variant rows are kept read only, collapsed.
+    var earlier = Array.isArray(sheet.earlierQuantities) ? sheet.earlierQuantities : [];
+    if (earlier.length) {
+      box.appendChild(h('details', { class: 'tb-earlier' }, [h('summary', { text: 'Earlier quantities (' + earlier.length + ' lines, read only)' }),
+        h('ul', { class: 'hint' }, earlier.map(function (e) {
+          var name = (lines.filter(function (l) { return l.productId === e.productId; })[0] || {}).name || e.productId;
+          return h('li', { text: [name, e.colorId, e.size].filter(Boolean).join(' \u00b7 ') + ' \u00d7 ' + e.qty + (e.note ? ' \u2014 ' + e.note : '') });
+        }))]));
+    }
     return box;
   }
   function shortlistPanel(holder, proj) {

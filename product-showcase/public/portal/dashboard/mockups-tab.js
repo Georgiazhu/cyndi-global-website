@@ -3,7 +3,10 @@
  *   GET  /api/client/mockups?projectNo=&status=            one group per project: { project, selectionConfirmed, selectionOpen, progress:{ready,total},
  *                                                          mockups (ONE card per product, each with image = product thumbnail and latestFile = the latest design), removed, assets }, counts.toReview (approvers only)
  *   GET  /api/client/mockup-files/:id[?kind=asset]         image bytes, signed-in route only (never /api/media)
- *   POST /api/client/mockups/:id/approve  { round, contentHash }          (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
+ *   POST /api/client/mockups/:id/approve  { round, contentHash, optionId? } (mockup.approve; 409 STALE_VERSION when the design or selection moved on)
+ *        Design options (0027): a round may hold several options (A, B, ...): the client admin picks one ("Pick this"); with one option the
+ *        old "Approve" stays. The same call on an approved design with another option changes the pick ("Change", 409 ORDER_EXISTS once a
+ *        purchase order exists). Earlier rounds are shown read only, collapsed.
  *   POST /api/client/mockups/:id/return   { round, reason, contentHash }  reason required, <= 600 chars (mockup.approve); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
  *   POST /api/client/mockups/:id/comments { body }                        (mockup.comment); multipart with up to 10 `images` (25 MB together) when the client attaches pictures
  *   GET  /api/client/mockup-files/:id?kind=comment         an image of a comment or return reason (same company only)
@@ -140,10 +143,12 @@
     var removed = objs(g.removed).map(function (v) { return Object.assign({}, v, { status: 'void' }); });
     var cards = live.concat(removed).sort(function (a, b) { return num(a.id) - num(b.id); });
     var confirmed = g.selectionConfirmed === true;
+    var picked = live.filter(function (v) { return v.status === 'approved'; }).length;
     var summary = h('summary', null, [
       h('h3', { text: p.name || p.projectNo || 'Project' }),
       h('span', { class: 'tb-sub', text: p.projectNo || '' }),
-      p.phase ? h('span', { class: 'tb-chip tb-chip-muted', text: phaseLabel(p.phase) }) : null
+      p.phase ? h('span', { class: 'tb-chip tb-chip-muted', text: phaseLabel(p.phase) }) : null,
+      live.length ? h('span', { class: 'tb-sub mw-count', text: live.length + (live.length === 1 ? ' product, ' : ' products, ') + picked + ' picked' }) : null
     ]);
     var body = h('div', { class: 'tb-group-body' });
     var link = function (text) { return can('shortlist.view') && PROJECT_NO.test(String(p.projectNo || '')) ? h('a', { class: 'tb-link', href: '#shortlist?project=' + encodeURIComponent(p.projectNo), text: text }) : null; };
@@ -270,11 +275,69 @@
     var box = h('div', { class: 'mw-preview' + (waitText ? ' ' + T.WAITING_CLASS : ''), 'data-mockup': String(v.id == null ? '' : v.id) });
     var sel = linesText(v.lines);
     box.appendChild(h('div', { class: 'mw-phead' }, [
-      I.productHead(v, sel ? 'In your selection: ' + sel : ''),
+      I.productHead(v, sel ? 'Your note: ' + sel : ''),
       h('div', { class: 'tb-vstatus' }, [pill(v.status), num(v.round) > 0 ? h('span', { class: 'tb-sub tb-round', text: 'Round ' + num(v.round) }) : null, v.updatedAt || v.submittedAt ? h('span', { class: 'tb-sub', text: 'Updated ' + T.when(v.updatedAt || v.submittedAt) }) : null])
     ]));
-    box.appendChild(I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } }));
+    var opts = objs(v.options);
+    if (opts.length > 1 || (v.status === 'approved' && v.pickedOptionId != null && opts.length > 1)) box.appendChild(renderOptions(g, v, opts));
+    else box.appendChild(I.latestDesign(v, { fileUrl: function (id) { return fileUrl(id); } }));
+    var earlier = objs(v.earlierRounds);
+    if (earlier.length) {
+      box.appendChild(h('details', { class: 'mw-earlier tb-history' }, [h('summary', { text: 'Earlier rounds (' + earlier.length + ')' })].concat(earlier.map(function (er) {
+        return h('div', { class: 'mw-earlier-round' }, [h('b', { text: 'Round ' + num(er.round) }), h('div', { class: 'mw-options' }, objs(er.options).map(function (o) { return optionCard(v, o, null, true); }))]);
+      }))));
+    }
     return box;
+  }
+  // One design option: the main image (opens the gallery with every image of the option), the label, the description and the date.
+  function optionCard(v, o, onPick, readOnly) {
+    var files = objs(o.files);
+    var items = files.map(function (f, i) { return { url: f.id != null ? T.safeUrl(fileUrl(f.id)) : '', label: (v.productName || 'Design') + ' option ' + o.label + (files.length > 1 ? ' (image ' + (i + 1) + ' of ' + files.length + ')' : '') }; }).filter(function (x) { return x.url; });
+    var picked = !readOnly && v.pickedOptionId != null && String(v.pickedOptionId) === String(o.id);
+    var pic = items.length && !T.preview
+      ? h('button', { type: 'button', class: 'tb-thumb-btn mw-opt-img', 'aria-label': 'View option ' + o.label + ' larger', onclick: function () { I.openViewer(items, 0); } }, h('img', { src: items[0].url, alt: items[0].label, loading: 'lazy' }))
+      : h('div', { class: 'tb-nodesign', role: 'img', 'aria-label': 'Design not uploaded yet', text: 'Design not uploaded yet' });
+    var kids = [pic, h('div', { class: 'mw-opt-head' }, [h('b', { text: 'Option ' + o.label }), picked ? h('span', { class: 'pill ok', text: 'Picked' }) : null, files.length > 1 ? h('span', { class: 'tb-sub', text: files.length + ' images' }) : null]),
+      o.description ? h('p', { class: 'mw-opt-desc', text: o.description }) : null, o.createdAt ? h('span', { class: 'tb-sub', text: T.when(o.createdAt) }) : null];
+    if (onPick && !picked && o.id != null) kids.push(h('button', { type: 'button', class: 'btn small mw-pick', text: 'Pick this', onclick: function () { onPick(o); } }));
+    return h('div', { class: 'mw-opt' + (picked ? ' mw-opt-on' : ''), 'data-option': String(o.id == null ? '' : o.id) }, kids);
+  }
+  // The options of the current round in a wrapping grid. A picked design collapses to a summary with "Change" (until an order exists).
+  function renderOptions(g, v, opts) {
+    var p = g.project || {};
+    var mayPick = can('mockup.approve') && g.selectionConfirmed === true && (v.status === 'submitted' || v.status === 'approved') && ['SELECTION_CONFIRMED', 'MOCKUP_APPROVED'].indexOf(p.phase) >= 0;
+    var ws = S.ws[String(p.projectNo || '')] || {};
+    var showAll = v.status !== 'approved' || (ws.change && String(ws.change) === String(v.id));
+    var wrap = h('div', { class: 'mw-optwrap' });
+    var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
+    if (!showAll) {
+      var pick = opts.filter(function (o) { return String(o.id) === String(v.pickedOptionId); })[0];
+      var sum = h('div', { class: 'mw-picked' }, [pick ? optionCard(v, pick, null, false) : null,
+        h('p', { class: 'tb-sub', text: (v.picked && v.picked.label ? 'Picked: ' + v.picked.label : 'Picked') + (v.picked && v.picked.by ? ' by ' + v.picked.by : '') + (v.picked && v.picked.at ? ' on ' + T.when(v.picked.at) : '') })]);
+      if (mayPick && p.phase !== 'ORDER_CONFIRMED') sum.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Change', onclick: function () { ws.change = v.id; S.ws[String(p.projectNo || '')] = ws; load(); } }));
+      wrap.appendChild(sum);
+      return wrap;
+    }
+    var onPick = mayPick ? function (o) { pickOption(g, v, o, msg, wrap); } : null;
+    wrap.appendChild(h('div', { class: 'mw-options' }, opts.map(function (o) { return optionCard(v, o, onPick, false); })));
+    wrap.appendChild(msg);
+    return wrap;
+  }
+  function pickOption(g, v, o, msg, wrap) {
+    var p = g.project || {};
+    var btns = [].slice.call(wrap.querySelectorAll('.mw-pick') || []); // busy lock: one pick at a time
+    T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/approve', { round: v.round, contentHash: v.contentHash, optionId: o.id }); }).then(function (r) {
+      if (r.kind === 'ok') {
+        var ws = S.ws[String(p.projectNo || '')]; if (ws) ws.change = null;
+        S.advance = { project: String(p.projectNo || ''), from: v.id };
+        var all = r.data && r.data.gate2 && r.data.gate2.ok === true;
+        load(all ? 'Option ' + o.label + ' picked. Every product of this project has a picked design.' : 'Option ' + o.label + ' picked. Next product \u2192');
+        return;
+      }
+      T.clear(msg); msg.className = 'tb-msg tb-msg-err';
+      msg.appendChild(h('span', { text: r.code === 'ORDER_EXISTS' ? 'A purchase order exists, so the picked design can no longer be changed.' : T.actionMessage(r, 'pick this option') }));
+      T.show(msg, true);
+    });
   }
   // The decision panel: waiting note, decision record, Approve, Request changes (comment + up to 10 pictures), the thread and the comment box.
   function renderPanel(g, v) {
@@ -291,7 +354,7 @@
     }
     box.appendChild(h('div', { class: 'mw-status' }, [pill(v.status)]));
     if (waitText) box.appendChild(h('p', { class: 'tb-waiting-label', role: 'status', text: waitText }));
-    if (v.linesChanged) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The colours, sizes or quantities of this product changed after the design was submitted.' }));
+    if (v.linesChanged) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The Shortlist note of this product changed after the design was submitted.' }));
     var dec = I.decision(v, { commentUrl: commentUrl, youRequested: true });
     if (dec) box.appendChild(dec);
     box.appendChild(msg);
@@ -313,6 +376,7 @@
   // Approve (asks to confirm) and Request changes (a reason is required; up to 10 pictures show the change).
   function decisionControls(g, v, showMsg) {
     var id = 'mw' + String(v.id == null ? '' : v.id).replace(/[^A-Za-z0-9_-]/g, '');
+    var several = objs(v.options).length > 1; // several options: "Pick this" on each card replaces Approve
     var approve = I.button('Approve', '');
     var ta = h('textarea', { id: id + 'r', maxlength: MAX_REASON, rows: 3, 'aria-required': 'true' });
     var count = h('div', { class: 'tb-hint', text: '0 / ' + MAX_REASON });
@@ -330,7 +394,8 @@
       });
     });
     return h('div', { class: 'mw-decide' }, [
-      h('div', { class: 'footbar' + ' mw-actions' }, [approve, ret]),
+      several ? h('p', { class: 'tb-hint', text: 'Pick one of the options on the left. None of these work? Request changes:' }) : null,
+      h('div', { class: 'footbar' + ' mw-actions' }, several ? [ret] : [approve, ret]),
       h('div', { class: 'mw-change' }, [T.field(id + 'r', 'To request changes, say what should be different', ta), count, pick.el])
     ]);
   }
@@ -346,8 +411,9 @@
     return fd;
   }
 
+  // The Shortlist line of the product (products only: colours, sizes and quantities come with the purchase order): its note.
   function linesText(lines) {
-    return objs(lines).map(function (l) { return [l.colorName, l.size].filter(Boolean).join(' ') + (l.qty != null ? ' × ' + l.qty : ''); }).filter(function (t) { return t.trim(); }).join('; ');
+    return objs(lines).map(function (l) { return String(l.note || ''); }).filter(function (t) { return t.trim(); }).join('; ');
   }
 
   // The thread of one product. plain = shown open with a heading (the workspace); otherwise the collapsed "Comments (n)" block.

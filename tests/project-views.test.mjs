@@ -759,7 +759,7 @@ test('Purchase order step with orders: one progress line, one card per order (ne
   ctx.P.go('PRJ-26-004', 'order'); await flush();
   assert.deepEqual(calls, [], 'the confirm screen is not mounted when the project has orders');
   const t = texts(ctx.project);
-  assert.match(t, /40 pcs ordered \u00b7 2 orders \u00b7 1 shipped \u00b7 1 delivered/, 'cancelled orders do not count; no confirmed total without the Shortlist lines');
+  assert.match(t, /2 orders \u00b7 1 shipped \u00b7 1 delivered \u00b7 40 pieces ordered/, 'cancelled orders do not count');
   assert.deepEqual(cards(ctx).map((c) => c.attrs['data-order']), ['ORD-26-004-02', 'ORD-26-004-01', 'ORD-26-004-03']);
   assert.ok(cards(ctx)[2].hasClass('ps-ocard-off'), 'cancelled is greyed');
   assert.match(texts(cards(ctx)[0]), /ORD-26-004-02.*Shipped.*10 pcs.*\$50\.00.*Placed 2026-03-05.*Cyndi Global, on your behalf.*DHL \u00b7 In transit/);
@@ -801,61 +801,76 @@ test('Order summary: invoice-style rows with thousands separators, zero fees hid
   click(head(0)); await flush();
   assert.deepEqual(rowsOf(cards(ctx)[0]), ['Products$1,250.00', 'Order total$1,250.00'], 'zero fees are hidden');
 });
+const PRODUCTS = [
+  { productId: 'p1', sku: 'HD-1', name: 'Hoodie', image: '', colors: [{ id: 'blk', name: 'Black' }, { id: 'nav', name: 'Navy' }], sizes: ['S', 'M'], note: 'Left chest',
+    tiers: [{ quantity: 1, price: 30 }, { quantity: 100, price: 25 }], moq: 20, tierUnitPrice: 30 },
+  { productId: 'p2', sku: 'TB-2', name: 'Tote', image: '', colors: [], sizes: [], note: '', tiers: [{ quantity: 1, price: 5 }], moq: 1, tierUnitPrice: 5 },
+];
 const BATCHES = (over = {}) => ORDERS({
-  ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: true, canComplete: true, allOrdered: false, lines: [
-    { lineNo: 1, name: 'Hoodie', sku: 'HD-1', color: 'Black', size: 'M', confirmed: 40, ordered: 30, remaining: 10, orders: [{ orderNo: 'ORD-26-004-01', qty: 30 }] },
-    { lineNo: 2, name: 'Tote', sku: 'TB-2', color: 'Natural', size: 'OS', confirmed: 10, ordered: 10, remaining: 0, orders: [{ orderNo: 'ORD-26-004-02', qty: 10 }] }] }, ...over,
+  ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: true, canComplete: true, pieces: { ordered: 40 }, products: PRODUCTS }, ...over,
 });
 const posts = (ctx) => ctx.calls.filter((c) => c.method === 'POST' && c.url === '/api/portal/dashboard/');
 const drawerOf = (ctx) => allNodes(ctx.doc.body).filter((n) => n.hasClass('ps-drawer'))[0];
 const keyDoc = (ctx, key, extra = {}) => ctx.doc.listeners.filter((l) => l.type === 'keydown').forEach((l) => l.fn({ key, preventDefault() {}, ...extra }));
-test('Purchase order step with batches: progress "Ordered 40 / 50 pcs", the quantity table lives only in the New order drawer (default = left, capped at left, 0 left greyed), Review below it, Confirm order posts; Mark project as completed asks first', async () => {
+test('Purchase order step: progress "n orders · k shipped · p pieces ordered" (no ratio); New order opens a drawer with a colour x size grid per approved product, live totals with the tier price, Review below it, Place order posts the lines; Mark project as completed asks first', async () => {
   const ctx = await orderPage(ADMIN, BATCHES());
   const t = texts(ctx.project);
-  assert.match(t, /Ordered 40 \/ 50 pcs \u00b7 2 orders \u00b7 1 shipped \u00b7 1 delivered/);
+  assert.match(t, /2 orders \u00b7 1 shipped \u00b7 1 delivered \u00b7 40 pieces ordered/);
   assert.match(t, /Orders in progress/);
-  const bar = allNodes(ctx.project).filter((n) => n.hasClass('ps-bar'))[0];
-  assert.deepEqual([bar.getAttribute('aria-valuenow'), bar.getAttribute('aria-valuemax')], ['40', '50']);
+  assert.equal(allNodes(ctx.project).filter((n) => n.hasClass('ps-bar')).length, 0, 'no ordered / confirmed bar');
   assert.equal(allNodes(ctx.project).filter((n) => n.tag === 'input' || n.tag === 'table').length, 0, 'no quantity table or input on the page');
-  assert.doesNotMatch(t, /Shortlist by order|Place another order/);
   assert.ok(!drawerOf(ctx), 'the drawer is closed until New order is pressed');
   const nb = buttonsWithText(ctx.project, /^New order$/);
   assert.equal(nb.length, 1); assert.ok(!nb[0].disabled);
   click(nb[0]); await flush();
   const dr = drawerOf(ctx);
   assert.ok(dr && dr.getAttribute('role') === 'dialog' && dr.getAttribute('aria-modal') === 'true' && dr.getAttribute('aria-labelledby'));
-  assert.deepEqual(allNodes(dr).filter((n) => n.tag === 'th').map((n) => n.textContent), ['Product', 'Colour', 'Size', 'Confirmed', 'Already ordered', 'Left', 'Quantity']);
   const dt = texts(dr);
-  assert.match(dt, /Hoodie.*Black.*M.*40.*30.*10/);
-  const inputs = allNodes(dr).filter((n) => n.tag === 'input');
-  assert.deepEqual(inputs.map((n) => [n.attrs.max, String(n.value), !!n.disabled]), [['10', '10', false], ['0', '0', true]]);
-  assert.ok(allNodes(dr).filter((n) => n.tag === 'tr' && n.hasClass('ps-line-off')).length === 1, 'the line with 0 left is greyed');
-  assert.match(dt, /This order: 10 pieces on 1 line/);
-  assert.match(dt, /ReviewHoodie \u00b7 Black \u00b7 M \u00d7 10/);
-  assert.ok(dt.indexOf('Review') > dt.indexOf('Quantity') && dt.indexOf('Confirm order') > dt.indexOf('Review'), 'Review sits under the inputs, Confirm order after it');
-  // typing more than left is capped
-  inputs[0].value = '99'; fire(inputs[0], 'input'); fire(inputs[0], 'change');
-  assert.equal(String(inputs[0].value), '10'); assert.match(texts(dr), /This order: 10 pieces/);
-  inputs[0].value = '4'; fire(inputs[0], 'input');
-  assert.match(texts(dr), /This order: 4 pieces on 1 line.*Hoodie \u00b7 Black \u00b7 M \u00d7 4.*6 pieces stay available/);
-  inputs[0].value = '0'; fire(inputs[0], 'input');
-  const confirmBtn = buttonsWithText(dr, /^Confirm order$/)[0];
-  assert.ok(confirmBtn.disabled, 'nothing picked: no order');
-  inputs[0].value = '4'; fire(inputs[0], 'input');
+  assert.match(dt, /Hoodie.*HD-1.*Shortlist note: Left chest.*Quantity prices: 1\+ pcs \$30\.00 \u00b7 100\+ pcs \$25\.00 \u00b7 MOQ 20 pcs/);
+  assert.deepEqual(allNodes(dr).filter((n) => n.tag === 'th').map((n) => n.textContent), ['Colour', 'S', 'M', 'Black', 'Navy'], 'rows = colours, columns = sizes');
+  const qtys = allNodes(dr).filter((n) => n.tag === 'input' && n.hasClass('ps-qty'));
+  assert.equal(qtys.length, 5, 'four hoodie cells and the single tote field');
+  const placeBtn = buttonsWithText(dr, /^Place order$/)[0];
+  assert.ok(placeBtn.disabled, 'nothing entered: no order');
+  qtys[1].value = '10'; fire(qtys[1], 'input');   // Black M
+  qtys[2].value = '5'; fire(qtys[2], 'input');    // Navy S
+  assert.match(texts(dr), /Below the minimum order of 20 pcs; Cyndi will confirm the price\./);
+  qtys[4].value = '3'; fire(qtys[4], 'input');    // Tote
+  const t2 = texts(dr);
+  assert.match(t2, /15 pieces \u00b7 \$30\.00 \/ pc \u00b7 est\. \$450\.00/);
+  assert.match(t2, /This order: 18 pieces \u00b7 Estimated total \$465\.00/);
+  assert.match(t2, /ReviewHoodie \u00b7 Black \u00b7 M \u00d7 10Hoodie \u00b7 Navy \u00b7 S \u00d7 5Tote \u00d7 3/);
+  assert.match(t2, /Estimate Shipping and other charges will be confirmed by Cyndi\. This total is an estimate\./);
+  assert.ok(t2.indexOf('Review') > t2.indexOf('Tote') && t2.indexOf('Place order') > t2.indexOf('Review'), 'Review sits under the inputs, Place order after it');
+  qtys[0].value = '-4'; fire(qtys[0], 'input');
+  assert.ok(!placeBtn.disabled);
+  const note = allNodes(dr).filter((n) => n.tag === 'input' && n.hasClass('ps-line-note'))[1]; // Black M
+  note.value = 'Names on back'; fire(note, 'input');
   assert.equal(posts(ctx).length, 0);
-  click(confirmBtn); await flush();
-  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [{ lineNo: 1, qty: 4 }] }]);
+  click(placeBtn); await flush();
+  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [
+    { productId: 'p1', colorId: 'blk', size: 'M', qty: 10, note: 'Names on back' }, { productId: 'p1', colorId: 'nav', size: 'S', qty: 5 }, { productId: 'p2', colorId: '', size: '', qty: 3 }] }]);
   assert.ok(!drawerOf(ctx), 'the drawer closes after the order is placed');
   // close the project: dialog first, then the action
   assert.equal(buttonsWithText(ctx.project, /Mark (project )?as completed/).length, 0, 'not in the Purchase order card');
   assert.equal(buttonsWithText(ctx.header, /Mark as completed/).length, 1, 'it sits in the project header');
   click(buttonsWithText(ctx.header, /Mark as completed/)[0]); await flush();
-  assert.equal(posts(ctx).length, 1);
   assert.match(texts(ctx.doc.body), /Mark this project as completed\? You can still view everything, but no new orders can be placed\./);
-  const done = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Mark as completed' && !ctx.header.contains?.(n) && !allNodes(ctx.header).includes(n));
+  const done = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Mark as completed' && !allNodes(ctx.header).includes(n));
   assert.equal(done.length, 1);
   click(done[0]); await flush();
   assert.deepEqual(posts(ctx).map((c) => c.body.action), ['confirmOrder', 'completeProject']);
+});
+test('New order drawer without price.view: quantities and pieces only, no tier, no amount', async () => {
+  const caps = new Set([...ADMIN].filter((c) => c !== 'price.view'));
+  const prods = PRODUCTS.map(({ tiers, moq, tierUnitPrice, ...rest }) => rest);
+  const ctx = await orderPage(caps, BATCHES({ access: { lines: true, money: false }, ordering: { ...BATCHES().ordering, products: prods } }));
+  click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
+  const dr = drawerOf(ctx);
+  const qtys = allNodes(dr).filter((n) => n.tag === 'input' && n.hasClass('ps-qty'));
+  qtys[4].value = '30'; fire(qtys[4], 'input');
+  assert.match(texts(dr), /This order: 30 pieces/);
+  assert.doesNotMatch(texts(dr), /\$|Estimate|Quantity prices/);
 });
 test('Mark as completed sits in the project header next to the status pill: client admin with a live order only; hidden for designer/viewer, with no order, when completed', async () => {
   const side = (ctx) => allNodes(ctx.header).filter((n) => n.hasClass('ps-head-side'))[0];
@@ -870,14 +885,14 @@ test('Mark as completed sits in the project header next to the status pill: clie
   none(await orderPage(DESIGNER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } })));
   none(await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } })));
   none(await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, canComplete: false } })));
-  none(await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, lines: BATCHES().ordering.lines } })));
+  none(await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, products: PRODUCTS } })));
 });
 test('New order drawer: Esc closes it and gives focus back to the New order button; Tab stays inside; the close button and the overlay close it', async () => {
   const ctx = await orderPage(ADMIN, BATCHES());
   const nb = buttonsWithText(ctx.project, /^New order$/)[0];
   click(nb); await flush();
   let dr = drawerOf(ctx);
-  const focusable = allNodes(dr).filter((n) => ['button', 'input'].includes(n.tag) && !n.disabled);
+  const focusable = allNodes(dr).filter((n) => ['button', 'input', 'textarea', 'select'].includes(n.tag) && !n.disabled);
   assert.ok(ctx.doc.activeElement === focusable[0], 'focus moves into the drawer');
   focusable[focusable.length - 1].focus(); keyDoc(ctx, 'Tab');
   assert.ok(ctx.doc.activeElement === focusable[0], 'Tab from the last control wraps to the first');
@@ -890,40 +905,32 @@ test('New order drawer: Esc closes it and gives focus back to the New order butt
   click(nb); await flush(); dr = drawerOf(ctx); click(dr.parentNode);
   assert.ok(!drawerOf(ctx), 'click on the overlay');
 });
-test('Purchase order step: nothing left disables New order with the reason; a completed project shows the banner, "Completed" and no buttons; roles without order.confirm see no buttons; an empty project reads "No orders yet \u00b7 N pcs to order"', async () => {
-  const all = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: true, allOrdered: true, lines: BATCHES().ordering.lines.map((l) => ({ ...l, ordered: l.confirmed, remaining: 0 })) } }));
-  const nb = buttonsWithText(all.project, /^New order$/);
-  assert.equal(nb.length, 1); assert.ok(nb[0].disabled);
-  assert.match(texts(all.project), /Everything on the Shortlist is ordered/);
-  assert.equal(nb[0].getAttribute('aria-describedby'), allNodes(all.project).filter((n) => n.hasClass('ps-why'))[0].attrs.id);
-  click(nb[0]); await flush();
-  assert.ok(!drawerOf(all), 'a disabled button opens nothing');
-  assert.equal(buttonsWithText(all.header, /Mark as completed/).length, 1);
-  const closed = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, lines: BATCHES().ordering.lines } }));
+test('Purchase order step: no cap, so New order stays available; a completed project shows the banner, "Completed" and no buttons; roles without order.confirm see no buttons; an empty project reads "No orders yet"', async () => {
+  const many = await orderPage(ADMIN, BATCHES());
+  assert.ok(!buttonsWithText(many.project, /^New order$/)[0].disabled, 'orders already placed do not stop the next one');
+  const closed = await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, products: PRODUCTS } }));
   assert.match(texts(closed.project), /This project is completed\. No further orders can be placed/);
   assert.match(texts(closed.project), /Completed/);
   assert.equal(buttonsWithText(closed.project, /New order|Mark (project )?as completed/).length, 0);
   const viewer = await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } }));
   assert.equal(buttonsWithText(viewer.project, /New order|Mark (project )?as completed/).length, 0);
-  const empty = await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, lines: BATCHES().ordering.lines.map((l) => ({ ...l, ordered: 0, remaining: l.confirmed, orders: [] })) } }));
-  assert.match(texts(empty.project), /No orders yet \u00b7 50 pcs to order/);
-  const emptyViewer = await orderPage(VIEWER, ORDERS({ orders: [], access: { lines: false, money: false }, ordering: { phase: 'MOCKUP_APPROVED', completed: false, canOrder: false, canComplete: false, pieces: { confirmed: 150, ordered: 0, left: 150 } } }));
-  assert.match(texts(emptyViewer.project), /No orders yet \u00b7 150 pcs to order/);
-  assert.equal(buttonsWithText(emptyViewer.project, /New order/).length, 0);
+  const empty = await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, phase: 'MOCKUP_APPROVED', canComplete: false, pieces: { ordered: 0 } } }));
+  assert.match(texts(empty.project), /No orders yet/);
+  assert.doesNotMatch(texts(empty.project), /pcs to order/);
   assert.equal(allNodes(empty.project).filter((n) => n.hasClass('ps-ocard')).length, 0);
   const nb2 = buttonsWithText(empty.project, /^New order$/);
   assert.equal(nb2.length, 1); assert.ok(!nb2[0].disabled, 'the main call to action');
   click(nb2[0]); await flush();
-  assert.deepEqual(allNodes(drawerOf(empty)).filter((n) => n.tag === 'input').map((n) => String(n.value)), ['40', '10'], 'the quantities default to what is left');
+  assert.ok(allNodes(drawerOf(empty)).filter((n) => n.tag === 'input' && n.hasClass('ps-qty')).every((n) => String(n.value) === ''), 'every quantity starts empty');
 });
 test('Purchase order step for a role without order.view: status only, no lines and no amounts in the DOM', async () => {
-  const slim = ORDERS({ access: { lines: false, money: false }, ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false, allOrdered: false, pieces: { confirmed: 50, ordered: 40, left: 10 } } });
+  const slim = ORDERS({ access: { lines: false, money: false }, ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false, pieces: { ordered: 40 } } });
   for (const o of slim.orders) { delete o.lines; delete o.totals; delete o.shipTo; }
   const ctx = await orderPage(VIEWER, slim);
   const t = texts(ctx.project);
   assert.match(t, /ORD-26-004-01.*Delivered.*30 pcs.*Placed 2026-03-02.*Mia Chen/);
   assert.match(t, /ORD-26-004-02.*Shipped.*10 pcs.*DHL \u00b7 In transit/, 'shipment status without tracking');
-  assert.match(t, /Ordered 40 \/ 50 pcs \u00b7 2 orders \u00b7 1 shipped \u00b7 1 delivered/, 'the same progress line as the admin');
+  assert.match(t, /2 orders \u00b7 1 shipped \u00b7 1 delivered \u00b7 40 pieces ordered/, 'the same progress line as the admin');
   assert.match(t, /Orders in progress/);
   assert.doesNotMatch(t, /\$\d/, 'no amount');
   assert.doesNotMatch(t, /Hoodie|Unit price|Setup fee|Amount/);
@@ -1005,7 +1012,7 @@ test('Gate 2 not met (phase says MOCKUP_APPROVED, a design is not approved): New
   const ctx = await orderPage(ADMIN, BATCHES({ orders: [], ordering: { ...BATCHES().ordering, phase: 'MOCKUP_APPROVED', gate2: { ok: false, approved: 1, total: 3 }, canOrder: false, canComplete: false } }));
   const nb = buttonsWithText(ctx.project, /^New order$/);
   assert.equal(nb.length, 1); assert.ok(nb[0].disabled);
-  assert.match(texts(ctx.project), /Approve every design first \(1 of 3 approved\)/);
+  assert.match(texts(ctx.project), /Pick a design for every product first \(1 of 3 picked\)/);
   click(nb[0]); await flush();
   assert.ok(!drawerOf(ctx), 'a disabled button opens nothing');
 });
@@ -1013,11 +1020,76 @@ test('New order drawer: when the server still refuses (Gate 2 closed in the mean
   const msg = 'Not every design is approved yet (Gate 2)';
   const ctx = await orderPage(ADMIN, BATCHES(), undefined, (url, method) => (method === 'POST' ? J({ error: msg, code: 'GATE2_NOT_APPROVED', message: msg }, 409) : undefined));
   click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
-  click(buttonsWithText(drawerOf(ctx), /^Confirm order$/)[0]); await flush();
+  const q = allNodes(drawerOf(ctx)).filter((n) => n.tag === 'input' && n.hasClass('ps-qty'))[4];
+  q.value = '2'; fire(q, 'input');
+  click(buttonsWithText(drawerOf(ctx), /^Place order$/)[0]); await flush();
   const dr = drawerOf(ctx);
   assert.ok(dr, 'the drawer stays open');
   const err = allNodes(dr).filter((n) => n.hasClass('tb-msg-err'))[0];
   assert.ok(!err.hasClass('hidden'));
   assert.match(err.textContent, /Not every design is approved yet \(Gate 2\)/);
   assert.doesNotMatch(err.textContent, /Could not place this order\. Please try again/);
+});
+
+// ---------------------------------------------------------------- price states of an order
+const PRICED = (state, extra = {}) => {
+  const o = ORDERS();
+  o.orders = [{ ...o.orders[1], status: 'confirmed', statusLabel: 'Confirmed', shipment: null, quote: { state, ...extra.quote },
+    totals: extra.totals || { goods: 50, setupFees: 0, printFees: 0, additionalFees: 0, shipping: null, total: 50 } }];
+  o.ordering = { phase: 'ORDER_CONFIRMED', completed: false, canOrder: true, canComplete: true, pieces: { ordered: 10 }, products: PRODUCTS };
+  return o;
+};
+const openFirst = async (ctx) => { click(allNodes(cards(ctx)[0]).filter((n) => n.hasClass('ps-ocard-head'))[0]); await flush(); };
+test('price states: an estimate shows the Estimate pill, "Estimated total", "Shipping: To be confirmed", the estimate note and "Pricing pending"', async () => {
+  const ctx = await orderPage(ADMIN, PRICED('estimate', { quote: { stateLabel: 'Pending Cyndi', estimate: true } }));
+  assert.match(texts(cards(ctx)[0]), /ORD-26-004-02.*Confirmed.*Estimate.*10 pcs.*Est\. \$50\.00.*Pricing pending/);
+  await openFirst(ctx);
+  const t = texts(cards(ctx)[0]);
+  assert.match(t, /Products\$50\.00ShippingTo be confirmedEstimated total Estimate\$50\.00/);
+  assert.match(t, /Shipping and other charges will be confirmed by Cyndi\. This total is an estimate\./);
+  assert.match(t, /Pricing pending.*Pending Cyndi/);
+});
+test('price states: a final price ready asks the client admin to accept (dialog with estimate, final and difference) or question it (reason required, at most 600); other roles see the state text only', async () => {
+  const offer = { goods: 50, fees: 20, shipping: 8, total: 78, estimateTotal: 50, difference: 28 };
+  const ctx = await orderPage(ADMIN, PRICED('offered', { quote: { stateLabel: 'Final price ready', estimate: true, offerId: 7, version: 2, offer } }));
+  assert.match(texts(cards(ctx)[0]), /Final price ready.*Final \$78\.00/);
+  await openFirst(ctx);
+  const t = texts(cards(ctx)[0]);
+  assert.match(t, /Final price ready.*Products\$50\.00Fees\$20\.00Shipping\$8\.00Final price\$78\.00Estimated total\$50\.00Difference\+\$28\.00/);
+  click(buttonsWithText(cards(ctx)[0], /^Accept final price$/)[0]); await flush();
+  assert.match(texts(ctx.doc.body), /Accept the final price of ORD-26-004-02\?Estimated total\$50\.00Final price\$78\.00Difference\+\$28\.00/);
+  const ok = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Accept final price' && n.hasClass('btn') && !allNodes(cards(ctx)[0]).includes(n));
+  click(ok[0]); await flush();
+  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'acceptPrice', projectNo: 'PRJ-26-004', orderNo: 'ORD-26-004-02', offerId: 7 }]);
+  const ctx2 = await orderPage(ADMIN, PRICED('offered', { quote: { stateLabel: 'Final price ready', estimate: true, offerId: 7, version: 2, offer } }));
+  await openFirst(ctx2);
+  click(buttonsWithText(cards(ctx2)[0], /^Question the price$/)[0]); await flush();
+  const send = allNodes(ctx2.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Send to Cyndi')[0];
+  click(send); await flush();
+  assert.match(texts(ctx2.doc.body), /Enter a reason\./);
+  assert.equal(posts(ctx2).length, 0);
+  const area = allNodes(ctx2.doc.body).filter((n) => n.tag === 'textarea')[0];
+  assert.equal(area.attrs.maxlength, '600');
+  area.value = 'Shipping looks high'; click(send); await flush();
+  assert.deepEqual(posts(ctx2).map((c) => c.body), [{ action: 'questionPrice', projectNo: 'PRJ-26-004', orderNo: 'ORD-26-004-02', offerId: 7, reason: 'Shipping looks high' }]);
+  // a designer: state text only, no amounts of the offer, no buttons
+  const slim = PRICED('offered', { quote: { stateLabel: 'Final price ready', estimate: true, offerId: 7, version: 2 } });
+  slim.access = { lines: true, money: false }; for (const o of slim.orders) delete o.totals;
+  const d = await orderPage(DESIGNER, slim);
+  await openFirst(d);
+  assert.match(texts(cards(d)[0]), /Final price ready, waiting for your company admin\./);
+  assert.equal(buttonsWithText(cards(d)[0], /Accept final price|Question the price/).length, 0);
+  assert.doesNotMatch(texts(cards(d)[0]), /\$\d/);
+});
+test('price states: questioned shows Pending Cyndi with the reason (as text); accepted shows "Order total", the shipping and "Price accepted on <date> by <name>"', async () => {
+  const q = await orderPage(ADMIN, PRICED('questioned', { quote: { stateLabel: 'Pending Cyndi', estimate: true, question: { reason: 'Too <b>high</b>', at: '2026-03-06T10:00:00Z', version: 1 } } }));
+  assert.match(texts(cards(q)[0]), /Pending Cyndi.*Pricing pending/);
+  await openFirst(q);
+  assert.match(texts(cards(q)[0]), /You questioned the final price\..*Your reason: Too <b>high<\/b>/);
+  assert.equal(allNodes(q.project).filter((n) => n.tag === 'b' && n.textContent === 'high').length, 0);
+  const a = await orderPage(ADMIN, PRICED('accepted', { quote: { stateLabel: 'Price accepted', estimate: false, acceptedAt: '2026-03-07T09:00:00Z', acceptedBy: 'Mia Chen' },
+    totals: { goods: 50, setupFees: 20, printFees: 0, additionalFees: 0, shipping: 8, total: 78 } }));
+  assert.match(texts(cards(a)[0]), /Price accepted.*\$78\.00/);
+  await openFirst(a);
+  assert.match(texts(cards(a)[0]), /Products\$50\.00Setup fees\$20\.00Shipping\$8\.00Order total\$78\.00.*Price accepted on 2026-03-07 by Mia Chen\./);
 });
