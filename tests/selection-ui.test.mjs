@@ -152,7 +152,7 @@ test('showcase app: sources have the project bar, the picker, the tray, no raw H
   const dialog = read('src/components/AskCyndiDialog.jsx', SHOWCASE);
   // no price or stock in the request dialog
   assert.ok(!/stock|unitPrice|formatAmount/i.test(dialog.replace(/\/\*[\s\S]*?\*\//g, '')));
-  // the Catalog is browse-only: no cart; orders placed earlier stay readable for the roles that placed them
-  assert.match(app, /canSeeOrders = can\('order\.place'\)/);
+  // the Catalog is browse-only: no cart and no "Your orders" UI (the server endpoints stay)
+  assert.ok(!/canSeeOrders|OrdersView|OrderView/.test(app));
   assert.ok(!/onAddToCart|handleAddToCart|CartView/.test(app));
 });

@@ -26,14 +26,13 @@ test('setLineQty: one update of one line with the draft revision; bad numbers ne
 });
 test('project mode has no cart: no cart, order or checkout controls, the Shortlist button and drawer take their place', { skip }, () => {
   const app = read('src/App.jsx');
-  assert.match(app, /const canSeeOrders = can\('order\.place'\) && !projectNo/, 'no Orders button in a project');
-  assert.match(app, /const view = projectNo \? 'catalogue' : viewState/, 'the order pages cannot open in a project');
+  assert.ok(!/canSeeOrders|OrdersView|OrderView/.test(app), 'no Orders button or order pages in the app');
   assert.match(app, /\{projectNo && \(\s*<ProjectBar/); assert.match(app, /shortlist=\{projectCtx\?\.status === 'ready' \?/);
   assert.match(app, /panel\?\.type === 'shortlist' && projectNo && projectCtx\?\.status === 'ready'/);
   assert.match(app, /editable=\{editor && !confirmed\}/, 'viewers and a submitted sheet get the read-only drawer');
   const nav = read('src/components/ShowcaseNav.jsx');
   assert.match(read('src/components/ProjectBar.jsx'), /Shortlist \(\{shortlist\.count\}\)/);
-  assert.ok(!/Cart|onOpenCart|cartCount/.test(nav), 'no cart button anywhere (the Catalog is browse-only)'); assert.match(nav, /\{canSeeOrders && \(/);
+  assert.ok(!/Cart|onOpenCart|cartCount/.test(nav), 'no cart button anywhere (the Catalog is browse-only)'); assert.ok(!/canSeeOrders|Your orders/.test(nav));
   const drawer = read('src/components/ShortlistDrawer.jsx');
   assert.match(drawer, /Shortlist · \{projectNo\}/);
   assert.match(drawer, /Review &amp; submit/);
@@ -234,7 +233,7 @@ test('one project bar: back link + title + mini stepper on the left, search and 
   const bar = read('src/components/ProjectBar.jsx'); const head = read('src/components/ProjectHeaderBar.jsx'); const nav = read('src/components/ShowcaseNav.jsx'); const app = read('src/App.jsx');
   assert.match(head, /<MiniStepper steps=\{steps\} \/>/); assert.match(head, /pm-headname/);
   assert.match(bar, /const actions = \(/); assert.match(bar, /type="search"/); assert.match(bar, /onClick=\{shortlist\.onOpen\}/);
-  assert.match(nav, /projectMode = false/); assert.match(nav, /currentView === 'catalogue' && !projectMode && \(\s*<div className="sc-catrow/, 'no category row in the sticky header in project mode');
+  assert.match(nav, /projectMode = false/); assert.match(nav, /!projectMode && \(\s*<div className="sc-catrow/, 'no category row in the sticky header in project mode');
   assert.ok(!/search|shortlist/.test(nav.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\{\/\*[\s\S]*?\*\/\}/g, '')), 'the Portal nav header no longer carries the search or the Shortlist button');
   assert.match(app, /projectMode=\{!!projectNo\}/); assert.match(app, /search=\{projectCtx\?\.status === 'ready'/);
   const hero = read('src/components/ProjectHero.jsx');
