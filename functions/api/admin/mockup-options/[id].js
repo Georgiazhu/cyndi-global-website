@@ -7,6 +7,7 @@ import { authErrorResponse, requireCyndiAdmin } from '../../../_lib/client-auth.
 import { ADMIN_NO_STORE, JSON_BODY_BYTES, MOCKUP_RATE, mockupErrorResponse, mockupThrottle, notFoundResponse, parseId } from '../../../_lib/mockup-http.js';
 import { deleteMockupOption, updateMockupOption } from '../../../_lib/mockups.js';
 import { readCappedJson, sameOriginOk } from '../../../_lib/public-guard.js';
+import { withDbTiming } from '../../../_lib/db-timing.js';
 async function gate(request, env, params) {
   let admin;
   try {
@@ -21,25 +22,29 @@ async function gate(request, env, params) {
   if (limited) return { response: limited };
   return { admin, optionId };
 }
-export async function onRequestPut({ request, env, params }) {
-  const g = await gate(request, env, params);
-  if (g.response) return g.response;
-  const parsed = await readCappedJson(request, JSON_BODY_BYTES.small);
-  if (parsed.error) return json({ error: parsed.error }, parsed.status, ADMIN_NO_STORE);
-  try {
-    const out = await updateMockupOption(env.DB, { actor: { kind: 'cyndi_admin', id: g.admin.username }, optionId: g.optionId, description: parsed.body?.description });
-    return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
-  } catch (e) {
-    return mockupErrorResponse(e, ADMIN_NO_STORE);
-  }
+export async function onRequestPut(ctx) {
+  return withDbTiming(ctx, async ({ request, env, params }) => {
+    const g = await gate(request, env, params);
+    if (g.response) return g.response;
+    const parsed = await readCappedJson(request, JSON_BODY_BYTES.small);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status, ADMIN_NO_STORE);
+    try {
+      const out = await updateMockupOption(env.DB, { actor: { kind: 'cyndi_admin', id: g.admin.username }, optionId: g.optionId, description: parsed.body?.description });
+      return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
+    } catch (e) {
+      return mockupErrorResponse(e, ADMIN_NO_STORE);
+    }
+  });
 }
-export async function onRequestDelete({ request, env, params }) {
-  const g = await gate(request, env, params);
-  if (g.response) return g.response;
-  try {
-    const out = await deleteMockupOption(env.DB, { actor: { kind: 'cyndi_admin', id: g.admin.username }, optionId: g.optionId, bucket: env.MEDIA });
-    return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
-  } catch (e) {
-    return mockupErrorResponse(e, ADMIN_NO_STORE);
-  }
+export async function onRequestDelete(ctx) {
+  return withDbTiming(ctx, async ({ request, env, params }) => {
+    const g = await gate(request, env, params);
+    if (g.response) return g.response;
+    try {
+      const out = await deleteMockupOption(env.DB, { actor: { kind: 'cyndi_admin', id: g.admin.username }, optionId: g.optionId, bucket: env.MEDIA });
+      return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
+    } catch (e) {
+      return mockupErrorResponse(e, ADMIN_NO_STORE);
+    }
+  });
 }

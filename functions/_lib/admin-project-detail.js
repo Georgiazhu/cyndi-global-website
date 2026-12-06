@@ -14,6 +14,15 @@ export const ACTIVITY_ROWS = 12;
 export const CATALOG_ROWS = 500;
 const arr = (raw) => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const num = (v) => Number(v) || 0;
+export const LEGACY_DESIGN_ROWS = 50;
+const text = (v, max) => (typeof v === 'string' ? v.slice(0, max) : '');
+/** The read-only "Earlier designs" of the retired mockups_json column: [{ label, sku, kind, image, pdfUrl }], at most 50, text values only. */
+export function legacyDesigns(raw) {
+  return arr(raw).slice(0, LEGACY_DESIGN_ROWS).map((m) => {
+    const o = typeof m === 'string' ? { label: m } : (m && typeof m === 'object' ? m : {});
+    return { label: text(o.label, 200), sku: text(o.sku, 80), kind: o.kind === 'pdf' ? 'pdf' : 'image', image: text(o.image, 500), pdfUrl: text(o.pdfUrl, 500) };
+  }).filter((d) => d.label || d.image || d.pdfUrl);
+}
 
 /** The step a project opens on: the first Action needed step, else the first Pending client step, else the last finished one. */
 export function defaultStepOf(steps) {
@@ -32,7 +41,7 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
   const clientId = entry.facts.clientId;
   const list = [
     db.prepare(`SELECT project_no, title, brief, categories_json, qty_estimate, needed_by, budget_note, delivery_city, phase, status, created_by,
-      created_at, updated_at FROM client_projects WHERE project_no = ?1`).bind(projectNo),
+      created_at, updated_at, mockups_json FROM client_projects WHERE project_no = ?1`).bind(projectNo),
     db.prepare(`SELECT COUNT(*) AS orders,
       COALESCE(SUM(CASE WHEN order_no LIKE 'ORD-%' AND LOWER(COALESCE(status, '')) <> 'cancelled' THEN 1 ELSE 0 END), 0) AS live,
       COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'delivered') THEN 1 ELSE 0 END), 0) AS active
@@ -67,6 +76,7 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
     defaultStep: defaultStepOf(view.steps),
     categoryOptions,
     activity: (res[2].results || []).map((a) => ({ id: a.id, actor: a.actor || '', role: a.actor_role || '', action: a.action || '', detail: a.detail || '', at: a.created_at })),
+    legacyDesigns: legacyDesigns(row.mockups_json),
     counts,
     actions: lifecycleActions({ phase: row.phase, status: row.status, clientId }, counts),
   };

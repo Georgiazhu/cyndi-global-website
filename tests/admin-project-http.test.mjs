@@ -33,7 +33,7 @@ test('GET: no-store, Server-Timing, the payload shape, the catalogue only with ?
   assert.equal(res.headers.get('Cache-Control'), 'no-store');
   assert.match(res.headers.get('Server-Timing'), /db;desc="stmts=\d+ rt=\d+"/);
   const body = await jsonOf(res);
-  assert.deepEqual(Object.keys(body).sort(), ['actions', 'activity', 'badge', 'categoryOptions', 'client', 'closed', 'counts', 'defaultStep', 'needs', 'nextText', 'project', 'stage', 'steps', 'waitingOn']);
+  assert.deepEqual(Object.keys(body).sort(), ['actions', 'activity', 'badge', 'categoryOptions', 'client', 'closed', 'counts', 'defaultStep', 'legacyDesigns', 'needs', 'nextText', 'project', 'stage', 'steps', 'waitingOn']);
   assert.equal(body.steps.length, 6);
   assert.deepEqual([...keysOf(body)].filter((k) => /price|total$|amount/i.test(k)), []);
   assert.equal(body.catalog, undefined);

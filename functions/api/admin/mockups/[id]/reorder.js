@@ -7,27 +7,30 @@ import { authErrorResponse, requireCyndiAdmin } from '../../../../_lib/client-au
 import { ADMIN_NO_STORE, JSON_BODY_BYTES, MOCKUP_RATE, mockupErrorResponse, mockupThrottle, notFoundResponse, parseId } from '../../../../_lib/mockup-http.js';
 import { reorderMockupFiles, reorderMockupOptions } from '../../../../_lib/mockups.js';
 import { readCappedJson, sameOriginOk } from '../../../../_lib/public-guard.js';
-export async function onRequestPost({ request, env, params }) {
-  let admin;
-  try {
-    admin = await requireCyndiAdmin(request, env);
-  } catch (e) {
-    return authErrorResponse(e, ADMIN_NO_STORE);
-  }
-  if (!sameOriginOk(request)) return json({ error: 'Cross-origin request refused', code: 'CROSS_ORIGIN' }, 403, ADMIN_NO_STORE);
-  const mockupId = parseId(params?.id);
-  if (!mockupId) return notFoundResponse(ADMIN_NO_STORE);
-  const limited = await mockupThrottle(env, request, 'mockup-admin-write', MOCKUP_RATE.adminWrite, admin.username, ADMIN_NO_STORE);
-  if (limited) return limited;
-  const parsed = await readCappedJson(request, JSON_BODY_BYTES.small);
-  if (parsed.error) return json({ error: parsed.error }, parsed.status, ADMIN_NO_STORE);
-  try {
-    const actor = { kind: 'cyndi_admin', id: admin.username };
-    const out = parsed.body?.optionIds !== undefined
-      ? await reorderMockupOptions(env.DB, { actor, mockupId, optionIds: parsed.body.optionIds })
-      : await reorderMockupFiles(env.DB, { actor, mockupId, fileIds: parsed.body?.fileIds, optionId: parsed.body?.optionId });
-    return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
-  } catch (e) {
-    return mockupErrorResponse(e, ADMIN_NO_STORE);
-  }
+import { withDbTiming } from '../../../../_lib/db-timing.js';
+export async function onRequestPost(ctx) {
+  return withDbTiming(ctx, async ({ request, env, params }) => {
+    let admin;
+    try {
+      admin = await requireCyndiAdmin(request, env);
+    } catch (e) {
+      return authErrorResponse(e, ADMIN_NO_STORE);
+    }
+    if (!sameOriginOk(request)) return json({ error: 'Cross-origin request refused', code: 'CROSS_ORIGIN' }, 403, ADMIN_NO_STORE);
+    const mockupId = parseId(params?.id);
+    if (!mockupId) return notFoundResponse(ADMIN_NO_STORE);
+    const limited = await mockupThrottle(env, request, 'mockup-admin-write', MOCKUP_RATE.adminWrite, admin.username, ADMIN_NO_STORE);
+    if (limited) return limited;
+    const parsed = await readCappedJson(request, JSON_BODY_BYTES.small);
+    if (parsed.error) return json({ error: parsed.error }, parsed.status, ADMIN_NO_STORE);
+    try {
+      const actor = { kind: 'cyndi_admin', id: admin.username };
+      const out = parsed.body?.optionIds !== undefined
+        ? await reorderMockupOptions(env.DB, { actor, mockupId, optionIds: parsed.body.optionIds })
+        : await reorderMockupFiles(env.DB, { actor, mockupId, fileIds: parsed.body?.fileIds, optionId: parsed.body?.optionId });
+      return json({ ok: true, ...out }, 200, ADMIN_NO_STORE);
+    } catch (e) {
+      return mockupErrorResponse(e, ADMIN_NO_STORE);
+    }
+  });
 }

@@ -54,7 +54,7 @@ test('the nav of EVERY admin page has exactly one Users entry and none for the t
   for (const f of adminPages) {
     const text = readFileSync(new URL(f, ADMIN_DIR), 'utf8');
     if (OLD_PAGES.includes(f.replace('.html', ''))) continue;
-    assert.match(text, /<script src="\/admin\/admin-shell\.js\?v=b1"><\/script>/, `${f}: the shared header script`);
+    assert.match(text, /<script src="\/admin\/admin-shell\.js\?v=c1"><\/script>/, `${f}: the shared header script`);
     if (/data-as-page/.test(text)) continue; // the shell draws the header of the new pages; the legacy markup below is replaced by it at load
     const navs = [...text.matchAll(/<header[\s\S]*?<\/header>/g)].map((m) => m[0]);
     assert.equal(navs.length, 1, `${f}: one header nav block`);

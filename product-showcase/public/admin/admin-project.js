@@ -4,8 +4,8 @@
  *   POST /api/admin/projects/:no/status      -> Mark completed, Reopen project, Cancel project (expectedPhase = the phase this page showed)
  *   POST /api/admin/projects {action:'deleteProject'} -> Delete project (More menu, empty projects only)
  * The staff actions of the current step are done in place: Brief (edit form), Showcase (list curation, publish, product requests) and
- * Shortlist (read only) through the shared panels of project-tabs.js (CyndiTabs.adminPanels). Mockups and Purchase order are placeholders that
- * link to the existing workbench until their own phases. Invoice is greyed.
+ * Shortlist (read only) through the shared panels of project-tabs.js (CyndiTabs.adminPanels). Mockups is the staff workspace of admin-mockups.js (queue, rounds, options, thread); Purchase order is a placeholder that
+ * links to the existing workbench until its phase. Invoice is greyed.
  * Every server value goes in with textContent or an attribute, never innerHTML.
  *   CyndiAdminProject.start(root).begin()    .parseQuery(search), .stepHref(no, step), .confirmCopy(action, data)
  */
@@ -200,9 +200,7 @@
     function placeholder(d, step) {
       var needs = (d.needs || []).filter(function (n) { return n.step === step; });
       var kids = [el('h2', { class: 'as-h2' }, STEP_NAMES[step]),
-        el('p', { class: 'as-lead' }, step === 'mockups'
-          ? 'The Mockups workspace moves onto this page in a later release. Until then, prepare and submit designs on the existing project page.'
-          : 'The Purchase order workspace moves onto this page in a later release. Until then, price orders, send final prices and manage shipments on the existing project page.')];
+        el('p', { class: 'as-lead' }, 'The Purchase order workspace moves onto this page in a later release. Until then, price orders, send final prices and manage shipments on the existing project page.')];
       if (needs.length) kids.push(el('ul', { class: 'as-needlist' }, needs.map(function (n) { return el('li', null, n.text); })));
       var go = el('a', { class: 'as-btn', href: workbenchHref(d.project.projectNo, step), 'data-workbench': step }, 'Open ' + STEP_NAMES[step] + ' on the existing page');
       kids.push(el('div', { class: 'as-actions' }, go));
@@ -214,8 +212,13 @@
       var T = global.CyndiTabs;
       var readOnly = !!(d.actions && d.actions.readOnly);
       if (step === 'brief') { global.CyndiAdminBrief.render(panel, d, { call: call, onSaved: function () { load(true); } }); return; }
-      if (step === 'mockups' || step === 'order') { placeholder(d, step).forEach(function (n) { panel.appendChild(n); }); return; }
+      if (step === 'order') { placeholder(d, step).forEach(function (n) { panel.appendChild(n); }); return; }
       if (readOnly) { panel.appendChild(el('h2', { class: 'as-h2' }, STEP_NAMES[step])); panel.appendChild(el('p', { class: 'as-note' }, 'This project has no client, so there is no ' + STEP_NAMES[step] + ' to work on. You can still cancel or delete it.')); return; }
+      if (step === 'mockups') {
+        if (!global.CyndiAdminMockups) { panel.appendChild(el('p', { class: 'as-note err' }, 'This panel could not be loaded. Reload the page.')); return; }
+        global.CyndiAdminMockups.render(panel, d, { mockup: q.mockup });
+        return;
+      }
       if (!T || !T.adminPanels) { panel.appendChild(el('p', { class: 'as-note err' }, 'This panel could not be loaded. Reload the page.')); return; }
       var holder = el('div', { class: 'tb-adm', role: 'tabpanel' });
       panel.appendChild(holder);

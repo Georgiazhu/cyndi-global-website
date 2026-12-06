@@ -108,8 +108,8 @@ test('default step: the page opens on the payload default; a given step wins; ?s
   }
 });
 
-test('Mockups and Purchase order are placeholder tabs: they list the step needs and link to the existing workbench; no panel script runs', async () => {
-  for (const [step, tab, needKey] of [['mockups', 'mockups', 'mockups_todo'], ['order', 'orders', 'orders_to_price']]) {
+test('Purchase order is a placeholder tab: it lists the step needs and links to the existing workbench; no panel script runs (Mockups has its own workspace, tests/admin-mockups.test.mjs)', async () => {
+  for (const [step, tab, needKey] of [['order', 'orders', 'orders_to_price']]) {
     const payload = detail({ needs: [{ key: needKey, step, count: 2, text: `2 things for ${step}` }] });
     const b = await page({ search: `?project=${NO}&step=${step}&mockup=3`, payload }).start();
     assert.equal(b.panels.length, 0);
