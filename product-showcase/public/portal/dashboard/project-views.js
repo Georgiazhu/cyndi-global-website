@@ -400,7 +400,7 @@
   function colourDot(sw) {
     sw = sw || {};
     var hex = /^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(sw.hex || '').trim()) ? (String(sw.hex).trim().charAt(0) === '#' ? String(sw.hex).trim() : '#' + String(sw.hex).trim()) : '';
-    var dot = h('span', { class: 'ps-dot' + (!hex || lightHex(hex) ? ' ps-dot-light' : ''), 'aria-hidden': 'true' });
+    var dot = h('span', { class: 'ps-swatch' + (!hex || lightHex(hex) ? ' ps-swatch-light' : ''), 'aria-hidden': 'true' });
     var img = !hex ? T.safeUrl(sw.image) : '';
     if (hex) dot.style.backgroundColor = hex;
     else if (img) dot.style.backgroundImage = 'url("' + String(img).replace(/["\\\n\r]/g, '') + '")';

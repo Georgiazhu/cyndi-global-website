@@ -1090,7 +1090,7 @@ test('price states: questioned shows Pending Cyndi with the reason (as text); ac
   assert.match(texts(cards(a)[0]), /Products\$50\.00Setup fees\$20\.00Shipping\$8\.00Order total\$78\.00.*Price accepted on 2026-03-07 by Mia Chen\./);
 });
 const imgsOf = (n) => allNodes(n).filter((x) => x.tag === 'img');
-const dotsOf = (n) => allNodes(n).filter((x) => x.hasClass('ps-dot'));
+const dotsOf = (n) => allNodes(n).filter((x) => x.hasClass('ps-swatch'));
 test('New order drawer: every product has a thumbnail (picked design, else catalogue image, else line icon; a broken image falls through, never stays broken) next to the name and SKU; click opens it full size', async () => {
   const prods = [
     { productId: 'p1', sku: 'HD-1', name: 'Hoodie', image: '/img/hd.png', design: { fileId: 41, label: 'B' }, colors: [{ id: 'blk', name: 'Black', hex: '#000000' }], sizes: ['S'], note: '' },
@@ -1129,8 +1129,8 @@ test('New order drawer: each colour row starts with its swatch and name (hex, el
   assert.equal(rows.length, 3, 'one row per colour');
   assert.deepEqual(rows.map((r) => dotsOf(r).length), [1, 1, 1], 'a swatch on every colour row, before the name');
   assert.deepEqual(rows.map((r) => allNodes(r).filter((n) => n.tag === 'th')[0].textContent), ['Black', 'White', 'Camo']);
-  assert.equal(dotsOf(rows[0])[0].style.backgroundColor, '#111111'); assert.ok(!dotsOf(rows[0])[0].hasClass('ps-dot-light'));
-  assert.ok(dotsOf(rows[1])[0].hasClass('ps-dot-light'), 'a light colour gets the stronger border');
+  assert.equal(dotsOf(rows[0])[0].style.backgroundColor, '#111111'); assert.ok(!dotsOf(rows[0])[0].hasClass('ps-swatch-light'));
+  assert.ok(dotsOf(rows[1])[0].hasClass('ps-swatch-light'), 'a light colour gets the stronger border');
   assert.match(dotsOf(rows[2])[0].style.backgroundImage, /\/img\/camo\.png/, 'an image swatch when there is no hex');
   const capRows = allNodes(blocks[1]).filter((n) => n.tag === 'tr' && allNodes(n).some((c) => c.tag === 'th' && c.attrs.scope === 'row'));
   assert.equal(capRows.length, 1); assert.equal(dotsOf(blocks[1]).length, 0, 'no colour: a single row without a swatch');
@@ -1154,4 +1154,19 @@ test('Admin "Create order for client": thumbnail with the same fallback order, s
   assert.match(src, /ofcColour\(c\)/); assert.match(src, /c\.name\?ofcColour\(c\):/, 'a colour row starts with the swatch; a product without colours gets none');
   assert.match(src, /ofcWireThumbs\(back,prods\)/);
   assert.ok(src.lastIndexOf('ofcThumb(pr,pi)') > src.indexOf('<div class="ofc-prod"'), 'the thumbnail sits in the product block header next to the name and SKU');
+});
+
+test('project stepper circle keeps its 32px size: no other rule may style .ps-dot, and mini-stepper / swatch rules never reach it', () => {
+  const css = read('portal/dashboard/tabs.css');
+  const rules = css.split('}').map((r) => r.split('{')).filter((p) => p.length === 2).map(([sel, body]) => ({ sel: sel.replace(/\/\*[\s\S]*?\*\//g, '').trim(), body }));
+  const base = rules.filter((r) => r.sel.split(',').some((s) => s.trim() === '.ps-dot'));
+  assert.ok(base.some((r) => /width:32px;height:32px/.test(r.body)), 'the stepper circle is 32px');
+  for (const r of base) assert.ok(!/(^|;)(width|height|flex|display)\s*:/.test(r.body.replace(/width:32px;height:32px/, '').replace(/display:grid/, '')), 'no other rule resizes the circle: ' + r.sel + '{' + r.body + '}');
+  for (const r of rules) {
+    if (/\.ps-(mini|mdot|swatch|leg)/.test(r.sel)) assert.ok(!/(^|[\s,>+~])\.ps-dot\b/.test(r.sel.replace(/\.ps-dot-/g, '')), 'mini-stepper / swatch rule does not target the circle: ' + r.sel);
+  }
+  assert.ok(!/\.ps-(mini|mdot)[^{,]*\.ps-dot\b/.test(css), 'mini stepper rules do not apply to the project stepper');
+  const views = read('portal/dashboard/project-views.js');
+  assert.equal((views.match(/class: 'ps-dot'/g) || []).length, 1, 'only the project stepper uses .ps-dot');
+  assert.match(views, /class: 'ps-swatch'/, 'colour swatches use their own class');
 });
