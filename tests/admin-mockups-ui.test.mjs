@@ -319,7 +319,7 @@ test('values from the server stay text: product names, comments, descriptions an
 test('static: project.html loads the workspace script with the shared token after the Brief panel; the stylesheet has the workspace rules and the 860 px stacking', async () => {
   const { readFileSync } = await import('node:fs');
   const page = readFileSync(new URL('../product-showcase/public/admin/project.html', import.meta.url), 'utf8');
-  assert.match(page, /admin-brief-panel\.js\?v=\w+"><\/script>\s*<script src="\/admin\/admin-mockups\.js\?v=\w+"><\/script>\s*<script src="\/admin\/admin-project\.js/);
+  assert.match(page, /admin-brief-panel\.js\?v=\w+"><\/script>\s*<script src="\/admin\/admin-mockups\.js\?v=\w+"><\/script>\s*<script src="\/admin\/admin-shipments-panel\.js\?v=\w+"><\/script>\s*<script src="\/admin\/admin-orders-panel\.js\?v=\w+"><\/script>\s*<script src="\/admin\/admin-project\.js/);
   const css = readFileSync(new URL('../product-showcase/public/admin/admin-ui.css', import.meta.url), 'utf8');
   for (const sel of ['.as-mw{', '.as-mw-queue', '.as-mw-opts{', '.as-mw-opt.picked', '.as-mw-item.on', '.as-mw-thread']) assert.ok(css.includes(sel), sel);
   assert.match(css, /@media\(max-width:860px\)\{\.as-mw\{grid-template-columns:1fr\}/);

@@ -108,18 +108,36 @@ test('default step: the page opens on the payload default; a given step wins; ?s
   }
 });
 
-test('Purchase order is a placeholder tab: it lists the step needs and links to the existing workbench; no panel script runs (Mockups has its own workspace, tests/admin-mockups.test.mjs)', async () => {
-  for (const [step, tab, needKey] of [['order', 'orders', 'orders_to_price']]) {
-    const payload = detail({ needs: [{ key: needKey, step, count: 2, text: `2 things for ${step}` }] });
-    const b = await page({ search: `?project=${NO}&step=${step}&mockup=3`, payload }).start();
-    assert.equal(b.panels.length, 0);
-    const go = b.root.querySelector(`a[data-workbench="${step}"]`);
-    assert.equal(go.getAttribute('href'), `/admin/project-workbench.html#project=${NO}&tab=${tab}`);
-    assert.ok(textOf(b.root.querySelector('#panel')).includes(`2 things for ${step}`));
-    assert.equal(b.calls.filter((c) => c.method !== 'GET').length, 0);
-  }
+test('Purchase order step: the order workspace gets the project, the deep-linked order and the callbacks; a refresh that keeps the panel redraws only the header; no old workbench link', async () => {
+  const renders = [];
+  const make = (extra = {}) => {
+    const b = page({ search: `?project=${NO}&step=order&order=ORD-26-002-01&mockup=3`, payload: detail({ needs: [{ key: 'orders_to_price', step: 'order', count: 1, text: '1 order to price' }], ...extra }) });
+    b.sandbox.CyndiAdminOrders = { render(panel, d, o) { renders.push({ panel, d, o }); panel.appendChild(b.doc.createTextNode('ORDER WORKSPACE')); } };
+    return b;
+  };
+  let b = make(); await b.start();
+  assert.equal(renders.length, 1);
+  assert.equal(renders[0].o.order, 'ORD-26-002-01');
+  assert.equal(typeof renders[0].o.call, 'function');
+  assert.ok(textOf(b.root.querySelector('#panel')).includes('ORDER WORKSPACE'));
+  assert.equal(b.root.querySelector('a[data-workbench="order"]'), null, 'the placeholder link is gone');
+  assert.equal(b.panels.length, 0, 'no showcase or shortlist panel');
+  assert.equal(b.calls.filter((c) => c.method !== 'GET').length, 0);
+  // choosing another order keeps it in the address state: a later redraw of the page restores it
+  renders[0].o.onSelect('ORD-26-002-02');
+  b.state.payload = detail({ steps: mkSteps(['done', 'done', 'done', 'done', 'current']), needs: [] });
+  const panelBefore = b.root.querySelector('#panel');
+  renders[0].o.refreshHeader(); await flush();
+  assert.equal(renders.length, 1, 'the panel is not rendered again');
+  assert.equal(b.root.querySelector('#panel'), panelBefore, 'the same panel node stays');
+  assert.ok(textOf(b.root.querySelector('#panel')).includes('ORDER WORKSPACE'));
+  assert.ok(!textOf(b.root).includes('1 order to price'), 'the header chips follow the new payload');
+  // a full reload (for example after Mark completed) draws the panel again with the chosen order
+  const complete = renders[0].o.onComplete;
+  assert.equal(typeof complete, 'function');
+  complete();
+  assert.equal(b.modals.length, 1, 'Mark completed opens the same confirm dialog as the header button');
 });
-
 test('lifecycle buttons: Mark completed greyed with its reason before a purchase order; Cancel and More > Delete available; no Reopen', async () => {
   const b = await page().start();
   const complete = byAction(b, 'complete');

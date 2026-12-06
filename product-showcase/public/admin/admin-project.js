@@ -4,8 +4,8 @@
  *   POST /api/admin/projects/:no/status      -> Mark completed, Reopen project, Cancel project (expectedPhase = the phase this page showed)
  *   POST /api/admin/projects {action:'deleteProject'} -> Delete project (More menu, empty projects only)
  * The staff actions of the current step are done in place: Brief (edit form), Showcase (list curation, publish, product requests) and
- * Shortlist (read only) through the shared panels of project-tabs.js (CyndiTabs.adminPanels). Mockups is the staff workspace of admin-mockups.js (queue, rounds, options, thread); Purchase order is a placeholder that
- * links to the existing workbench until its phase. Invoice is greyed.
+ * Shortlist (read only) through the shared panels of project-tabs.js (CyndiTabs.adminPanels). Mockups is the staff workspace of admin-mockups.js (queue, rounds, options, thread);
+ * Purchase order is the order workspace of admin-orders-panel.js (orders, fees, final price, status pipeline, shipments). Invoice is greyed.
  * Every server value goes in with textContent or an attribute, never innerHTML.
  *   CyndiAdminProject.start(root).begin()    .parseQuery(search), .stepHref(no, step), .confirmCopy(action, data)
  */
@@ -197,23 +197,23 @@
       if (!(d.activity || []).length) list.appendChild(el('li', { class: 'as-muted' }, 'No activity yet'));
       return el('aside', { class: 'as-card as-side', 'aria-label': 'Latest actions' }, [el('h2', { class: 'as-h2' }, 'Latest actions'), list]);
     }
-    function placeholder(d, step) {
-      var needs = (d.needs || []).filter(function (n) { return n.step === step; });
-      var kids = [el('h2', { class: 'as-h2' }, STEP_NAMES[step]),
-        el('p', { class: 'as-lead' }, 'The Purchase order workspace moves onto this page in a later release. Until then, price orders, send final prices and manage shipments on the existing project page.')];
-      if (needs.length) kids.push(el('ul', { class: 'as-needlist' }, needs.map(function (n) { return el('li', null, n.text); })));
-      var go = el('a', { class: 'as-btn', href: workbenchHref(d.project.projectNo, step), 'data-workbench': step }, 'Open ' + STEP_NAMES[step] + ' on the existing page');
-      kids.push(el('div', { class: 'as-actions' }, go));
-      return kids;
-    }
     function renderPanel(d, panel) {
       clear(panel);
       var step = st.step || d.defaultStep;
       var T = global.CyndiTabs;
       var readOnly = !!(d.actions && d.actions.readOnly);
       if (step === 'brief') { global.CyndiAdminBrief.render(panel, d, { call: call, onSaved: function () { load(true); } }); return; }
-      if (step === 'order') { placeholder(d, step).forEach(function (n) { panel.appendChild(n); }); return; }
       if (readOnly) { panel.appendChild(el('h2', { class: 'as-h2' }, STEP_NAMES[step])); panel.appendChild(el('p', { class: 'as-note' }, 'This project has no client, so there is no ' + STEP_NAMES[step] + ' to work on. You can still cancel or delete it.')); return; }
+      if (step === 'order') {
+        if (!global.CyndiAdminOrders) { panel.appendChild(el('p', { class: 'as-note err' }, 'This panel could not be loaded. Reload the page.')); return; }
+        global.CyndiAdminOrders.render(panel, d, {
+          order: q.order, call: call,
+          onSelect: function (no) { q.order = no; },
+          refreshHeader: function () { load(true, true); },
+          onComplete: function () { dialog('complete', st.data); },
+        });
+        return;
+      }
       if (step === 'mockups') {
         if (!global.CyndiAdminMockups) { panel.appendChild(el('p', { class: 'as-note err' }, 'This panel could not be loaded. Reload the page.')); return; }
         global.CyndiAdminMockups.render(panel, d, { mockup: q.mockup });
@@ -226,17 +226,34 @@
       if (step === 'showcase') T.adminPanels.showcase(holder, proj, { closed: CLOSED_PHASES.indexOf(d.project.phase) >= 0, focusRequests: q.panel === 'requests' });
       else T.adminPanels.shortlist(holder, proj, {});
     }
+    function chrome(d, panelNode) {
+      var grid = panelNode ? panelNode.parentNode : null;
+      var sideNode = side(d);
+      var headNode = header(d);
+      if (grid && st.headEl && st.sideEl) {
+        st.headEl.parentNode.replaceChild(headNode, st.headEl);
+        grid.replaceChild(sideNode, st.sideEl);
+        var cr = st.crumbEl; var crumbNode = crumbs(d);
+        if (cr && cr.parentNode) cr.parentNode.replaceChild(crumbNode, cr);
+        st.crumbEl = crumbNode;
+      }
+      st.headEl = headNode; st.sideEl = sideNode;
+    }
     function render() {
       var d = st.data;
       if (!d) return;
       clear(root);
       var panel = el('section', { class: 'as-card as-panel', id: 'panel' });
-      var grid = el('div', { class: 'as-pgrid' }, [panel, side(d)]);
-      [crumbs(d), header(d), grid, live].forEach(function (n) { root.appendChild(n); });
+      var sideNode = side(d);
+      var grid = el('div', { class: 'as-pgrid' }, [panel, sideNode]);
+      var headNode = header(d);
+      var crumbNode = crumbs(d);
+      [crumbNode, headNode, grid, live].forEach(function (n) { root.appendChild(n); });
+      st.headEl = headNode; st.sideEl = sideNode; st.crumbEl = crumbNode; st.panelEl = panel;
       if (global.document) global.document.title = (d.project.title || d.project.projectNo) + ' | Cyndi Global Admin';
       renderPanel(d, panel);
     }
-    function load(again) {
+    function load(again, keepPanel) {
       if (!q.project) { notFound(); return Promise.resolve(); }
       var mine = ++seq;
       // the catalogue (products the Showcase editor can pick from) is only needed on the Showcase step; the first load does not know the default step yet
@@ -249,6 +266,8 @@
         st.data = r.data;
         if (!st.step || st.step === 'invoice') st.step = r.data.defaultStep;
         if (st.step === 'showcase' && r.data.catalog === undefined) { load(again); return; }
+        // a refresh that must not disturb the open panel (an open shipment editor, typed fees) only redraws the header, the chips and the side panel
+        if (keepPanel && st.panelEl && st.headEl) { chrome(r.data, st.panelEl); return; }
         render();
       });
     }

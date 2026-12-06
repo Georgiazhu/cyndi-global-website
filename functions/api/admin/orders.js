@@ -1,8 +1,10 @@
 import { getAdminSecret, json, readSession } from '../../_lib/auth.js';
 import { ORDER_STATUSES, allowedNext, statusLabel, transitionError } from '../../_lib/order-status.js';
 import {
-  REDEMPTION_ORDER_NO_RE, SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, isRedemptionOrderNo, isShowcaseOrderNo,
+  REDEMPTION_ORDER_NO_RE, SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, isProjectOrderNo, isRedemptionOrderNo, isShowcaseOrderNo,
 } from '../../_lib/orders.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
+import { logActivity } from '../../_lib/project-activity.js';
 import { invClassifyError, invStockEffect, invTransitionStatements } from '../../_lib/inventory.js';
 import { auditClientIdForCustomer, auditStatement } from '../../_lib/audit.js';
 import { rdxBind } from '../../_lib/batch-guard.js';
@@ -178,7 +180,7 @@ function toInt(raw, fallback) {
   return Number.isFinite(n) ? n : fallback;
 }
 
-export async function onRequestGet({ request, env }) {
+async function handleGet({ request, env }) {
   if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
   if (!await requireAdmin(request, env)) return reply({ error: 'Unauthorized' }, 401);
 
@@ -194,7 +196,13 @@ export async function onRequestGet({ request, env }) {
     try {
       const row = await env.DB.prepare(DETAIL_SQL).bind(no).first();
       if (!row) return reply({ error: 'Order not found' }, 404);
-      return reply({ order: rowToDetail(row) });
+      const detail = rowToDetail(row);
+      // project purchase orders: the project number for the "Open in project" link
+      if (isProjectOrderNo(no)) {
+        const p = await env.DB.prepare('SELECT project_no FROM orders WHERE order_no = ?1').bind(no).first().catch(() => null);
+        if (p?.project_no) detail.projectNo = String(p.project_no);
+      }
+      return reply({ order: detail });
     } catch (e) {
       console.error('admin orders: detail', e?.message);
       return reply({ error: 'Could not load order' }, 500);
@@ -394,7 +402,7 @@ async function adminDeleteCancelledOrders(db, media, orderNos, admin) {
 }
 
 // POST /api/admin/orders — change one order's status, or run a maintenance op.
-export async function onRequestPost({ request, env }) {
+async function handlePost({ request, env }) {
   if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
   const admin = await requireAdmin(request, env);
   if (!admin) return reply({ error: 'Unauthorized' }, 401);
@@ -486,6 +494,15 @@ export async function onRequestPost({ request, env }) {
         entity: 'redemption_order', entityId: no, action: 'order.status', before: { status: from }, after: { status: to },
       }, 'EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?12 AND o.status = ?13)', [no, from]));
     }
+    // Project purchase orders (ORD-): the status change leaves one audit row, written only while the order still has the status the page showed.
+    let projectInfo = null;
+    if (isProjectOrderNo(no)) {
+      projectInfo = await env.DB.prepare('SELECT client_id, project_no FROM orders WHERE order_no = ?1').bind(no).first().catch(() => null);
+      rdmExtras.push(auditStatement(env.DB, {
+        at: now, actorKind: 'cyndi_admin', actorId: admin.username, clientId: projectInfo?.client_id == null ? null : Number(projectInfo.client_id),
+        entity: 'order', entityId: no, action: 'order.status', before: { status: from }, after: { status: to, priceState: row.price_state || 'fixed' },
+      }, 'EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?12 AND o.status = ?13)', [no, from]));
+    }
     let res;
     if (effect) {
       try {
@@ -529,6 +546,7 @@ export async function onRequestPost({ request, env }) {
       }, 409);
     }
 
+    if (projectInfo?.project_no) await logActivity(env.DB, projectInfo.project_no, 'Cyndi Global', 'order_status', `${no} is now ${statusLabel(to)}`, 'admin');
     console.log(`admin orders: ${admin.username} changed ${no} ${from} -> ${to}${effect ? ` (stock: ${effect})` : ''}`);
     // the page warns before moving a project order to processing while the client has not accepted the final price; it never blocks
     return reply({ ok: true, order: rowToDetail(updated), priceState: updated?.price_state || 'fixed' });
@@ -537,3 +555,6 @@ export async function onRequestPost({ request, env }) {
     return reply({ error: 'Could not update order' }, 500);
   }
 }
+
+export const onRequestGet = (ctx) => withDbTiming(ctx, handleGet);
+export const onRequestPost = (ctx) => withDbTiming(ctx, handlePost);

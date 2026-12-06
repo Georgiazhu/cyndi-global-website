@@ -1,5 +1,9 @@
 import { getAdminSecret, json, readSession } from '../../../_lib/auth.js';
-import { SHOWCASE_ORDER_NO_RE } from '../../../_lib/orders.js';
+import { SHOWCASE_ORDER_NO_RE, isProjectOrderNo } from '../../../_lib/orders.js';
+import { auditStatement } from '../../../_lib/audit.js';
+import { rdxBind } from '../../../_lib/batch-guard.js';
+import { withDbTiming } from '../../../_lib/db-timing.js';
+import { ensureRedemptionSchema } from '../../../_lib/redemption.js';
 import { SHP_IMAGE_TYPES, SHP_LIMITS, shpId, shpLoadForOrder, shpText } from '../../../_lib/shipments.js';
 
 /**
@@ -9,14 +13,16 @@ import { SHP_IMAGE_TYPES, SHP_LIMITS, shpId, shpLoadForOrder, shpText } from '..
  * Storage: R2 (env.MEDIA) only. No D1 fallback and no public R2 URL is ever returned; clients only
  * get the ownership-checked proxy URL (/api/orders/shipment-photo). Keys are server-generated
  * (UUID + extension from the type allowlist) and are never logged or serialized.
+ * Project purchase orders (ORD-, factory to warehouse photos): each photo row is written in one guarded batch with its audit row
+ * (shipment.photo_add); the photo limit is checked again inside the INSERT.
  */
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const SW_ORDER_NO_RE = /^SW-\d{8}-[A-Z0-9]{1,12}$/;
-const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no);
+const isValidOrderNo = (no) => SW_ORDER_NO_RE.test(no) || SHOWCASE_ORDER_NO_RE.test(no) || isProjectOrderNo(no);
 const reply = (data, status = 200) => json(data, status, NO_STORE);
 
-export async function onRequestPost({ request, env }) {
+async function handlePost({ request, env }) {
   if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
   const admin = await readSession(request, await getAdminSecret(env));
   if (!admin) return reply({ error: 'Unauthorized' }, 401);
@@ -56,7 +62,14 @@ export async function onRequestPost({ request, env }) {
 
   const db = env.DB;
   let existing;
+  const isProject = isProjectOrderNo(no);
+  let auditClient = null;
   try {
+    if (isProject) {
+      await ensureRedemptionSchema(db); // audit_log / batch_guard
+      const o = await db.prepare('SELECT client_id FROM orders WHERE order_no = ?1').bind(no).first();
+      auditClient = o?.client_id == null ? null : Number(o.client_id);
+    }
     const parent = await db.prepare('SELECT id FROM shipments WHERE id = ?1 AND order_no = ?2').bind(shipmentId, no).first();
     if (!parent) return reply({ error: 'Shipment not found' }, 404);
     const cnt = await db.prepare('SELECT COUNT(*) AS n FROM shipment_photos WHERE shipment_id = ?1').bind(shipmentId).first();
@@ -90,11 +103,21 @@ export async function onRequestPost({ request, env }) {
       return reply({ error: 'Upload failed', uploaded }, 500);
     }
     try {
-      await db.prepare(
-        `INSERT INTO shipment_photos (shipment_id, r2_key, content_type, file_name, size_bytes, caption, created_by, created_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`
-      ).bind(shipmentId, key, file.type, String(file.name || '').slice(0, 200) || null, file.size, capRes.value,
-        admin.username || null, new Date().toISOString()).run();
+      const at = new Date().toISOString();
+      const room = 'EXISTS (SELECT 1 FROM shipments WHERE id = ?12 AND order_no = ?13) AND (SELECT COUNT(*) FROM shipment_photos WHERE shipment_id = ?12) < ?14';
+      const results = await db.batch([
+        ...(isProject ? [auditStatement(db, {
+          at, actorKind: 'cyndi_admin', actorId: admin.username, clientId: auditClient, entity: 'order', entityId: no, action: 'shipment.photo_add', after: { shipmentId },
+        }, room, [shipmentId, no, SHP_LIMITS.photosPerShipment])] : []),
+        rdxBind(db, `INSERT INTO shipment_photos (shipment_id, r2_key, content_type, file_name, size_bytes, caption, created_by, created_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8
+         WHERE EXISTS (SELECT 1 FROM shipments WHERE id = ?1 AND order_no = ?9) AND (SELECT COUNT(*) FROM shipment_photos WHERE shipment_id = ?1) < ?10`,
+        [shipmentId, key, file.type, String(file.name || '').slice(0, 200) || null, file.size, capRes.value, admin.username || null, at, no, SHP_LIMITS.photosPerShipment]),
+      ]);
+      if (!Number(results[results.length - 1]?.meta?.changes || 0)) {
+        try { await env.MEDIA.delete(key); } catch {}
+        return reply({ error: 'The photo was not added: the shipment changed or the photo limit was reached. Reload and try again.', uploaded }, 409);
+      }
     } catch (e) {
       console.error('admin shipments upload: insert failed', 'shipment', shipmentId, 'file', i, e?.message);
       try { await env.MEDIA.delete(key); } catch {}
@@ -111,3 +134,5 @@ export async function onRequestPost({ request, env }) {
     return reply({ ok: true, uploaded, orderNo: no });
   }
 }
+
+export const onRequestPost = (ctx) => withDbTiming(ctx, handlePost);

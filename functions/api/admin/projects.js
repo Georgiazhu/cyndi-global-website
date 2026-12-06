@@ -8,7 +8,8 @@
 //     previewClientOrder    read-only: can the order be created now, and the approved Shortlist products with colours, sizes and tier prices
 //     createOrderForClient  { projectNo, items:[{productId,colorId,size,qty,note?}], unitPrices?:[{productId,unitPrice}] }  Cyndi creates the order on behalf
 //                           of the client under Gate 1 and Gate 2 (same path as the client's order); the amount is an estimate until a final price is accepted
-//     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}] }  fees of the working copy (409 PRICE_ACCEPTED once accepted)
+//     updateOrderPricing    { orderNo, lines:[{index,setupFee,printFee,decoration}], expectedVersion? }  fees of the working copy, one guarded batch with an audit row
+//                           (409 PRICE_ACCEPTED once accepted, 409 STALE_VERSION when the order changed meanwhile)
 //     sendFinalPrice        { orderNo, shippingCharge, expectedVersion? }  freezes the fees and shipping as an offer for the client admin to accept
 //                           (revise and resend until accepted; every offer is kept)
 //     deleteProject         { projectNo }
@@ -157,7 +158,7 @@ async function handlePost({ request, env }) {
       }
       case 'updateOrderPricing': {
         if (!body.orderNo) return reply({ error: 'orderNo is required' }, 400);
-        out = await adminUpdateOrderPricing(env.DB, body.orderNo, body.lines, who);
+        out = await adminUpdateOrderPricing(env.DB, body.orderNo, body.lines, who, { actorId: sessionUser, expectedVersion: body.expectedVersion });
         break;
       }
       case 'sendFinalPrice': {

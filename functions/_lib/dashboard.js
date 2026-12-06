@@ -156,10 +156,17 @@ function priceLine(catalogue, sku, qty, setupFee = 0, printFee = 0, decoration =
   return { unitPrice, setupFee: round2(setup), printFee: round2(print), decoration: text(decoration, 40), lineTotal };
 }
 
-function orderNoForProject(db, projectNo) {
+/**
+ * The next order number of a project: ORD-<yy>-<project sequence>-NN. The year is the one in the PROJECT number (PRJ-26-014 gives ORD-26-014-NN
+ * even when the order is placed in 2027), so the orders of a project stay grouped under it. Only a malformed project number takes the year of `at`.
+ */
+function orderNoForProject(db, projectNo, at = new Date()) {
   return (async () => {
-    const suffix = String(projectNo || '').split('-').pop();
-    const prefix = `ORD-26-${suffix}-`;
+    const parts = String(projectNo || '').split('-');
+    const suffix = parts.pop();
+    const fromProject = /^\d{2}$/.test(parts[1] || '') ? parts[1] : '';
+    const yy = fromProject || String(at.getUTCFullYear() % 100).padStart(2, '0');
+    const prefix = `ORD-${yy}-${suffix}-`;
     const rows = await db.prepare('SELECT order_no FROM orders WHERE order_no LIKE ?1').bind(`${prefix}%`).all();
     let seq = 0;
     for (const r of rows.results || []) {
@@ -636,7 +643,7 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
     const gate = await checkOrderGates(db, projectNo, clientId);
     const built = await buildOrderLines(db, { projectNo, clientId, items, unitPrices });
     const { snapshot, pieces, goods: total } = built;
-    const orderNo = await orderNoForProject(db, projectNo);
+    const orderNo = await orderNoForProject(db, projectNo, new Date(ts));
     const itemsJson = JSON.stringify(snapshot);
     // ?1 project, ?2 client, ?3 revision, ?4 hash, ?9 the items of the new order. The same text is the guard and the WHERE of the INSERT.
     const gates = `EXISTS (SELECT 1 FROM client_projects cp WHERE cp.project_no = ?1 AND cp.client_id = ?2 AND cp.phase IN ('MOCKUP_APPROVED', 'ORDER_CONFIRMED'))
@@ -785,6 +792,18 @@ export async function adminCreateOrderForClient(db, projectNo, unitPrices, admin
     activity: { by: 'Cyndi Global', audience: 'admin' },
   });
 }
+/** Whether Cyndi can create an order for this project now (the same checks as the client), without loading the products: { ready } or { ready: false, code, message }. */
+export async function adminOrderGate(db, projectNo) {
+  await ensureDashboardSchema(db);
+  const row = await adminOrderProject(db, projectNo);
+  try {
+    await checkOrderGates(db, row.project_no, Number(row.client_id));
+    return { ready: true };
+  } catch (e) {
+    if (!e?.code || e.status !== 409) throw e;
+    return { ready: false, code: e.code, message: e.message };
+  }
+}
 /** What the admin dialog shows: whether the order can be created now (the same checks) and the approved products with colours, sizes and tier prices. */
 export async function adminPreviewClientOrder(db, projectNo) {
   await ensureDashboardSchema(db);
@@ -927,8 +946,13 @@ export async function adminCreateOrder() {
   throw Object.assign(new Error('Orders are confirmed by the client after the designs are approved; the quote step will replace this'), { status: 410, code: 'USE_CLIENT_CONFIRM' });
 }
 
-/** Cyndi adds setup / per-piece decoration fees to an existing project order. */
-export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
+/**
+ * Cyndi adds setup / per-piece decoration fees to an existing project order. One guarded batch: the audit row (order.fees) and the UPDATE both
+ * need the order not accepted, the working copy unchanged since it was read and, when the page sends it, the price version it showed. A client
+ * accepting (or another save) in between leaves nothing written and the answer is 409 (PRICE_ACCEPTED or STALE_VERSION).
+ * `opts`: { actorId (the admin login for the audit row), expectedVersion }.
+ */
+export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opts = {}) {
   await ensureDashboardSchema(db);
   const row = await db.prepare('SELECT * FROM orders WHERE order_no = ?1').bind(orderNo).first();
   if (!row) throw Object.assign(new Error('Order not found'), { status: 404 });
@@ -939,8 +963,11 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
   if (['M3', 'M4'].includes(normalizeChannel(row.order_channel))) {
     throw Object.assign(new Error('Personal redemption prices are fixed; only company orders can be repriced'), { status: 403 });
   }
-  if (row.price_state === 'accepted') {
-    throw Object.assign(new Error('The client accepted this price; it can no longer be edited'), { status: 409, code: 'PRICE_ACCEPTED' });
+  const accepted = () => Object.assign(new Error('The client accepted this price; it can no longer be edited'), { status: 409, code: 'PRICE_ACCEPTED' });
+  if (row.price_state === 'accepted') throw accepted();
+  const expectedVersion = opts.expectedVersion === undefined || opts.expectedVersion === null ? null : Number(opts.expectedVersion);
+  if (expectedVersion !== null && (!Number.isInteger(expectedVersion) || expectedVersion !== Number(row.price_version))) {
+    throw Object.assign(new Error('The price changed meanwhile; reload and check it again'), { status: 409, code: 'STALE_VERSION' });
   }
   const items = shapeOrderItems(row.items_json);
   const updates = Array.isArray(lines) ? lines : [];
@@ -959,23 +986,39 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
   }
   const total = orderTotal(items);
   const original = arrayOf(parseJson(row.items_json, []));
-  await db.prepare('UPDATE orders SET items_json=?1, total=?2, status_updated_at=?3 WHERE order_no=?4').bind(
-    JSON.stringify(items.map((it, i) => {
-      const keep = original[i] && !Array.isArray(original[i]) ? original[i] : {};
-      return {
-        ...(keep.productId ? { productId: keep.productId } : {}), ...(keep.colorId ? { colorId: keep.colorId } : {}), ...(keep.note ? { note: keep.note } : {}),
-        name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
-        unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
-      };
-    })), total, now(), orderNo
-  ).run();
+  const itemsJson = JSON.stringify(items.map((it, i) => {
+    const keep = original[i] && !Array.isArray(original[i]) ? original[i] : {};
+    return {
+      ...(keep.productId ? { productId: keep.productId } : {}), ...(keep.colorId ? { colorId: keep.colorId } : {}), ...(keep.note ? { note: keep.note } : {}),
+      name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
+      unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
+    };
+  }));
+  const ts = now();
+  // ?1 order, ?2 working copy read, ?3 expected version (NULL = not checked)
+  const open = "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND COALESCE(price_state, 'fixed') <> 'accepted' AND items_json = ?2 AND (?3 IS NULL OR price_version = ?3))";
+  const binds = [orderNo, row.items_json, expectedVersion];
+  const res = await db.batch([
+    auditStatement(db, {
+      at: ts, actorKind: 'cyndi_admin', actorId: String(opts.actorId || adminName || 'admin'), clientId: row.client_id == null ? null : Number(row.client_id),
+      entity: 'order', entityId: orderNo, action: 'order.fees',
+      before: { total: round2(row.total) }, after: { total, lines: updates.length },
+    }, open.replace(/\?1/g, '?12').replace(/\?2/g, '?13').replace(/\?3/g, '?14'), binds),
+    rdxBind(db, `UPDATE orders SET items_json = ?4, total = ?5, status_updated_at = ?6 WHERE order_no = ?1 AND COALESCE(price_state, 'fixed') <> 'accepted'
+      AND items_json = ?2 AND (?3 IS NULL OR price_version = ?3)`, [...binds, itemsJson, total, ts]),
+  ]);
+  if (!Number(res[res.length - 1]?.meta?.changes || 0)) {
+    const now2 = await db.prepare('SELECT price_state FROM orders WHERE order_no = ?1').bind(orderNo).first();
+    if (!now2) throw Object.assign(new Error('Order not found'), { status: 404 });
+    if (now2.price_state === 'accepted') throw accepted();
+    throw Object.assign(new Error('The order changed meanwhile; reload and check it again'), { status: 409, code: 'STALE_VERSION' });
+  }
   if (row.project_no) {
     await logActivity(db, row.project_no, adminName, 'order_priced',
       `Cyndi priced ${orderNo} · $${total.toFixed(2)}`, 'admin');
   }
   return { ok: true, orderNo, total };
 }
-
 export async function adminDeleteProject(db, projectNo, adminName, actorId = '') {
   await ensureDashboardSchema(db);
   // Delete only when no order references the project. The check, the audit row and the delete are one batch: when an order appears

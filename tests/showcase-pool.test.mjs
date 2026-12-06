@@ -10,6 +10,7 @@ import {
 import * as dashboard from '../functions/_lib/dashboard.js';
 import { insertLegacyOrder, insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import { ensureClientShowcaseSchema } from '../functions/_lib/client-showcase.js';
+import { ensureRedemptionSchema } from '../functions/_lib/redemption.js';
 // Minimal D1-compatible wrapper over node:sqlite so the real SQL runs in tests.
 function d1(sqlite) {
   return {
@@ -24,6 +25,16 @@ function d1(sqlite) {
         async all() { return { results: sqlite.prepare(sql).all(...this.args) }; },
         async first() { return sqlite.prepare(sql).get(...this.args) || null; },
       };
+    },
+    // db.batch: the statements run in order inside one transaction (all or nothing), like D1
+    async batch(list) {
+      const out = [];
+      sqlite.exec('BEGIN');
+      try {
+        for (const st of list) out.push(await st.run());
+        sqlite.exec('COMMIT');
+      } catch (e) { sqlite.exec('ROLLBACK'); throw e; }
+      return out;
     },
   };
 }
@@ -78,7 +89,8 @@ test('legacy order and pricing flow on the old columns, delivery city on the pro
   ]);
   assert.equal(afterOrder.inventory.find((r) => r.sku === 'BT-08' && r.color === 'Steel').onHand, 12);
   assert.equal(placed.total, 440); // (12 + 8) × $22 base price
-  // Cyndi adds setup / per-piece decoration fees to the final order.
+  // Cyndi adds setup / per-piece decoration fees to the final order (one guarded batch with an audit row, so audit_log must exist).
+  await ensureRedemptionSchema(db);
   const priced = await adminUpdateOrderPricing(db, order.orderNo, [
     { index: 0, setupFee: 50, printFee: 1.5, decoration: 'embroidery' },
   ], 'Cyndi Global');

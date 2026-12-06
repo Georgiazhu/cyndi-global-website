@@ -3,6 +3,10 @@ import { SHOWCASE_ORDER_NO_RE, isProjectOrderNo, isRedemptionOrderNo } from '../
 import { ensureOrderChannelSchema } from '../../_lib/order-channels.js';
 import { statusLabel } from '../../_lib/order-status.js';
 import { shipmentStatusOptions } from '../../_lib/shipment-status.js';
+import { auditStatement } from '../../_lib/audit.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
+import { rdxBind } from '../../_lib/batch-guard.js';
+import { ensureRedemptionSchema } from '../../_lib/redemption.js';
 import {
   SHP_LIMITS, shpId, shpLoadForOrder, shpParseEventFields, shpParseShipmentFields,
 } from '../../_lib/shipments.js';
@@ -18,6 +22,8 @@ import {
  * Security: admin session required; same-origin only (no CORS); no-store; parameterized queries.
  * Every child statement is scoped by the full chain (order -> shipment -> event/photo) because ids
  * are sequential. Nothing here writes the `orders` table (read-only status lookup only).
+ * Project purchase orders (ORD-): every write runs as one guarded batch together with one audit row (shipment.create | update | delete |
+ * event_add | event_update | event_delete | photo_delete); the row exists only when the write took effect. No tracking text goes into it.
  */
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
@@ -62,7 +68,7 @@ async function deleteR2(media, photos) {
   }
 }
 
-export async function onRequestGet({ request, env }) {
+async function handleGet({ request, env }) {
   if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
   if (!await requireAdmin(request, env)) return reply({ error: 'Unauthorized' }, 401);
 
@@ -89,7 +95,7 @@ export async function onRequestGet({ request, env }) {
 
 const OPS = new Set(['create', 'update', 'delete', 'addEvent', 'updateEvent', 'deleteEvent', 'deletePhoto']);
 
-export async function onRequestPost({ request, env }) {
+async function handlePost({ request, env }) {
   if (!env.DB) return reply({ error: 'Database binding is not configured' }, 503);
   const admin = await requireAdmin(request, env);
   if (!admin) return reply({ error: 'Unauthorized' }, 401);
@@ -148,6 +154,19 @@ export async function onRequestPost({ request, env }) {
     const order = await db.prepare('SELECT status, is_test, approval_status FROM orders WHERE order_no = ?1').bind(no).first();
     if (!order) return reply({ error: 'Order not found' }, 404);
 
+    // Audit rows of a project purchase order: written in the same batch, only while `whereSql` (?12, ?13, ...) is true.
+    const isProject = isProjectOrderNo(no);
+    let auditClient = null;
+    if (isProject) {
+      await ensureRedemptionSchema(db); // audit_log / batch_guard
+      const o = await db.prepare('SELECT client_id FROM orders WHERE order_no = ?1').bind(no).first().catch(() => null);
+      auditClient = o?.client_id == null ? null : Number(o.client_id);
+    }
+    const aud = (action, after, whereSql, whereBinds) => (isProject
+      ? [auditStatement(db, { at: now, actorKind: 'cyndi_admin', actorId: admin.username, clientId: auditClient, entity: 'order', entityId: no, action, after }, whereSql, whereBinds)]
+      : []);
+    const changed = (results) => Number(results?.[results.length - 1]?.meta?.changes || 0) > 0;
+
     if (op === 'create') {
       if (isCancelled(order.status)) return reply({ error: 'Cannot add a shipment to a cancelled order' }, 400);
       if (isRedemptionOrderNo(no)) {
@@ -161,26 +180,39 @@ export async function onRequestPost({ request, env }) {
         return reply({ error: `An order can have at most ${SHP_LIMITS.shipmentsPerOrder} shipments` }, 400);
       }
       const f = fields;
-      const res = await db.prepare(
-        `INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, origin, destination, packages,
+      // The limit and "not cancelled" are checked again inside the INSERT, so two staff members cannot go past the limit or add to an order cancelled meanwhile.
+      const createOk = "(SELECT COUNT(*) FROM shipments WHERE order_no = ?12) < ?13 AND EXISTS (SELECT 1 FROM orders WHERE order_no = ?12 AND LOWER(COALESCE(status, '')) <> 'cancelled')";
+      const results = await db.batch([
+        ...aud('shipment.create', { status: f.status }, createOk, [no, SHP_LIMITS.shipmentsPerOrder]),
+        rdxBind(db, `INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, origin, destination, packages,
                                 shipped_at, eta, delivered_at, note, internal_note, created_by, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15)`
-      ).bind(no, f.carrier, f.trackingNo, f.trackingUrl, f.status, f.origin, f.destination, f.packages,
-        f.shippedAt, f.eta, f.deliveredAt, f.note, f.internalNote, admin.username || null, now).run();
-      audit(res?.meta?.last_row_id ?? '?');
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?15
+         WHERE (SELECT COUNT(*) FROM shipments WHERE order_no = ?1) < ?16
+           AND EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND LOWER(COALESCE(status, '')) <> 'cancelled')`,
+        [no, f.carrier, f.trackingNo, f.trackingUrl, f.status, f.origin, f.destination, f.packages,
+          f.shippedAt, f.eta, f.deliveredAt, f.note, f.internalNote, admin.username || null, now, SHP_LIMITS.shipmentsPerOrder]),
+      ]);
+      const created = results[results.length - 1];
+      if (!Number(created?.meta?.changes || 0)) {
+        return reply({ error: 'The shipment was not added: the order changed or the shipment limit was reached. Reload and try again.', shipments: await shpLoadForOrder(db, no, { admin: true }) }, 409);
+      }
+      audit(created?.meta?.last_row_id ?? '?');
       return ok();
     }
 
     if (op === 'update') {
       const f = fields;
-      const res = await db.prepare(
-        `UPDATE shipments SET carrier = ?4, tracking_no = ?5, tracking_url = ?6, status = ?7, origin = ?8,
+      // The audit row goes first and needs the same precondition as the UPDATE (the page's updated_at), so a lost race leaves no row.
+      const results = await db.batch([
+        ...aud('shipment.update', { shipmentId, status: f.status }, 'EXISTS (SELECT 1 FROM shipments WHERE id = ?12 AND order_no = ?13 AND updated_at = ?14)', [shipmentId, no, expectedUpdatedAt]),
+        rdxBind(db, `UPDATE shipments SET carrier = ?4, tracking_no = ?5, tracking_url = ?6, status = ?7, origin = ?8,
                 destination = ?9, packages = ?10, shipped_at = ?11, eta = ?12, delivered_at = ?13, note = ?14,
                 internal_note = ?15, updated_at = ?16
-         WHERE id = ?1 AND order_no = ?2 AND updated_at = ?3`
-      ).bind(shipmentId, no, expectedUpdatedAt, f.carrier, f.trackingNo, f.trackingUrl, f.status, f.origin,
-        f.destination, f.packages, f.shippedAt, f.eta, f.deliveredAt, f.note, f.internalNote, now).run();
-      if (!res?.meta?.changes) {
+         WHERE id = ?1 AND order_no = ?2 AND updated_at = ?3`,
+        [shipmentId, no, expectedUpdatedAt, f.carrier, f.trackingNo, f.trackingUrl, f.status, f.origin,
+          f.destination, f.packages, f.shippedAt, f.eta, f.deliveredAt, f.note, f.internalNote, now]),
+      ]);
+      if (!changed(results)) {
         const exists = await db.prepare('SELECT id FROM shipments WHERE id = ?1 AND order_no = ?2').bind(shipmentId, no).first();
         if (!exists) return reply({ error: 'Shipment not found' }, 404);
         return reply({
@@ -197,8 +229,11 @@ export async function onRequestPost({ request, env }) {
         `SELECT p.id, p.r2_key FROM shipment_photos p JOIN shipments s ON s.id = p.shipment_id
          WHERE s.id = ?1 AND s.order_no = ?2`
       ).bind(shipmentId, no).all();
-      const res = await db.prepare('DELETE FROM shipments WHERE id = ?1 AND order_no = ?2').bind(shipmentId, no).run();
-      if (!res?.meta?.changes) return reply({ error: 'Shipment not found' }, 404);
+      const results = await db.batch([
+        ...aud('shipment.delete', { shipmentId }, 'EXISTS (SELECT 1 FROM shipments WHERE id = ?12 AND order_no = ?13)', [shipmentId, no]),
+        db.prepare('DELETE FROM shipments WHERE id = ?1 AND order_no = ?2').bind(shipmentId, no),
+      ]);
+      if (!changed(results)) return reply({ error: 'Shipment not found' }, 404);
       await deleteR2(env.MEDIA, keys?.results || []);
       audit(shipmentId);
       return ok();
@@ -212,31 +247,47 @@ export async function onRequestPost({ request, env }) {
         return reply({ error: `A shipment can have at most ${SHP_LIMITS.eventsPerShipment} events` }, 400);
       }
       const f = fields;
-      const res = await db.prepare(
-        `INSERT INTO shipment_events (shipment_id, event_time, status, title, description, location, created_by, created_at, updated_at)
-         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8)`
-      ).bind(shipmentId, f.eventTime, f.status, f.title, f.description, f.location, admin.username || null, now).run();
-      audit(res?.meta?.last_row_id ?? '?');
+      const evOk = 'EXISTS (SELECT 1 FROM shipments WHERE id = ?12 AND order_no = ?13) AND (SELECT COUNT(*) FROM shipment_events WHERE shipment_id = ?12) < ?14';
+      const results = await db.batch([
+        ...aud('shipment.event_add', { shipmentId, status: f.status || null }, evOk, [shipmentId, no, SHP_LIMITS.eventsPerShipment]),
+        rdxBind(db, `INSERT INTO shipment_events (shipment_id, event_time, status, title, description, location, created_by, created_at, updated_at)
+         SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?8
+         WHERE EXISTS (SELECT 1 FROM shipments WHERE id = ?1 AND order_no = ?9)
+           AND (SELECT COUNT(*) FROM shipment_events WHERE shipment_id = ?1) < ?10`,
+        [shipmentId, f.eventTime, f.status, f.title, f.description, f.location, admin.username || null, now, no, SHP_LIMITS.eventsPerShipment]),
+      ]);
+      const added = results[results.length - 1];
+      if (!Number(added?.meta?.changes || 0)) {
+        return reply({ error: 'The event was not added: the shipment changed or the event limit was reached. Reload and try again.', shipments: await shpLoadForOrder(db, no, { admin: true }) }, 409);
+      }
+      audit(added?.meta?.last_row_id ?? '?');
       return ok();
     }
 
     if (op === 'updateEvent') {
       const f = fields;
-      const res = await db.prepare(
-        `UPDATE shipment_events SET event_time = ?4, status = ?5, title = ?6, description = ?7, location = ?8, updated_at = ?9
-         WHERE id = ?1 AND shipment_id = ?2 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?3)`
-      ).bind(childId, shipmentId, no, f.eventTime, f.status, f.title, f.description, f.location, now).run();
-      if (!res?.meta?.changes) return reply({ error: 'Event not found' }, 404);
+      const results = await db.batch([
+        ...aud('shipment.event_update', { shipmentId, eventId: childId },
+          'EXISTS (SELECT 1 FROM shipment_events WHERE id = ?12 AND shipment_id = ?13 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?14))', [childId, shipmentId, no]),
+        rdxBind(db, `UPDATE shipment_events SET event_time = ?4, status = ?5, title = ?6, description = ?7, location = ?8, updated_at = ?9
+         WHERE id = ?1 AND shipment_id = ?2 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?3)`,
+        [childId, shipmentId, no, f.eventTime, f.status, f.title, f.description, f.location, now]),
+      ]);
+      if (!changed(results)) return reply({ error: 'Event not found' }, 404);
       audit(childId);
       return ok();
     }
 
     if (op === 'deleteEvent') {
-      const res = await db.prepare(
-        `DELETE FROM shipment_events
+      const results = await db.batch([
+        ...aud('shipment.event_delete', { shipmentId, eventId: childId },
+          'EXISTS (SELECT 1 FROM shipment_events WHERE id = ?12 AND shipment_id = ?13 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?14))', [childId, shipmentId, no]),
+        db.prepare(
+          `DELETE FROM shipment_events
          WHERE id = ?1 AND shipment_id = ?2 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?3)`
-      ).bind(childId, shipmentId, no).run();
-      if (!res?.meta?.changes) return reply({ error: 'Event not found' }, 404);
+        ).bind(childId, shipmentId, no),
+      ]);
+      if (!changed(results)) return reply({ error: 'Event not found' }, 404);
       audit(childId);
       return ok();
     }
@@ -247,11 +298,15 @@ export async function onRequestPost({ request, env }) {
        WHERE id = ?1 AND shipment_id = ?2 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?3)`
     ).bind(childId, shipmentId, no).first();
     if (!photo) return reply({ error: 'Photo not found' }, 404);
-    const res = await db.prepare(
-      `DELETE FROM shipment_photos
+    const results = await db.batch([
+      ...aud('shipment.photo_delete', { shipmentId, photoId: childId },
+        'EXISTS (SELECT 1 FROM shipment_photos WHERE id = ?12 AND shipment_id = ?13 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?14))', [childId, shipmentId, no]),
+      db.prepare(
+        `DELETE FROM shipment_photos
        WHERE id = ?1 AND shipment_id = ?2 AND shipment_id IN (SELECT id FROM shipments WHERE order_no = ?3)`
-    ).bind(childId, shipmentId, no).run();
-    if (!res?.meta?.changes) return reply({ error: 'Photo not found' }, 404);
+      ).bind(childId, shipmentId, no),
+    ]);
+    if (!changed(results)) return reply({ error: 'Photo not found' }, 404);
     await deleteR2(env.MEDIA, [photo]);
     audit(childId);
     return ok();
@@ -260,3 +315,6 @@ export async function onRequestPost({ request, env }) {
     return reply({ error: `Could not ${op}` }, 500);
   }
 }
+
+export const onRequestGet = (ctx) => withDbTiming(ctx, handleGet);
+export const onRequestPost = (ctx) => withDbTiming(ctx, handlePost);
