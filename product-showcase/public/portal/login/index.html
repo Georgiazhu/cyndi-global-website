@@ -69,7 +69,7 @@ const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
 // Only same-origin relative paths are accepted as a post-login destination.
 const nextRaw = params.get('next');
-const next = (nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//')) ? nextRaw : '/portal/dashboard/';
+const next = (nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//')) ? nextRaw : '/showcase/';
 $('#createAccount').href = '/portal/register/?next=' + encodeURIComponent(next);
 const notice = params.get('reset');
 if (notice === '1') {
