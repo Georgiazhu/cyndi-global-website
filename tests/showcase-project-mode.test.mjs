@@ -168,10 +168,11 @@ test('Portal tokens in project mode: soft Out of stock pill with a dot, cool Ima
 });
 test('a product without photographs: the image area is only the "Image pending" tile (no button, role, tabindex, zoom cursor or lightbox); one photo opens without prev / next', { skip }, () => {
   const img = read('src/components/CardImage.jsx');
-  assert.match(img, /if \(!gallery\.length \|\| !src \|\| failedSrc === src\) return <div[^>]*><ProductImage src=\{src\} alt=\{alt\} \/><\/div>/, 'no photographs, or the shown one cannot load: a plain tile');
-  const plain = img.slice(img.indexOf('if (!gallery.length'), img.indexOf('\n', img.indexOf('if (!gallery.length')));
+  assert.match(img, /if \(!shown \|\| failedSrc === shown\) return <div[^>]*><ProductImage[^>]*src=\{shown\}[^>]*><\/div>/, 'no photographs, or the shown one cannot load: a plain tile');
+  const plain = img.slice(img.indexOf('if (!shown'), img.indexOf('\n', img.indexOf('if (!shown')));
   assert.ok(!/button|role=|tabIndex|zoom|onClick/.test(plain), 'the tile has no interaction');
-  assert.match(img, /<button type="button" onClick=\{\(\) => onOpen\?\.\(gallery, 0\)\}[^>]*cursor-zoom-in/, 'with photographs: one button to the lightbox');
+  assert.match(img, /<button type="button" onClick=\{\(\) => onOpen\?\.\(images, currentIndex\)\}[^>]*cursor-zoom-in/, 'with photographs: one button to the lightbox');
+  assert.match(img, /\{hasCarousel && \(/, 'card arrows are shown only when there are several photographs');
   const tile = read('src/components/ProductImage.jsx');
   assert.ok(!/role=|tabIndex|onClick|onKeyDown/.test(tile), 'the Image pending tile never has button semantics');
   for (const f of ['ProductCard', 'CompactProductCard', 'ProjectProductCard']) {
