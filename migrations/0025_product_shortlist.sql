@@ -1,8 +1,8 @@
--- 0025_product_shortlist.sql — PART A of 3 (new tables only; the old line table is not touched).
+-- 0025_product_shortlist.sql — PART A of 3 (new table only; the old line table is not touched).
 -- New ordering flow: the Shortlist holds PRODUCTS only (optional note per product). Colours, sizes and quantities are
--- chosen later, when a purchase order is placed. The line table is rebuilt in part C; this part prepares two tables:
+-- chosen later, when a purchase order is placed. The line table is rebuilt in part C. This part creates
 --   selection_line_archive    read-only copy of every old variant row (colour, size, qty, note): nothing is lost.
---   selection_sheet_lines_v2  the product-level lines, filled by 0025_product_shortlist_copy.sql, swapped in by part C.
+-- The copy file (B) fills it and builds the product-level lines in a temporary table; part C swaps them in.
 -- Paste order:  A -> copy (B) -> deploy the code -> copy (B) again -> C (0025_product_shortlist_finish.sql).
 -- RE-RUNNABLE: every statement is CREATE ... IF NOT EXISTS. Additive: the code that is live today keeps working.
 -- Never use `wrangler d1 ... --remote` or `migrations apply` for this project.
@@ -24,21 +24,10 @@ CREATE TABLE IF NOT EXISTS selection_line_archive (
   archived_at TEXT NOT NULL,
   PRIMARY KEY (project_no, line_no)
 );
-CREATE TABLE IF NOT EXISTS selection_sheet_lines_v2 (
-  project_no TEXT NOT NULL REFERENCES selection_sheets(project_no) ON DELETE CASCADE,
-  line_no    INTEGER NOT NULL CHECK (line_no >= 1),
-  product_id TEXT NOT NULL,
-  note       TEXT NOT NULL DEFAULT '' CONSTRAINT sel_line_note CHECK (length(note) <= 300),
-  PRIMARY KEY (project_no, line_no),
-  UNIQUE (project_no, product_id)
-);
 -- VERIFICATION (read-only). Every row must have found = expected.
-SELECT 'A tables' AS check_name, COUNT(*) AS found, 2 AS expected
-  FROM sqlite_master WHERE type = 'table' AND name IN ('selection_line_archive', 'selection_sheet_lines_v2')
+SELECT 'A archive table' AS check_name, COUNT(*) AS found, 1 AS expected
+  FROM sqlite_master WHERE type = 'table' AND name = 'selection_line_archive'
 UNION ALL
 SELECT 'A archive columns', COUNT(*), 8
   FROM pragma_table_info('selection_line_archive')
-  WHERE name IN ('project_no', 'line_no', 'product_id', 'color_id', 'size', 'qty', 'note', 'archived_at')
-UNION ALL
-SELECT 'A product line columns', COUNT(*), 4
-  FROM pragma_table_info('selection_sheet_lines_v2') WHERE name IN ('project_no', 'line_no', 'product_id', 'note');
+  WHERE name IN ('project_no', 'line_no', 'product_id', 'color_id', 'size', 'qty', 'note', 'archived_at');

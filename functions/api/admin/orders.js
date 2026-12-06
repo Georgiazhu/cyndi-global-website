@@ -7,6 +7,7 @@ import { invClassifyError, invStockEffect, invTransitionStatements } from '../..
 import { auditClientIdForCustomer, auditStatement } from '../../_lib/audit.js';
 import { rdxBind } from '../../_lib/batch-guard.js';
 import { ensureRedemptionSchema } from '../../_lib/redemption.js';
+import { ensureOrderPricingSchema } from '../../_lib/order-pricing-schema.js';
 import {
   CHANNELS, allowedNextStatuses, ensureOrderChannelSchema, isPersonalChannel,
   normalizeChannel, channelLabel,
@@ -147,6 +148,8 @@ function rowToDetail(row) {
     itemCount: row.item_count,
     total: row.total,
     currency: itemsCurrency(items),
+    // project orders of the new flow: the client accepts Cyndi's final price; 'fixed' = an older order or another flow
+    priceState: row.price_state || 'fixed',
   };
 }
 
@@ -158,7 +161,7 @@ const DETAIL_SQL = `SELECT o.order_no, o.customer_name, o.customer_email, o.cust
                            o.reviewed_by, o.reviewed_at, o.review_note, o.is_test, o.pending_expires_at,
                            o.shipping_name, o.shipping_email, o.shipping_phone, o.shipping_country_code,
                            o.shipping_state, o.shipping_city, o.shipping_postal_code,
-                           o.shipping_address_line1, o.shipping_address_line2,
+                           o.shipping_address_line1, o.shipping_address_line2, o.price_state,
                            c.email AS account_email, c.username AS account_username, c.display_name AS account_display_name,
                            c.status AS account_status, cl.code AS client_code, cl.name AS client_name
                     FROM orders o
@@ -180,6 +183,7 @@ export async function onRequestGet({ request, env }) {
   if (!await requireAdmin(request, env)) return reply({ error: 'Unauthorized' }, 401);
 
   await ensureOrderChannelSchema(env.DB);
+  await ensureOrderPricingSchema(env.DB);
   const params = new URL(request.url).searchParams;
 
   // ---- One order ----
@@ -395,6 +399,7 @@ export async function onRequestPost({ request, env }) {
   const admin = await requireAdmin(request, env);
   if (!admin) return reply({ error: 'Unauthorized' }, 401);
   await ensureOrderChannelSchema(env.DB);
+  await ensureOrderPricingSchema(env.DB);
   await ensureRedemptionSchema(env.DB); // claims / audit_log / batch_guard (0019), created if missing
 
   const parsed = await readJsonBody(request);
@@ -525,7 +530,8 @@ export async function onRequestPost({ request, env }) {
     }
 
     console.log(`admin orders: ${admin.username} changed ${no} ${from} -> ${to}${effect ? ` (stock: ${effect})` : ''}`);
-    return reply({ ok: true, order: rowToDetail(updated) });
+    // the page warns before moving a project order to processing while the client has not accepted the final price; it never blocks
+    return reply({ ok: true, order: rowToDetail(updated), priceState: updated?.price_state || 'fixed' });
   } catch (e) {
     console.error('admin orders: update', e?.message);
     return reply({ error: 'Could not update order' }, 500);

@@ -1,13 +1,22 @@
 -- 0025_product_shortlist_copy.sql — PART B of 3 (data copy: old variant lines -> archive + product-level lines).
 -- Paste ONLY after part A. Paste the whole file; run it again right after the deploy (it picks up drafts that were edited
 -- meanwhile). It writes only the two new tables; selection_sheet_lines, sheets, mockups and orders are not changed.
--- RE-RUNNABLE until part C. After part C the old columns are gone: every statement then fails at once with
--- "no such column" and writes nothing (that is the expected answer; do not paste this file after C).
+-- RE-RUNNABLE until part C. After part C the old columns are gone: the FIRST statement then fails with "no such column"
+-- and nothing is written (that is the expected answer; do not paste this file after C).
+-- It creates the temporary table selection_sheet_lines_v2 (the product-level lines); part C swaps it in and drops it.
 -- Rules: one product line per (project, product); line_no = the smallest old line_no of that product; the note is the note of
 -- the first non-empty old line (by line_no), else ''; every old row (with its colour, size, qty) goes to the archive.
 -- Never use `wrangler d1 ... --remote` or `migrations apply` for this project.
-DELETE FROM selection_line_archive WHERE (SELECT COUNT(qty) FROM selection_sheet_lines) >= 0;
-DELETE FROM selection_sheet_lines_v2 WHERE (SELECT COUNT(qty) FROM selection_sheet_lines) >= 0;
+DELETE FROM selection_line_archive WHERE (SELECT COUNT(l0.qty) FROM selection_sheet_lines l0) >= 0;
+CREATE TABLE IF NOT EXISTS selection_sheet_lines_v2 (
+  project_no TEXT NOT NULL REFERENCES selection_sheets(project_no) ON DELETE CASCADE,
+  line_no    INTEGER NOT NULL CHECK (line_no >= 1),
+  product_id TEXT NOT NULL,
+  note       TEXT NOT NULL DEFAULT '' CONSTRAINT sel_line_note CHECK (length(note) <= 300),
+  PRIMARY KEY (project_no, line_no),
+  UNIQUE (project_no, product_id)
+);
+DELETE FROM selection_sheet_lines_v2;
 INSERT INTO selection_line_archive (project_no, line_no, product_id, color_id, size, qty, note, archived_at)
   SELECT project_no, line_no, product_id, color_id, size, qty, note, strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
   FROM selection_sheet_lines;

@@ -1,8 +1,11 @@
 -- 0025_product_shortlist_finish.sql — PART C of 3 (swap: the line table gets the product-level shape).
 -- Paste ONLY after: A, the copy file (run it once more right after the deploy), and the deploy of the new code.
 -- Paste this file ONCE, then run the verification. If it reports found = expected, do not paste it again.
--- The FIRST statement is a guard: on a database that is already migrated it fails with "no such column" and the rest is
--- not executed (stop there, nothing was changed). It also fails when part A was not pasted (no archive table).
+-- The FIRST statement is a guard; when it fails the rest is not executed and nothing is changed:
+--   "no such table: selection_sheet_lines_v2" / "no such column: l0.qty"   already migrated (stop, do not paste again), or the
+--                                         copy file was not pasted (run it, then C); "no such table: selection_line_archive": paste A first
+--   "CHECK constraint failed: batch_guard" the copy is out of date (a draft was edited after it ran): paste the copy file again, then C
+-- It checks that the archive holds every old row and the temporary table one line per (project, product).
 -- No RENAME: SQLite refuses ALTER TABLE ... RENAME while trg_gate1_mockup points at a table that is momentarily missing.
 -- The old table is dropped together with its three freeze triggers (recreated below, same text as 0021b); the sheets'
 -- revision and content_hash are NOT touched, so confirmed sheets keep their mockup binding (Gate 1, Gate 2).
@@ -14,9 +17,16 @@
 --   INSERT INTO selection_sheet_lines (project_no, line_no, product_id, color_id, size, qty, note)
 --     SELECT project_no, line_no, product_id, color_id, size, qty, note FROM selection_line_archive;
 --   (and the three trg_selection_lines_frozen_* triggers of 0021b); products added after the swap have no archive row.
-INSERT INTO selection_line_archive (project_no, line_no, product_id, color_id, size, qty, note, archived_at)
-  SELECT project_no, line_no, product_id, color_id, size, qty, note, archived_at FROM selection_line_archive
-  WHERE (SELECT COUNT(qty) FROM selection_sheet_lines) < 0;
+INSERT INTO batch_guard (ok) SELECT 0
+  WHERE (SELECT COUNT(l0.qty) FROM selection_sheet_lines l0) <> (SELECT COUNT(*) FROM selection_line_archive)
+    OR (SELECT COUNT(*) FROM selection_sheet_lines_v2) <> (SELECT COUNT(*) FROM (SELECT DISTINCT project_no, product_id FROM selection_sheet_lines))
+    OR EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE NOT EXISTS (SELECT 1 FROM selection_line_archive a
+      WHERE a.project_no = l.project_no AND a.line_no = l.line_no AND a.product_id = l.product_id AND a.color_id = l.color_id
+        AND a.size = l.size AND a.qty = l.qty AND a.note = l.note))
+    OR EXISTS (SELECT 1 FROM selection_sheet_lines_v2 v WHERE v.line_no IS NOT (SELECT MIN(l.line_no) FROM selection_sheet_lines l
+        WHERE l.project_no = v.project_no AND l.product_id = v.product_id)
+      OR v.note IS NOT COALESCE((SELECT n.note FROM selection_sheet_lines n WHERE n.project_no = v.project_no AND n.product_id = v.product_id
+        AND n.note <> '' ORDER BY n.line_no LIMIT 1), ''));
 DROP TABLE selection_sheet_lines;
 CREATE TABLE selection_sheet_lines (
   project_no TEXT NOT NULL REFERENCES selection_sheets(project_no) ON DELETE CASCADE,

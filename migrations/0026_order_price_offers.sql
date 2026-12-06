@@ -31,5 +31,5 @@ UNION ALL
 SELECT 'A index', COUNT(*), 1
   FROM sqlite_master WHERE type = 'index' AND name = 'idx_price_offers_order'
 UNION ALL
-SELECT 'A columns', COUNT(*), 16
+SELECT 'A columns', COUNT(*), 15
   FROM pragma_table_info('order_price_offers');
