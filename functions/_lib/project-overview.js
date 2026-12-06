@@ -8,7 +8,7 @@
 import { ensureSelectionSchema } from './selection-schema.js';
 import { listActivity } from './project-activity.js';
 import { projectSteps, projectTasks } from './project-steps.js';
-import { orderProgress } from './order-progress.js';
+import { orderProgress, orderStage } from './order-progress.js';
 import { gate2Summary } from './mockups.js';
 
 export const MAX_PROJECTS = 200;
@@ -47,8 +47,8 @@ async function loadFacts(db, clientId, projectRows) {
     if (r.phase === 'MOCKUP_APPROVED' || r.phase === 'ORDER_CONFIRMED') facts.get(r.project_no).gate2 = await gate2Summary(db, r.project_no);
   }
   try {
-    each(await rows(db, "SELECT project_no, status, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%' GROUP BY project_no, status", clientId),
-      (f, r) => { f.order = true; f.orderStatus[String(r.status || 'confirmed').toLowerCase()] = Number(r.n) || 0; });
+    each(await rows(db, "SELECT project_no, status, price_state, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%' GROUP BY project_no, status, price_state", clientId),
+      (f, r) => { f.order = true; const k = orderStage(r.status, r.price_state).key; f.orderStatus[k] = (f.orderStatus[k] || 0) + (Number(r.n) || 0); });
     // Price facts of the live orders: an offer waits for the client admin (Action needed), an estimate or a question waits for Cyndi.
     each(await rows(db, `SELECT project_no, price_state, COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no IS NOT NULL AND order_no LIKE 'ORD-%'
       AND LOWER(COALESCE(status, '')) <> 'cancelled' AND price_state IN ('estimate', 'offered', 'questioned') GROUP BY project_no, price_state`, clientId),

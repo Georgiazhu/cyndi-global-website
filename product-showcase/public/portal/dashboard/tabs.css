@@ -766,3 +766,5 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .mw-comments .tb-picker input[type=file]::file-selector-button{font:inherit;font-size:12px;font-weight:600;border:1px solid var(--line,#E7E9EE);background:#fff;border-radius:999px;padding:4px 12px;cursor:pointer;margin:0}
 .mw-comments .tb-picker .tb-hint{flex:1 1 100%;white-space:normal;overflow-wrap:anywhere}
 .mw-comments .tb-pickedlist{flex:1 1 100%}
+
+.ps-stage{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 6px}.ps-stage-note{font-size:11px;color:var(--muted,#6B7280)}

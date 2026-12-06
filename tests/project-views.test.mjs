@@ -734,11 +734,11 @@ test('wording: Action needed / Pending Cyndi everywhere a status is named (badge
 const ORDERS = (over = {}) => ({
   project: { projectNo: 'PRJ-26-004', title: 'Kit four' }, access: { lines: true, money: true }, progress: { label: 'Shipped \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 1 },
   orders: [
-    { orderNo: 'ORD-26-004-01', status: 'delivered', statusLabel: 'Delivered', createdAt: '2026-03-02', updatedAt: '2026-03-20', pieces: 30, placedBy: { by: 'client', name: 'Mia Chen' }, shipments: [],
+    { orderNo: 'ORD-26-004-01', status: 'delivered', statusLabel: 'Delivered', stage: { key: 'delivered', label: 'Delivered', tone: 'ok' }, createdAt: '2026-03-02', updatedAt: '2026-03-20', pieces: 30, placedBy: { by: 'client', name: 'Mia Chen' }, shipments: [],
       shipTo: { name: 'HRT Austin', address1: '1 Main St', address2: '', city: 'Austin', state: 'TX', postalCode: '78701', countryCode: 'US' },
       lines: [{ name: 'Hoodie <b>x</b>', sku: 'HD-1', color: 'Black', size: 'M', qty: 30, decoration: 'Embroidery', unitPrice: 20, setupFee: 50, printFee: 1.5, additionalFee: 5, lineTotal: 700 }],
       totals: { goods: 600, setupFees: 50, printFees: 45, additionalFees: 5, total: 700 } },
-    { orderNo: 'ORD-26-004-02', status: 'shipped', statusLabel: 'Shipped', createdAt: '2026-03-05', updatedAt: '2026-03-21', pieces: 10, placedBy: { by: 'cyndi', name: 'Cyndi Global' }, shipments: [], shipment: { count: 1, carrier: 'DHL', status: 'in_transit', statusLabel: 'In transit' }, shipTo: null,
+    { orderNo: 'ORD-26-004-02', status: 'shipped', statusLabel: 'Shipped', stage: { key: 'shipped', label: 'Shipped', tone: 'cyndi' }, createdAt: '2026-03-05', updatedAt: '2026-03-21', pieces: 10, placedBy: { by: 'cyndi', name: 'Cyndi Global' }, shipments: [], shipment: { count: 1, carrier: 'DHL', status: 'in_transit', statusLabel: 'In transit' }, shipTo: null,
       lines: [{ name: 'Tote', sku: 'TB-2', color: 'Natural', size: 'OS', qty: 10, decoration: '', unitPrice: 5, setupFee: 0, printFee: 0, additionalFee: 0, lineTotal: 50 }],
       totals: { goods: 50, setupFees: 0, printFees: 0, additionalFees: 0, total: 50 } },
   ], ...over,
@@ -753,7 +753,7 @@ const cards = (ctx) => allNodes(ctx.project).filter((n) => n.hasClass('ps-ocard'
 test('Purchase order step with orders: one progress line, one card per order (newest first, cancelled greyed at the end); a card expands to lines, per-line fees, totals and shipments', async () => {
   const calls = [];
   const data = ORDERS();
-  data.orders.push({ ...data.orders[1], orderNo: 'ORD-26-004-03', status: 'cancelled', statusLabel: 'Cancelled', createdAt: '2026-03-09', shipment: null });
+  data.orders.push({ ...data.orders[1], orderNo: 'ORD-26-004-03', status: 'cancelled', statusLabel: 'Cancelled', stage: { key: 'cancelled', label: 'Cancelled', tone: 'grey' }, createdAt: '2026-03-09', shipment: null });
   const ctx = await orderPage(ADMIN, data);
   ctx.sandbox.openOrderForm = (no) => calls.push(no);
   ctx.P.go('PRJ-26-004', 'order'); await flush();
@@ -1028,9 +1028,10 @@ test('New order drawer: when the server still refuses (Gate 2 closed in the mean
 });
 
 // ---------------------------------------------------------------- price states of an order
+const STAGE_OF = { estimate: { key: 'pricing_pending', label: 'Pricing pending', tone: 'cyndi' }, offered: { key: 'final_ready', label: 'Final price ready', tone: 'action' }, questioned: { key: 'questioned', label: 'Price questioned', tone: 'cyndi' }, accepted: { key: 'accepted', label: 'Price accepted', tone: 'ok' } };
 const PRICED = (state, extra = {}) => {
   const o = ORDERS();
-  o.orders = [{ ...o.orders[1], status: 'confirmed', statusLabel: 'Confirmed', shipment: null, quote: { state, ...extra.quote },
+  o.orders = [{ ...o.orders[1], status: 'confirmed', statusLabel: STAGE_OF[state].label, stage: STAGE_OF[state], shipment: null, quote: { state, ...extra.quote },
     totals: extra.totals || { goods: 50, setupFees: 0, printFees: 0, additionalFees: 0, shipping: null, total: 50 } }];
   o.ordering = { phase: 'ORDER_CONFIRMED', completed: false, canOrder: true, canComplete: true, pieces: { ordered: 10 }, products: PRODUCTS };
   return o;
@@ -1038,7 +1039,7 @@ const PRICED = (state, extra = {}) => {
 const openFirst = async (ctx) => { click(allNodes(cards(ctx)[0]).filter((n) => n.hasClass('ps-ocard-head'))[0]); await flush(); };
 test('price states: an estimate shows the Estimate pill, "Estimated total", "Shipping: To be confirmed", the estimate note and "Pricing pending"', async () => {
   const ctx = await orderPage(ADMIN, PRICED('estimate', { quote: { stateLabel: 'Pending Cyndi', estimate: true } }));
-  assert.match(texts(cards(ctx)[0]), /ORD-26-004-02.*Confirmed.*Estimate.*10 pcs.*Est\. \$50\.00.*Pricing pending/);
+  assert.match(texts(cards(ctx)[0]), /ORD-26-004-02.*Pricing pending.*10 pcs.*Est\. \$50\.00/);
   await openFirst(ctx);
   const t = texts(cards(ctx)[0]);
   assert.match(t, /Products\$50\.00ShippingTo be confirmedEstimated total\$50\.00/);
@@ -1083,7 +1084,7 @@ test('price states: a final price ready asks the client admin to accept (dialog 
 });
 test('price states: questioned shows Pending Cyndi with the reason (as text); accepted shows "Order total", the shipping and "Price accepted on <date> by <name>"', async () => {
   const q = await orderPage(ADMIN, PRICED('questioned', { quote: { stateLabel: 'Pending Cyndi', estimate: true, question: { reason: 'Too <b>high</b>', at: '2026-03-06T10:00:00Z', version: 1 } } }));
-  assert.match(texts(cards(q)[0]), /Pending Cyndi.*Pricing pending/);
+  assert.match(texts(cards(q)[0]), /Price questioned/);
   await openFirst(q);
   assert.match(texts(cards(q)[0]), /You questioned the final price\..*Your reason: Too <b>high<\/b>/);
   assert.equal(allNodes(q.project).filter((n) => n.tag === 'b' && n.textContent === 'high').length, 0);

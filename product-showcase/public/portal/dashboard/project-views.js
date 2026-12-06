@@ -193,8 +193,14 @@
   }
 
   // ---------- Purchase order step: one progress card, an order card per order (expands to lines and shipments), New order in a drawer ----------
-  var ORDER_PILL = { delivered: 'pill green', cancelled: 'pill tb-muted' };
-  function orderPill(o) { return h('span', { class: 'ps-st ' + (ORDER_PILL[o.status] || 'pill ps-pill-cyndi'), text: o.statusLabel || o.status }); }
+  // One combined status pill per order (the server computes the stage from the order status and the price state; "Confirmed" is never shown).
+  var TONE_CLASS = { cyndi: 'pill ps-pill-cyndi', action: 'pill ps-pill-action', ok: 'pill green', grey: 'pill tb-muted' };
+  function stageOf(o) { var g = o.stage; return g && typeof g === 'object' && g.label ? g : { key: '', label: o.statusLabel || o.status || '', tone: 'cyndi' }; }
+  function orderPill(o) {
+    var g = stageOf(o);
+    var pill = h('span', { class: 'ps-st ' + (TONE_CLASS[g.tone] || TONE_CLASS.cyndi), text: g.label });
+    return g.note ? h('span', { class: 'ps-stage' }, [pill, h('span', { class: 'ps-stage-note', text: g.note })]) : pill;
+  }
   function usd(n) { return (Number(n) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function placedText(o) { var b = o.placedBy || {}; return b.by === 'cyndi' ? 'Cyndi Global, on your behalf' : (b.name || 'Your company'); }
   function loadOrders(no) {
@@ -215,13 +221,21 @@
     return {
       orders: live.length,
       ordered: live.reduce(function (n, o) { return n + (Number(o.pieces) || 0); }, 0),
-      shipped: live.filter(function (o) { return o.status === 'shipped'; }).length,
-      delivered: live.filter(function (o) { return o.status === 'delivered'; }).length
+      shipped: live.filter(function (o) { return stageOf(o).key === 'shipped' || stageOf(o).key === 'in_transit'; }).length,
+      delivered: live.filter(function (o) { return stageOf(o).key === 'delivered'; }).length,
+      pricing: live.filter(function (o) { return stageOf(o).key === 'pricing_pending'; }).length,
+      ready: live.filter(function (o) { return stageOf(o).key === 'final_ready'; }).length,
+      questioned: live.filter(function (o) { return stageOf(o).key === 'questioned'; }).length,
+      production: live.filter(function (o) { return stageOf(o).key === 'in_production'; }).length
     };
   }
   function progressText(g) {
     if (!g.orders) return 'No orders yet';
     var parts = [plural(g.orders, 'order', 'orders')];
+    if (g.pricing) parts.push(g.pricing + ' pricing pending');
+    if (g.ready) parts.push(g.ready + ' final price ready');
+    if (g.questioned) parts.push(g.questioned + ' price questioned');
+    if (g.production) parts.push(g.production + ' in production');
     if (g.shipped) parts.push(g.shipped + ' shipped');
     if (g.delivered) parts.push(g.delivered + ' delivered');
     parts.push(plural(g.ordered, 'piece', 'pieces') + ' ordered');
@@ -255,14 +269,6 @@
   // ---- price state of an order (estimate -> final price offered by Cyndi -> accepted / questioned) ----
   var ESTIMATE_NOTE = 'Shipping and other charges will be confirmed by Cyndi. This total is an estimate.';
   function quoteOf(o) { return o.quote && typeof o.quote === 'object' ? o.quote : { state: 'fixed', stateLabel: '', estimate: false }; }
-  function pricePill(o) {
-    var q = quoteOf(o);
-    if (q.state === 'estimate') return h('span', { class: 'ps-st pill ps-pill-estimate', text: 'Estimate' });
-    if (q.state === 'offered') return h('span', { class: 'ps-st pill ' + (can('order.confirm') ? 'ps-pill-action' : 'ps-pill-cyndi'), text: 'Final price ready' });
-    if (q.state === 'questioned') return h('span', { class: 'ps-st pill ps-pill-cyndi', text: 'Pending Cyndi' });
-    if (q.state === 'accepted') return h('span', { class: 'ps-st pill green', text: 'Price accepted' });
-    return null;
-  }
   function cardAmount(o) {
     var q = quoteOf(o), t = o.totals;
     if (!t) return null;
@@ -276,9 +282,8 @@
     var meta = [h('span', { text: 'Placed ' + o.createdAt }), h('span', { text: placedText(o) })];
     var ship = shipmentLine(o);
     if (ship) meta.push(h('span', { class: 'ps-ocard-ship', text: ship }));
-    var top = [h('b', { class: 'ps-ocard-no', text: o.orderNo }), orderPill(o), pricePill(o), h('span', { class: 'ps-ocard-pcs', text: plural(Number(o.pieces) || 0, 'pc', 'pcs') })];
+    var top = [h('b', { class: 'ps-ocard-no', text: o.orderNo }), orderPill(o), h('span', { class: 'ps-ocard-pcs', text: plural(Number(o.pieces) || 0, 'pc', 'pcs') })];
     if (money && o.totals) top.push(h('span', { class: 'ps-ocard-amt', text: cardAmount(o) }));
-    if (quoteOf(o).state === 'estimate' || quoteOf(o).state === 'questioned') meta.push(h('span', { class: 'ps-ocard-pricing', text: 'Pricing pending' }));
     var inner = [h('div', { class: 'ps-ocard-top' }, top), h('div', { class: 'ps-ocard-meta' }, meta)];
     var head;
     if (canOpen) {

@@ -8,7 +8,7 @@ import { onRequestGet as photoGet } from '../functions/api/orders/shipment-photo
 import { PRICE_KEY_RE } from '../functions/_lib/client-scope.js';
 import { capsForRole } from '../functions/_lib/capabilities.js';
 import { auditWrite } from '../functions/_lib/audit.js';
-import { orderProgress } from '../functions/_lib/order-progress.js';
+import { orderProgress, orderStage } from '../functions/_lib/order-progress.js';
 import { getProjectOrders } from '../functions/_lib/project-orders.js';
 import { listClientProjects } from '../functions/_lib/project-overview.js';
 import * as cOrders from '../functions/api/client/projects/[projectNo]/orders.js';
@@ -43,7 +43,7 @@ test('admin: every ORD- order of the project, oldest first, with lines, the thre
   assert.deepEqual(body.orders.map((o) => o.orderNo), ['ORD-26-001-01', 'ORD-26-001-02']);
   assert.deepEqual(body.access, { lines: true, money: true });
   const [one, two] = body.orders;
-  assert.equal(one.status, 'confirmed'); assert.equal(one.statusLabel, 'Confirmed'); assert.equal(one.pieces, 40); assert.equal(one.createdAt, '2026-03-02');
+  assert.equal(one.status, 'confirmed'); assert.equal(one.statusLabel, 'Price accepted'); assert.equal(one.stage.key, 'accepted'); assert.equal(one.pieces, 40); assert.equal(one.createdAt, '2026-03-02');
   assert.deepEqual(one.placedBy, { by: 'client', name: 'Mia Chen' });
   assert.deepEqual(two.placedBy, { by: 'cyndi', name: 'Cyndi Global' });
   assert.equal(two.status, 'shipped');
@@ -51,7 +51,7 @@ test('admin: every ORD- order of the project, oldest first, with lines, the thre
   assert.deepEqual(one.totals, { goods: 650, setupFees: 50, printFees: 45, additionalFees: 0, total: 700 });
   assert.equal(one.shipTo.city, 'Austin');
   assert.deepEqual(one.shipments, []);
-  assert.deepEqual(body.progress, { label: 'Confirmed \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 });
+  assert.deepEqual(body.progress, { label: 'Price accepted \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 });
   const text = JSON.stringify(body);
   assert.ok(!text.includes('Mug') && !text.includes('Secret') && !text.includes('ops-a'), 'no catalog order, no other company, no admin login');
 });
@@ -90,21 +90,37 @@ test('a project with no order answers an empty list and no progress; the handler
   assert.ok(src.indexOf("requireClientCapability(request, env, 'shortlist.view')") < src.indexOf('env.DB'));
   assert.match(src, /withDbTiming\(/);
 });
-test('order progress label: none, one order per status, several orders aggregated, cancelled ignored unless all are cancelled', () => {
+test('order stage: one combined status from the order status and the price state; never "Confirmed"', () => {
+  const S = (st, ps) => orderStage(st, ps);
+  const flow = [['confirmed', 'estimate', 'Pricing pending', 'cyndi'], ['confirmed', 'offered', 'Final price ready', 'action'], ['confirmed', 'questioned', 'Price questioned', 'cyndi'],
+    ['confirmed', 'accepted', 'Price accepted', 'ok'], ['processing', 'accepted', 'In production', 'cyndi'], ['shipped', 'accepted', 'Shipped', 'cyndi'],
+    ['in_transit', 'accepted', 'In transit', 'cyndi'], ['delivered', 'accepted', 'Delivered', 'ok'], ['cancelled', 'accepted', 'Cancelled', 'grey']];
+  for (const [st, ps, label, tone] of flow) { const g = S(st, ps); assert.deepEqual([g.label, g.tone, g.note], [label, tone, undefined], `${st}/${ps}`); }
+  assert.equal(S('cancelled', 'estimate').label, 'Cancelled', 'cancelled wins over the price');
+  assert.deepEqual(S('shipped', 'estimate'), { key: 'shipped', label: 'Shipped', tone: 'cyndi', note: 'price pending' }, 'production/shipping wins, with a secondary note');
+  assert.equal(S('delivered', 'offered').note, 'price pending'); assert.equal(S('processing', 'questioned').note, 'price pending');
+  assert.equal(S('processing', 'accepted').note, undefined);
+  for (const st of ['confirmed', 'pending', '', null, 'weird']) { assert.equal(S(st, 'fixed').label, 'Price accepted', `an older order (${st}) is never "Confirmed"`); assert.equal(S(st, undefined).label, 'Price accepted'); }
+  assert.equal(S('shipped', 'fixed').label, 'Shipped'); assert.equal(S('shipped', 'fixed').note, undefined);
+});
+test('order progress label (project list, header): none, one order per stage, several orders aggregated, cancelled ignored unless all are cancelled', () => {
   const L = (m) => (orderProgress(m) || {}).label;
   assert.equal(orderProgress({}), null);
-  assert.equal(L({ confirmed: 1 }), 'Order confirmed');
-  assert.equal(L({ pending: 1 }), 'Order confirmed');
-  assert.equal(L({ processing: 1 }), 'Order confirmed \u00b7 Processing');
-  assert.equal(L({ shipped: 1 }), 'Order confirmed \u00b7 Shipped');
-  assert.equal(L({ in_transit: 1 }), 'Order confirmed \u00b7 Shipped');
-  assert.equal(L({ delivered: 1 }), 'Order confirmed \u00b7 Delivered');
+  assert.equal(L({ pricing_pending: 1 }), 'Pricing pending');
+  assert.equal(L({ final_ready: 1 }), 'Final price ready');
+  assert.equal(L({ questioned: 1 }), 'Price questioned');
+  assert.equal(L({ accepted: 1 }), 'Price accepted');
+  assert.equal(L({ in_production: 1 }), 'In production');
+  assert.equal(L({ shipped: 1 }), 'Shipped');
+  assert.equal(L({ in_transit: 1 }), 'In transit');
+  assert.equal(L({ delivered: 1 }), 'Delivered');
   assert.equal(L({ cancelled: 2 }), 'Order cancelled');
-  assert.equal(L({ shipped: 1, cancelled: 1 }), 'Order confirmed \u00b7 Shipped', 'a cancelled order does not count');
+  assert.equal(L({ shipped: 1, cancelled: 1 }), 'Shipped', 'a cancelled order does not count');
   assert.equal(L({ shipped: 2, delivered: 1 }), 'Shipped \u00b7 2 of 3 orders');
-  assert.equal(L({ confirmed: 1, delivered: 2 }), 'Confirmed \u00b7 1 of 3 orders', 'the least advanced order sets the stage');
+  assert.equal(L({ pricing_pending: 1, delivered: 2 }), 'Pricing pending \u00b7 1 of 3 orders', 'the least advanced order sets the stage');
   assert.equal(L({ delivered: 2 }), 'Delivered \u00b7 2 of 2 orders');
-  assert.equal(L({ weird: 1 }), 'Order confirmed', 'an unknown status counts as confirmed');
+  assert.equal(L({ weird: 1 }), 'Price accepted', 'an unknown stage never reads Confirmed');
+  assert.ok(!/confirmed/i.test(L({ accepted: 1, in_production: 1 })));
 });
 test('project list and detail carry orderProgress (status only, no amounts) for every role with project access; a project without orders has none; same statement count', async () => {
   const w = await world();
@@ -112,7 +128,7 @@ test('project list and detail carry orderProgress (status only, no amounts) for 
     const caps = capsForRole({ admin: 'client_admin', viewer: 'client_viewer', designer: 'client_designer' }[who]);
     const out = await listClientProjects(w.db, { clientId: CLIENT_A, caps, companyName: 'A' });
     const p = out.projects.find((x) => x.projectNo === w.projectNo);
-    assert.deepEqual(p.orderProgress, { label: 'Confirmed \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 }, who);
+    assert.deepEqual(p.orderProgress, { label: 'Price accepted \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 }, who);
     assert.deepEqual([...keysOf(out)].filter((k) => PRICE_KEY_RE.test(k)), [], `${who}: no price key`);
   }
   const empty = await selHttpWorld();

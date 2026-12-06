@@ -14,7 +14,7 @@
 //   order.view AND price.view:                           + unit price, per-line fees (setup, print per piece, additional), line totals, order totals
 // Scope: the caller's company (client_id) and the project's ORD- orders only. Cancelled orders are listed (status Cancelled).
 import { onBehalfMarkers } from './dashboard.js';
-import { ORDER_STATUS_LABEL as STATUS_LABEL, lowerStatus, orderProgress } from './order-progress.js';
+import { lowerStatus, orderProgress, orderStage } from './order-progress.js';
 import { shpLoadForOrderSafe } from './shipments.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { orderableProducts, productVisuals } from './order-lines.js';
@@ -69,13 +69,18 @@ function shipmentBrief(list) {
   const s = list[list.length - 1];
   return { count: list.length, carrier: String(s.carrier || ''), status: s.status, statusLabel: s.statusLabel || s.status };
 }
+// The one combined status of an order (see order-progress.js). The amber "Action needed" tone only goes to a member who may accept the price.
+function stageOf(r, caps) {
+  const s = orderStage(r.status, r.price_state);
+  return s.tone === 'action' && !caps.has('order.confirm') ? { ...s, tone: 'cyndi' } : s;
+}
 function shapeOrder(r, behalf, detail, amounts, shipments, brief, offers, caps) {
   const lines = parseLines(r.items_json);
   const pieces = lines.reduce((n, l) => n + l.qty, 0) || Number(r.item_count) || 0;
   const status = lower(r.status) || 'confirmed';
   const quote = priceView(r, offers, { canConfirm: caps.has('order.confirm'), canPrice: amounts });
   const order = {
-    orderNo: r.order_no, status, statusLabel: STATUS_LABEL[status] || 'Confirmed', createdAt: day(r.created_at), updatedAt: day(r.status_updated_at),
+    orderNo: r.order_no, status, stage: stageOf(r, caps), statusLabel: orderStage(status, r.price_state).label, createdAt: day(r.created_at), updatedAt: day(r.status_updated_at),
     quote, pieces, placedBy: behalf.has(r.order_no) ? { by: 'cyndi', name: 'Cyndi Global' } : { by: 'client', name: String(r.customer_name || '') },
     shipment: brief, // null, or { count, carrier, status, statusLabel } of the newest shipment (all members)
     shipments, // factory to warehouse shipments with carrier tracking; [] without order.view
@@ -176,7 +181,7 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   await nameAcceptors(db, orders, cid);
   if (detail) await addLineVisuals(db, p.project_no, cid, orders, caps.has('mockup.view'));
   const byStatus = {};
-  for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
+  for (const o of orders) byStatus[o.stage.key] = (byStatus[o.stage.key] || 0) + 1;
   return {
     project: { projectNo: p.project_no, title: p.title },
     access: { lines: detail, money: amounts },
