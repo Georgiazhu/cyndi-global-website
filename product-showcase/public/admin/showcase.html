@@ -66,10 +66,12 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
 .img-upload:hover{border-color:var(--blue);color:var(--blue)}
 .img-grid{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .img-grid img{width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
-.img-tile{position:relative;width:72px;cursor:pointer;border-radius:8px;outline:2px solid transparent;outline-offset:2px}
+.img-tile{position:relative;width:72px;cursor:grab;border-radius:8px;outline:2px solid transparent;outline-offset:2px}
 .img-tile img{width:72px;height:72px;display:block}
 .img-tile:hover{outline-color:var(--line)}
 .img-tile.main{outline-color:var(--orange)}
+.img-tile.dragging{opacity:.45;cursor:grabbing}
+.img-tile.drag-over{outline-color:var(--blue);outline-style:dashed}
 .img-tile .badge{position:absolute;left:0;bottom:0;background:var(--orange);color:#fff;font-size:9px;font-weight:700;
   padding:2px 5px;border-radius:0 0 0 8px;letter-spacing:.03em}
 .img-tile .del{position:absolute;right:-5px;top:-5px;width:20px;height:20px;border-radius:50%;background:#111;color:#fff;
@@ -701,7 +703,7 @@ function openEditor(id){
     +'<div class="preview"><div class="preview-head">Images</div>'
     +'<div class="img-upload" id="e_upload">Click to upload images (multiple allowed)</div>'
     +'<input type="file" id="e_file" accept="image/*" multiple class="hidden">'
-    +'<div class="img-hint">Click a photo to make it the main image. The first one marked <strong>MAIN</strong> is shown on the card.</div>'
+    +'<div class="img-hint">Drag photos to reorder — the first one marked <strong>MAIN</strong> is shown on the card. You can also click a photo to make it the main image.</div>'
     +'<div class="img-grid" id="e_imgs"></div>'
     +'<div class="field" style="margin-top:10px"><label>Main image URL</label><input id="e_image" value="'+esc(p.image||'')+'"></div>'
     +'<div class="field"><label>Gallery URLs (one per line)</label><textarea id="e_gallery">'+esc((p.gallery||[]).join('\n'))+'</textarea></div>'
@@ -828,12 +830,14 @@ function openEditor(id){
     state.gallery.forEach(u=>{if(u&&!list.includes(u))list.push(u)});
     state.gallery=list;
     $('e_imgs').innerHTML=list.map((u,i)=>
-      '<div class="img-tile'+(i===0?' main':'')+'" data-main="'+esc(u)+'">'
+      '<div class="img-tile'+(i===0?' main':'')+'" draggable="true" data-idx="'+i+'" data-main="'+esc(u)+'" title="Drag to reorder">'
       +'<img src="'+esc(u)+'" alt="">'
       +(i===0?'<span class="badge">MAIN</span>':'')
       +'<button class="del" type="button" data-del="'+esc(u)+'" title="Remove">&times;</button>'
       +'</div>').join('');
-    $('e_imgs').querySelectorAll('[data-main]').forEach(t=>{
+    const imgs=$('e_imgs');
+    let dragFrom=null;
+    imgs.querySelectorAll('.img-tile').forEach(t=>{
       t.addEventListener('click',e=>{
         if(e.target.dataset.del)return;
         const u=t.dataset.main;
@@ -842,8 +846,40 @@ function openEditor(id){
         $('e_gallery').value=state.gallery.join('\n');
         drawImgs();
       });
+      t.addEventListener('dragstart',e=>{
+        dragFrom=+t.dataset.idx;
+        t.classList.add('dragging');
+        e.dataTransfer.effectAllowed='move';
+        e.dataTransfer.setData('text/plain',String(dragFrom));
+      });
+      t.addEventListener('dragend',()=>{
+        t.classList.remove('dragging');
+        imgs.querySelectorAll('.drag-over').forEach(x=>x.classList.remove('drag-over'));
+        dragFrom=null;
+      });
+      t.addEventListener('dragover',e=>{
+        if(dragFrom===null)return;
+        e.preventDefault();
+        t.classList.add('drag-over');
+        e.dataTransfer.dropEffect='move';
+      });
+      t.addEventListener('dragleave',()=>t.classList.remove('drag-over'));
+      t.addEventListener('drop',e=>{
+        e.preventDefault();
+        const from=dragFrom,to=+t.dataset.idx;
+        dragFrom=null;
+        imgs.querySelectorAll('.dragging,.drag-over').forEach(x=>x.classList.remove('dragging','drag-over'));
+        if(from===null||from===to)return;
+        const arr=state.gallery.slice();
+        const [moved]=arr.splice(from,1);
+        arr.splice(to,0,moved);
+        state.gallery=arr;
+        $('e_image').value=arr[0]||'';
+        $('e_gallery').value=arr.join('\n');
+        drawImgs();
+      });
     });
-    $('e_imgs').querySelectorAll('[data-del]').forEach(b=>{
+    imgs.querySelectorAll('[data-del]').forEach(b=>{
       b.addEventListener('click',e=>{
         e.stopPropagation();
         const u=b.dataset.del;
