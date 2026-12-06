@@ -325,7 +325,7 @@
       if (opener && opener.focus) opener.focus();
     }
     function onKey(e) {
-      if (e.key === 'Escape' && !busy) { e.preventDefault(); close(); return; }
+      if (e.key === 'Escape' && !busy) { if (doc.querySelector('.tb-overlay')) return; e.preventDefault(); close(); return; }
       if (e.key !== 'Tab') return;
       var items = aside.querySelectorAll('button,input,select,textarea'), list = [];
       for (var i = 0; i < items.length; i++) if (!items[i].disabled) list.push(items[i]);
@@ -360,6 +360,59 @@
     var out = [];
     colours.forEach(function (c) { sizes.forEach(function (sz) { out.push({ key: prod.productId + '|' + c.id + '|' + sz, productId: prod.productId, colorId: c.id, color: c.name, size: sz }); }); });
     return out;
+  }
+  // ---- product thumbnail and colour swatch (drawer, order detail): the picked design's main image (access-checked file route), else the
+  // catalogue image, else a neutral line icon; a broken image falls through to the next one, never shows a broken icon ----
+  function thumbCandidates(designFileId, image) {
+    var out = [];
+    if (designFileId != null && designFileId !== '') out.push('/api/client/mockup-files/' + enc(String(designFileId)));
+    var u = T.safeUrl(image);
+    if (u) out.push(u);
+    return out;
+  }
+  function productThumb(cands, label) {
+    var wrap = h('span', { class: 'ps-thumb' });
+    function placeholder() { wrap.textContent = ''; wrap.appendChild(h('span', { class: 'ps-thumb-ph', 'aria-hidden': 'true' })); }
+    function show(i) {
+      wrap.textContent = '';
+      if (i >= cands.length) { placeholder(); return; }
+      var url = cands[i];
+      var img = h('img', { src: url, alt: '', loading: 'lazy' });
+      img.addEventListener('error', function () { show(i + 1); });
+      var b = h('button', { type: 'button', class: 'ps-thumb-btn', 'aria-label': 'View larger: ' + label }, img);
+      b.addEventListener('click', function (e) {
+        e.stopPropagation();
+        T.openModal({ title: label, body: h('div', { class: 'tb-lightbox' }, h('img', { src: url, alt: label })), confirmLabel: 'Close', onConfirm: function () { return { ok: true }; } });
+      });
+      wrap.appendChild(b);
+    }
+    if (cands.length) show(0); else placeholder();
+    return wrap;
+  }
+  function lightHex(hex) {
+    var m = /^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex || '').trim());
+    if (!m) return true;
+    var v = m[1].length === 3 ? m[1].replace(/./g, '$&$&') : m[1];
+    var r = parseInt(v.slice(0, 2), 16), g = parseInt(v.slice(2, 4), 16), b = parseInt(v.slice(4, 6), 16);
+    return (0.299 * r + 0.587 * g + 0.114 * b) > 200;
+  }
+  // Round dot with a thin border; the catalogue hex first, else the swatch image, else a neutral grey. Light colours get a visible border.
+  function colourDot(sw) {
+    sw = sw || {};
+    var hex = /^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(sw.hex || '').trim()) ? (String(sw.hex).trim().charAt(0) === '#' ? String(sw.hex).trim() : '#' + String(sw.hex).trim()) : '';
+    var dot = h('span', { class: 'ps-dot' + (!hex || lightHex(hex) ? ' ps-dot-light' : ''), 'aria-hidden': 'true' });
+    var img = !hex ? T.safeUrl(sw.image) : '';
+    if (hex) dot.style.backgroundColor = hex;
+    else if (img) dot.style.backgroundImage = 'url("' + String(img).replace(/["\\\n\r]/g, '') + '")';
+    return dot;
+  }
+  function colourLabel(name, sw) { return h('span', { class: 'ps-colour' }, [colourDot(sw), h('span', { text: name })]); }
+  function productHead(prod, extra) {
+    var design = prod.design || null;
+    var label = prod.name + (prod.sku ? ' (' + prod.sku + ')' : '');
+    var text = [h('b', { text: prod.name }), h('span', { class: 'ps-row-sub', text: prod.sku })];
+    if (design && design.label) text.push(h('span', { class: 'ps-pick-label', text: 'Design: option ' + design.label }));
+    return h('span', { class: 'ps-prod-head' }, [productThumb(thumbCandidates(design && design.fileId, prod.image), label), h('span', { class: 'ps-prod-names' }, text)].concat(extra || []));
   }
   function newOrderDrawer(p, data, opener) {
     var products = data.ordering.products || [], qty = {}, notes = {};
@@ -425,7 +478,7 @@
           var colours = hasC ? prod.colors : [{ id: '', name: '' }];
           var headRow = h('tr', null, [h('th', { scope: 'col', text: hasC ? 'Colour' : '' })].concat(sizes.map(function (sz) { return h('th', { scope: 'col', text: sz ? sizeLabel(sz) : 'Qty' }); })));
           var bodyRows = colours.map(function (c) {
-            return h('tr', null, [h('th', { scope: 'row', text: c.name || 'Quantity' })].concat(sizes.map(function (sz) {
+            return h('tr', null, [h('th', { scope: 'row' }, c.name ? colourLabel(c.name, c) : 'Quantity')].concat(sizes.map(function (sz) {
               var cell = cells.filter(function (x) { return x.colorId === c.id && x.size === sz; })[0];
               return h('td', { 'data-size': sz ? sizeLabel(sz) : 'Qty' }, qtyInput(cell, [prod.name, c.name, sizeLabel(sz)].filter(Boolean).join(' ') + ' quantity'));
             })));
@@ -439,7 +492,7 @@
           return h('label', { class: 'ps-line-note-row' }, [h('span', { text: [c.color, sizeLabel(c.size)].filter(Boolean).join(' \u00b7 ') }), noteInput(c, 'Note for ' + [prod.name, c.color, sizeLabel(c.size)].filter(Boolean).join(' '))]);
         }))]) : null;
         return h('details', { class: 'ps-prod-block', open: true }, [
-          h('summary', null, [h('b', { text: prod.name }), h('span', { class: 'ps-row-sub', text: prod.sku }), sum]),
+          h('summary', null, [productHead(prod, [sum])]),
           prod.note ? h('p', { class: 'hint', text: 'Shortlist note: ' + prod.note }) : null, tierNote, grid, lineNote, moq]);
       });
       okBtn.addEventListener('click', function () {
@@ -558,7 +611,9 @@
     var cols = ['Product', 'Colour', 'Size', 'Pcs'].concat(money ? ['Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'] : []);
     var rows = (o.lines || []).map(function (l) {
       var sub = [l.sku, l.decoration, l.note].filter(Boolean).join(' \u00b7 ');
-      return h('tr', null, [h('td', null, [h('b', { text: l.name }), h('div', { class: 'ps-row-sub', text: sub })]), h('td', { text: l.color || '\u2014' }), h('td', { text: l.size ? sizeLabel(l.size) : '\u2014' }), h('td', { text: String(l.qty) })]
+      return h('tr', null, [h('td', null, h('span', { class: 'ps-prod-head' }, [productThumb(thumbCandidates(l.design && l.design.fileId, l.image), l.name + (l.sku ? ' (' + l.sku + ')' : '')),
+        h('span', { class: 'ps-prod-names' }, [h('b', { text: l.name }), h('span', { class: 'ps-row-sub', text: sub })])])),
+        h('td', null, l.color ? colourLabel(l.color, l.swatch) : '\u2014'), h('td', { text: l.size ? sizeLabel(l.size) : '\u2014' }), h('td', { text: String(l.qty) })]
         .concat(money ? [h('td', { text: usd(l.unitPrice) }), h('td', { text: usd(l.setupFee) }), h('td', { text: usd(l.printFee) }), h('td', { text: usd(l.additionalFee) }), h('td', { text: usd(l.lineTotal) })] : []));
     });
     var kv = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), h('b', { text: v })]); };

@@ -44,6 +44,11 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
 .empty{padding:22px;text-align:center;color:var(--muted)}.hidden{display:none!important}
 .ofc-back{position:fixed;inset:0;background:#0f1f3a99;display:flex;align-items:center;justify-content:center;padding:16px;z-index:50}
 .ofc{background:#fff;border-radius:12px;padding:20px;max-width:760px;width:100%;max-height:90vh;overflow:auto}
+.ofc-prod-head{display:flex;align-items:center;gap:10px}.ofc-thumb{flex:0 0 auto;width:60px;height:60px;border-radius:10px;overflow:hidden;border:1px solid var(--line);background:#F5F5F4;display:inline-flex}
+.ofc-thumb button{display:block;width:100%;height:100%;padding:0;border:0;background:none;cursor:zoom-in}.ofc-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.ofc-ph{display:block;width:100%;height:100%;background:center/55% no-repeat url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%239CA3AF' stroke-width='1.5' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M20.4 14.5 16 10 4 20'/%3E%3Crect x='3' y='3' width='18' height='18' rx='2'/%3E%3Ccircle cx='8.5' cy='8.5' r='1.5'/%3E%3C/svg%3E")}
+.ofc-colour{display:inline-flex;align-items:center;gap:8px}.ofc-dot{display:inline-block;flex:0 0 auto;width:16px;height:16px;border-radius:50%;border:1px solid rgba(0,0,0,.15);background:#D6D3D1 center/cover no-repeat}.ofc-dot.light{border-color:rgba(0,0,0,.35)}
+.ofc-lightbox{position:fixed;inset:0;background:#0f1f3acc;display:flex;align-items:center;justify-content:center;z-index:60;cursor:zoom-out}.ofc-lightbox img{max-width:90vw;max-height:88vh;background:#fff;border-radius:8px}
 .ofc input.up{width:110px}.behalf{display:inline-block;margin-left:8px;padding:2px 8px;border-radius:10px;background:#fff3e8;color:#9a5a1f;font-size:10.5px;font-weight:700}
 .tabs{display:flex;gap:6px;margin-bottom:14px}.tabs button{background:#eef1f4;color:#45566a}.tabs button.on{background:var(--navy);color:#fff}
 </style>
@@ -270,6 +275,35 @@ async function completeProject(p){
   if(!window.confirm('Mark '+p.id+' as completed? No further orders can be placed for it afterwards.'))return;
   try{const r=await post({action:'completeProject',projectNo:p.id});state.tab=3;await refresh();msg(r.message||'Project marked as completed',true)}catch(e){msg(e.message,false)}
 }
+function ofcImg(u){u=String(u||'').trim();return /^https?:\/\//i.test(u)||/^\/(?!\/)/.test(u)?u:''}
+function ofcHexLight(hex){const m=/^#?([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(String(hex||'').trim());if(!m)return true;const v=m[1].length===3?m[1].replace(/./g,'$&$&'):m[1];return(0.299*parseInt(v.slice(0,2),16)+0.587*parseInt(v.slice(2,4),16)+0.114*parseInt(v.slice(4,6),16))>200}
+// Round colour dot (hex first, else the swatch image, else grey) and the name; no swatch for a product without colours.
+function ofcColour(c){
+  const hex=/^#?[0-9a-f]{3}([0-9a-f]{3})?$/i.test(String(c.hex||'').trim())?String(c.hex).trim().replace(/^#?/,'#'):'',img=hex?'':ofcImg(c.image).replace(/["\\\n\r()]/g,'');
+  const st=hex?'background-color:'+hex:img?'background-image:url(&quot;'+esc(img)+'&quot;)':'';
+  return '<span class="ofc-colour"><span class="ofc-dot'+(!hex||ofcHexLight(hex)?' light':'')+'" aria-hidden="true"'+(st?' style="'+st+'"':'')+'></span><span>'+esc(c.name)+'</span></span>';
+}
+// Thumbnail: the picked design main image (admin file route), else the catalogue image, else a line icon; click opens it full size.
+function ofcThumb(pr,pi){
+  const c=[];if(pr.design&&pr.design.fileId!=null)c.push('/api/admin/mockup-files/'+encodeURIComponent(String(pr.design.fileId)));const u=ofcImg(pr.image);if(u)c.push(u);
+  return '<span class="ofc-thumb" data-thumb="'+pi+'" data-cands="'+esc(JSON.stringify(c))+'"></span>';
+}
+function ofcWireThumbs(root,prods){
+  root.querySelectorAll('[data-thumb]').forEach(box=>{
+    let c=[];try{c=JSON.parse(box.dataset.cands||'[]')}catch(e){}
+    const name=prods[Number(box.dataset.thumb)].name;
+    const show=i=>{
+      box.textContent='';
+      if(i>=c.length){const ph=document.createElement('span');ph.className='ofc-ph';ph.setAttribute('aria-hidden','true');box.appendChild(ph);return}
+      const b=document.createElement('button');b.type='button';b.setAttribute('aria-label','View larger: '+name);
+      const im=document.createElement('img');im.alt='';im.loading='lazy';im.addEventListener('error',()=>show(i+1));im.src=c[i];
+      b.appendChild(im);
+      b.addEventListener('click',()=>{const lb=document.createElement('div');lb.className='ofc-lightbox';const big=document.createElement('img');big.alt=name;big.src=c[i];lb.appendChild(big);lb.addEventListener('click',()=>lb.remove());document.body.appendChild(lb)});
+      box.appendChild(b);
+    };
+    show(0);
+  });
+}
 function closeCreateForClient(){const el=$('ofcBack');if(el)el.remove()}
 async function openCreateForClient(p){
   closeCreateForClient();
@@ -283,9 +317,9 @@ async function openCreateForClient(p){
   const blocks=prods.map((pr,pi)=>{
     const cols=(pr.colors||[]).length?pr.colors:[{id:'',name:''}],sizes=(pr.sizes||[]).length?pr.sizes:[''];
     const head='<tr><th>Colour</th>'+sizes.map(sz=>'<th>'+esc(sz||'Qty')+'</th>').join('')+'</tr>';
-    const body=cols.map(c=>'<tr><td>'+esc(c.name||'—')+'</td>'+sizes.map(sz=>'<td>'+qIn(pi,c.id,sz,[pr.name,c.name,sz].filter(Boolean).join(' ')+' quantity')+'</td>').join('')+'</tr>').join('');
+    const body=cols.map(c=>'<tr><td>'+(c.name?ofcColour(c):'<span>—</span>')+'</td>'+sizes.map(sz=>'<td>'+qIn(pi,c.id,sz,[pr.name,c.name,sz].filter(Boolean).join(' ')+' quantity')+'</td>').join('')+'</tr>').join('');
     const tiers=(pr.tiers||[]).length?'<div class="hint">Tier prices: '+pr.tiers.map(t=>esc(t.quantity)+'+ '+money(t.price)).join(' · ')+(pr.moq?' · MOQ '+esc(pr.moq):'')+'</div>':'<div class="hint">No tier price set for this product: enter a unit price.</div>';
-    return '<div class="ofc-prod" style="border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px"><b>'+esc(pr.name)+'</b> <span class="hint">'+esc(pr.sku)+'</span>'+tiers+
+    return '<div class="ofc-prod" style="border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px"><div class="ofc-prod-head">'+ofcThumb(pr,pi)+'<div><b>'+esc(pr.name)+'</b> <span class="hint">'+esc(pr.sku)+'</span>'+(pr.design&&pr.design.label?'<div class="hint">Design: option '+esc(pr.design.label)+'</div>':'')+'</div></div>'+tiers+
       '<table style="margin-top:6px"><thead>'+head+'</thead><tbody>'+body+'</tbody></table>'+
       '<label class="hint" style="display:block;margin-top:6px">Unit price ($, optional) <input class="up" type="number" min="0.01" step="0.01" data-up="'+pi+'" placeholder="'+(pr.tierUnitPrice==null?'required':'tier price')+'"></label></div>';
   }).join('');
@@ -294,6 +328,7 @@ async function openCreateForClient(p){
     blocks+
     '<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="line" id="ofcCancel">Cancel</button><button class="primary" id="ofcOk">Create the order now</button></div></div>';
   document.body.appendChild(back);
+  ofcWireThumbs(back,prods);
   $('ofcCancel').addEventListener('click',closeCreateForClient);
   $('ofcOk').addEventListener('click',async()=>{
     const unitPrices=[],items=[],used=new Set();

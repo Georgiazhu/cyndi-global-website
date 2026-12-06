@@ -792,7 +792,7 @@ export async function adminPreviewClientOrder(db, projectNo) {
   const clientId = Number(row.client_id);
   try {
     await checkOrderGates(db, row.project_no, clientId);
-    const products = await orderableProducts(db, row.project_no, clientId);
+    const products = await orderableProducts(db, row.project_no, clientId, { withDesign: true });
     if (!products.length) throw orderError(409, 'EMPTY_SELECTION', 'The confirmed selection has no products');
     return { ready: true, projectNo: row.project_no, products };
   } catch (e) {

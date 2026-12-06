@@ -238,3 +238,33 @@ test('phase says MOCKUP_APPROVED but a design is not approved: the payload says 
   const res = await w.order();
   assert.equal(res.status, 409); assert.equal(await codeOf(res), 'GATE2_NOT_APPROVED');
 });
+test('thumbnails and colour swatches: the drawer data and the order lines carry the product image, the swatch and the picked design (only for roles that may view mockups)', async () => {
+  const w = await world();
+  w.sqlite.prepare("UPDATE showcase_products SET colors_json = ? WHERE id = 'p5'").run('[{"id":"red","name":"Red","hex":"#cc0000","image":"/img/tee-red.png"},{"id":"blu","name":"Blue"}]');
+  await w.approveAll();
+  const get = (caps) => getProjectOrders(w.db, { clientId: CLIENT_A, caps, projectNo: w.projectNo });
+  const ADMIN = capsForRole('client_admin');
+  const d = await get(ADMIN);
+  const by = Object.fromEntries(d.ordering.products.map((p) => [p.productId, p]));
+  const fileOf = (pid) => w.sqlite.prepare(`SELECT f.id FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id AND m.picked_option_id = f.option_id WHERE m.project_no = ? AND m.product_id = ? ORDER BY f.position, f.id`).get(w.projectNo, pid).id;
+  assert.equal(by.p1.image, '/img/hd.png'); assert.equal(by.p3.image, '', 'no catalogue image: the page shows the neutral placeholder');
+  assert.deepEqual([by.p1.design.fileId, by.p1.design.label], [fileOf('p1'), 'A'], 'the picked option main image, by file id (served by the access-checked route)');
+  assert.deepEqual(by.p5.colors, [{ id: 'red', name: 'Red', hex: '#cc0000', image: '/img/tee-red.png' }, { id: 'blu', name: 'Blue', hex: '' }]);
+  assert.deepEqual(by.p3.colors, [], 'a product without colours has no swatch rows');
+  assert.equal(JSON.stringify(d).includes('r2_key'), false);
+  const pv = await jsonOf(await w.admin({ action: 'previewClientOrder' }));
+  assert.equal(pv.ready, true);
+  const pt = Object.fromEntries(pv.products.map((p) => [p.productId, p]));
+  assert.deepEqual([pt.p1.design.fileId, pt.p5.colors[0].image, pt.p3.image], [fileOf('p1'), '/img/tee-red.png', ''], "Cyndi's dialog carries the same data");
+  assert.equal((await w.order([{ productId: 'p5', colorId: 'red', qty: 2 }, { productId: 'p3', qty: 1 }])).status, 200);
+  const o = (await get(ADMIN)).orders[0];
+  const tee = o.lines.find((l) => l.productId === 'p5'), tote = o.lines.find((l) => l.productId === 'p3');
+  assert.deepEqual([tee.swatch, tee.design.fileId], [{ hex: '#cc0000', image: '/img/tee-red.png' }, fileOf('p5')]);
+  assert.equal(tote.swatch, undefined); assert.equal(tote.image, undefined);
+  // a role with order.view but without mockup.view gets no design id; a role without order.view gets no lines
+  const noMock = new Set([...ADMIN].filter((c) => c !== 'mockup.view'));
+  const d2 = await get(noMock);
+  assert.ok(d2.ordering.products.every((p) => p.design === undefined)); assert.ok(d2.orders[0].lines.every((l) => l.design === undefined));
+  // another company never gets the product data
+  assert.equal(await getProjectOrders(w.db, { clientId: 8, caps: ADMIN, projectNo: w.projectNo }), null);
+});

@@ -17,7 +17,7 @@ import { onBehalfMarkers } from './dashboard.js';
 import { ORDER_STATUS_LABEL as STATUS_LABEL, lowerStatus, orderProgress } from './order-progress.js';
 import { shpLoadForOrderSafe } from './shipments.js';
 import { ensureSelectionSchema } from './selection-schema.js';
-import { orderableProducts } from './order-lines.js';
+import { orderableProducts, productVisuals } from './order-lines.js';
 import { offersByOrder, priceView } from './order-pricing.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { gate2Summary } from './mockups.js';
@@ -37,6 +37,7 @@ export function parseLines(raw) {
     const o = a ? {} : (it && typeof it === 'object' ? it : {});
     const qty = Math.max(0, Math.trunc(num(a ? a[3] : (o.quantity ?? o.qty))));
     return {
+      productId: a ? '' : String(o.productId || '').slice(0, 80), colorId: a ? '' : String(o.colorId || '').slice(0, 80),
       name: String((a ? a[0] : o.name) || 'Product').slice(0, 160),
       sku: String((a ? a[1] : (o.sku || o.stockSku || o.id)) || '').slice(0, 80),
       color: String((a ? a[4] : (o.colorName || o.color)) || '').slice(0, 80),
@@ -54,7 +55,7 @@ export function parseLines(raw) {
 }
 
 function shapeLine(l, amounts, estimate) {
-  const out = { name: l.name, sku: l.sku, color: l.color, size: l.size, qty: l.qty, decoration: l.decoration };
+  const out = { ...(l.productId ? { productId: l.productId } : {}), ...(l.colorId ? { colorId: l.colorId } : {}), name: l.name, sku: l.sku, color: l.color, size: l.size, qty: l.qty, decoration: l.decoration };
   if (l.note) out.note = l.note;
   // An order whose price is not accepted yet shows the estimate: quantity x unit price, none of Cyndi's working fees.
   if (amounts && estimate) Object.assign(out, { unitPrice: l.unit, setupFee: 0, printFee: 0, additionalFee: 0, lineTotal: round2(l.qty * l.unit) });
@@ -119,7 +120,7 @@ async function orderingOf(db, p, caps, detail, orders) {
   out.canComplete = phase === 'ORDER_CONFIRMED' && mayAct && live;
   // piece counts only (no amounts, no lines): every member sees "p pieces ordered"
   out.pieces = { ordered: orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.pieces, 0) };
-  if (detail && open) out.products = await orderableProducts(db, p.project_no, p.client_id, { withPrice: caps.has('price.view') });
+  if (detail && open) out.products = await orderableProducts(db, p.project_no, p.client_id, { withPrice: caps.has('price.view'), withDesign: caps.has('mockup.view') });
   return out;
 }
 // "Price accepted on <date> by <name>": the id of the member who accepted becomes a display name (same company only).
@@ -133,6 +134,23 @@ async function nameAcceptors(db, orders, clientId) {
     for (const r of res.results || []) names.set(String(r.id), String(r.display_name || ''));
   } catch { /* the name is optional */ }
   for (const o of orders) if (o.quote.acceptedBy != null) o.quote.acceptedBy = names.get(String(o.quote.acceptedBy)) || '';
+}
+// Thumbnail and colour swatch of each order line (additive keys; a line of an old order without a product id keeps none).
+async function addLineVisuals(db, projectNo, clientId, orders, withDesign) {
+  const ids = orders.flatMap((o) => (o.lines || []).map((l) => l.productId).filter(Boolean));
+  if (!ids.length) return;
+  let vis;
+  try { vis = await productVisuals(db, projectNo, clientId, ids, { withDesign }); } catch (e) { console.error('order line visuals:', String(e?.message || e).slice(0, 120)); return; }
+  for (const o of orders) {
+    for (const l of o.lines || []) {
+      const v = l.productId ? vis.get(l.productId) : null;
+      if (!v) continue;
+      if (v.image) l.image = v.image;
+      if (v.design && v.design.fileId != null) l.design = v.design;
+      const sw = l.colorId ? v.colors.get(l.colorId) : null;
+      if (sw) l.swatch = sw;
+    }
+  }
 }
 export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   if (!PROJECT_NO_RE.test(String(projectNo || ''))) return null;
@@ -156,6 +174,7 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   const offers = await offersByOrder(db, rows.map((r) => r.order_no));
   const orders = rows.map((r, i) => shapeOrder(r, behalf, detail, amounts, detail ? ships[i] : [], shipmentBrief(ships[i]), offers.get(r.order_no) || [], caps));
   await nameAcceptors(db, orders, cid);
+  if (detail) await addLineVisuals(db, p.project_no, cid, orders, caps.has('mockup.view'));
   const byStatus = {};
   for (const o of orders) byStatus[o.status] = (byStatus[o.status] || 0) + 1;
   return {

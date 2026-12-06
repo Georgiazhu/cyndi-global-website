@@ -1089,3 +1089,69 @@ test('price states: questioned shows Pending Cyndi with the reason (as text); ac
   await openFirst(a);
   assert.match(texts(cards(a)[0]), /Products\$50\.00Setup fees\$20\.00Shipping\$8\.00Order total\$78\.00.*Price accepted on 2026-03-07 by Mia Chen\./);
 });
+const imgsOf = (n) => allNodes(n).filter((x) => x.tag === 'img');
+const dotsOf = (n) => allNodes(n).filter((x) => x.hasClass('ps-dot'));
+test('New order drawer: every product has a thumbnail (picked design, else catalogue image, else line icon; a broken image falls through, never stays broken) next to the name and SKU; click opens it full size', async () => {
+  const prods = [
+    { productId: 'p1', sku: 'HD-1', name: 'Hoodie', image: '/img/hd.png', design: { fileId: 41, label: 'B' }, colors: [{ id: 'blk', name: 'Black', hex: '#000000' }], sizes: ['S'], note: '' },
+    { productId: 'p2', sku: 'TB-2', name: 'Tote', image: '/img/tote.png', colors: [], sizes: [], note: '' },
+    { productId: 'p3', sku: 'CP-3', name: 'Cap', image: '', colors: [], sizes: [], note: '' },
+  ];
+  const ctx = await orderPage(ADMIN, BATCHES({ ordering: { ...BATCHES().ordering, products: prods } }));
+  click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
+  const dr = drawerOf(ctx);
+  const blocks = allNodes(dr).filter((n) => n.hasClass('ps-prod-block'));
+  assert.equal(blocks.length, 3);
+  const thumb = (b) => allNodes(b).filter((n) => n.hasClass('ps-thumb'))[0];
+  assert.ok(blocks.every((b) => thumb(b)), 'a thumbnail box on every product');
+  assert.match(texts(blocks[0]), /HoodieHD-1Design: option B/, 'name, SKU and the picked option label');
+  assert.equal(imgsOf(thumb(blocks[0]))[0].attrs.src, '/api/client/mockup-files/41', 'the picked design main image comes first, through the access-checked route');
+  assert.equal(imgsOf(thumb(blocks[1]))[0].attrs.src, '/img/tote.png', 'no picked design: the catalogue image');
+  assert.equal(imgsOf(thumb(blocks[2])).length, 0); assert.equal(allNodes(thumb(blocks[2])).filter((n) => n.hasClass('ps-thumb-ph')).length, 1, 'no image at all: the neutral line icon');
+  // a broken image: design -> catalogue image -> icon
+  fire(imgsOf(thumb(blocks[0]))[0], 'error');
+  assert.equal(imgsOf(thumb(blocks[0]))[0].attrs.src, '/img/hd.png');
+  fire(imgsOf(thumb(blocks[0]))[0], 'error');
+  assert.equal(imgsOf(thumb(blocks[0])).length, 0); assert.equal(allNodes(thumb(blocks[0])).filter((n) => n.hasClass('ps-thumb-ph')).length, 1, 'never a broken image');
+  // click opens the full-size image
+  click(allNodes(thumb(blocks[1])).filter((n) => n.tag === 'button')[0]); await flush();
+  assert.ok(imgsOf(ctx.doc.body).some((i) => i.attrs.src === '/img/tote.png' && allNodes(ctx.doc.body).some((n) => n.hasClass('tb-lightbox'))));
+});
+test('New order drawer: each colour row starts with its swatch and name (hex, else image, light colours with a visible border); a product without colours has one row and no swatch', async () => {
+  const prods = [
+    { productId: 'p1', sku: 'HD-1', name: 'Hoodie', image: '', colors: [{ id: 'blk', name: 'Black', hex: '#111111' }, { id: 'wht', name: 'White', hex: '#ffffff' }, { id: 'img', name: 'Camo', hex: '', image: '/img/camo.png' }], sizes: ['S', 'M'], note: '' },
+    { productId: 'p2', sku: 'CP-2', name: 'Cap', image: '', colors: [], sizes: ['OS'], note: '' },
+  ];
+  const ctx = await orderPage(ADMIN, BATCHES({ ordering: { ...BATCHES().ordering, products: prods } }));
+  click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
+  const blocks = allNodes(drawerOf(ctx)).filter((n) => n.hasClass('ps-prod-block'));
+  const rows = allNodes(blocks[0]).filter((n) => n.tag === 'tr' && allNodes(n).some((c) => c.tag === 'th' && c.attrs.scope === 'row'));
+  assert.equal(rows.length, 3, 'one row per colour');
+  assert.deepEqual(rows.map((r) => dotsOf(r).length), [1, 1, 1], 'a swatch on every colour row, before the name');
+  assert.deepEqual(rows.map((r) => allNodes(r).filter((n) => n.tag === 'th')[0].textContent), ['Black', 'White', 'Camo']);
+  assert.equal(dotsOf(rows[0])[0].style.backgroundColor, '#111111'); assert.ok(!dotsOf(rows[0])[0].hasClass('ps-dot-light'));
+  assert.ok(dotsOf(rows[1])[0].hasClass('ps-dot-light'), 'a light colour gets the stronger border');
+  assert.match(dotsOf(rows[2])[0].style.backgroundImage, /\/img\/camo\.png/, 'an image swatch when there is no hex');
+  const capRows = allNodes(blocks[1]).filter((n) => n.tag === 'tr' && allNodes(n).some((c) => c.tag === 'th' && c.attrs.scope === 'row'));
+  assert.equal(capRows.length, 1); assert.equal(dotsOf(blocks[1]).length, 0, 'no colour: a single row without a swatch');
+});
+test('Order detail: each line carries the product thumbnail (design, else image, else icon) and the colour swatch', async () => {
+  const data = ORDERS();
+  data.orders[0].lines[0] = { ...data.orders[0].lines[0], productId: 'p1', colorId: 'blk', image: '/img/hd.png', design: { fileId: 7, label: 'A' }, swatch: { hex: '#000000' } };
+  data.orders[1].lines[0] = { ...data.orders[1].lines[0], productId: 'p2', color: '', size: '' };
+  const ctx = await orderPage(ADMIN, data);
+  const head = (i) => allNodes(cards(ctx)[i]).filter((n) => n.hasClass('ps-ocard-head'))[0];
+  click(head(1)); await flush();
+  assert.equal(imgsOf(cards(ctx)[1])[0].attrs.src, '/api/client/mockup-files/7');
+  assert.equal(dotsOf(cards(ctx)[1]).length, 1); assert.equal(dotsOf(cards(ctx)[1])[0].style.backgroundColor, '#000000');
+  click(head(0)); await flush();
+  assert.equal(imgsOf(cards(ctx)[0]).length, 0); assert.equal(dotsOf(cards(ctx)[0]).length, 0, 'no image and no colour: icon, no swatch');
+  assert.equal(allNodes(cards(ctx)[0]).filter((n) => n.hasClass('ps-thumb-ph')).length, 1);
+});
+test('Admin "Create order for client": thumbnail with the same fallback order, swatch on every colour row, none for a product without colours', () => {
+  const src = read('admin/projects.html');
+  assert.match(src, /function ofcThumb\(/); assert.match(src, /\/api\/admin\/mockup-files\//); assert.match(src, /ofc-ph/);
+  assert.match(src, /ofcColour\(c\)/); assert.match(src, /c\.name\?ofcColour\(c\):/, 'a colour row starts with the swatch; a product without colours gets none');
+  assert.match(src, /ofcWireThumbs\(back,prods\)/);
+  assert.ok(src.lastIndexOf('ofcThumb(pr,pi)') > src.indexOf('<div class="ofc-prod"'), 'the thumbnail sits in the product block header next to the name and SKU');
+});

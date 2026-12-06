@@ -28,19 +28,58 @@ const PRODUCT_SQL = `SELECT l.line_no, l.product_id, l.note, p.id AS found_id, p
   FROM selection_sheet_lines l LEFT JOIN showcase_products p ON p.id = l.product_id AND p.client_id = ?2
   WHERE l.project_no = ?1 ORDER BY l.line_no ASC`;
 
-/** The approved Shortlist products of a project with what the order drawer needs (colours with ids, sizes, tiers). */
-export async function orderableProducts(db, projectNo, clientId, { withPrice = true } = {}) {
+const colourImages = (raw) => {
+  const out = new Map();
+  for (const c of parseArray(raw)) if (c && typeof c === 'object' && typeof c.id === 'string' && typeof c.image === 'string' && c.image) out.set(c.id, c.image);
+  return out;
+};
+/** The picked design of each product of a project: Map(productId -> { fileId, label }); the main image (first file) of the picked option,
+ * read only through the access-checked mockup file routes. Empty when the schema has no options yet. */
+export async function pickedDesigns(db, projectNo, productIds) {
+  const out = new Map();
+  if (!productIds.length) return out;
+  try {
+    const rows = (await db.prepare(`SELECT m.product_id, o.label,
+        (SELECT f.id FROM mockup_files f WHERE f.mockup_id = m.id AND f.option_id = o.id AND f.round IS NOT NULL ORDER BY f.position, f.id LIMIT 1) AS file_id
+      FROM mockups m JOIN mockup_options o ON o.id = m.picked_option_id AND o.mockup_id = m.id
+      WHERE m.project_no = ?1 AND m.status <> 'void' AND m.picked_option_id IS NOT NULL`).bind(projectNo).all()).results || [];
+    for (const r of rows) if (productIds.includes(r.product_id)) out.set(r.product_id, { fileId: r.file_id == null ? null : Number(r.file_id), label: String(r.label || '') });
+  } catch { /* the picked design is optional */ }
+  return out;
+}
+/** What the thumbnail and the colour legend need for products of one company: Map(productId -> { image, colors: Map(colourId -> { hex, image }), design }).
+ * `design` ({ fileId, label } or null) is read only with withDesign (a caller who may view mockups). */
+export async function productVisuals(db, projectNo, clientId, productIds, { withDesign = false } = {}) {
+  const out = new Map();
+  const ids = [...new Set(productIds.filter((v) => typeof v === 'string' && v))].slice(0, 400);
+  if (!ids.length) return out;
+  const rows = (await db.prepare(`SELECT id, image, colors_json FROM showcase_products WHERE client_id = ?1 AND id IN (${ids.map((_, i) => `?${i + 2}`).join(',')})`)
+    .bind(clientId, ...ids).all()).results || [];
+  const designs = withDesign ? await pickedDesigns(db, projectNo, ids) : new Map();
+  for (const r of rows) {
+    const imgs = colourImages(r.colors_json);
+    const colors = new Map(coloursOf(r).map((c) => [c.id, { hex: c.hex, ...(imgs.has(c.id) ? { image: imgs.get(c.id) } : {}) }]));
+    out.set(r.id, { image: String(r.image || ''), colors, design: designs.get(r.id) || null });
+  }
+  return out;
+}
+/** The approved Shortlist products of a project with what the order drawer needs (colours with ids, hex and image swatch, sizes, tiers,
+ * the product image and, with withDesign, the picked design). */
+export async function orderableProducts(db, projectNo, clientId, { withPrice = true, withDesign = false } = {}) {
   const rows = (await db.prepare(PRODUCT_SQL).bind(projectNo, clientId).all()).results || [];
-  return rows.filter((r) => r.found_id != null && Number(r.hidden) !== 1).map((r) => {
+  const live = rows.filter((r) => r.found_id != null && Number(r.hidden) !== 1);
+  const designs = withDesign ? await pickedDesigns(db, projectNo, live.map((r) => r.product_id)) : new Map();
+  return live.map((r) => {
     const tiers = tiersOf(r.pricing_json);
+    const imgs = colourImages(r.colors_json);
     return {
       productId: r.product_id, sku: String(r.sku || r.product_id), name: String(r.name || 'Product'), image: String(r.image || ''),
-      colors: coloursOf(r).map((c) => ({ id: c.id, name: c.name, hex: c.hex })), sizes: sizesOf(r), note: String(r.note || ''),
+      colors: coloursOf(r).map((c) => ({ id: c.id, name: c.name, hex: c.hex, ...(imgs.has(c.id) ? { image: imgs.get(c.id) } : {}) })), sizes: sizesOf(r), note: String(r.note || ''),
+      ...(withDesign ? { design: designs.get(r.product_id) || null } : {}),
       ...(withPrice ? { tiers, moq: tiers.length ? tiers[0].quantity : null, tierUnitPrice: tiers.length ? tiers[0].price : null } : {}),
     };
   });
 }
-
 function parseUnitPrices(raw, productIds) {
   const out = new Map();
   if (raw == null) return out;
