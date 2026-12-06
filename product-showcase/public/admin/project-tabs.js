@@ -17,6 +17,9 @@
  *             GET /api/admin/projects/:no/product-requests, POST .../product-requests/:id {action:'add'|'dismiss'} ('add' puts the product
  *             on this project's Showcase list). Pending counts (GET /api/admin/product-requests) show as a badge in the project list and on
  *             the Showcase tab. No e-mail (D31).
+ * The staff project page (project.html) hosts the Showcase and Shortlist panels through T.adminPanels = { showcase(holder, proj, opts), shortlist(holder, proj, opts), mockups(holder, proj) }
+ *   with proj = { no, name, clientId, catalog? } (catalog = the company's products for the picker) and opts = { closed?, focusRequests? }. That page has no #detail, so none of the
+ *   old page wiring below runs there.
  * Shortlist is read-only on purpose: Cyndi cannot confirm or edit for the client. Mockups has no approve or return.
  * Shortlist: ONE selection sheet per project, no version history (D27): GET .../selection -> { sheet:{revision,status,contentHash,confirmedAt,confirmedBy,lines}|null },
  *             GET /api/admin/shortlists -> { projects:[{projectNo,name,sheet|null}] }.
@@ -185,11 +188,18 @@
   }
   // ---------- Showcase ----------
   // One list per project (D26): Draft = hidden from the client, Published = visible. Edits are live at once, also while published.
-  function showcasePanel(holder, proj) {
+  function showcasePanel(holder, proj, opts) {
+    opts = opts || {};
     var f = frame(holder, 'Showcase', 'Your recommended list for this project. Draft: the client cannot see it. Published: the client can pick from it. Changes to a published list are live at once.', false, 'showcase', load);
     var reqBox = h('div', { class: 'tb-requests' });
     holder.insertBefore(reqBox, holder.children[2] || null);
-    function load() { fetchInto(f, aurl(proj, '/showcase'), render, load); loadRequests(); }
+    // a closed project (purchase order placed, completed or cancelled): every control is greyed, the server refuses with PROJECT_CLOSED anyway
+    function lock() {
+      if (!opts.closed) return;
+      var all = holder.querySelectorAll('button');
+      for (var i = 0; i < all.length; i++) { all[i].disabled = true; all[i].setAttribute('title', 'This project is closed, so its Showcase cannot change.'); }
+    }
+    function load() { return fetchInto(f, aurl(proj, '/showcase'), function (d) { render(d); lock(); }, load).then(function () { return loadRequests(); }); }
     // "Ask Cyndi to add to a project" from the client's Catalog: pending requests of this project, oldest first.
     function loadRequests() {
       return T.request('GET', aurl(proj, '/product-requests')).then(function (r) {
@@ -219,6 +229,8 @@
         });
         T.add(reqBox, [h('h3', { text: 'Product requests (' + list.length + ')' }), h('p', { class: 'hint', text: 'The client asked for these Catalog products for this project. "Add to project Showcase" puts the product on the list below; no e-mail is sent.' }),
           h('div', { class: 'tb-tablewrap' }, h('table', { class: 'tb-table' }, [h('thead', null, h('tr', null, ['Product', 'Requested by', 'Note', 'Date', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), tbody]))]);
+        lock();
+        if (opts.focusRequests && reqBox.scrollIntoView) { opts.focusRequests = false; reqBox.scrollIntoView({ block: 'start' }); }
       });
     }
     function render(d) {
@@ -258,12 +270,13 @@
       });
       f.content.appendChild(h('div', { class: 'tb-tablewrap' }, h('table', { class: 'tb-table' }, [h('thead', null, h('tr', null, ['Product', 'SKU', 'Note', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), tbody])));
     }
+    if (opts.closed) holder.insertBefore(h('div', { class: 'tb-banner tb-banner-wait', text: 'This project is closed, so its Showcase cannot change.' }), holder.children[2] || null);
     load();
   }
   // Draft item picker. Uses the products the page already loaded for this customer (state.showcase.products).
   function editItems(f, proj, current, reload) {
     var st = pageState();
-    var products = st && st.showcase && Array.isArray(st.showcase.products) ? st.showcase.products : [];
+    var products = proj && Array.isArray(proj.catalog) ? proj.catalog : st && st.showcase && Array.isArray(st.showcase.products) ? st.showcase.products : [];
     var chosen = {}; current.forEach(function (it) { chosen[String(it.sku || it.productId)] = it.note || ''; });
     var rows = h('div', { class: 'tb-picker' });
     var boxes = [];
@@ -315,11 +328,12 @@
     }
     return box;
   }
-  function shortlistPanel(holder, proj) {
-    var f = frame(holder, 'Shortlist (read-only)', 'The client edits and confirms their selection sheet in the portal. Cyndi cannot confirm, edit or reopen it.', true, 'shortlist', load);
+  function shortlistPanel(holder, proj, opts) {
+    opts = opts || {};
+    var f = frame(holder, 'Shortlist (read-only)', 'The client edits and confirms their selection sheet in the portal. Cyndi cannot confirm, edit or reopen it.', !opts.single, 'shortlist', load);
     function load() {
-      var url = X.all.shortlist ? '/api/admin/shortlists?' + (proj.clientId == null ? 'projectNo=' + enc(proj.no) : 'clientId=' + enc(proj.clientId)) : aurl(proj, '/selection');
-      fetchInto(f, url, X.all.shortlist ? renderAll : renderOne, load);
+      var url = X.all.shortlist && !opts.single ? '/api/admin/shortlists?' + (proj.clientId == null ? 'projectNo=' + enc(proj.no) : 'clientId=' + enc(proj.clientId)) : aurl(proj, '/selection');
+      fetchInto(f, url, X.all.shortlist && !opts.single ? renderAll : renderOne, load);
     }
     function renderOne(d) {
       var sheet = d.sheet && typeof d.sheet === 'object' ? d.sheet : null; // ONE sheet per project, no version history (D27)
@@ -706,7 +720,9 @@
     main.insertBefore(todo.el, card);
     open('shortlist');
   }
-  if (T.preview) previewCard();
+  var legacyPage = !!detail; // only the old workbench has #detail; the staff project page hosts the panels through T.adminPanels
+  if (!legacyPage) { /* nothing to wire */ }
+  else if (T.preview) previewCard();
   else {
     var mainEl = doc.querySelector('main');
     if (mainEl) {
@@ -753,5 +769,10 @@
     refreshCounts();
     if (typeof global.setInterval === 'function') global.setInterval(function () { if (!doc.hidden) refreshCounts(); }, 60000);
   }
+  T.adminPanels = {
+    showcase: function (holder, proj, opts) { showcasePanel(holder, proj, opts); },
+    shortlist: function (holder, proj, opts) { shortlistPanel(holder, proj, Object.assign({ single: true }, opts || {})); },
+    mockups: function (holder, proj) { mockupsPanel(holder, proj); },
+  };
   T._adminTabs = { sync: sync, state: X };
 })(typeof window !== 'undefined' ? window : globalThis);

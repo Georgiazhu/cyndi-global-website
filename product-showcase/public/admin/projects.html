@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <title>Projects | Cyndi Global Admin</title>
-<link rel="stylesheet" href="/admin/admin-ui.css?v=a1">
+<link rel="stylesheet" href="/admin/admin-ui.css?v=b1">
 </head>
 <body class="as-page" data-as-page>
 <header></header>
@@ -14,16 +14,18 @@
       <h1 class="as-h1">Projects</h1>
       <p class="as-lead" style="margin:0">Every project of every client. Open one to work on its current step.</p>
     </div>
-    <a class="as-btn ghost" href="/admin/project-workbench.html#create">New project</a>
+    <button type="button" class="as-btn" id="newProject">New project</button>
   </div>
   <div id="list"></div>
 </main>
 <script src="/admin/admin-auth.js"></script>
-<script src="/admin/admin-shell.js?v=a1"></script>
-<script src="/admin/admin-steps.js?v=a1"></script>
-<script src="/admin/admin-projects.js?v=a1"></script>
+<script src="/admin/admin-shell.js?v=b1"></script>
+<script src="/admin/admin-steps.js?v=b1"></script>
+<script src="/admin/admin-new-project.js?v=b1"></script>
+<script src="/admin/admin-projects.js?v=b1"></script>
 <script>
 var lst = CyndiAdminProjects.start(document.getElementById('list'));
+document.getElementById('newProject').addEventListener('click', function () { lst.newProject(); });
 AdminAuth.require({ onReady: function () { lst.begin(); } });
 </script>
 </body>

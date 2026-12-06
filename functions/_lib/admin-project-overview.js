@@ -30,23 +30,26 @@ export const TRACK_COND = `LOWER(o.status) IN ('shipped', 'in_transit') AND (
   OR ${NEWEST_SHIPMENT_ACTIVITY_SQL} < ?1)`;
 
 /** The eight statements, as [name, sql, binds]. Exported for the statement-count test. */
-export function overviewStatements(now = new Date()) {
+export function overviewStatements(now = new Date(), only = null) {
   const cutoff = new Date(now.getTime() - TRACKING_STALE_DAYS * 86400000).toISOString();
+  // `only` (a project number): the same eight statements restricted to one project (the project page); nothing else changes.
+  const one = (col, joiner = 'WHERE') => (only ? ` ${joiner} ${col} = ?1` : '');
+  const bind = only ? [only] : [];
   return [
     ['projects', `SELECT p.project_no, p.title, p.phase, p.status, p.client_id, p.created_by, p.created_at, p.updated_at, p.needed_by, p.delivery_city, c.name AS client_name
-      FROM client_projects p LEFT JOIN clients c ON c.id = p.client_id ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ${MAX_ADMIN_PROJECTS + 1}`, []],
-    ['showcase', `SELECT ps.project_no, ps.status, (SELECT COUNT(*) FROM project_showcase_items i WHERE i.project_no = ps.project_no) AS n FROM project_showcases ps`, []],
-    ['sheets', `SELECT s.project_no, s.status, s.revision, (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS lines FROM selection_sheets s`, []],
+      FROM client_projects p LEFT JOIN clients c ON c.id = p.client_id${one('p.project_no')} ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ${MAX_ADMIN_PROJECTS + 1}`, bind],
+    ['showcase', `SELECT ps.project_no, ps.status, (SELECT COUNT(*) FROM project_showcase_items i WHERE i.project_no = ps.project_no) AS n FROM project_showcases ps${one('ps.project_no')}`, bind],
+    ['sheets', `SELECT s.project_no, s.status, s.revision, (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS lines FROM selection_sheets s${one('s.project_no')}`, bind],
     ['mockups', `SELECT project_no, status, COUNT(*) AS n, SUM(CASE WHEN status = 'submitted' AND picked_option_id IS NOT NULL THEN 1 ELSE 0 END) AS picked
-      FROM mockups GROUP BY project_no, status`, []],
-    ['comments', `SELECT m.project_no, COUNT(*) AS n FROM mockups m WHERE m.status <> 'void'
-      AND (SELECT c.author_kind || '/' || c.kind FROM mockup_comments c WHERE c.mockup_id = m.id ORDER BY c.id DESC LIMIT 1) = 'client_user/comment' GROUP BY m.project_no`, []],
-    ['orders', `SELECT o.project_no, LOWER(COALESCE(o.status, '')) AS status, o.price_state, COUNT(*) AS n FROM orders o WHERE ${ORDER_OPEN_SQL}
-      GROUP BY o.project_no, LOWER(COALESCE(o.status, '')), o.price_state`, []],
+      FROM mockups${one('project_no')} GROUP BY project_no, status`, bind],
+    ['comments', `SELECT m.project_no, COUNT(*) AS n FROM mockups m WHERE m.status <> 'void'${one('m.project_no', 'AND')}
+      AND (SELECT c.author_kind || '/' || c.kind FROM mockup_comments c WHERE c.mockup_id = m.id ORDER BY c.id DESC LIMIT 1) = 'client_user/comment' GROUP BY m.project_no`, bind],
+    ['orders', `SELECT o.project_no, LOWER(COALESCE(o.status, '')) AS status, o.price_state, COUNT(*) AS n FROM orders o WHERE ${ORDER_OPEN_SQL}${one('o.project_no', 'AND')}
+      GROUP BY o.project_no, LOWER(COALESCE(o.status, '')), o.price_state`, bind],
     ['shipping', `SELECT project_no, kind, COUNT(*) AS n FROM (
       SELECT o.project_no, CASE WHEN ${SHIP_COND} THEN 'ship' WHEN ${TRACK_COND} THEN 'track' END AS kind
-      FROM orders o WHERE ${ORDER_OPEN_SQL}) WHERE kind IS NOT NULL GROUP BY project_no, kind`, [cutoff]],
-    ['requests', "SELECT project_no, COUNT(*) AS n FROM project_product_requests WHERE status = 'pending' GROUP BY project_no", []],
+      FROM orders o WHERE ${ORDER_OPEN_SQL}${only ? ' AND o.project_no = ?2' : ''}) WHERE kind IS NOT NULL GROUP BY project_no, kind`, only ? [cutoff, only] : [cutoff]],
+    ['requests', `SELECT project_no, COUNT(*) AS n FROM project_product_requests WHERE status = 'pending'${one('project_no', 'AND')} GROUP BY project_no`, bind],
   ];
 }
 
@@ -72,11 +75,11 @@ export async function runStatements(db, list) {
 }
 
 /** Facts of every project (a Map is not needed: the rows come back in list order). */
-export async function loadAdminOverview(db, { now = new Date() } = {}) {
+export async function loadAdminOverview(db, { now = new Date(), projectNo = null } = {}) {
   await ensureMockupSchema(db);
   await ensureProductRequestSchema(db);
   await ensureOrderPricingSchema(db);
-  const list = overviewStatements(now);
+  const list = overviewStatements(now, projectNo);
   const { results, unavailable } = await runStatements(db, list);
   const [projectRows, showcaseRows, sheetRows, mockupRows, commentRows, orderRows, shipRows, requestRows] = results;
   const truncated = projectRows.length > MAX_ADMIN_PROJECTS;

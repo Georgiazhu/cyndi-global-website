@@ -13,8 +13,9 @@
  * same numbers itself (the Dashboard) sets <body data-as-feeds-badges> and calls CyndiAdminShell.setCounts(counts) instead.
  * Badge text goes in with textContent. With ?preview=1 no request is made.
  *
- * CyndiAdminShell.projectUrl(projectNo, step, extra): the one place that builds a link to a project step. Steps in SHIPPED_STEPS have a page
- * (project.html); the others open the old workbench (project-workbench.html) so no link ever points at a page that does not exist yet.
+ * CyndiAdminShell.projectUrl(projectNo, step, extra): the one place that builds a link to a project step. Steps in SHIPPED_STEPS open the project
+ * page (project.html); without a step it opens the project on its default step. Mockups and Purchase order have a placeholder tab on the project page
+ * that links to the old workbench (workbenchUrl) until their own releases, so no link ever points at a page that does not exist.
  */
 (function (global) {
   'use strict';
@@ -22,8 +23,9 @@
   var POLL_MS = 60000, BACKOFF_MS = 120000, MIN_GAP_MS = 60000, ACTION_GAP_MS = 10000;
   var COUNT_URL = '/api/admin/dashboard?countOnly=1';
   var PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
-  // Steps whose page exists in this release. Phase A: none (every project link opens the workbench).
-  var SHIPPED_STEPS = {};
+  // Steps that have a tab on the project page in this release. Brief, Showcase and Shortlist are worked on in place; Mockups and Purchase order
+  // are placeholder tabs that link to the workbench until their own releases.
+  var SHIPPED_STEPS = { brief: true, showcase: true, shortlist: true, mockups: true, order: true };
   var WORKBENCH_TAB = { showcase: 'showcase', shortlist: 'shortlist', mockups: 'mockups', order: 'orders' };
   var NAV = [
     { key: 'dashboard', label: 'Dashboard', href: '/admin/', badge: 'total', paths: ['/admin/', '/admin/index.html'] },
@@ -60,13 +62,20 @@
     extra = extra || {};
     var no = String(projectNo || '');
     if (!PROJECT_NO_RE.test(no)) return '/admin/projects.html';
-    if (step && SHIPPED_STEPS[step]) {
-      var q = ['project=' + encodeURIComponent(no), 'step=' + encodeURIComponent(step)];
+    if (!step || SHIPPED_STEPS[step]) {
+      var q = ['project=' + encodeURIComponent(no)];
+      if (step) q.push('step=' + encodeURIComponent(step));
       if (extra.mockup) q.push('mockup=' + encodeURIComponent(extra.mockup));
       if (extra.order) q.push('order=' + encodeURIComponent(extra.order));
       if (extra.panel) q.push('panel=' + encodeURIComponent(extra.panel));
       return '/admin/project.html?' + q.join('&') + (extra.anchor ? '#' + encodeURIComponent(extra.anchor) : '');
     }
+    return workbenchUrl(no, step);
+  }
+  // The old project page (project-workbench.html): its hash is #project=PRJ-..&tab=showcase|shortlist|mockups|orders.
+  function workbenchUrl(projectNo, step) {
+    var no = String(projectNo || '');
+    if (!PROJECT_NO_RE.test(no)) return '/admin/projects.html';
     var tab = WORKBENCH_TAB[step];
     return '/admin/project-workbench.html#project=' + encodeURIComponent(no) + (tab ? '&tab=' + tab : '');
   }
@@ -164,7 +173,7 @@
   }
   var shell = {
     NAV: NAV, SHIPPED_STEPS: SHIPPED_STEPS, POLL_MS: POLL_MS, BACKOFF_MS: BACKOFF_MS, MIN_GAP_MS: MIN_GAP_MS,
-    activeGroup: activeGroup, activeSub: activeSub, projectUrl: projectUrl, setCounts: setCounts,
+    activeGroup: activeGroup, activeSub: activeSub, projectUrl: projectUrl, workbenchUrl: workbenchUrl, setCounts: setCounts,
     refreshBadges: function () { return refresh(ACTION_GAP_MS); }, counts: function () { return lastCounts; },
   };
   global.CyndiAdminShell = shell;

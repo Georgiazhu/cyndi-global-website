@@ -3,7 +3,7 @@
  *   GET /api/admin/project-list  ->  { projects[], clients[], counts, truncated }   (the server decides steps, needs and Waiting on)
  * Filtering, sorting, counting and the view switch run here. URL: ?client=<id|none>&waiting=cyndi|client|completed|closed&step=<key>
  *   &needs=<key,key>&q=<text>&view=list|board  (the Dashboard links land on a filtered list). Old links are understood:
- *   #project=PRJ-26-002&tab=showcase|shortlist|mockups|orders -> the project, #mockup-todo -> needs=mockups_todo,mockups_returned, #create -> workbench.
+ *   #project=PRJ-26-002&tab=showcase|shortlist|mockups|orders -> the project, #mockup-todo -> needs=mockups_todo,mockups_returned, #create -> the New project drawer.
  * Server values go in with textContent or an attribute, never innerHTML.
  *   CyndiAdminProjects.start(root).begin()      CyndiAdminProjects.filterRows(rows, state), .parseQuery(search), .oldHashTarget(hash)
  */
@@ -240,17 +240,22 @@
         }
       });
     }
+    // The New project drawer; after creating, the new project opens on its Brief step.
+    function newProject() {
+      if (!global.CyndiAdminNewProject) return;
+      global.CyndiAdminNewProject.open({ onCreated: function (no) { if (global.location) global.location.href = shell().projectUrl(no, 'brief', {}); } });
+    }
     function begin() {
       var target = oldHashTarget(global.location && global.location.hash);
       if (target && !started) {
         if (target.kind === 'project' && global.CyndiAdminShell) { global.location.replace(shell().projectUrl(target.projectNo, target.step, {})); return; }
-        if (target.kind === 'create') { global.location.replace('/admin/project-workbench.html#create'); return; }
+        if (target.kind === 'create') newProject();
         if (target.kind === 'needs') st.needs = target.needs;
       }
       if (!started) { started = true; search.value = st.q; if (global.document) doc.addEventListener('visibilitychange', function () { if (doc.visibilityState === 'visible') load(); }); }
       return load();
     }
-    return { begin: begin, load: load, state: st, render: render };
+    return { begin: begin, load: load, state: st, render: render, newProject: newProject };
   }
   global.CyndiAdminProjects = { start: start, filterRows: filterRows, parseQuery: parseQuery, oldHashTarget: oldHashTarget, defaultStep: defaultStep, sortRows: sortRows };
 })(typeof window !== 'undefined' ? window : globalThis);

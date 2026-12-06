@@ -54,7 +54,7 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
 </style>
 <link rel="stylesheet" href="/portal/dashboard/tabs.css">
 
-<link rel="stylesheet" href="/admin/admin-ui.css?v=a1">
+<link rel="stylesheet" href="/admin/admin-ui.css?v=b1">
 </head>
 <body>
 <header>
@@ -117,7 +117,7 @@ th{font-size:10.5px;text-transform:uppercase;color:var(--muted)}
   </div>
 </main>
 <script src="/admin/admin-auth.js"></script>
-<script src="/admin/admin-shell.js?v=a1"></script>
+<script src="/admin/admin-shell.js?v=b1"></script>
 <script>
 const API='/api/admin/projects';
 let state={projects:[],customers:[],showcase:{categories:[],products:[]},catalog:{categories:[],products:[]},pool:null,poolCustomerId:'',poolCust:'',poolDraft:null,current:null,tab:1};
@@ -427,6 +427,6 @@ AdminAuth.require({onReady:()=>refresh().then(loadNewCats)});
 </script>
 <script src="/portal/dashboard/tabs-common.js"></script>
 <script src="/portal/dashboard/item-views.js"></script>
-<script src="/admin/project-tabs.js?v=20261219a"></script>
+<script src="/admin/project-tabs.js?v=b1"></script>
 </body>
 </html>

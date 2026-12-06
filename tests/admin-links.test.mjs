@@ -64,3 +64,20 @@ test('later phases: a step in SHIPPED_STEPS links to project.html, so SHIPPED_ST
   const shipped = Object.keys(shell().SHIPPED_STEPS);
   if (shipped.length) assert.ok(exists('/admin/project.html'), `SHIPPED_STEPS names ${shipped} but project.html does not exist`);
 });
+test('phase B: every step opens project.html; the Mockups and Purchase order placeholders link to workbench hashes the old page understands', () => {
+  const S = shell({ brief: true, showcase: true, shortlist: true, mockups: true, order: true });
+  for (const step of STEPS) for (const extra of EXTRAS) {
+    const url = S.projectUrl('PRJ-26-002', step, extra);
+    assert.ok(url.startsWith('/admin/project.html?project=PRJ-26-002&step=' + step), url);
+    assert.ok(exists(url.split('?')[0]), url);
+  }
+  for (const step of [undefined, 'brief', 'showcase', 'shortlist', 'mockups', 'order']) {
+    const url = S.workbenchUrl('PRJ-26-002', step);
+    assert.ok(exists(url.split('#')[0]), url);
+    assert.match(url.slice(url.indexOf('#')), hashRe, url);
+  }
+  assert.equal(S.projectUrl('PRJ-26-002'), '/admin/project.html?project=PRJ-26-002');
+  assert.deepEqual(Object.keys(shell().SHIPPED_STEPS).sort(), ['brief', 'mockups', 'order', 'shortlist', 'showcase']);
+  const page = readFileSync(new URL('admin-project.js', ADMIN), 'utf8');
+  for (const m of page.matchAll(/'(\/admin\/[\w.-]+\.html)/g)) assert.ok(exists(m[1]), m[1]);
+});

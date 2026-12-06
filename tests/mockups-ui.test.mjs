@@ -685,7 +685,7 @@ test('admin shell: every admin page loads admin-shell.js right after admin-auth.
   assert.ok(pages.length >= 11, `expected the admin pages, got ${pages}`);
   for (const f of pages) {
     const page = readFileSync(path.join(dir, f), 'utf8');
-    assert.match(page, /<script src="\/admin\/admin-auth\.js"><\/script>\s*<script src="\/admin\/admin-shell\.js\?v=a1"><\/script>/, f);
+    assert.match(page, /<script src="\/admin\/admin-auth\.js"><\/script>\s*<script src="\/admin\/admin-shell\.js\?v=b1"><\/script>/, f);
     assert.doesNotMatch(page, /mockup-badge\.js|request-badge\.js/, `${f}: the old badge scripts are not loaded any more`);
   }
   const code = stripComments(src('admin/admin-shell.js'));

@@ -24,6 +24,8 @@ import {
 } from '../../_lib/dashboard.js';
 import { clientIdOfMember } from '../../_lib/client-scope.js';
 import { listOffers, sendFinalPrice } from '../../_lib/order-pricing.js';
+import { withDbTiming } from '../../_lib/db-timing.js';
+import { sameOriginOk } from '../../_lib/public-guard.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const reply = (data, status = 200) => json(data, status, NO_STORE);
@@ -87,7 +89,7 @@ async function showcase(db, customerId) {
   return { categories, products };
 }
 
-export async function onRequestGet({ request, env }) {
+async function handleGet({ request, env }) {
   const g = await gate(request, env);
   if (g.error) return g.error;
   try {
@@ -102,9 +104,10 @@ export async function onRequestGet({ request, env }) {
   }
 }
 
-export async function onRequestPost({ request, env }) {
+async function handlePost({ request, env }) {
   const g = await gate(request, env);
   if (g.error) return g.error;
+  if (!sameOriginOk(request)) return reply({ error: 'Cross-origin request refused', code: 'CROSS_ORIGIN' }, 403);
   let body;
   try { body = await request.json(); } catch { return reply({ error: 'Invalid JSON body' }, 400); }
   const action = String(body?.action || '');
@@ -170,7 +173,7 @@ export async function onRequestPost({ request, env }) {
       }
       case 'deleteProject': {
         if (!body.projectNo) return reply({ error: 'projectNo is required' }, 400);
-        out = await adminDeleteProject(env.DB, body.projectNo, who);
+        out = await adminDeleteProject(env.DB, body.projectNo, who, sessionUser);
         break;
       }
       default:
@@ -184,3 +187,6 @@ export async function onRequestPost({ request, env }) {
     return reply({ error: e?.message || 'Could not save change', code: e?.code || undefined, ...(typeof e?.details?.field === 'string' ? { field: e.details.field.slice(0, 40) } : {}) }, status);
   }
 }
+
+export const onRequestGet = (ctx) => withDbTiming(ctx, handleGet);
+export const onRequestPost = (ctx) => withDbTiming(ctx, handlePost);

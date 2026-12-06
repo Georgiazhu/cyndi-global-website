@@ -144,7 +144,7 @@ test('wiring: the Dashboard mounts the request list on the card data, the full p
   assert.match(readFileSync(new URL('admin-dashboard.js', dir), 'utf8'), /CyndiRequests\.mount\(holders\.requestsRoot[\s\S]*source:/);
   assert.match(readFileSync(new URL('product-requests.html', dir), 'utf8'), /full: true/);
   for (const f of ['index.html', 'products.html', 'orders.html', 'users.html', 'projects.html', 'project-workbench.html', 'showcase.html', 'inventory.html', 'logistics.html', 'portal-projects.html', 'product-requests.html', 'settings.html']) {
-    assert.match(readFileSync(new URL(f, dir), 'utf8'), /admin-shell\.js\?v=a1"><\/script>/, f);
+    assert.match(readFileSync(new URL(f, dir), 'utf8'), /admin-shell\.js\?v=b1"><\/script>/, f);
   }
   const code = readFileSync(new URL('admin-shell.js', dir), 'utf8');
   assert.match(code, /POLL_MS = 60000/); assert.match(code, /MIN_GAP_MS = 60000/); assert.ok(!/innerHTML/.test(code));

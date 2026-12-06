@@ -462,7 +462,7 @@ test('only three places create an order row: the store order (shared lib), the p
 test('nothing but the confirm path and the selection library writes a project phase or the old mockups_json', () => {
   const root = new URL('../functions', import.meta.url).pathname + '/';
   const writers = walk(root).filter((f) => f.endsWith('.js') && /UPDATE\s+client_projects\s+SET[^`'"]*\b(phase|mockups_json|stage)\s*=/i.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length)).sort();
-  for (const w of writers) assert.ok(['_lib/dashboard.js', '_lib/selection.js', '_lib/mockups.js', '_lib/selection-admin.js'].includes(w), `${w} writes the phase or the old mockups list`);
+  for (const w of writers) assert.ok(['_lib/dashboard.js', '_lib/selection.js', '_lib/mockups.js', '_lib/selection-admin.js', '_lib/admin-project-status.js'].includes(w), `${w} writes the phase or the old mockups list`);
 });
 
 // ====================================================================================================

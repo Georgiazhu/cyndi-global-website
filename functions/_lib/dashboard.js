@@ -976,20 +976,49 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName) {
   return { ok: true, orderNo, total };
 }
 
-export async function adminDeleteProject(db, projectNo, adminName) {
+export async function adminDeleteProject(db, projectNo, adminName, actorId = '') {
   await ensureDashboardSchema(db);
-  // Delete only when no order references the project; the check and the delete are one statement.
-  const res = await db.prepare(
-    'DELETE FROM client_projects WHERE project_no = ?1 AND NOT EXISTS (SELECT 1 FROM orders WHERE project_no = ?1)'
-  ).bind(projectNo).run();
-  if (!Number(res?.meta?.changes || 0)) {
-    const still = await db.prepare('SELECT project_no FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
-    if (still) throw Object.assign(new Error('Project has orders and cannot be deleted'), { status: 409 });
-    return { ok: true };
+  // Delete only when no order references the project. The check, the audit row and the delete are one batch: when an order appears
+  // meanwhile the guard fails, nothing is written and the project stays.
+  let row = null;
+  try { row = await db.prepare('SELECT client_id, phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first(); } catch (e) {
+    if (!/no such (table|column)/i.test(String(e?.message))) throw e;
   }
-  await logActivity(db, projectNo, adminName, 'project_deleted', 'Project deleted by Cyndi Global', 'admin');
-  await db.prepare('DELETE FROM client_project_activity WHERE project_no = ?1').bind(projectNo).run();
+  const noOrders = 'NOT EXISTS (SELECT 1 FROM orders WHERE project_no = ?1)';
+  let removed = false;
+  if (row) {
+    try {
+      await db.batch([
+        guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1) AND ${noOrders}`, [projectNo]),
+        auditStatement(db, {
+          actorKind: 'cyndi_admin', actorId: String(actorId || adminName || 'admin'), clientId: row.client_id == null ? null : Number(row.client_id),
+          entity: 'project', entityId: projectNo, action: 'project.delete', before: { phase: row.phase },
+        }, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?12) AND ${noOrders.replace('?1', '?12')}`, [projectNo]),
+        rdxBind(db, `DELETE FROM client_projects WHERE project_no = ?1 AND ${noOrders}`, [projectNo]),
+      ]);
+      removed = true;
+    } catch (e) {
+      if (/FOREIGN KEY/i.test(String(e?.message))) {
+        throw Object.assign(new Error('This project has a Showcase list, Shortlist or other documents and cannot be deleted. Cancel it instead.'), { status: 409, code: 'HAS_DOCUMENTS' });
+      }
+      if (!isBatchGuardError(e)) throw e;
+      const still = await db.prepare('SELECT project_no FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+      if (still) throw Object.assign(new Error('Project has orders and cannot be deleted'), { status: 409, code: 'HAS_ORDERS' });
+      return { ok: true };
+    }
+  } else {
+    const res = await db.prepare(`DELETE FROM client_projects WHERE project_no = ?1 AND ${noOrders}`).bind(projectNo).run();
+    if (!Number(res?.meta?.changes || 0)) {
+      const still = await db.prepare('SELECT project_no FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+      if (still) throw Object.assign(new Error('Project has orders and cannot be deleted'), { status: 409, code: 'HAS_ORDERS' });
+      return { ok: true };
+    }
+    removed = true;
+  }
+  if (removed) {
+    await logActivity(db, projectNo, adminName, 'project_deleted', 'Project deleted by Cyndi Global', 'admin');
+    await db.prepare('DELETE FROM client_project_activity WHERE project_no = ?1').bind(projectNo).run();
+  }
   return { ok: true };
 }
-
 export { orderNoForProject };

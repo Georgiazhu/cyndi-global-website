@@ -127,17 +127,20 @@ test('no poll on the Dashboard (its own fetch feeds the badges), in preview, or 
   assert.equal(o.clock.timers.at(-1).ms, 1000);
 });
 
-test('projectUrl: until the step pages exist every link opens the workbench with the hash the old page understands; a bad number goes to the list', () => {
+test('projectUrl: every step has a tab on the project page (Mockups and Purchase order are placeholders that link to the workbench); no step opens the default step; a bad number goes to the list', () => {
   const S = shellPage().sandbox.CyndiAdminShell;
-  assert.deepEqual({ ...S.SHIPPED_STEPS }, {});
-  assert.equal(S.projectUrl('PRJ-26-002', 'showcase', { panel: 'requests' }), '/admin/project-workbench.html#project=PRJ-26-002&tab=showcase');
-  assert.equal(S.projectUrl('PRJ-26-002', 'shortlist'), '/admin/project-workbench.html#project=PRJ-26-002&tab=shortlist');
-  assert.equal(S.projectUrl('PRJ-26-002', 'mockups', { mockup: 4 }), '/admin/project-workbench.html#project=PRJ-26-002&tab=mockups');
-  assert.equal(S.projectUrl('PRJ-26-002', 'order', { order: 'ORD-26-002-01' }), '/admin/project-workbench.html#project=PRJ-26-002&tab=orders');
-  assert.equal(S.projectUrl('PRJ-26-002', 'brief'), '/admin/project-workbench.html#project=PRJ-26-002');
-  assert.equal(S.projectUrl('x', 'order'), '/admin/projects.html');
-  S.SHIPPED_STEPS.mockups = true;
+  assert.deepEqual(Object.keys(S.SHIPPED_STEPS).sort(), ['brief', 'mockups', 'order', 'shortlist', 'showcase']);
+  assert.equal(S.projectUrl('PRJ-26-002', 'showcase', { panel: 'requests' }), '/admin/project.html?project=PRJ-26-002&step=showcase&panel=requests');
+  assert.equal(S.projectUrl('PRJ-26-002', 'shortlist'), '/admin/project.html?project=PRJ-26-002&step=shortlist');
   assert.equal(S.projectUrl('PRJ-26-002', 'mockups', { mockup: 4, anchor: 'thread' }), '/admin/project.html?project=PRJ-26-002&step=mockups&mockup=4#thread');
+  assert.equal(S.projectUrl('PRJ-26-002', 'order', { order: 'ORD-26-002-01' }), '/admin/project.html?project=PRJ-26-002&step=order&order=ORD-26-002-01');
+  assert.equal(S.projectUrl('PRJ-26-002', 'brief'), '/admin/project.html?project=PRJ-26-002&step=brief');
+  assert.equal(S.projectUrl('PRJ-26-002'), '/admin/project.html?project=PRJ-26-002');
+  assert.equal(S.projectUrl('x', 'order'), '/admin/projects.html');
+  assert.equal(S.workbenchUrl('PRJ-26-002', 'order'), '/admin/project-workbench.html#project=PRJ-26-002&tab=orders');
+  assert.equal(S.workbenchUrl('PRJ-26-002', 'mockups'), '/admin/project-workbench.html#project=PRJ-26-002&tab=mockups');
+  assert.equal(S.workbenchUrl('PRJ-26-002'), '/admin/project-workbench.html#project=PRJ-26-002');
+  assert.equal(S.workbenchUrl('x', 'order'), '/admin/projects.html');
 });
 
 test('static: no module-level promise or in-flight cache in the shell; a busy flag only; the old badge aliases stay', () => {

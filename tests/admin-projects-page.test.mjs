@@ -32,14 +32,16 @@ function page({ search = '', hash = '', rows = ROWS, status = 200, store = {}, u
     return respond === 200 ? { status: 200, json: { projects: rows, clients: CLIENTS, counts: {}, truncated: false } } : { status: respond, json: {} };
   };
   const mem = { ...store };
+  const opened = [];
   const b = boot({ page: 'admin', files: [], routes, globals: {
     AdminAuth: { user: () => (user ? { username: user } : null) },
     CyndiAdminShell: { projectUrl: (no, step) => `/p/${no}/${step}` },
+    CyndiAdminNewProject: { open: (o) => { opened.push(o); return { close() {} }; } },
     localStorage: { getItem: (k) => (k in mem ? mem[k] : null), setItem: (k, v) => { mem[k] = String(v); } },
   } });
   b.sandbox.location = { search, hash, pathname: '/admin/projects.html', replace: (u) => b.replaced.push(u) };
   b.sandbox.history = { replaceState: (a, t, u) => { b.urls.push(u); } };
-  b.urls = []; b.mem = mem; b.setStatus = (s) => { respond = s; }; b.calls2 = () => calls;
+  b.urls = []; b.opened = opened; b.mem = mem; b.setStatus = (s) => { respond = s; }; b.calls2 = () => calls;
   for (const f of ['admin/admin-steps.js', 'admin/admin-projects.js']) vm.runInContext(src(f), b.sandbox, { filename: f });
   b.root = b.doc.createElement('div'); b.doc.body.appendChild(b.root);
   b.start = async () => { b.page = b.sandbox.CyndiAdminProjects.start(b.root); const r = b.page.begin(); await flush(); return r; };
@@ -129,13 +131,18 @@ test('board: three columns (Action needed, Pending client, Completed and closed)
   assert.equal(cols[0].querySelector('a.as-bcard').getAttribute('href'), '/p/PRJ-26-001/showcase');
 });
 
-test('old links: #project=...&tab=... goes to the project step, #mockup-todo to the needs filter, #create to the workbench form', async () => {
-  const cases = [['#project=PRJ-26-002&tab=mockups', '/p/PRJ-26-002/mockups'], ['#project=PRJ-26-002&tab=orders', '/p/PRJ-26-002/order'], ['#project=PRJ-26-002', '/p/PRJ-26-002/null'], ['#create', '/admin/project-workbench.html#create']];
+test('old links: #project=...&tab=... goes to the project step, #mockup-todo to the needs filter, #create to the New project drawer', async () => {
+  const cases = [['#project=PRJ-26-002&tab=mockups', '/p/PRJ-26-002/mockups'], ['#project=PRJ-26-002&tab=orders', '/p/PRJ-26-002/order'], ['#project=PRJ-26-002', '/p/PRJ-26-002/null']];
   for (const [hash, to] of cases) {
     const b = page({ hash }); await b.start();
     assert.deepEqual(b.replaced, [to], hash);
     assert.equal(b.calls2(), 0, 'no list is loaded for a redirect');
   }
+  const c = page({ hash: '#create' }); await c.start();
+  assert.deepEqual(c.replaced, [], '#create does not leave the list');
+  assert.equal(c.opened.length, 1, 'the New project drawer opens');
+  c.opened[0].onCreated('PRJ-26-050');
+  assert.deepEqual(c.replaced, [], 'creating sends the browser to the new project (the shell stub has no location here)');
   const t = page({ hash: '#mockup-todo' }); await t.start();
   assert.deepEqual(t.replaced, []);
   assert.deepEqual([...t.page.state.needs], ['mockups_todo', 'mockups_returned']);
