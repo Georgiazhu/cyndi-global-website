@@ -540,8 +540,7 @@
   // Accept or question the final price Cyndi sent (client admin, order.confirm). Every server string goes in as text.
   function acceptDialog(p, o) {
     var q = quoteOf(o), f = q.offer || {};
-    var diff = Number(f.difference) || 0;
-    var rows = [['Estimated total', usd(f.estimateTotal)], ['Final price', usd(f.total)], ['Difference', (diff > 0 ? '+' : '') + usd(diff)]];
+    var rows = [['Final price', usd(f.total)]];
     T.openModal({
       title: 'Accept final price', confirmLabel: 'Accept final price',
       body: h('div', null, [h('p', { text: 'Accept the final price of ' + o.orderNo + '?' }), h('div', { class: 'ps-order-summary' }, rows.map(function (r) { return h('div', { class: 'ps-sum-row' }, [h('span', { text: r[0] }), h('span', { text: r[1] })]); }))]),
@@ -627,7 +626,7 @@
       var t = o.totals, sum = [];
       if (q.estimate) {
         sum.push(sumRow('Products', usd(t.goods)), sumRow('Shipping', 'To be confirmed'));
-        sum.push(sumRow([h('span', { text: 'Estimated total ' }), h('span', { class: 'pill ps-pill-estimate', text: 'Estimate' })], usd(t.total), 'ps-sum-total'));
+        sum.push(sumRow('Estimated total', usd(t.total), 'ps-sum-total'));
         body.push(h('div', { class: 'ps-order-summary' }, sum));
         body.push(h('p', { class: 'hint ps-estimate-note', text: ESTIMATE_NOTE }));
       } else {
@@ -657,7 +656,7 @@
         var f = q.offer;
         var sumRow = function (k, v, cls) { return h('div', { class: 'ps-sum-row' + (cls ? ' ' + cls : '') }, [h('span', { text: k }), h('span', { text: v })]); };
         kids.push(h('div', { class: 'ps-order-summary' }, [sumRow('Products', usd(f.goods)), sumRow('Fees', usd(f.fees)), sumRow('Shipping', usd(f.shipping)),
-          sumRow('Final price', usd(f.total), 'ps-sum-total'), sumRow('Estimated total', usd(f.estimateTotal)), sumRow('Difference', (f.difference > 0 ? '+' : '') + usd(f.difference))]));
+          sumRow('Final price', usd(f.total), 'ps-sum-total')]));
       }
       if (can('order.confirm') && q.offer) {
         kids.push(h('div', { class: 'ps-price-actions' }, [

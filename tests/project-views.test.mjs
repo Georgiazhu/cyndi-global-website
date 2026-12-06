@@ -1041,19 +1041,23 @@ test('price states: an estimate shows the Estimate pill, "Estimated total", "Shi
   assert.match(texts(cards(ctx)[0]), /ORD-26-004-02.*Confirmed.*Estimate.*10 pcs.*Est\. \$50\.00.*Pricing pending/);
   await openFirst(ctx);
   const t = texts(cards(ctx)[0]);
-  assert.match(t, /Products\$50\.00ShippingTo be confirmedEstimated total Estimate\$50\.00/);
+  assert.match(t, /Products\$50\.00ShippingTo be confirmedEstimated total\$50\.00/);
+  assert.ok(!allNodes(cards(ctx)[0]).some((n) => n.hasClass && n.hasClass('ps-pill-estimate') && n.textContent === 'Estimate' && !n.hasClass('ps-st')), 'no Estimate pill beside the total');
   assert.match(t, /Shipping and other charges will be confirmed by Cyndi\. This total is an estimate\./);
   assert.match(t, /Pricing pending.*Pending Cyndi/);
 });
-test('price states: a final price ready asks the client admin to accept (dialog with estimate, final and difference) or question it (reason required, at most 600); other roles see the state text only', async () => {
+test('price states: a final price ready asks the client admin to accept (dialog confirms the final price only) or question it (reason required, at most 600); other roles see the state text only', async () => {
   const offer = { goods: 50, fees: 20, shipping: 8, total: 78, estimateTotal: 50, difference: 28 };
   const ctx = await orderPage(ADMIN, PRICED('offered', { quote: { stateLabel: 'Final price ready', estimate: true, offerId: 7, version: 2, offer } }));
   assert.match(texts(cards(ctx)[0]), /Final price ready.*Final \$78\.00/);
   await openFirst(ctx);
   const t = texts(cards(ctx)[0]);
-  assert.match(t, /Final price ready.*Products\$50\.00Fees\$20\.00Shipping\$8\.00Final price\$78\.00Estimated total\$50\.00Difference\+\$28\.00/);
+  assert.match(t, /Final price ready.*Products\$50\.00Fees\$20\.00Shipping\$8\.00Final price\$78\.00/);
+  assert.doesNotMatch(t.slice(t.lastIndexOf('Final price ready')), /Difference|Estimated total/);
+  assert.equal(78, 50 + 20 + 8);
   click(buttonsWithText(cards(ctx)[0], /^Accept final price$/)[0]); await flush();
-  assert.match(texts(ctx.doc.body), /Accept the final price of ORD-26-004-02\?Estimated total\$50\.00Final price\$78\.00Difference\+\$28\.00/);
+  assert.match(texts(ctx.doc.body), /Accept the final price of ORD-26-004-02\?Final price\$78\.00/);
+  { const b = texts(ctx.doc.body); assert.doesNotMatch(b.slice(b.indexOf('Accept the final price of')), /Difference|Estimated total/); }
   const ok = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Accept final price' && n.hasClass('btn') && !allNodes(cards(ctx)[0]).includes(n));
   click(ok[0]); await flush();
   assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'acceptPrice', projectNo: 'PRJ-26-004', orderNo: 'ORD-26-004-02', offerId: 7 }]);
