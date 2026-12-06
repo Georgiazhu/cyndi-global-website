@@ -817,7 +817,7 @@ const SWITCHED = [
   ['GET /api/showcase/orders', 'order.place', (env, c) => callOf(scOrdersGet, env)('/api/showcase/orders', { cookie: c })],
   ['POST /api/showcase/orders', 'order.place', (env, c) => callOf(scOrdersPost, env)('/api/showcase/orders', { cookie: c, method: 'POST', body: { contact: CONTACT, items: [{ productId: 'pa2', quantity: 1 }] } })],
   // GET /api/portal/dashboard needs only a membership (any member); see tests/portal-access.test.mjs for its role matrix.
-  ['POST /api/portal/dashboard completeProject', 'order.confirm', (env, c) => callOf(dashPost, env)('/api/portal/dashboard/', { cookie: c, method: 'POST', body: { action: 'completeProject', projectNo: 'PRJ-26-999' } })],
+  ['POST /api/portal/dashboard confirmOrder', 'order.confirm', (env, c) => callOf(dashPost, env)('/api/portal/dashboard/', { cookie: c, method: 'POST', body: { action: 'confirmOrder', projectNo: 'PRJ-26-999' } })],
   ['GET /api/portal/portals', 'redemption.manage', (env, c) => callOf(portalsGet, env)('/api/portal/portals/', { cookie: c })],
   ['POST /api/portal/portals listInvites', 'redemption.manage', (env, c) => callOf(portalsPost, env)('/api/portal/portals/', { cookie: c, method: 'POST', body: { action: 'listInvites', portalId: 'nope' } })],
   ['POST /api/portal/portals pendingApprovals', 'redemption.approve', (env, c) => callOf(portalsPost, env)('/api/portal/portals/', { cookie: c, method: 'POST', body: { action: 'pendingApprovals' } })],
@@ -927,13 +927,11 @@ test('T2: cross-client matrix: client B (admin and viewer) against client A proj
   // Projects: every action on A's project number, by B's admin (who holds every capability), is a 404.
   for (const body of [
     { action: 'addShortlist', productId: 'pb1' }, { action: 'removeShortlist', index: 0 }, { action: 'confirmShortlist' },
-    { action: 'completeProject' },
+    { action: 'confirmOrder', items: [{ qty: 1 }] },
   ]) {
     const res = await dash('adminB', { ...body, projectNo: 'PRJ-26-001' });
     assert.equal(res.status, 404, body.action);
   }
-  // confirmOrder is retired for everybody: 410 before any project is looked at.
-  assert.equal((await dash('adminB', { action: 'confirmOrder', items: [{ qty: 1 }], projectNo: 'PRJ-26-001' })).status, 410);
   // The old mockup actions and the old upload route are retired: 410 whoever asks, whichever project (tests/legacy-gates.test.mjs).
   for (const body of [{ action: 'uploadMockup', fileName: 'x.png' }, { action: 'confirmMockup' }, { action: 'returnMockup', reason: 'r' }, { action: 'removeMockup', index: 0 }]) {
     assert.equal((await dash('adminB', { ...body, projectNo: 'PRJ-26-001' })).status, 410, body.action);
@@ -1133,7 +1131,7 @@ test('T6 (P2): the admin cookie is nothing on the switched endpoints, the custom
   const dash = await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: both });
   assert.equal(dash.status, 200);
   assert.equal((await jsonOf(dash)).user.id, 7, 'the customer endpoint answers as the customer (designer), not as an admin');
-  assert.equal((await callOf(dashPost, w.env)('/api/portal/dashboard/', { cookie: both, method: 'POST', body: { action: 'completeProject' } })).status, 403, 'the designer\'s capabilities apply, not "admin"');
+  assert.equal((await callOf(dashPost, w.env)('/api/portal/dashboard/', { cookie: both, method: 'POST', body: { action: 'confirmOrder' } })).status, 403, 'the designer\'s capabilities apply, not "admin"');
 });
 test('T16 (P2): after sessions_valid_after moves, every switched endpoint answers 401 to the old cookie; a cookie issued afterwards works; other accounts are untouched', async () => {
   const w = await p2World();
@@ -1347,9 +1345,8 @@ test('T13 (P2): the capability named in each handler is the one of the spec tabl
   }
   assert.deepEqual(DASHBOARD_ACTION_CAPS, {
     addShortlist: 'selection.edit', removeShortlist: 'selection.edit', confirmShortlist: 'selection.confirm',
-    completeProject: 'order.confirm',
+    confirmOrder: 'order.confirm', completeProject: 'order.confirm',
   });
-  assert.ok(!('confirmOrder' in DASHBOARD_ACTION_CAPS), 'clients no longer place orders (410 ORDERS_BY_CYNDI)');
   for (const cap of Object.values(DASHBOARD_ACTION_CAPS)) assert.ok(isCapability(cap), cap);
 });
 test('T13 (P2): switched endpoints do not read the retired customers columns, the old senior flag or the old "any customer" gate', () => {
@@ -1444,11 +1441,12 @@ test('dashboard: every member of the client sees the same projects; actions need
   assert.equal((await jsonOf(foreign)).code, 'NOT_IN_SHOWCASE');
   assert.deepEqual(w.sqlite.prepare("SELECT product_id FROM selection_sheet_lines WHERE project_no = 'PRJ-26-002'").all().map((r) => r.product_id), ['pb1'], 'the foreign one never landed');
   assert.equal(JSON.parse(w.sqlite.prepare("SELECT shortlist_json FROM client_projects WHERE project_no = 'PRJ-26-002'").get().shortlist_json).length, 1, 'the old column is not written any more');
-  // confirmOrder is retired: a client never places an order, whatever the old stage says (Cyndi's gated path is tested in tests/legacy-gates.test.mjs).
+  // confirmOrder is gated (Gate 1 and Gate 2): a project without a confirmed selection cannot be ordered, whatever the old stage says.
+  // (The order row carrying the client of the membership is tested in tests/legacy-gates.test.mjs.)
   w.sqlite.exec("UPDATE client_projects SET stage = 3 WHERE project_no = 'PRJ-26-003'");
   const refused = await post('admin', { action: 'confirmOrder', projectNo: 'PRJ-26-003', items: [{ productIndex: 0, qty: 5, color: 'Black', size: 'S' }] });
-  assert.equal(refused.status, 410);
-  assert.equal((await jsonOf(refused)).code, 'ORDERS_BY_CYNDI');
+  assert.equal(refused.status, 409);
+  assert.equal((await jsonOf(refused)).code, 'GATE1_NOT_CONFIRMED');
   assert.equal(w.sqlite.prepare("SELECT COUNT(*) AS n FROM orders WHERE project_no = 'PRJ-26-003'").get().n, 0);
 });
 test('showcase images: a member gets an image of their own client (category or product reference), nosniff, private; ids are validated', async () => {

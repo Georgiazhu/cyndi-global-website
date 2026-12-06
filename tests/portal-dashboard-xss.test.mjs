@@ -127,6 +127,7 @@ function runHostile() {
       { id: ${JSON.stringify(b)}, name: ${JSON.stringify(c)}, email: ${JSON.stringify(a)}, redeemed: false, emailStatus: ${JSON.stringify(a)} }]);
     activePortal = portalData.portals[0];
     openPortalDetail(${JSON.stringify(a)});
+    for (const p of projects) openOrderForm(p.id);
   `, env.ctx);
   return env;
 }
@@ -142,7 +143,7 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
   const { written } = runHostile();
   assert.ok(written.length >= 12, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
-  for (const id of [
+  for (const id of ['ofMeta', 'ofRows',
     'reqPending', 'reqRows', 'invRows', 'portalRows', 'portalPending', 'ptItems',
     'ptInviteRows', 'ptDetailLinks']) {
     assert.ok(targets.has(id), `${id} was rendered`);
@@ -164,8 +165,8 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
       assert.ok(!/\s(onerror|onload|onmouseover)\s*=/i.test(tag.replace(/"[^"]*"|'[^']*'/g, '""')), `${id}: injected handler in ${tag}`);
     }
   }
-  // Not vacuous: the payload is shown as text, in escaped form (the pending requisitions are data this page still draws with innerHTML).
-  const projectsHtml = written.filter((w) => w.id === 'reqPending' || w.id === 'portalRows').map((w) => w.html).join('');
+  // Not vacuous: the payload is shown as text, in escaped form (the order screen is the project data this page still draws with innerHTML).
+  const projectsHtml = written.filter((w) => w.id === 'ofMeta' || w.id === 'ofRows').map((w) => w.html).join('');
   assert.ok(projectsHtml.includes('&lt;img src=x onerror=alert(1)&gt;'));
   assert.ok(projectsHtml.includes('&quot;&gt;&lt;svg onload=alert(1)&gt;'));
 });
@@ -194,8 +195,7 @@ test('dashboard page: delegated click handler only dispatches allow-listed actio
   assert.equal(vm.runInContext('currentProject', env.ctx), null, 'nothing was dispatched');
   assert.equal(env.calls.fetch.length, 0);
   click({ '[data-act]': { dataset: { act: 'openOrderForm', id: 'PRJ-1' } } });
-  assert.equal(vm.runInContext('currentProject', env.ctx), null, 'the order form is gone: clients do not place orders');
-  assert.doesNotMatch(mainScript, /openOrderForm|confirmOrder|view-orderform|Confirm Purchase Order/);
+  assert.equal(vm.runInContext('currentProject', env.ctx), 'PRJ-1', 'allow-listed action ran with the data-id');
   click({ '[data-review]': { dataset: { review: 'approve', order: 'RDM-00001' } } });
   assert.equal(env.calls.fetch.length, 1);
   assert.deepEqual(JSON.parse(env.calls.fetch[0].body), { action: 'approveOrder', orderNo: 'RDM-00001' });
@@ -234,8 +234,7 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // portal-redesign: 16 -> 13 (the project cards and the Projects and Past Projects lists moved to project-views.js, which builds DOM nodes only;
   // the new-project form and its start-picking prompt are gone).
   // purchase-orders-in-projects: 13 -> 11 (the Purchase Orders tab, orderRows and idInfo, is gone; orders are drawn by project-views.js as DOM nodes).
-  // no-client-ordering: 11 -> 9 (the order confirm screen, ofMeta and ofRows, is gone).
-  assert.equal(sites, 9, 'innerHTML assignments across the page (re-classify if this changes)');
+  assert.equal(sites, 11, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still

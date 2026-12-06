@@ -29,7 +29,7 @@ test('portal: clients cannot create projects: no new-project form, no create cal
   for (const id of ['npTitle', 'npBrief', 'npCategories', 'npQty', 'npNeededBy', 'npBudget', 'npCity', 'startPicking']) assert.doesNotMatch(portal, new RegExp(`id="${id}"`), id);
   assert.doesNotMatch(portal, /Start a new project|New project|createProject|postProject|showStartPicking/);
   assert.doesNotMatch(views, /method: 'POST'/);
-  assert.equal((views.match(/'POST'/g) || []).length, (views.match(/'POST', '\/api\/portal\/dashboard\/', \{ action: 'completeProject'/g) || []).length, 'the project pages write only completeProject; no create call');
+  assert.equal((views.match(/'POST'/g) || []).length, (views.match(/'POST', '\/api\/portal\/dashboard\/', \{ action: '(confirmOrder|completeProject)'/g) || []).length, 'the project pages write only confirmOrder and completeProject; no create call');
   assert.match(views, /Projects are set up by Cyndi Global/);
   assert.match(tab, /Pick products in Showcase/);
   assert.match(tab, /Pick more products/);

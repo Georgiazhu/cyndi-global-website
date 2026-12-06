@@ -17,13 +17,10 @@ export const STEP_LABELS = Object.freeze({
   showcase: 'Showcase', shortlist: 'Shortlist', mockups: 'Mockups', order: 'Purchase order', invoice: 'Invoice',
 });
 // Capability each step's action needs.
-const STEP_CAP = Object.freeze({ showcase: 'selection.edit', shortlist: 'selection.confirm', mockups: 'mockup.approve' });
-// (The Purchase order step has no client action: Cyndi creates the orders, the Portal only shows them.)
+const STEP_CAP = Object.freeze({ showcase: 'selection.edit', shortlist: 'selection.confirm', mockups: 'mockup.approve', order: 'order.confirm' });
 export const WAITING_ON = Object.freeze(['you', 'cyndi', 'completed', 'closed']);
 
 const WAIT = 'Waiting for Cyndi: ';
-const ARRANGE_ORDER = 'Cyndi Global will arrange the purchase order with you.';
-const ORDERS_IN_PROGRESS = 'Orders in progress';
 const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
 const hasCap = (caps, c) => !!caps && typeof caps.has === 'function' && caps.has(c);
 const plural = (k, one, many) => `${k} ${k === 1 ? one : many}`;
@@ -76,19 +73,15 @@ export function projectSteps(rawFacts, caps = null) {
     for (const k of ['showcase', 'shortlist', 'mockups', 'order']) state[k] = 'done';
     waitingOn = 'completed';
   } else if (phase === 'ORDER_CONFIRMED') {
-    // Cyndi has created at least one order. The step stays open to look at (orders, shipments); it is never an action for the client.
+    // Several orders (batches) are possible: the Purchase order step stays current, for placing more orders and for closing the project by hand.
     for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
-    state.order = 'waiting';
-    reason.order = ORDERS_IN_PROGRESS;
+    state.order = 'current';
     waitingOn = 'cyndi';
-    waitingText = ORDERS_IN_PROGRESS;
+    waitingText = WAIT + 'producing your orders';
   } else if (phase === 'MOCKUP_APPROVED' && gateOpen) {
-    // Gate 2 is met. The client arranges the purchase order with Cyndi offline; Cyndi creates it in the admin.
     for (const k of ['showcase', 'shortlist', 'mockups']) state[k] = 'done';
-    state.order = 'waiting';
-    reason.order = ARRANGE_ORDER;
-    waitingOn = 'cyndi';
-    waitingText = ARRANGE_ORDER;
+    state.order = 'current';
+    next = { label: 'Confirm order', step: 'order' };
   } else if ((phase === 'SELECTION_CONFIRMED' || phase === 'MOCKUP_APPROVED') && sheetStatus !== 'draft') {
     // (MOCKUP_APPROVED with Gate 2 not met, e.g. a mockup is not approved: the project is still at the mockup step.)
     state.showcase = 'done'; state.shortlist = 'done';
@@ -151,7 +144,8 @@ export function projectSteps(rawFacts, caps = null) {
 function noPermission(step) {
   return step === 'shortlist' ? 'Only your company admin can submit the Shortlist'
     : step === 'mockups' ? 'Only your company admin can approve mockups'
-      : 'You can view this step; picking products needs edit access';
+      : step === 'order' ? 'Only your company admin can confirm the order'
+        : 'You can view this step; picking products needs edit access';
 }
 
 /**
@@ -161,6 +155,6 @@ function noPermission(step) {
 export function projectTasks(project) {
   const a = project && project.nextAction;
   if (!a || !a.canAct) return [];
-  const type = a.step === 'showcase' ? 'pick' : a.step === 'shortlist' ? 'confirm_shortlist' : 'review_mockups';
+  const type = a.step === 'showcase' ? 'pick' : a.step === 'shortlist' ? 'confirm_shortlist' : a.step === 'mockups' ? 'review_mockups' : 'confirm_order';
   return [{ type, label: a.label, step: a.step, projectNo: project.projectNo, title: project.title }];
 }

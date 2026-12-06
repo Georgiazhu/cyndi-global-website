@@ -213,6 +213,7 @@ export const DASHBOARD_ACTION_CAPS = Object.freeze({
   addShortlist: 'selection.edit',
   removeShortlist: 'selection.edit',
   confirmShortlist: 'selection.confirm',
+  confirmOrder: 'order.confirm',
   completeProject: 'order.confirm',
 });
 // Client actions of the old JSON flow that no longer exist. They answer 410 for every member, whatever the role, and write nothing:
@@ -224,13 +225,11 @@ export const RETIRED_DASHBOARD_ACTIONS = Object.freeze({
   removeMockup: 'USE_MOCKUPS_TAB',
   returnMockup: 'USE_MOCKUPS_TAB',
   confirmMockup: 'USE_MOCKUPS_TAB',
-  confirmOrder: 'ORDERS_BY_CYNDI', // clients no longer place orders: Cyndi creates them (adminCreateOrderForClient)
 });
 export function retiredActionError(action) {
   const code = Object.prototype.hasOwnProperty.call(RETIRED_DASHBOARD_ACTIONS, action) ? RETIRED_DASHBOARD_ACTIONS[action] : null;
   if (!code) return null;
   const message = code === 'PROJECT_CREATE_RETIRED' ? 'Projects are set up by Cyndi Global'
-    : code === 'ORDERS_BY_CYNDI' ? 'Purchase orders are arranged with Cyndi Global and created by Cyndi.'
     : 'This action has moved: upload, review and approve designs in the Mockups tab';
   return Object.assign(new Error(message), { status: 410, code });
 }
@@ -573,6 +572,8 @@ export async function mutateDashboard(db, user, body, scope = null) {
     case 'confirmShortlist': {
       throw Object.assign(new Error('Confirm your selection in the Shortlist tab'), { status: 410, code: 'USE_SELECTION_CONFIRM' });
     }
+    case 'confirmOrder':
+      return confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items: body?.items });
     case 'completeProject':
       return completeProjectForClient(db, user, { scope, row, now: ts });
     default:
@@ -587,9 +588,8 @@ const ORDER_LINE_COLS = `l.line_no, l.product_id, l.color_id, l.size, l.qty, p.s
 export const ON_BEHALF_AUDIT_ACTION = 'order.create_on_behalf';
 const MAX_UNIT_PRICE = 100000;
 /**
- * The order step for a project, used by Cyndi's "Create order for client"
- * (adminCreateOrderForClient), the only way to create an ORD- order. One code path builds the order: the checks of Gate 1, Gate 2 and the
- * phase (checkOrderGates), the lines
+ * The order step for a project, shared by the client's "Confirm Purchase Order" (confirmOrder) and Cyndi's "Create order for client"
+ * (adminCreateOrderForClient). ONE code path builds the order: the checks of Gate 1, Gate 2 and the phase (checkOrderGates), the lines
  * from the confirmed selection sheet only (readOrderLines + buildOrderSnapshot) and the batch (placeProjectOrder) in which the gates are
  * checked again inside the INSERT ... WHERE. A project can have several orders: each one is a batch (some lines, some quantities) of the
  * confirmed Shortlist and can never take more than what is left (confirmed minus the non-cancelled orders; the same sum is checked in SQL
@@ -809,6 +809,19 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
   await logActivity(db, projectNo, activity.by, 'project_completed', message, activity.audience);
   return { ok: true, message: 'Project marked as completed' };
 }
+/** "Confirm Purchase Order" (step 6) by the client, until the quote step (S4a) exists. Request items, prices and channel are never read. */
+async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items }) {
+  if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
+  if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
+  const clientId = Number(scope.clientId);
+  if (Number(row.client_id) !== clientId) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  return placeProjectOrder(db, {
+    projectNo, clientId, now: ts, audit: 'order.confirm', unitPrices: null, items: items == null ? null : items,
+    actor: { kind: 'client_user', id: String(user.id) },
+    buyer: { customerId: Number(uid(user)) || 0, name: uname(user), email: user.email || '' },
+    activity: { by: uname(user), audience: 'client' },
+  });
+}
 /** "Mark project as completed" by a member who may confirm orders (client admin). Only the project number is read. */
 async function completeProjectForClient(db, user, { scope, row, now: ts }) {
   if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to complete a project');
@@ -994,10 +1007,10 @@ export async function adminUpdateProject(db, projectNo, data, adminName) {
 
 /**
  * Retired: the old free-form admin create (lines from the shortlist and the request body, no gates). It stays impossible: always 410, nothing is
- * read or written. Cyndi's gated way is adminCreateOrderForClient (the only way to create a project order).
+ * read or written. Cyndi's gated way is adminCreateOrderForClient (the same code path as the client's confirmOrder).
  */
 export async function adminCreateOrder() {
-  throw Object.assign(new Error("Purchase orders are created by Cyndi with 'Create order for client'"), { status: 410, code: 'USE_CLIENT_CONFIRM' });
+  throw Object.assign(new Error('Orders are confirmed by the client after the designs are approved; the quote step will replace this'), { status: 410, code: 'USE_CLIENT_CONFIRM' });
 }
 
 /** Cyndi adds setup / per-piece decoration fees to an existing project order. */
