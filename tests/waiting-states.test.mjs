@@ -63,11 +63,11 @@ test('Mockups tab: a returned mockup is greyed "Waiting for Cyndi: revising afte
   assert.ok(preview.hasClass('tb-waiting') && panel.hasClass('tb-waiting'));
   assert.match(c.section.textContent, /Pending Cyndi \(1\)/); assert.match(c.section.querySelector('.mw-isub').textContent, /Cyndi is revising after your feedback/);
   assert.match(panel.textContent, /Waiting for Cyndi: revising after your feedback/);
-  assert.match(panel.textContent, /Logo is too small/); assert.match(panel.textContent, /First round/);
+  assert.match(panel.textContent, /Logo is too small/); assert.match(c.section.querySelector('.mw-comments').textContent, /First round/);
   assert.ok(allNodes(panel).some((n) => n.tag === 'img' && /\/api\/client\/mockup-files\/77\?kind=comment/.test(n.attrs.src || '')), 'the return images are still shown');
   assert.ok(allNodes(preview).some((n) => n.tag === 'img' && n.attrs.src === '/api/client/mockup-files/101'), 'the latest design preview stays');
   assert.ok(noActions(panel) && noActions(preview));
-  assert.match(panel.textContent, /Comments are paused/);
+  assert.match(c.section.querySelector('.mw-comments').textContent, /Comments are paused/);
 });
 test('Mockups tab: a submitted mockup is NOT greyed and keeps Approve / Request changes; the "waiting for your approval" count only counts submitted ones', async () => {
   const c = await portal({ open: 'mockups', mockups: { groups: [group([todo({ id: 10 }), returned({ id: 12 }), mk({ id: 13 })])], counts: { toReview: 1 } } });

@@ -31,12 +31,23 @@ SELECT 'ORD-26-012-0' || n, customer_name, customer_email, customer_phone, compa
   shipping_state, shipping_city, shipping_postal_code, shipping_address_line1, shipping_address_line2, is_test, client_id, 'estimate', 0
 FROM orders, (SELECT 2 AS n UNION SELECT 3) WHERE order_no = 'ORD-26-012-01';
 INSERT OR IGNORE INTO order_price_offers (order_no, version, items_json, goods, fees, shipping, total, status, estimate_total, offered_by, offered_at, decided_by, decided_at)
-SELECT order_no, 1, items_json, total, 0, 450, total + 450, 'accepted', total, 'admin', '2026-12-02T10:00:00.000Z', 'Demo client admin', '2026-12-03T10:00:00.000Z' FROM orders WHERE order_no = 'ORD-26-012-01';
+-- Offer amounts come from the lines (offers are frozen by a trigger, so they are inserted right): Products = sum of quantity x unit price (goods only),
+-- Fees = setup + print x pieces + additional of every line (a stored lineTotal is all-in), Final price = Products + Fees + Shipping, estimate = Products.
+SELECT o.order_no, 1, o.items_json, x.goods, x.fees, 450, ROUND(x.goods + x.fees + 450, 2), 'accepted', x.goods, 'admin', '2026-12-02T10:00:00.000Z', 'Demo client admin', '2026-12-03T10:00:00.000Z'
+FROM orders o JOIN (SELECT order_no AS no,
+    ROUND(SUM(json_extract(j.value, '$.quantity') * json_extract(j.value, '$.unitPrice')), 2) AS goods,
+    ROUND(SUM(COALESCE(json_extract(j.value, '$.setupFee'), 0) + json_extract(j.value, '$.quantity') * COALESCE(json_extract(j.value, '$.printFee'), 0) + COALESCE(json_extract(j.value, '$.additionalFee'), 0)), 2) AS fees
+  FROM orders, json_each(orders.items_json) j WHERE order_no = 'ORD-26-012-01' GROUP BY order_no) x ON x.no = o.order_no;
 UPDATE orders SET price_state = 'accepted', price_version = 1, shipping_charge = 450, total = (SELECT total FROM order_price_offers WHERE order_no = 'ORD-26-012-01' AND version = 1)
 WHERE order_no = 'ORD-26-012-01' AND price_state <> 'accepted';
 INSERT OR IGNORE INTO order_price_offers (order_no, version, items_json, goods, fees, shipping, total, status, estimate_total, offered_by, offered_at)
-SELECT order_no, 1, items_json, total, 120, 380, total + 500, 'offered', total, 'admin', '2026-12-06T10:00:00.000Z' FROM orders WHERE order_no = 'ORD-26-012-03';
+SELECT o.order_no, 1, o.items_json, x.goods, x.fees, 380, ROUND(x.goods + x.fees + 380, 2), 'offered', x.goods, 'admin', '2026-12-06T10:00:00.000Z'
+FROM orders o JOIN (SELECT order_no AS no,
+    ROUND(SUM(json_extract(j.value, '$.quantity') * json_extract(j.value, '$.unitPrice')), 2) AS goods,
+    ROUND(SUM(COALESCE(json_extract(j.value, '$.setupFee'), 0) + json_extract(j.value, '$.quantity') * COALESCE(json_extract(j.value, '$.printFee'), 0) + COALESCE(json_extract(j.value, '$.additionalFee'), 0)), 2) AS fees
+  FROM orders, json_each(orders.items_json) j WHERE order_no = 'ORD-26-012-03' GROUP BY order_no) x ON x.no = o.order_no;
 UPDATE orders SET price_state = 'offered', price_version = 1, shipping_charge = 380 WHERE order_no = 'ORD-26-012-03' AND price_state = 'estimate';
+UPDATE orders SET total = (SELECT goods FROM order_price_offers o WHERE o.order_no = 'ORD-26-012-03' AND o.version = 1) WHERE order_no IN ('ORD-26-012-02', 'ORD-26-012-03') AND price_state IN ('estimate', 'offered');
 
 -- PRJ-26-013: the shipped order (with the existing tracked shipment) is accepted, the other has a questioned price
 INSERT OR IGNORE INTO order_price_offers (order_no, version, items_json, goods, fees, shipping, total, status, estimate_total, offered_by, offered_at, decided_by, decided_at)

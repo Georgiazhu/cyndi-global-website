@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { capsForRole } from '../functions/_lib/capabilities.js';
 import { getProjectOrders } from '../functions/_lib/project-orders.js';
 import { listClientProjects } from '../functions/_lib/project-overview.js';
-import { acceptPrice, sendFinalPrice } from '../functions/_lib/order-pricing.js';
+import { acceptPrice, sendFinalPrice, breakdownOf } from '../functions/_lib/order-pricing.js';
 import { PRICE_KEY_RE } from '../functions/_lib/client-scope.js';
 import * as dash from '../functions/api/portal/dashboard.js';
 import * as adminProjects from '../functions/api/admin/projects.js';
@@ -146,4 +146,15 @@ test('two accepts at the same moment: one wins; an older fixed order cannot be o
   const res = await y.call(adminOrders.onRequestPost, '/api/admin/orders', { cookie: y.cookies.cyndi, method: 'POST', body: { orderNo: y.orderNo, status: 'processing', expectedStatus: 'confirmed' } });
   assert.equal(res.status, 200, JSON.stringify(await jsonOf(res)));
   assert.equal((await jsonOf(res)).priceState, 'estimate');
+});
+
+test('totals: Products = sum of quantity x unit price only; Fees = setup + print x pieces + additional; a line total is all-in', () => {
+  const items = [
+    { quantity: 300, unitPrice: 14.5, setupFee: 0, printFee: 0.5, additionalFee: 0, lineTotal: 4500 },
+    { quantity: 120, unitPrice: 36, setupFee: 60, printFee: 1.25, additionalFee: 25, lineTotal: 4555 },
+    { quantity: 400, unitPrice: 6.9, setupFee: 0, printFee: 0, additionalFee: 40, lineTotal: 2800 },
+  ];
+  const b = breakdownOf(JSON.stringify(items));
+  assert.deepEqual({ goods: b.goods, fees: b.fees }, { goods: 11430, fees: 425 });
+  assert.equal(b.goods + b.fees, items.reduce((n, l) => n + l.lineTotal, 0), 'goods + fees = the sum of the all-in line totals, nothing counted twice');
 });

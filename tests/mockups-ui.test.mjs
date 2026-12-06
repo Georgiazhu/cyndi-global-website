@@ -314,26 +314,29 @@ test('Mockups tab: comments post text; thread of Cyndi and client; viewers never
   assert.ok(!allNodes(roView.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')));
 });
 
-test('Mockups tab: designer assets come from the asset route; upload is checked here and posted as multipart; failures are readable', async () => {
+test('Mockups tab: no brand-assets UI for any role (admin, designer, view-only); stored assets are not listed', async () => {
   const data = [group([card()], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })];
-  const c = await portal({ groups: data, extra: (u, m) => (m === 'POST' ? J({ error: 'Only PNG, JPEG or WebP images are allowed', code: 'UNSUPPORTED_FILE_TYPE' }, 400) : undefined) });
-  assert.deepEqual(c.section.querySelector('.tb-assets').querySelectorAll('img').map((n) => n.attrs.src), ['/api/client/mockup-files/901?kind=asset']);
-  const file = c.section.querySelector('.tb-assets input[type=file]');
-  const up = c.btn(/^Upload$/);
-  file.files = [{ name: 'a.pdf', type: 'application/pdf', size: 5 }]; fire(file, 'change');
-  assert.match(c.text(), /Only PNG, JPEG or WebP/); assert.equal(up.disabled, true);
-  file.files = [{ name: 'a.png', type: 'image/png', size: 11 * 1024 * 1024 }]; fire(file, 'change');
-  assert.match(c.text(), /larger than 10 MB/); assert.equal(up.disabled, true);
-  file.files = [{ name: 'a.png', type: 'image/png', size: 100 }]; fire(file, 'change');
-  click(up); await flush();
-  assert.equal(c.posts()[0].url, '/api/client/projects/PRJ-26-002/assets');
-  assert.match(c.text(), /Only PNG, JPEG or WebP images are allowed|request was not accepted/);
-  const ok = await portal({ groups: data, extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
-  const f2 = ok.section.querySelector('.tb-assets input[type=file]');
-  f2.files = [{ name: 'b.png', type: 'image/png', size: 100 }]; fire(f2, 'change'); click(ok.btn(/^Upload$/)); await flush();
-  assert.equal(ok.live(), 'Brand asset uploaded.'); assert.equal(ok.gets().length, 2);
+  for (const caps of [CAPS.admin, CAPS.designer, ['shortlist.view', 'mockup.view']]) {
+    const c = await portal({ caps, groups: data });
+    assert.ok(!/brand/i.test(c.text()), 'no brand text');
+    assert.ok(!c.section.querySelector('.tb-assets') && !c.section.querySelector('.tb-uploadrow') && !c.btn(/^Upload$/), 'no asset list or upload box');
+    assert.ok(!html(c.section).includes('kind=asset') && !html(c.section).includes('logo.png'));
+  }
 });
-
+test('Mockups tab: the comments are a full-width section under the workspace; the decision panel has no thread or comment box', async () => {
+  const c = await portal({ groups: [group([card({ comments: [{ id: 1, author: 'Cyndi', side: 'cyndi', at: '2026-11-24T10:06', body: 'Bigger logo' }, { id: 2, author: 'Fei', side: 'client', at: '2026-11-24T11:00', body: 'Thanks' }] })])] });
+  const ws = c.section.querySelector('.mw-ws'), sec = c.section.querySelector('.mw-comments');
+  assert.ok(ws && sec && sec.querySelector('.mw-thread-title').textContent === 'Comments (2)');
+  assert.ok(!allNodes(ws.querySelector('.mw')).some((n) => n.hasClass && (n.hasClass('mw-comments') || n.hasClass('tb-thread') || n.hasClass('tb-commentbox'))), 'nothing of the thread inside the grid row');
+  const panel = c.section.querySelector('.mw-panel');
+  assert.ok(!allNodes(panel).some((n) => n.hasClass && (n.hasClass('tb-thread') || n.hasClass('tb-commentbox'))) && !/Comments \(/.test(panel.textContent) && !/Bigger logo/.test(panel.textContent));
+  assert.ok(c.btn(/^Approve$/, panel) && c.btn(/^Request changes$/, panel));
+  assert.deepEqual(sec.querySelectorAll('.tb-thread li').map((n) => n.querySelector('.tb-body').textContent), ['Bigger logo', 'Thanks'], 'newest last');
+  assert.ok(sec.querySelector('.tb-commentbox textarea') && c.btn(/^Add images$/, sec) && c.btn(/^Post comment$/, sec));
+  assert.ok(ws.children[0].hasClass('mw') && ws.children[1].hasClass('mw-below'), 'the section follows the grid row');
+  const css = src('portal/dashboard/tabs.css');
+  assert.match(css, /\.mw-comments\{[^}]*grid-template-columns:minmax\(0,1fr\)/);
+});
 test('Mockups tab: filters use the server statuses; list states for 403, 404, 5xx and an empty company', async () => {
   const c = await portal({ groups: [group([card()])] });
   const status = c.section.querySelector('#tbMkStatus');

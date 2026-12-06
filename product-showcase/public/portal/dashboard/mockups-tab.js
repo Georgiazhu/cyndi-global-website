@@ -16,7 +16,7 @@
  * Phase 3 layout: ONE workspace per project (one product at a time): on the left ONE product list grouped Action needed / Pending Cyndi / Approved / No longer in your selection,
  * the design preview with its set of images in the centre, the decision panel on the right (Approve, Request changes with a comment and pictures,
  * the thread). After Approve or Request changes the workspace moves on to the next pending product. No version compare; waiting states stay greyed.
- * Roles: client_admin approves or returns; client_designer views, comments, uploads brand assets; client_viewer has no tab.
+ * Roles: client_admin approves or returns; client_designer views and comments; client_viewer has no tab.
  * No e-mail is sent by anything here (D31): the page says "Cyndi is preparing your designs (N of M ready)" instead.
  */
 (function (global) {
@@ -27,8 +27,7 @@
   var I = T.items; // item views shared with the Portal's existing mockup rows (item-views.js)
   var PROJECT_NO = /^PRJ-\d{2}-\d{3,}$/;
   var STATUSES = [['', 'All'], ['submitted', 'Needs review'], ['approved', 'Approved'], ['returned', 'Returned'], ['void', 'Removed']];
-  var ASSET_TYPES = ['image/png', 'image/jpeg', 'image/webp'];
-  var MAX_ASSET = 10 * 1024 * 1024, MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 10, MAX_IMAGES_TOTAL = 25 * 1024 * 1024;
+  var MAX_REASON = 600, MAX_COMMENT = 2000, MAX_IMAGES = 10, MAX_IMAGES_TOTAL = 25 * 1024 * 1024;
   var FILE_ROUTE = '/api/client/mockup-files/';
 
   var S = { ctx: null, caps: null, ui: null, loaded: false, lastLoad: 0, seq: 0, project: '', status: '', known: {}, drafts: {}, cOpen: {}, ws: {}, frame: {}, advance: null };
@@ -47,7 +46,7 @@
     var intro = h('div', { class: 'meta' });
     T.add(ctx.section, [h('div', { class: 'band' }, [h('h1', { text: 'Mockups' }), intro]), live.el, bar, pending, content]);
     S.ui = { live: live, bar: bar, content: content, pending: pending, projectSel: projectSel, statusSel: statusSel, intro: intro };
-    var t = 'One design per product, grouped by project. Review each design, leave comments, and share your brand files.';
+    var t = 'One design per product, grouped by project. Review each design and leave comments.';
     if (S.caps.known && !can('mockup.approve')) t += ' Your company admin approves or returns designs.';
     intro.textContent = t;
   }
@@ -163,7 +162,6 @@
     }
     if (cards.length) body.appendChild(renderWorkspace(g, cards));
     else if (confirmed && !S.status) body.appendChild(T.emptyBox('No design submitted yet', 'Cyndi is working on your designs. They appear here as soon as the first one is ready.'));
-    body.appendChild(renderAssets(g));
     return h('details', { class: 'tb-group', open: true }, [summary, body]);
   }
   // ---------- the workspace of one project: progress header + one grouped list | preview | decision panel ----------
@@ -206,15 +204,20 @@
     var ws = S.ws[no] || (S.ws[no] = { sel: null });
     var adv = S.advance && S.advance.project === no ? S.advance : null;
     if (adv) S.advance = null;
+    var wrap = h('div', { class: 'mw-ws' });
     var root = h('div', { class: 'mw' });
+    var below = h('div', { class: 'mw-below' });
+    wrap.appendChild(root); wrap.appendChild(below);
     var focusId = null;
     function paint() {
       var cur = chooseSelection(ws, cards, adv); adv = null;
-      T.clear(root);
+      T.clear(root); T.clear(below);
       root.appendChild(renderQueue(cards, cur, function (id) { ws.sel = id; focusId = id; paint(); }));
       if (cur) {
         root.appendChild(renderPreview(g, cur));
         root.appendChild(renderPanel(g, cur));
+        var cs = renderComments(g, cur);
+        if (cs) below.appendChild(cs);
       }
       if (focusId != null) {
         var el = root.querySelector('[data-mw-item="' + String(focusId) + '"]');
@@ -223,7 +226,7 @@
       }
     }
     paint();
-    return root;
+    return wrap;
   }
   // The label of the picked option ('B'), or ''.
   function pickLabel(v) {
@@ -454,9 +457,25 @@
     } else if (v.status === 'todo') {
       box.appendChild(h('p', { class: 'tb-hint', text: 'Cyndi is preparing this design. It appears here as soon as it is ready.' }));
     }
-    if (waitText && v.status === 'returned') box.appendChild(h('p', { class: 'tb-hint tb-waiting-note', text: 'Comments are paused while Cyndi works on this design. Earlier comments stay below.' }));
-    if (v.status !== 'todo') box.appendChild(renderThread(v, showMsg, canAct, true));
     return box;
+  }
+  // The comments of the open product, full width under the workspace: thread (newest last) and a compact comment box with images.
+  function renderComments(g, v) {
+    if (v.status === 'todo') return null;
+    var canAct = g.selectionConfirmed === true && v.status === 'submitted';
+    var sec = h('section', { class: 'mw-comments', 'aria-label': 'Comments' });
+    var msg = h('div', { class: 'tb-msg hidden', role: 'alert' });
+    function showMsg(text, kind, withRefresh) {
+      T.clear(msg); msg.className = 'tb-msg tb-msg-' + (kind || 'err');
+      msg.setAttribute('role', kind === 'ok' ? 'status' : 'alert');
+      msg.appendChild(h('span', { text: text }));
+      if (withRefresh) msg.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Refresh', onclick: function () { load(); } }));
+      T.show(msg, true);
+    }
+    if (v.status === 'returned') sec.appendChild(h('p', { class: 'tb-hint tb-waiting-note', text: 'Comments are paused while Cyndi works on this design. Earlier comments stay below.' }));
+    sec.appendChild(renderThread(v, showMsg, canAct, true));
+    sec.appendChild(msg);
+    return sec;
   }
   // Approve (asks to confirm) and Request changes (a reason is required; up to 10 pictures show the change).
   // Several options: the primary button is "Approve option B" and stays disabled until an option is picked ("Pick this" on a card).
@@ -490,7 +509,7 @@
     ]);
   }
   // ---------- images: always through the signed-in file route (never /api/media) ----------
-  function fileUrl(id, kind) { return id == null || id === '' ? '' : FILE_ROUTE + encodeURIComponent(String(id)) + (kind === 'asset' ? '?kind=asset' : kind === 'comment' ? '?kind=comment' : ''); }
+  function fileUrl(id, kind) { return id == null || id === '' ? '' : FILE_ROUTE + encodeURIComponent(String(id)) + (kind === 'comment' ? '?kind=comment' : ''); }
   function commentUrl(id) { return fileUrl(id, 'comment'); }
   // a comment or return reason with pictures goes as multipart/form-data (fields as strings + `images`); without pictures it stays JSON
   function withImages(fields, files) {
@@ -572,55 +591,6 @@
       }
     });
   }
-  // ---------- designer assets (brand files of the project) ----------
-  // A client-uploaded asset is the same row as a mockup design (index.html lists client uploads as mockup rows with a "by" line).
-  // Bytes come from GET /api/client/mockup-files/:id?kind=asset.
-  function renderAssets(g) {
-    var p = g.project || {};
-    var box = h('div', { class: 'tb-assets' });
-    var assets = objs(g.assets);
-    if (!assets.length) box.appendChild(h('p', { class: 'tb-hint', text: 'No brand assets uploaded yet.' }));
-    else {
-      var rows = assets.map(function (a) {
-        var f = { label: a.name || a.label || 'Asset', contentType: a.contentType };
-        return I.mockupRow(f, { url: fileUrl(a.id, 'asset'), sub: [[a.by ? 'by ' + a.by : '', T.when(a.at), T.bytes(a.size)].filter(Boolean).join(' · ')] });
-      });
-      box.appendChild(I.table({ title: 'Your brand assets', head: I.MOCKUP_HEAD, caption: 'Brand assets', rows: rows }));
-    }
-    if (can('asset.upload') && PROJECT_NO.test(String(p.projectNo || ''))) box.appendChild(uploadControl(p));
-    return box;
-  }
-
-  function uploadControl(p) {
-    var id = 'tbAsset' + String(p.projectNo || '').replace(/[^A-Za-z0-9]/g, '');
-    var input = h('input', { type: 'file', id: id, accept: 'image/png,image/jpeg,image/webp' });
-    var go = I.button('Upload', 'line', null, { disabled: true });
-    var fname = h('div', { class: 'tb-uploadname' });
-    var note = h('div', { class: 'tb-msg hidden', role: 'alert' });
-    function err(text) { note.textContent = text || ''; note.className = 'tb-msg tb-msg-err' + (text ? '' : ' hidden'); }
-    input.addEventListener('change', function () {
-      err('');
-      var f = input.files && input.files[0];
-      fname.textContent = f ? f.name : '';
-      go.disabled = true;
-      if (!f) return;
-      if (ASSET_TYPES.indexOf(f.type) < 0) { err('Only PNG, JPEG or WebP images can be uploaded.'); return; }
-      if (f.size > MAX_ASSET) { err('This file is larger than 10 MB. Choose a smaller file.'); return; }
-      go.disabled = false;
-    });
-    go.addEventListener('click', function () {
-      var f = input.files && input.files[0];
-      if (!f) return;
-      var fd = new FormData(); fd.append('file', f);
-      T.runAction([go], function () { return T.request('POST', '/api/client/projects/' + encodeURIComponent(p.projectNo) + '/assets', fd); }).then(function (r) {
-        if (r.kind === 'ok') { load('Brand asset uploaded.'); return; }
-        err(T.actionMessage(r, 'upload files'));
-      });
-    });
-    // Same box as index.html "Upload a mockup you want": div.upload with the file input and the chosen file name, then a .btn.line.small.
-    return h('div', { class: 'tb-uploadrow' }, [T.field(id, 'Upload a logo or brand file (PNG, JPEG or WebP, up to 10 MB)', h('div', { class: 'upload' }, [input, fname])), go, note]);
-  }
-
   T.register('mockups', { init: init, show: show, select: select });
   T._mockups = { state: S };
 })(typeof window !== 'undefined' ? window : globalThis);

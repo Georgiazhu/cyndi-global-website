@@ -201,7 +201,7 @@ test('empty states carry a short explanatory sentence', async () => {
   assert.equal(allNodes(c.section).find((n) => n.tag === 'a' && /shortlist/.test(n.getAttribute('href') || '')).getAttribute('href'), '#shortlist');
   c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([])] }) });
   assert.match(c.text(), /Cyndi is working on your designs/);
-  assert.match(c.text(), /No brand assets uploaded yet\./);
+  assert.ok(!/brand assets/i.test(c.text()), 'no brand-asset box any more');
 });
 
 // ---------------------------------------------------------------- price and stock never leak
@@ -371,23 +371,23 @@ test('Mockups: client_admin approves or requests changes; designer only comments
   const designer = await portal({ open: 'mockups', caps: CAPS.designer, mockups: data });
   assert.ok(!designer.btn(/^Approve$|^Request changes$/));
   assert.match(designer.text(), /Waiting for approval/);
-  for (const [c, n] of [[admin, 3], [designer, 2]]) {
+  for (const [c, n] of [[admin, 2], [designer, 1]]) {
     assert.ok(c.section.querySelector('.tb-commentbox textarea'), 'comment box');
     const files = allNodes(c.section).filter((n) => n.tag === 'input' && n.attrs.type === 'file');
-    assert.equal(files.length, n, n === 3 ? 'the asset upload, the comment image picker and the change-request picker' : 'the asset upload and the comment image picker');
+    assert.equal(files.length, n, n === 2 ? 'the comment image picker and the change-request picker' : 'the comment image picker');
     for (const file of files) assert.equal(file.attrs.accept, 'image/png,image/jpeg,image/webp');
   }
   const readOnly = await portal({ open: 'mockups', caps: ['shortlist.view', 'mockup.view'], mockups: data });
-  assert.ok(!allNodes(readOnly.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')), 'view-only role: no comment box, no upload');
+  assert.ok(!allNodes(readOnly.section).some((n) => n.tag === 'textarea' || (n.tag === 'input' && n.attrs.type === 'file')), 'view-only role: no comment box');
   assert.ok(!readOnly.btn(/^Approve$|^Request changes$|Post comment|Upload/));
 });
 
 test('Mockups: images use the signed-in file route, never /api/media', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion({ files: [{ id: 3021, label: 'Tote', contentType: 'image/png', size: 1, round: 2 }, { id: 3023, label: 'Back', contentType: 'image/webp', size: 1, round: 2 }] })], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 }] })] }) });
   const srcs = allNodes(c.section).filter((n) => n.tag === 'img').map((n) => n.attrs.src);
-  assert.deepEqual(srcs.sort(), ['/api/client/mockup-files/3021', '/api/client/mockup-files/3021', '/api/client/mockup-files/3023', '/api/client/mockup-files/901?kind=asset']);
+  assert.deepEqual(srcs.sort(), ['/api/client/mockup-files/3021', '/api/client/mockup-files/3021', '/api/client/mockup-files/3023']);
   assert.ok(!c.html().includes('/api/media'));
-  assert.match(c.text(), /logo\.png/); assert.match(c.text(), /179 KB/);
+  assert.ok(!/logo\.png/.test(c.text()) && !/179 KB/.test(c.text()), 'stored brand assets are not listed');
 });
 test('Mockups: request changes needs a reason (nothing sent), then sends {round, reason, contentHash}', async () => {
   const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
@@ -418,24 +418,10 @@ test('Mockups: comment box posts the text; empty comment cannot be sent', async 
   assert.deepEqual(c.posts()[0], { url: '/api/client/mockups/302/comments', method: 'POST', body: { body: 'Looks good' } });
 });
 
-test('Mockups: brand-asset upload checks type and 10 MB client-side, then posts multipart', async () => {
-  const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }), extra: (u, m) => (m === 'POST' ? J({ ok: true }) : undefined) });
-  const file = c.section.querySelector('.tb-assets input[type=file]');
-  const up = c.btn(/^Upload$/);
-  assert.equal(up.disabled, true);
-  file.files = [{ name: 'x.svg', type: 'image/svg+xml', size: 10 }]; fire(file, 'change');
-  assert.match(c.text(), /Only PNG, JPEG or WebP/); assert.equal(up.disabled, true);
-  file.files = [{ name: 'big.png', type: 'image/png', size: 11 * 1024 * 1024 }]; fire(file, 'change');
-  assert.match(c.text(), /larger than 10 MB/); assert.equal(up.disabled, true);
-  const good = { name: 'logo.png', type: 'image/png', size: 5000 };
-  file.files = [good]; fire(file, 'change');
-  assert.equal(up.disabled, false);
-  click(up); await flush();
-  const p = c.posts()[0];
-  assert.equal(p.url, '/api/client/projects/PRJ-26-002/assets');
-  assert.equal(p.body.get('file'), good);
+test('Mockups: there is no brand-asset upload box any more', async () => {
+  const c = await portal({ open: 'mockups', mockups: J({ groups: [mockProject([mockVersion()])] }) });
+  assert.ok(!c.section.querySelector('.tb-assets') && !c.section.querySelector('.tb-uploadrow') && !c.btn(/^Upload$/));
 });
-
 // ---------------------------------------------------------------- preview mode
 test('preview mode: off by default; on with ?preview=1 it makes no network call and shows sample data per role', async () => {
   const normal = await portal({ shortlist: J({ projects: [] }) });
@@ -605,7 +591,7 @@ test('item views: every class the shared helpers use for one item is defined by 
     assert.ok(portalCss.includes(sel), `index.html must define ${sel}`);
   }
   const used = views + src('portal/dashboard/mockups-tab.js');
-  for (const token of ["class: 'thumb'", "'link-btn'", "'body tight tb-scroll'", "class: 'section'", "class: 'field'", "'of-actions'", "'pill'", "'info", "class: 'upload'", "'footbar'", "'btn'"]) {
+  for (const token of ["class: 'thumb'", "'link-btn'", "'body tight tb-scroll'", "class: 'section'", "class: 'field'", "'of-actions'", "'pill'", "'info", "'footbar'", "'btn'"]) {
     assert.ok(used.includes(token), `shared helpers must use ${token}`);
   }
   // The old inline renderers still carry exactly these class names (they were not touched).
@@ -681,15 +667,7 @@ test('item view: one mockup design is the Portal mockup row; the product card us
   ], { assets: [{ id: 901, name: 'logo.png', contentType: 'image/png', by: 'Megan', at: '2026-11-19T11:00', size: 183400 },
     { id: 3021, name: 'Tote front', contentType: 'image/png', size: 2048 }, { id: 3023, name: 'Tote back', contentType: 'application/pdf', size: 1 }, { name: 'No file id', contentType: 'image/png' }] })] }) });
   assert.ok(!c.section.querySelectorAll('.tb-vcard .section').length, 'the set of images is the gallery now, not a table');
-  const rows = c.section.querySelectorAll('.tb-assets .section tbody tr').slice(1);
-  assert.equal(rows.length, 3);
-  const [img, pdf, none] = rows;
-  assert.ok(has(img.querySelector('img'), 'thumb') && img.querySelector('img').attrs.src === '/api/client/mockup-files/3021?kind=asset' && img.querySelector('img').attrs.alt === '');
-  assert.equal(img.children[1].querySelector('b').textContent, 'Tote front');
-  assert.deepEqual(img.children[1].querySelectorAll('.tb-subline').map((n) => n.textContent), ['2 KB']);
-  const a = pdf.querySelector('a');
-  assert.equal(a.textContent, 'PDF'); assert.equal(a.attrs.target, '_blank'); assert.equal(a.attrs.rel, 'noopener'); assert.equal(a.attrs.href, '/api/client/mockup-files/3023?kind=asset');
-  assert.ok(has(none.querySelector('.thumb'), 'thumb') && none.querySelector('.thumb').textContent === 'MK', 'no image: <span class="thumb">MK</span>');
+  assert.ok(!c.section.querySelector('.tb-assets'), 'no brand-asset table');
   // status pills, decision box, action bar (the workspace opens the pending product first)
   assert.ok(c.section.querySelector('.mw-phead .pill.wait'), 'submitted = pill wait');
   const bar = c.section.querySelector('.mw-decide');
@@ -699,20 +677,7 @@ test('item view: one mockup design is the Portal mockup row; the product card us
   assert.ok(c.section.querySelector('.mw-phead .pill.company'), 'Pending Cyndi pill');
   const info = c.section.querySelector('.info.tb-returned');
   assert.equal(info.textContent, 'You requested changes on 2026-11-24 12:00. Reason: Logo too small');
-  // client-uploaded asset: same row, "by" line, then the .upload box and a .btn.line.small
-  const assets = c.section.querySelector('.tb-assets .section');
-  assert.equal(assets.querySelector('h2').textContent, 'Your brand assets');
-  const arow = assets.querySelector('tbody tr');
-  assert.equal(arow.querySelector('img').attrs.src, '/api/client/mockup-files/901?kind=asset');
-  assert.deepEqual(arow.querySelectorAll('.tb-subline').map((n) => n.textContent), ['by Megan · 2026-11-19 11:00 · 179 KB']);
-  assert.match(arow.textContent, /by Megan/); assert.match(arow.textContent, /179 KB/);
-  const up = c.section.querySelector('.tb-assets .upload');
-  assert.ok(up.querySelector('input[type=file]'));
-  assert.ok(has(c.btn(/^Upload$/), 'btn', 'line', 'small'));
-  // choosing a file shows its name inside the box, like index.html mkFileName
-  const input = up.querySelector('input[type=file]');
-  input.files = [{ name: 'brand.png', type: 'image/png', size: 1000 }]; fire(input, 'change');
-  assert.equal(up.querySelector('.tb-uploadname').textContent, 'brand.png');
+  assert.ok(!c.section.querySelector('.tb-assets') && !c.btn(/^Upload$/), 'no brand assets in the preview either');
 });
 test('item view: hostile mockup values stay text in the shared rows and the decision box', async () => {
   const EVIL = '<script>alert(1)</script>';
