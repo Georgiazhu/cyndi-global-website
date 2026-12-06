@@ -242,3 +242,60 @@ test('one project bar: back link + title + mini stepper on the left, search and 
   const css = read('src/index.css');
   assert.match(css, /\.pm \.pm-barin \{ min-height: 52px; \}/); assert.match(css, /@media \(max-width: 699px\) \{\s*\.pm \.pm-headbar \{ flex: 1 1 100%/, 'narrow: back + title on line one, search + Shortlist on line two');
 });
+// ---- first render decides the mode from the URL (no Catalog flash, no empty state before data) ----
+const pm = have && existsSync(new URL('src/data/pageMode.js', SHOWCASE)) ? await import(new URL('src/data/pageMode.js', SHOWCASE).href) : null;
+const skipMode = !pm;
+test('page mode: with ?project= the first render is project mode (loading shell), never the Catalog or an empty list', { skip: skipMode }, () => {
+  const params = sel.readProjectParams('?project=PRJ-26-004&return=shortlist');
+  assert.equal(params.projectNo, 'PRJ-26-004');
+  // the very first render: no session answer, no data, project context "loading"
+  assert.equal(pm.pageMode(params.projectNo, { status: 'loading' }, false), 'project-loading');
+  assert.equal(pm.pageMode(params.projectNo, null, false), 'project-loading', 'even without a context object yet');
+  // products arrived first, the project not yet: still the shell, not the Catalog layout
+  assert.equal(pm.pageMode('PRJ-26-004', { status: 'loading' }, true), 'project-loading');
+  // the project is ready but the product answer is not: still loading
+  assert.equal(pm.pageMode('PRJ-26-004', { status: 'ready' }, false), 'project-loading');
+  assert.equal(pm.pageMode('PRJ-26-004', { status: 'ready' }, true), 'project');
+  for (const status of ['notfound', 'denied', 'unpublished', 'error']) {
+    for (const hasData of [false, true]) assert.equal(pm.pageMode('PRJ-26-004', { status }, hasData), 'project-notice', `${status} shows the project message, not the Catalog`);
+  }
+  // an invalid project link is a message too; no link at all is the Catalog
+  assert.equal(sel.readProjectParams('?project=nonsense').invalid, true);
+  assert.equal(pm.pageMode('', null, false), 'catalog-loading');
+  assert.equal(pm.pageMode('', null, true), 'catalog');
+});
+test('App: the mode is computed before any early return; the Catalog layout and the empty message need a loaded project or product list', { skip: skipMode }, () => {
+  const app = read('src/App.jsx');
+  assert.match(app, /const mode = pageMode\(projectNo, projectCtx, !!data\)/);
+  assert.ok(app.indexOf('const mode = pageMode(') < app.indexOf("if (authState === 'checking')"), 'decided before the session check returns');
+  assert.match(app, /const \[projectCtx, setProjectCtx\] = useState\(\(\) => \(params\.invalid \? \{ status: 'notfound' \} : params\.projectNo \? \{ status: 'loading' \} : null\)\)/, 'the project context starts as loading when the URL has ?project=');
+  assert.match(app, /const \[params\] = useState\(\(\) => readProjectParams\(window\.location\.search\)\)/, 'read from the URL in the first render');
+  assert.match(app, /\{mode === 'catalog' && params\.invalid && \(/, 'the invalid-link note only on the loaded Catalog');
+  assert.match(app, /\{mode === 'project-loading' && <GridSkeleton/);
+  assert.match(app, /\{mode === 'project-notice' && \(\s*<ProjectNotice/);
+  assert.match(app, /\{mode === 'project' && !categories\.length && \(/, 'the "no products" message only for a loaded project list');
+  assert.match(app, /canSeePrice && mode === 'catalog'/, 'the Catalog notes only in the Catalog');
+  // before the session answer and before the products: a skeleton for both modes, with the project bar placeholder in project mode
+  const early = app.slice(app.indexOf("if (authState === 'checking')"), app.indexOf("if (authState === 'error')"));
+  assert.match(early, /<GridSkeleton/); assert.match(early, /\{projectNo \? <BarPlaceholder/); assert.ok(!/not valid|no products/i.test(early));
+  const noData = app.slice(app.indexOf('if (!data) {'), app.indexOf('const { meta } = data'));
+  assert.match(noData, /<GridSkeleton/); assert.match(noData, /projectMode=\{!!projectNo\}/); assert.ok(!/not valid|no products/i.test(noData));
+  // a denied project no longer falls back to the full Catalogue
+  assert.match(app, /if \(!projectCtx\) return cats\s+if \(projectCtx\.status !== 'ready'\) return \[\]/);
+  // the project and the products load side by side
+  assert.match(app, /const content = loadContent\(\)\s*if \(initial\) await loadProjectCtx[\s\S]*?await content/);
+  const shell = read('src/components/ProjectShell.jsx');
+  assert.match(shell, /aria-busy="true"/); assert.match(shell, /Loading project \{projectNo\}…/);
+  for (const k of ['notfound', 'denied', 'unpublished', 'error']) assert.match(shell, new RegExp(`${k}:`));
+  assert.ok(!/no products/i.test(shell), 'the skeleton and the messages never say "no products"');
+  assert.match(read('src/index.css'), /\.pm \.sc-skel \{ display: block; background-color: #e7e9ee; \}/); assert.match(shell, /motion-safe:animate-pulse/);
+  // the project bar also answers for roles that cannot edit (loading, no access, error)
+  const bar = read('src/components/ProjectBar.jsx');
+  assert.match(bar, /status === 'denied'\) return shell/); assert.match(bar, /Loading project \{projectNo\}…/);
+});
+test('Showcase mini stepper has the five client steps (Brief is not one); a ?step=brief return address is not kept', { skip: skipMode }, () => {
+  assert.match(read('src/components/ProjectHeaderBar.jsx'), /five dots on a line/);
+  assert.ok(!/brief/.test(read('src/data/selection.js').match(/const RETURN_RE = .*/)[0]));
+  assert.equal(sel.readProjectParams('?project=PRJ-26-004&return=' + encodeURIComponent('/portal/dashboard/?project=PRJ-26-004&step=brief')).returnUrl, '');
+  assert.equal(sel.readProjectParams('?project=PRJ-26-004&return=' + encodeURIComponent('/portal/dashboard/?project=PRJ-26-004&step=showcase')).returnUrl, '/portal/dashboard/?project=PRJ-26-004&step=showcase');
+});

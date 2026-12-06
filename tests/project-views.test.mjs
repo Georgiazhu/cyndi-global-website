@@ -44,7 +44,7 @@ const detailOf = (no, caps, over = {}) => {
 
 // Builds the portal skeleton the page has (header, Dashboard, Projects, project sections), runs the real scripts and starts the project pages.
 async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}, open = true, extraFiles = [] } = {}) {
-  const pushed = [], views = [], observers = [], store = { ...storage };
+  const pushed = [], replaced = [], views = [], observers = [], store = { ...storage };
   const route = (url, method, body) => {
     const path = url.split('?')[0];
     if (path === '/api/client/me') return ME(caps);
@@ -59,7 +59,7 @@ async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}
   const ctx = boot({
     search, hash, routes: route, files: ['portal/dashboard/tabs-common.js', 'portal/dashboard/project-views.js', ...extraFiles],
     globals: {
-      history: { pushState(_a, _b, u) { pushed.push(u); } },
+      history: { pushState(_a, _b, u) { pushed.push(u); }, replaceState(_a, _b, u) { replaced.push(u); } },
       MutationObserver: class { constructor(cb) { observers.push(cb); } observe() {} },
       localStorage: { getItem: (k) => (k in store ? store[k] : null), setItem: (k, v) => { store[k] = String(v); } },
       setView(v, o) {
@@ -77,7 +77,7 @@ async function page({ caps = ADMIN, search = '', hash = '', routes, storage = {}
   ctx.project = mk('view-project', 'view');
   ctx.note = mk('projectNote', 'hidden');
   ctx.details = mk('projectDetails', 'hidden');
-  Object.assign(ctx, { pushed, views, store, P: ctx.sandbox.CyndiPortal });
+  Object.assign(ctx, { pushed, replaced, views, store, P: ctx.sandbox.CyndiPortal });
   ctx.fetches = () => ctx.calls.filter((c) => c.method === 'GET' && c.url !== '/api/client/me').map((c) => c.url);
   if (open) { ctx.P.start(); await flush(); }
   return ctx;
@@ -106,19 +106,19 @@ test('Projects page: tasks on top, one table below with step boxes and a Status 
   assert.equal(allNodes(waiting).filter((n) => n.tag === 'button').length, 0, 'no button on a waiting row');
   assert.deepEqual(ctx.fetches(), ['/api/client/projects']);
 });
-test('Projects page: Progress is a mini stepper (six dots on a line) with the stage name and the next action or waiting text under it', async () => {
+test('Projects page: Progress is a mini stepper (five dots on a line) with the stage name and the next action or waiting text under it', async () => {
   const ctx = await page();
   const rows = allNodes(ctx.projects).filter((n) => n.hasClass('ps-tr'));
   const dots = (r) => allNodes(r).filter((n) => n.hasClass('ps-mdot'));
   const row = (name) => rows.find((r) => r.textContent.includes(name));
-  for (const r of rows) assert.deepEqual(dots(r).map((n) => n.textContent.replace(/ \(.*\)$/, '')), ['Brief', 'Showcase', 'Shortlist', 'Mockups', 'Purchase order', 'Invoice']);
-  const one = dots(row('Kit one')); // Brief done, Showcase current, the rest not open
-  assert.ok(one[0].hasClass('ps-mdot-done') && one[1].hasClass('ps-mdot-current') && one[2].hasClass('ps-mdot-locked') && one[5].hasClass('ps-mdot-unavailable'));
-  assert.ok(one[1].hasClass('ps-mon') && !one[2].hasClass('ps-mon') && !one[0].hasClass('ps-mon'), 'the line is filled up to the current step only');
-  assert.match(one[1].textContent, /Showcase \(action needed\)/);
-  assert.equal(one[1].attrs.title, 'Showcase: action needed');
-  const two = dots(row('Kit two'));
-  assert.ok(two[1].hasClass('ps-mdot-waiting') && /\(pending Cyndi\)/.test(two[1].textContent) && two[1].hasClass('ps-mon'), 'the waiting step ends the filled line');
+  for (const r of rows) assert.deepEqual(dots(r).map((n) => n.textContent.replace(/ \(.*\)$/, '')), ['Showcase', 'Shortlist', 'Mockups', 'Purchase order', 'Invoice']);
+  const one = dots(row('Kit one')); // Showcase current, the rest not open
+  assert.ok(one[0].hasClass('ps-mdot-current') && one[1].hasClass('ps-mdot-locked') && one[4].hasClass('ps-mdot-unavailable'));
+  assert.ok(!one[1].hasClass('ps-mon') && !one[0].hasClass('ps-mon'), 'the line is not filled: Showcase is the first step');
+  assert.match(one[0].textContent, /Showcase \(action needed\)/);
+  assert.equal(one[0].attrs.title, 'Showcase: action needed');
+  const two = dots(row('Kit two')); // the list is not published: Showcase is the first step, Pending Cyndi
+  assert.ok(two[0].hasClass('ps-mdot-waiting') && /\(pending Cyndi\)/.test(two[0].textContent), 'the first step waits for Cyndi');
   const txt = (r) => allNodes(r).filter((n) => n.hasClass('ps-prog-stage') || n.hasClass('ps-prog-next')).map((n) => n.textContent);
   assert.deepEqual(txt(row('Kit one')), ['Showcase', 'Pick products']);
   assert.deepEqual(txt(row('Kit three')), ['Mockups', 'Review 2 mockups']);
@@ -193,7 +193,7 @@ test('old Dashboard links (?view=dashboard, no parameter) open the Projects page
   const b = await page({ search: '' });
   assert.deepEqual(b.views.at(-1), ['projects', null]);
 });
-test('project overview: breadcrumb, header, six steps; done and current steps are links, waiting, locked and unavailable are greyed with no handler', async () => {
+test('project overview: breadcrumb, header, five steps; done and current steps are links, waiting, locked and unavailable are greyed with no handler', async () => {
   const ctx = await page({ search: '?project=PRJ-26-001' });
   assert.equal(ctx.views[0][0], 'project');
   assert.deepEqual(ctx.views[0][1], { project: 'PRJ-26-001', step: 'overview' });
@@ -205,9 +205,10 @@ test('project overview: breadcrumb, header, six steps; done and current steps ar
   assert.match(texts(ctx.header), /Kit one/);
   assert.match(texts(ctx.header), /Action needed/);
   const items = allNodes(ctx.header).filter((n) => n.hasClass('ps-step'));
-  assert.deepEqual(items.map((n) => n.textContent.replace(/[✓\d]/g, '').replace(/ \(.*\)$/, '')), ['Brief', 'Showcase', 'Shortlist', 'Mockups', 'Purchase order', 'Invoice']);
-  const brief = step(ctx, 'Brief'), showcase = step(ctx, 'Showcase');
-  assert.equal(brief.tag, 'a'); assert.ok(brief.hasClass('ps-done')); assert.ok(brief.attrs.href.includes('step=brief'));
+  assert.deepEqual(items.map((n) => n.textContent.replace(/[✓\d]/g, '').replace(/ \(.*\)$/, '')), ['Showcase', 'Shortlist', 'Mockups', 'Purchase order', 'Invoice']);
+  assert.equal(items.length, 5);
+  assert.ok(!/Brief/.test(texts(ctx.header)), 'no Brief step in the client stepper');
+  const showcase = step(ctx, 'Showcase');
   assert.equal(showcase.tag, 'a'); assert.ok(showcase.hasClass('ps-current')); assert.equal(showcase.attrs['aria-current'], 'step');
   for (const label of ['Shortlist', 'Mockups', 'Purchase order', 'Invoice']) {
     const n = step(ctx, label);
@@ -274,12 +275,12 @@ test('project overview: summary and recent activity; hostile text is shown as te
     assert.ok(out.includes('&lt;img src=x onerror=alert(1)&gt;'));
   }
 });
-test('step pages: Brief is read-only, Invoice says Not available yet, a locked step shows its reason and no action', async () => {
+test('step pages: an old ?step=brief address opens the current step, Invoice says Not available yet, a locked step shows its reason and no action', async () => {
   const brief = await page({ search: '?project=PRJ-26-001&step=brief' });
-  assert.match(texts(brief.project), /Projects are set up by Cyndi Global/);
-  assert.match(texts(brief.project), /Hoodies for the team/);
-  assert.equal(allNodes(brief.project).filter((n) => ['button', 'input', 'textarea', 'select'].includes(n.tag)).length, 0);
-  assert.match(texts(brief.header), /Projects \/ PRJ-26-001 \/ Brief/);
+  assert.deepEqual(brief.replaced, ['/portal/dashboard/?project=PRJ-26-001'], 'the address is rewritten to the project');
+  assert.deepEqual(brief.views[0][1], { project: 'PRJ-26-001', step: 'overview' });
+  assert.match(texts(brief.project), /Cyndi curated this list/, 'the project opens at its current step (Showcase)');
+  assert.ok(!/Brief/.test(texts(brief.header)) && !/Brief/.test(texts(brief.project)));
   const invoice = await page({ search: '?project=PRJ-26-001&step=invoice' });
   assert.match(texts(invoice.project), /Not available yet/);
   assert.equal(allNodes(invoice.project).filter((n) => n.tag === 'button' || n.tag === 'a').length, 0);
@@ -470,11 +471,11 @@ test('static: index.html has one Projects item (no Dashboard), no Shortlist or M
 test('project page: circles joined by a line (filled up to the current step), done circle has a check, current has its number, grey circles are not links; the Projects crumb keeps the tab, search and List/Board choice', async () => {
   const ctx = await page({ search: '?project=PRJ-26-003' }); // Mockups is the current step
   const lis = allNodes(ctx.header).filter((n) => n.tag === 'li');
-  assert.deepEqual(lis.map((n) => n.hasClass('ps-on')), [false, true, true, true, false, false], 'line filled from Brief up to the current step, grey after it');
+  assert.deepEqual(lis.map((n) => n.hasClass('ps-on')), [false, true, true, false, false], 'line filled from Showcase up to the current step, grey after it');
   const dot = (label) => allNodes(step(ctx, label)).find((n) => n.hasClass('ps-dot')).textContent;
-  assert.equal(dot('Brief'), '✓');
-  assert.equal(dot('Mockups'), '4');
-  assert.equal(dot('Purchase order'), '5');
+  assert.equal(dot('Showcase'), '✓');
+  assert.equal(dot('Mockups'), '3');
+  assert.equal(dot('Purchase order'), '4');
   assert.equal(step(ctx, 'Purchase order').tag, 'span');
   assert.equal(step(ctx, 'Mockups').tag, 'a');
   assert.equal(step(ctx, 'Purchase order').attrs.title, 'Opens after your mockups are approved');
@@ -516,9 +517,9 @@ test('Pending Cyndi has its own look: dashed blue ring, blue label and tooltip i
   const rows = allNodes(list.projects).filter((n) => n.hasClass('ps-tr'));
   const two = rows.find((r) => r.textContent.includes('Kit two'));
   assert.ok(allNodes(two).some((n) => n.hasClass('ps-pill-cyndi')), 'the Status badge matches');
-  const wd = allNodes(two).filter((n) => n.hasClass('ps-mdot'))[1];
+  const wd = allNodes(two).filter((n) => n.hasClass('ps-mdot'))[0];
   assert.equal(wd.attrs.title, 'Showcase: Cyndi is working on this');
-  assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[2].attrs.title, 'Shortlist: not open yet');
+  assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[1].attrs.title, 'Shortlist: not open yet');
 });
 test('visual refresh: segmented tabs with count chips, soft status pills with a dot, task cards in a grid, activity as a timeline, icons are CSS masks (no new library)', async () => {
   const c = await page({ search: '?project=PRJ-26-003' });
@@ -557,7 +558,7 @@ test('Board: List stays the default; the toggle switches and is remembered per u
   assert.deepEqual(titles(cols()[2]), ['Kit four']);
   const card = allNodes(cols()[0]).find((n) => n.hasClass('ps-card') && n.textContent.includes('Kit three'));
   assert.ok(card.textContent.includes('PRJ-26-003') && card.textContent.includes('Review 2 mockups') && /Updated 2026-03-0\d/.test(card.textContent), 'title, PRJ line, next action, date');
-  assert.equal(allNodes(card).filter((n) => n.hasClass('ps-mdot')).length, 6, 'the mini stepper');
+  assert.equal(allNodes(card).filter((n) => n.hasClass('ps-mdot')).length, 5, 'the mini stepper');
   assert.ok(card.attrs.tabindex === '0' && card.attrs.role === 'link');
   const input = allNodes(c.projects).find((n) => n.attrs.id === 'psSearch');
   input.value = 'five'; fire(input, 'input');
@@ -695,7 +696,7 @@ test('project page without a step shows the step the project is at: Shortlist to
   assert.ok(review.note.hasClass('hidden'), 'no waiting line when it is the user\'s turn');
   assert.ok(!review.details.hasClass('hidden'));
   // an explicit step has no details block and no waiting line
-  const explicit = await page({ search: '?project=PRJ-26-005&step=brief' });
+  const explicit = await page({ search: '?project=PRJ-26-005&step=shortlist' });
   assert.ok(explicit.details.hasClass('hidden') && explicit.note.hasClass('hidden'));
   // leaving the project hides both
   review.P.leaveProject(); assert.ok(review.details.hasClass('hidden') && review.note.hasClass('hidden'));

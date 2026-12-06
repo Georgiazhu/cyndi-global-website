@@ -1,6 +1,6 @@
-// The six steps of a client project, who the project waits on, and the one next action. PURE: no database, no clock.
+// The five steps of a client project (Brief is not a client step: Cyndi creates the project, so the client flow starts at Showcase), who the project waits on, and the one next action. PURE: no database, no clock.
 //
-//   projectSteps(facts, caps) -> { phase, stage, steps[6], waitingOn, badge, nextAction, waitingText, progress, closed }
+//   projectSteps(facts, caps) -> { phase, stage, steps[5], waitingOn, badge, nextAction, waitingText, progress, closed }
 //   projectTasks(project)     -> the dashboard tasks of one project (at most one), already filtered by what the caller may do
 //
 // facts: { phase, status, showcase: { published, itemCount }, sheet: { status, lines, units, revision } | null,
@@ -12,9 +12,9 @@
 //              | unavailable (Invoice only, greyed). `canAct` says whether THIS caller may use the step's action; the server still
 //              checks every action itself.
 
-export const STEP_KEYS = Object.freeze(['brief', 'showcase', 'shortlist', 'mockups', 'order', 'invoice']);
+export const STEP_KEYS = Object.freeze(['showcase', 'shortlist', 'mockups', 'order', 'invoice']);
 export const STEP_LABELS = Object.freeze({
-  brief: 'Brief', showcase: 'Showcase', shortlist: 'Shortlist', mockups: 'Mockups', order: 'Purchase order', invoice: 'Invoice',
+  showcase: 'Showcase', shortlist: 'Shortlist', mockups: 'Mockups', order: 'Purchase order', invoice: 'Invoice',
 });
 // Capability each step's action needs.
 const STEP_CAP = Object.freeze({ showcase: 'selection.edit', shortlist: 'selection.confirm', mockups: 'mockup.approve', order: 'order.confirm' });
@@ -43,7 +43,7 @@ export function projectSteps(rawFacts, caps = null) {
   const withCyndi = todo + returned;
   const countsVisible = hasCap(caps, 'mockup.view');
 
-  const state = { brief: 'done', showcase: 'locked', shortlist: 'locked', mockups: 'locked', order: 'locked', invoice: 'unavailable' };
+  const state = { showcase: 'locked', shortlist: 'locked', mockups: 'locked', order: 'locked', invoice: 'unavailable' };
   const reason = { invoice: 'Not available yet' };
   let waitingOn = 'you';
   let next = null; // { label, step }
@@ -123,10 +123,10 @@ export function projectSteps(rawFacts, caps = null) {
   }
 
   const done = steps.filter((s) => s.state === 'done').length;
-  const progress = Math.min(6, done + (steps.some((s) => s.state === 'current') ? 0.5 : 0));
+  const progress = Math.min(5, done + (steps.some((s) => s.state === 'current') ? 0.5 : 0));
   const active = steps.find((s) => s.state === 'current' || s.state === 'waiting');
   const stage = waitingOn === 'completed' ? 'Completed' : waitingOn === 'closed' ? 'Closed'
-    : phase === 'ORDER_CONFIRMED' ? 'Order confirmed' : active ? active.label : 'Brief';
+    : phase === 'ORDER_CONFIRMED' ? 'Order confirmed' : active ? active.label : 'Showcase';
   const badge = waitingOn === 'you' ? { text: 'Action needed', tone: 'action' }
     : waitingOn === 'cyndi' ? { text: 'Pending Cyndi', tone: 'wait' }
       : waitingOn === 'completed' ? { text: 'Completed', tone: 'done' } : { text: 'Closed', tone: 'closed' };
