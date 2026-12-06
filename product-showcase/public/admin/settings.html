@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Settings | Cyndi Global Admin</title>
+<link rel="stylesheet" href="/admin/admin-ui.css?v=a1">
+</head>
+<body class="as-page" data-as-page>
+<header></header>
+<main class="as-main" style="max-width:860px">
+  <h1 class="as-h1">Settings</h1>
+  <p class="as-lead">Your account, links to the client-facing sites, and tools that are kept but no longer part of the daily flow.</p>
+  <section class="as-card as-set" aria-labelledby="st-acct">
+    <h2 id="st-acct">Signed in</h2>
+    <p>You are signed in as <b id="who">…</b>.</p>
+    <button type="button" class="as-btn ghost" id="logout">Log out</button>
+  </section>
+  <section class="as-card as-set" aria-labelledby="st-links">
+    <h2 id="st-links">Client-facing sites</h2>
+    <ul class="as-legacy-list">
+      <li><a href="/portal/dashboard/">Client Portal</a> <span class="as-muted">where clients follow their projects</span></li>
+      <li><a href="/showcase/">Catalog app</a> <span class="as-muted">the public Showcase and project mode</span></li>
+      <li><a href="/services/shipping">Public tracking page</a> <span class="as-muted">what a client sees for a shipment</span></li>
+    </ul>
+  </section>
+  <section class="as-card as-set" aria-labelledby="st-legacy">
+    <h2 id="st-legacy">Legacy tools</h2>
+    <ul class="as-legacy-list">
+      <li><a href="/admin/portal-projects.html">Portal projects (three-stage progress)</a> <span class="as-muted">the old percentage editor, still working</span></li>
+      <li><a href="/admin/project-workbench.html">Project workbench</a> <span class="as-muted">the earlier project page; it moves into the project page step by step</span></li>
+    </ul>
+  </section>
+</main>
+<script src="/admin/admin-auth.js"></script>
+<script src="/admin/admin-shell.js?v=a1"></script>
+<script>
+document.getElementById('logout').addEventListener('click', function () { AdminAuth.logout(); });
+AdminAuth.require({ onReady: function (u) { document.getElementById('who').textContent = u.username; } });
+</script>
+</body>
+</html>

@@ -2,97 +2,25 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Admin Console | Cyndi Global</title>
-<style>
-:root{--navy:#0f1f3a;--blue:#1e5a8a;--sky:#eef6fb;--text:#1a2a3a;--muted:#71849a;--line:#dce8f0}
-*{box-sizing:border-box}body{margin:0;background:var(--sky);color:var(--text);font-family:Arial,sans-serif}
-header{padding:16px 5%;background:var(--navy);color:#fff;display:flex;justify-content:space-between;align-items:center}
-.nav{display:flex;gap:18px}.nav a{color:#cfe0ee;text-decoration:none;font-size:14px}.nav a.active{color:#fff;font-weight:700}
-main{max-width:900px;margin:48px auto;padding:0 16px}
-h1{margin:0 0 8px}.sub{color:var(--muted);margin:0 0 28px}
-.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:18px}
-.card{background:#fff;border-radius:14px;padding:24px;box-shadow:0 8px 24px #0f1f3a12;text-decoration:none;color:inherit;transition:transform .15s,box-shadow .15s}
-.card:hover{transform:translateY(-3px);box-shadow:0 14px 32px #0f1f3a1f}
-.card h2{margin:0 0 6px;color:var(--navy);font-size:20px}
-.card p{margin:0;color:var(--muted);font-size:13px;line-height:1.6}
-.icon{width:44px;height:44px;border-radius:10px;background:var(--sky);display:flex;align-items:center;justify-content:center;margin-bottom:14px}
-.icon svg{width:24px;height:24px;stroke:var(--blue);fill:none;stroke-width:2}
-.rq-table{width:100%;border-collapse:collapse;font-size:13px}.rq-table th,.rq-table td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--line);vertical-align:top}.rq-table th{font-size:11px;text-transform:uppercase;color:var(--muted)}
-.rq-sku{color:var(--muted);font-size:11px}.rq-actions{display:flex;gap:6px;flex-wrap:wrap}.rq-actions button,.rq-more button{border:0;border-radius:8px;padding:7px 12px;font-size:12px;font-weight:700;cursor:pointer;background:var(--navy);color:#fff}.rq-actions .rq-dismiss,.rq-more button{background:#eef1f4;color:#45566a}.rq-actions button:disabled{opacity:.45;cursor:default}
-.rq-empty{color:var(--muted);margin:8px 0}.rq-live{min-height:16px;margin:6px 0;font-size:12px;color:#176080}.rq-filters{display:flex;gap:14px;flex-wrap:wrap;margin:10px 0;font-size:13px}.rq-filters select,.rq-filters input{padding:6px 8px;border:1px solid var(--line);border-radius:7px;font-size:13px}
-.rq-more{margin-top:10px;display:flex;gap:10px;align-items:center}.rq-viewall{color:var(--blue);font-weight:700;font-size:13px}.rq-table a{color:var(--blue)}
-@media(max-width:700px){.rq-box{overflow-x:auto}}
-.rq-card{margin-bottom:18px;grid-column:1/-1}.rq-card h2{display:flex;align-items:center;gap:8px}.rq-card .rq-count{display:inline-block;min-width:22px;padding:1px 8px;border-radius:11px;background:#e07a3a;color:#fff;font-size:12px;text-align:center}
-@media(max-width:640px){.cards{grid-template-columns:1fr}}
-</style>
+<meta name="robots" content="noindex,nofollow">
+<title>Needs Cyndi | Cyndi Global Admin</title>
+<link rel="stylesheet" href="/admin/admin-ui.css?v=a1">
 </head>
-<body>
-<header>
-  <strong>CYNDI GLOBAL — ADMIN</strong>
-  <nav class="nav" data-admin-auth-slot>
-    <a href="/admin/" class="active">Home</a>
-    <a href="/admin/products.html">Products</a>
-    <a href="/admin/orders.html">Orders</a>
-    <a href="/admin/users.html">Users</a>
-        <a href="/admin/projects.html">Projects</a>
-    <a href="/admin/showcase.html">Showcase</a>
-    <a href="/admin/inventory.html">Inventory</a>
-    <a href="/admin/logistics.html">Shipping</a>
-  </nav>
-</header>
-<main>
-  <h1>Admin Console</h1>
-  <p class="sub">Manage your store products, orders, customer accounts, the published showcase and logistics records.</p>
-  <section class="card rq-card" id="rqCard" aria-labelledby="rqTitle">
-    <h2 id="rqTitle">Product requests <span id="rqCardCount" class="rq-count">0</span></h2>
-    <p class="sub" style="margin:0 0 8px">Products clients asked you to add to a project's Showcase. The newest pending requests of all clients.</p>
-    <div id="rqRoot"></div>
-  </section>
-  <div class="cards">
-    <a class="card" href="/admin/products.html">
-      <div class="icon"><svg viewBox="0 0 24 24"><path d="M6 8h12l1 12H5z M9 8V6a3 3 0 0 1 6 0v2"/></svg></div>
-      <h2>Products</h2>
-      <p>Manage products, prices, colors, sizes, images, visibility and tiered pricing.</p>
-    </a>
-    <a class="card" href="/admin/orders.html">
-      <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3h12v18H6z M9 8h6 M9 12h6 M9 16h4"/></svg></div>
-      <h2>Orders</h2>
-      <p>View shop (SW) and showcase (SC) orders, customer details and line items, and update order status.</p>
-    </a>
-    <a class="card" href="/admin/users.html">
-      <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 11a4 4 0 1 0 0-8 4 4 0 0 0 0 8z M2 21v-1a6 6 0 0 1 12 0v1 M16 3.5a4 4 0 0 1 0 7 M22 21v-1a6 6 0 0 0-4-5.6"/></svg></div>
-      <h2>Users</h2>
-      <p>One list of everybody: shop customers and company members. Reset passwords, enable or disable logins, invite people, set roles and control the shared login.</p>
-    </a>
-    <a class="card" href="/admin/projects.html">
-      <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z M8 9h8 M8 13h8 M8 17h5"/></svg></div>
-      <h2>Projects</h2>
-      <p>Manage client projects through Shortlist → Mockup → Order. Curate products, upload designs and push updates to the customer dashboard.</p>
-    </a>
-    <a class="card" href="/admin/showcase.html">
-      <div class="icon"><svg viewBox="0 0 24 24"><path d="M4 5h16v11H4z M8 20h8 M12 16v4"/></svg></div>
-      <h2>Showcase</h2>
-      <p>Edit the product showcase published at www.cyndiglobal.com/showcase/ — categories, colours, pricing and photos.</p>
-    </a>
-    <a class="card" href="/admin/inventory.html">
-      <div class="icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9l9-5 9 5v11H3z M7 20v-7h10v7 M7 16h10"/></svg></div>
-      <h2>Inventory</h2>
-      <p>Guangzhou warehouse stock per Showcase product, colour and size: available and reserved, plus incoming and damaged (read-only for now).</p>
-    </a>
-    <a class="card" href="/admin/logistics.html">
-      <div class="icon"><svg viewBox="0 0 24 24"><path d="M1 5h11v11H1z M12 8h5l4 4v4h-9z M5 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z M17 20a2 2 0 1 0 0-4 2 2 0 0 0 0 4z"/></svg></div>
-      <h2>Shipping</h2>
-      <p>Edit shipment records, tracking status, movement history and warehouse photos.</p>
-    </a>
-  </div>
+<body class="as-page" data-as-page data-as-feeds-badges>
+<header></header>
+<main class="as-main">
+  <h1 class="as-h1">Needs Cyndi</h1>
+  <p class="as-lead">What only you can do next, across all clients. Each card opens the exact place.</p>
+  <div id="dash"></div>
 </main>
 <script src="/admin/admin-auth.js"></script>
-<script src="/admin/mockup-badge.js"></script>
-<script src="/admin/request-badge.js"></script>
-<script src="/admin/product-requests.js"></script>
-<script>AdminAuth.require({ onReady: function () {
-  var m = CyndiRequests.mount(document.getElementById('rqRoot'), { limit: 20, onCount: function (n) { document.getElementById('rqCardCount').textContent = String(n); } });
-  m.load();
-} });</script>
+<script src="/admin/admin-shell.js?v=a1"></script>
+<script src="/admin/admin-steps.js?v=a1"></script>
+<script src="/admin/product-requests.js?v=a1"></script>
+<script src="/admin/admin-dashboard.js?v=a1"></script>
+<script>
+var dash = CyndiAdminDashboard.start(document.getElementById('dash'));
+AdminAuth.require({ onReady: function () { dash.begin(); } });
+</script>
 </body>
 </html>

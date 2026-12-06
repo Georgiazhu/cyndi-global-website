@@ -54,13 +54,19 @@ test('the nav of EVERY admin page has exactly one Users entry and none for the t
   for (const f of adminPages) {
     const text = readFileSync(new URL(f, ADMIN_DIR), 'utf8');
     if (OLD_PAGES.includes(f.replace('.html', ''))) continue;
+    assert.match(text, /<script src="\/admin\/admin-shell\.js\?v=a1"><\/script>/, `${f}: the shared header script`);
+    if (/data-as-page/.test(text)) continue; // the shell draws the header of the new pages; the legacy markup below is replaced by it at load
     const navs = [...text.matchAll(/<header[\s\S]*?<\/header>/g)].map((m) => m[0]);
     assert.equal(navs.length, 1, `${f}: one header nav block`);
     assert.equal((navs[0].match(/href="\/admin\/users\.html"/g) || []).length, 1, `${f}: exactly one Users entry`);
     assert.doesNotMatch(navs[0], /customers\.html|client-users\.html/, `${f}: no entry for the old pages`);
     assert.doesNotMatch(navs[0], />\s*(Customers|Client users)\s*</, `${f}: old labels gone`);
-    assert.match(text, /<script src="\/admin\/mockup-badge\.js"><\/script>/, `${f}: todo badge script`);
   }
+  // the shell's own navigation: one Clients & users entry, none for the two old pages
+  const shell = src('admin/admin-shell.js');
+  assert.equal((shell.match(/href: '\/admin\/users\.html'/g) || []).length, 1);
+  assert.doesNotMatch(shell, /href: '\/admin\/(customers|client-users)\.html'/);
+  assert.match(shell, /label: 'Clients & users'/);
   assert.match(src('admin/users.html'), /href="\/admin\/users\.html" class="on" aria-current="page"/);
   // nothing else in the admin pages (dashboard cards, order link) still points at the old pages
   for (const f of adminPages) {

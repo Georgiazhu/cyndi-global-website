@@ -2500,9 +2500,11 @@ test('pages (P3): admin Users page (replaces Customers and Client users): nav li
   for (const needle of ['AdminAuth.require', "'closeShared'", "'extendShared'", "'setRole'", "'setStatus'", "'resetAccess'", "'resendInvite'", "'revokeInvite'", 'What can they do?', 'capabilityCatalog', 'lastAdmin', 'Keep at least one administrator', 'Shut down', 'Change expiry', 'confirm:true']) {
     assert.ok(page.includes(needle), needle);
   }
-  for (const f of ['index', 'inventory', 'logistics', 'orders', 'portal-projects', 'products', 'projects', 'showcase']) {
+  for (const f of ['inventory', 'logistics', 'orders', 'portal-projects', 'products', 'project-workbench', 'showcase']) {
     assert.match(src(`${PUBLIC_DIR}/admin/${f}.html`), /href="\/admin\/users\.html"/, `${f}.html links to Users`);
   }
+  // the new pages draw their header with the shell, whose navigation has the Clients & users entry
+  assert.match(src(`${PUBLIC_DIR}/admin/admin-shell.js`), /label: 'Clients & users', href: '\/admin\/users\.html'/);
   assert.doesNotMatch(page, /temporaryPassword|dSecret|showSecret|fShowcase|fClient|portalRole|showcaseAccess|Temporary password/);
   const dash = src(`${PUBLIC_DIR}/portal/dashboard/index.html`);
   assert.match(dash, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);

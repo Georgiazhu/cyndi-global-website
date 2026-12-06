@@ -728,14 +728,24 @@
   var deepDone = false;
   function openFromHash() {
     if (deepDone || !listEl) return;
-    var m = /^#project=(PRJ-\d{2}-\d{3,})(?:&tab=(showcase|shortlist|mockups))?$/.exec(String((global.location && global.location.hash) || ''));
+    var m = /^#project=(PRJ-\d{2}-\d{3,})(?:&tab=(showcase|shortlist|mockups|orders))?$/.exec(String((global.location && global.location.hash) || ''));
     if (!m) { deepDone = true; return; }
     var row = doc.querySelector('.proj[data-id="' + m[1] + '"]');
     if (!row || typeof row.click !== 'function') return;
     deepDone = true;
-    X.pending = { no: m[1], tab: m[2] || 'showcase' };
+    // tab=orders: the "03 Order & Activity" tab belongs to the old page itself; open the project, then click that button once it exists
+    if (m[2] === 'orders') X.ordersFor = m[1];
+    X.pending = { no: m[1], tab: m[2] === 'orders' ? 'showcase' : (m[2] || 'showcase') };
     row.click();
   }
+  function openOrdersTab() {
+    if (!X.ordersFor || !detail) return;
+    var b = detail.querySelector('.tabs button[data-tab="3"]');
+    if (!b || typeof b.click !== 'function') return;
+    X.ordersFor = '';
+    b.click();
+  }
+  if (detail && typeof global.MutationObserver === 'function') new global.MutationObserver(openOrdersTab).observe(detail, { childList: true });
   if (listEl && !T.preview) {
     openFromHash();
     if (typeof global.MutationObserver === 'function') new global.MutationObserver(openFromHash).observe(listEl, { childList: true });

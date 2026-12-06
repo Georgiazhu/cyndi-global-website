@@ -1154,7 +1154,7 @@ test('Order detail: each line carries the product thumbnail (design, else image,
   assert.equal(allNodes(cards(ctx)[0]).filter((n) => n.hasClass('ps-thumb-ph')).length, 1);
 });
 test('Admin "Create order for client": thumbnail with the same fallback order, swatch on every colour row, none for a product without colours', () => {
-  const src = read('admin/projects.html');
+  const src = read('admin/project-workbench.html');
   assert.match(src, /function ofcThumb\(/); assert.match(src, /\/api\/admin\/mockup-files\//); assert.match(src, /ofc-ph/);
   assert.match(src, /ofcColour\(c\)/); assert.match(src, /c\.name\?ofcColour\(c\):/, 'a colour row starts with the swatch; a product without colours gets none');
   assert.match(src, /ofcWireThumbs\(back,prods\)/);

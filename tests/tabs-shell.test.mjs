@@ -117,7 +117,7 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   assert.match(page, /<link rel="stylesheet" href="\/portal\/dashboard\/tabs\.css(\?v=\w+)?"/);
   for (const f of ['tabs-common.js', 'project-views.js', 'item-views.js', 'shortlist-tab.js', 'mockups-tab.js']) assert.match(page, new RegExp(`<script src="/portal/dashboard/${f}(\\?v=\\w+)?"></script>`));
   assert.ok(!/preview-data/.test(page), 'preview data must not be referenced by the page');
-  const admin = readFileSync(new URL('admin/projects.html', PUBLIC), 'utf8');
+  const admin = readFileSync(new URL('admin/project-workbench.html', PUBLIC), 'utf8');
   assert.match(admin, /<script src="\/portal\/dashboard\/item-views\.js"><\/script>\s*<script src="\/admin\/project-tabs\.js(\?v=\w+)?"><\/script>/);
   assert.ok(!/preview-data/.test(admin));
 });
@@ -581,7 +581,7 @@ test('admin: clicking one of the page\'s own tabs forgets our tab; preview card 
 const has = (n, ...cls) => cls.every((c) => n.hasClass(c));
 const byTag = (root, tag) => allNodes(root).filter((n) => n.tag === tag);
 const PAGE = readFileSync(new URL('portal/dashboard/index.html', PUBLIC), 'utf8');
-const ADMIN_PAGE = readFileSync(new URL('admin/projects.html', PUBLIC), 'utf8');
+const ADMIN_PAGE = readFileSync(new URL('admin/project-workbench.html', PUBLIC), 'utf8');
 
 test('item views: every class the shared helpers use for one item is defined by the existing page (reuse, not a new look)', () => {
   const views = src('portal/dashboard/item-views.js') + src('portal/dashboard/tabs-common.js');

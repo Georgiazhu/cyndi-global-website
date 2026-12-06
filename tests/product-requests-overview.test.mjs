@@ -88,7 +88,7 @@ test('landing card: a table with client, project link to the Showcase tab, produ
   const row = b.root.querySelector('tr[data-request-id]');
   const text = row.textContent;
   for (const s of ['Acme', 'PRJ-26-002', 'Mug 2', 'MUG-2', 'Dana', '2026-11-24 10:05']) assert.ok(text.includes(s), s);
-  assert.equal(row.querySelector('a').attrs.href, '/admin/projects.html#project=PRJ-26-002&tab=showcase');
+  assert.equal(row.querySelector('a').attrs.href, '/admin/project-workbench.html#project=PRJ-26-002&tab=showcase', 'no shell in this page: the workbench link (the project page link comes from CyndiAdminShell.projectUrl)');
   assert.equal(buttonsWithText(row, /^Add to project Showcase$/).length, 1); assert.equal(buttonsWithText(row, /^Dismiss$/).length, 1);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'the note is text, not markup');
   assert.deepEqual(b.calls.map((c) => c.url), ['/api/admin/product-requests?list=1&status=pending&limit=20&offset=0']);
@@ -137,14 +137,15 @@ test('nav badge: a Requests link after Projects with the pending count, hidden a
   await mkB(ok(2), { out: true }); await mkB(ok(2), { search: '?preview=1' });
   assert.equal(calls.length, 0);
 });
-test('wiring: landing page has the card, the full page and every admin page with the mockup badge load the request badge, polling is not faster than 60 s', () => {
+test('wiring: the Dashboard mounts the request list on the card data, the full page loads the shell, polling is not faster than 60 s', () => {
   const dir = new URL('../product-showcase/public/admin/', import.meta.url);
   const idx = readFileSync(new URL('index.html', dir), 'utf8');
-  assert.match(idx, /id="rqCard"[\s\S]*Product requests/); assert.match(idx, /product-requests\.js/);
+  assert.match(idx, /product-requests\.js/); assert.match(idx, /admin-dashboard\.js/);
+  assert.match(readFileSync(new URL('admin-dashboard.js', dir), 'utf8'), /CyndiRequests\.mount\(holders\.requestsRoot[\s\S]*source:/);
   assert.match(readFileSync(new URL('product-requests.html', dir), 'utf8'), /full: true/);
-  for (const f of ['index.html', 'products.html', 'orders.html', 'users.html', 'projects.html', 'showcase.html', 'inventory.html', 'logistics.html', 'portal-projects.html', 'product-requests.html']) {
-    assert.match(readFileSync(new URL(f, dir), 'utf8'), /mockup-badge\.js"><\/script>\s*<script src="\/admin\/request-badge\.js">/, f);
+  for (const f of ['index.html', 'products.html', 'orders.html', 'users.html', 'projects.html', 'project-workbench.html', 'showcase.html', 'inventory.html', 'logistics.html', 'portal-projects.html', 'product-requests.html', 'settings.html']) {
+    assert.match(readFileSync(new URL(f, dir), 'utf8'), /admin-shell\.js\?v=a1"><\/script>/, f);
   }
-  const code = readFileSync(new URL('request-badge.js', dir), 'utf8');
-  assert.match(code, /setTimeout\(tick, 60000\)/); assert.ok(!/innerHTML/.test(code));
+  const code = readFileSync(new URL('admin-shell.js', dir), 'utf8');
+  assert.match(code, /POLL_MS = 60000/); assert.match(code, /MIN_GAP_MS = 60000/); assert.ok(!/innerHTML/.test(code));
 });

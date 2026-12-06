@@ -679,20 +679,19 @@ test('nav badge: shows the number of waiting mockups, links to the to do list, h
   assert.equal(live.link.querySelector('.mk-badge').textContent, '1');
 });
 
-test('nav badge: every admin page with the Projects link loads the script right after admin-auth.js; the script writes only text', () => {
+test('admin shell: every admin page loads admin-shell.js right after admin-auth.js (it replaces the badge scripts); the shell writes only text', () => {
   const dir = new URL('admin/', PUBLIC).pathname;
-  const pages = readdirSync(dir).filter((f) => f.endsWith('.html'));
-  const withNav = pages.filter((f) => readFileSync(path.join(dir, f), 'utf8').includes('href="/admin/projects.html"'));
-  assert.ok(withNav.length >= 9, `expected the admin pages, got ${withNav}`);
-  for (const f of withNav) {
+  const pages = readdirSync(dir).filter((f) => f.endsWith('.html') && !['customers.html', 'client-users.html'].includes(f));
+  assert.ok(pages.length >= 11, `expected the admin pages, got ${pages}`);
+  for (const f of pages) {
     const page = readFileSync(path.join(dir, f), 'utf8');
-    assert.match(page, /<script src="\/admin\/admin-auth\.js"><\/script>\s*<script src="\/admin\/mockup-badge\.js"><\/script>/, f);
+    assert.match(page, /<script src="\/admin\/admin-auth\.js"><\/script>\s*<script src="\/admin\/admin-shell\.js\?v=a1"><\/script>/, f);
+    assert.doesNotMatch(page, /mockup-badge\.js|request-badge\.js/, `${f}: the old badge scripts are not loaded any more`);
   }
-  const code = stripComments(src('admin/mockup-badge.js'));
+  const code = stripComments(src('admin/admin-shell.js'));
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(code));
   assert.ok(!/on(click|error|load)\s*=/.test(code));
 });
-
 test('P3 files: no innerHTML sink with data, no /api/media, nothing for e-mail, Cyndi side has no approve route', () => {
   for (const f of ['portal/dashboard/mockups-tab.js', 'admin/project-tabs.js', 'admin/mockup-badge.js']) {
     const code = stripComments(src(f));

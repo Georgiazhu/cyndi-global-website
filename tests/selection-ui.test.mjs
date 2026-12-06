@@ -11,7 +11,7 @@ const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
 const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
 const read = (rel, base = PUBLIC) => readFileSync(new URL(rel, base), 'utf8');
 const portal = read('portal/dashboard/index.html');
-const adminPage = read('admin/projects.html');
+const adminPage = read('admin/project-workbench.html');
 const adminTabs = read('admin/project-tabs.js');
 const tab = read('portal/dashboard/shortlist-tab.js');
 const stripComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'"])\/\/[^\n]*/g, '$1');

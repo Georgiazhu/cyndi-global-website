@@ -24,6 +24,16 @@
     if (body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
     return global.fetch(url, init).then(function (r) { return r.json().catch(function () { return null; }).then(function (d) { return { status: r.status, ok: r.ok, data: d }; }); }, function () { return { status: 0, ok: false, data: null }; });
   }
+  // The link to a request's project: through the shell's one link builder (project page, or the workbench until that page exists).
+  function projectLink(projectNo) {
+    var S = global.CyndiAdminShell;
+    if (S && typeof S.projectUrl === 'function') return S.projectUrl(projectNo, 'showcase', { panel: 'requests' });
+    return '/admin/project-workbench.html#project=' + encodeURIComponent(projectNo) + '&tab=showcase';
+  }
+  /*
+   * opts.source: an optional function returning a promise of { status, ok, data } in the shape of the list endpoint. The Dashboard passes
+   * one so the card's rows and its total come from the same payload as every other card (the card does not ask the endpoint itself).
+   */
   function mount(root, opts) {
     opts = opts || {};
     var limit = opts.limit || 20, full = !!opts.full;
@@ -63,7 +73,7 @@
     }
     function row(q) {
       var tr = el('tr', { 'data-request-id': String(q.id) });
-      var proj = PROJECT_NO_RE.test(String(q.projectNo)) ? el('a', { href: '/admin/projects.html#project=' + encodeURIComponent(q.projectNo) + '&tab=showcase' }, q.projectNo + ' · ' + (q.projectTitle || '')) : el('span', null, String(q.projectNo || ''));
+      var proj = PROJECT_NO_RE.test(String(q.projectNo)) ? el('a', { href: projectLink(q.projectNo) }, q.projectNo + ' · ' + (q.projectTitle || '')) : el('span', null, String(q.projectNo || ''));
       var name = q.productName || q.productId || '';
       var addB = el('button', { type: 'button', class: 'rq-add', 'aria-label': 'Add ' + name + ' to the project Showcase' }, 'Add to project Showcase');
       var disB = el('button', { type: 'button', class: 'rq-dismiss', 'aria-label': 'Dismiss the request for ' + name }, 'Dismiss');
@@ -87,7 +97,7 @@
     }
     function load() {
       var my = ++st.seq;
-      return call('GET', url()).then(function (r) {
+      return (opts.source ? opts.source() : call('GET', url())).then(function (r) {
         if (my !== st.seq) return;
         clear(box); clear(more);
         if (r.status === 401) { if (global.AdminAuth && global.AdminAuth.requireLogin) global.AdminAuth.requireLogin(); return; }

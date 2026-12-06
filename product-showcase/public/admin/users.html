@@ -4,7 +4,7 @@
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="robots" content="noindex,nofollow">
 <meta name="referrer" content="no-referrer">
-<title>Users | Cyndi Global</title>
+<title>Clients & users | Cyndi Global</title>
 <style>
 :root{--navy:#0f1f3a;--blue:#1e5a8a;--sky:#eef6fb;--text:#1a2a3a;--muted:#71849a;--line:#dce8f0;--orange:#e07a3a}
 *{box-sizing:border-box}body{margin:0;background:var(--sky);color:var(--text);font-family:Arial,sans-serif}
@@ -60,6 +60,7 @@ details.card>summary{cursor:pointer;font-weight:700;color:var(--navy);font-size:
 @media(max-width:820px){.hide-md{display:none}.grid2{grid-template-columns:1fr}}
 @media(max-width:560px){.hide-xs{display:none}.show-sm{display:block}main{padding:0 10px}.card{padding:14px}.bar select{width:100%}}
 </style>
+<link rel="stylesheet" href="/admin/admin-ui.css?v=a1">
 </head>
 <body>
 <header>
@@ -214,8 +215,7 @@ details.card>summary{cursor:pointer;font-weight:700;color:var(--navy);font-size:
   </form>
 </div>
 <script src="/admin/admin-auth.js"></script>
-<script src="/admin/mockup-badge.js"></script>
-<script src="/admin/request-badge.js"></script>
+<script src="/admin/admin-shell.js?v=a1"></script>
 <script>
 // Everything that comes from the server is written with textContent / DOM properties through h() (never as markup),
 // which is the same guarantee as an esc() helper. No server value is used as a URL.
