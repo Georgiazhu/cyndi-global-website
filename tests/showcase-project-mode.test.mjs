@@ -161,7 +161,7 @@ test('top navigation: the Portal items in the Portal order for the role, line ic
   const nav = await import(new URL('src/components/PortalNav.jsx', SHOWCASE).href).catch(() => null);
   const src = read('src/components/PortalNav.jsx');
   const items = [...src.matchAll(/key: '([\w-]+)', label: '([^']+)', href: '([^']+)', icon: '(\w+)', any: \[([^\]]*)\]/g)].map((m) => [m[1], m[2], m[3], m[4], m[5]]);
-  assert.deepEqual(items.map((i) => i[1]), ['Showcase', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'], 'same items, same order as the Portal');
+  assert.deepEqual(items.map((i) => i[1]), ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'], 'same items, same order as the Portal');
   assert.deepEqual(items.map((i) => i[2]), ['/showcase/', '/portal/dashboard/', '/portal/dashboard/?view=purchase-orders', '/portal/dashboard/?view=requisitions', '/portal/dashboard/?view=inventory', '/portal/dashboard/?view=team']);
   assert.deepEqual(items.map((i) => i[3]), ['grid', 'folder', 'file', 'clip', 'box', 'users'], 'the Portal icons');
   assert.match(items[1][4], /shortlist\.view/); assert.match(items[2][4], /order\.view/); assert.match(items[3][4], /redemption\.manage.*delivery\.plan/); assert.match(items[4][4], /inventory\.view/); assert.match(items[5][4], /users\.manage/);
@@ -171,9 +171,9 @@ test('top navigation: the Portal items in the Portal order for the role, line ic
   assert.ok(!/#C4763B|#e07a3a/i.test(css.slice(css.indexOf('/* ======== The Portal\'s top navigation'), css.indexOf('/* ======== Project mode: the project\'s own cover'))), 'no orange in the nav styles');
   assert.match(src, /Logout/); assert.match(src, /aria-current/);
   if (nav) {
-    assert.deepEqual(nav.visibleItems(['shortlist.view', 'order.view']).map((i) => i.label), ['Showcase', 'Projects', 'Purchase Orders']);
-    assert.deepEqual(nav.visibleItems([]).map((i) => i.label), ['Showcase']);
-    assert.deepEqual(nav.visibleItems(['users.manage', 'inventory.view']).map((i) => i.label), ['Showcase', 'Inventory', 'Team']);
+    assert.deepEqual(nav.visibleItems(['shortlist.view', 'order.view']).map((i) => i.label), ['Catalog', 'Projects', 'Purchase Orders']);
+    assert.deepEqual(nav.visibleItems([]).map((i) => i.label), ['Catalog']);
+    assert.deepEqual(nav.visibleItems(['users.manage', 'inventory.view']).map((i) => i.label), ['Catalog', 'Inventory', 'Team']);
   }
 });
 test('project summary line: one muted line instead of the cover (no eyebrow, big title or tiles); the pills and the slim price notice stay', { skip }, () => {

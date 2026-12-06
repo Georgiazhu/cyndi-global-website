@@ -14,7 +14,7 @@ const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
 const read = (rel) => readFileSync(new URL(rel, PUBLIC), 'utf8');
 const SHOWCASE = process.env.SHOWCASE_DIR ? pathToFileURL(resolve(process.env.SHOWCASE_DIR) + sep) : new URL('../showcase/', import.meta.url);
 const haveApp = existsSync(new URL('src/components/PortalNav.jsx', SHOWCASE));
-const ORDER = ['Showcase', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'];
+const ORDER = ['Catalog', 'Projects', 'Purchase Orders', 'Requisitions', 'Inventory', 'Team'];
 const KEYS = ['catalog', 'projects', 'purchase-orders', 'requisitions', 'inventory', 'team'];
 const page = read('portal/dashboard/index.html');
 const access = read('portal/dashboard/access.js');
@@ -31,7 +31,7 @@ test('one list: Catalog first, then Projects, Purchase Orders, Requisitions, Inv
   assert.deepEqual(NAV_ITEMS.map((i) => i.label), ORDER);
   assert.deepEqual(NAV_ITEMS.map((i) => i.key), KEYS);
   assert.deepEqual(markupItems(), NAV_ITEMS.map((i) => ({ key: i.key, label: i.label })), 'the markup is the same list in the same order');
-  assert.match(page, />Showcase<\/a>/, 'the top nav item is called Showcase');
+  assert.doesNotMatch(page, />Showcase<\/a>/, 'the top nav item is called Catalog');
   const tabs = Function(`return (${/var TABS = (\{[\s\S]*?\n {2}\});/.exec(access)[1]});`)();
   for (const i of NAV_ITEMS.slice(1)) assert.deepEqual(tabs[i.key], i.any, `${i.key}: the visibility rule is the list's`);
   assert.deepEqual(NAV_ITEMS[0].any, [], 'every member sees the Catalog');
