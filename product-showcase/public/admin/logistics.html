@@ -56,7 +56,7 @@
       <div class="card">
         <div class="row"><div class="field"><label for="productNo">产品编号 / 快递单号（查询键）</label><input id="productNo" placeholder="例如 SF5166564831546" autocomplete="off"></div><div class="field"><label for="imageFile">上传仓库图片（可多选）</label><input id="imageFile" type="file" accept="image/*" multiple></div></div>
         <div class="actions"><button id="loadButton" type="button" class="secondary">载入已有记录</button><select id="versionSelect" aria-label="选择历史版本"><option value="">最新版本</option></select><button id="uploadButton" type="button" class="secondary">批量上传图片</button><span id="uploadResult" class="help"></span></div>
-        <p class="help">输入编号后会自动载入已有记录，也可按回车或点击"载入已有记录"。如需在某个旧版本基础上补充，先选择历史版本再载入；载入会覆盖下方 JSON（若有未保存修改会先提示）。</p>
+        <p class="help">输入编号后会自动载入已有记录，也可按回车或点击"载入已有记录"。自动载入时若有未保存修改会暂停并提示；手动载入会直接覆盖下方 JSON。如需在某个旧版本基础上补充，先选择历史版本再载入。</p>
         <p class="help">一次最多上传 20 张。上传成功后，图片地址会自动追加到当前 JSON 的 <code>warehouseImages</code> 数组。R2 未启用时，每张图片最大 1.5MB，图片单独保存到 D1，不会挤占物流字段。</p>
       </div>
       <div class="card"><div class="field"><label for="recordJson">物流记录 JSON（支持大量自定义字段、数组和备注）</label><textarea id="recordJson" spellcheck="false"></textarea><p class="help">可以继续增加客户、订单、SKU、箱规、报关、运输、仓库、联系人、单证和自定义字段。必填字段只有 <code>productNo</code>、<code>productName</code>；单条物流记录建议控制在 1.8MB 内。</p></div><div class="actions"><button id="saveButton" type="button">保存物流记录</button><button id="logoutButton" type="button" class="secondary">退出登录</button></div><div id="editorMessage" class="message hidden"></div></div>
