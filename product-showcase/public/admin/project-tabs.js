@@ -356,13 +356,15 @@
   }
   function objs(a) { return (Array.isArray(a) ? a : []).filter(function (x) { return x && typeof x === 'object'; }); }
   function num(n) { n = Number(n); return Number.isFinite(n) ? n : 0; }
+  // Shortlist lines are products and notes only (colour, size and quantity are chosen on the purchase order)
   function linesText(lines) {
-    return objs(lines).map(function (l) { return [l.colorName, l.size].filter(Boolean).join(' ') + (l.qty != null ? ' × ' + l.qty : ''); }).filter(function (t) { return t.trim(); }).join('; ');
+    return objs(lines).map(function (l) { return l.note ? 'Note: ' + l.note : ''; }).filter(function (t) { return t.trim(); }).join('; ');
   }
+  var MAX_OPTION_DESCRIPTION = 300;
   function badgeRefresh() { try { if (global.CyndiMockupBadge && global.CyndiMockupBadge.refresh) global.CyndiMockupBadge.refresh(); } catch { /* the badge is optional */ } }
 
   function mockupsPanel(holder, proj) {
-    var f = frame(holder, 'Mockups', 'One design per product (up to 12 images, the first one is the main image). Upload the images, then submit the round to the client. Submitting again replaces the whole set. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
+    var f = frame(holder, 'Mockups', 'One design per product, with one or more options for the client to pick from (each option up to 12 images, the first one is the main image). Upload the images, then submit the round to the client. Submitting again replaces the whole set. Submitted files are locked. Only the client approves or returns a design; Cyndi cannot do that for them.', false, 'mockups', load);
     function load(flash) {
       return fetchInto(f, '/api/admin/mockups?projectNo=' + enc(proj.no), render, function () { load(); }).then(function () { if (typeof flash === 'string' && flash) f.live.say(flash, 'ok'); badgeRefresh(); });
     }
@@ -391,7 +393,7 @@
       }
       assetsInto(f.content, g.assets);
     }
-    function fileRows(list, removable, fail) {
+    function fileRows(list, removable, fail, optionId) {
       return list.map(function (x, i) {
         var tr = I.mockupRow({ label: x.label || 'Design', contentType: x.contentType }, { url: adminFileUrl(x.id), sub: [i === 0 && removable ? 'Main image' : '', [x.uploadedBy ? 'by ' + x.uploadedBy : '', T.when(x.createdAt), T.bytes(x.size)].filter(Boolean).join(' · ')] });
         if (removable) {
@@ -404,7 +406,7 @@
             var ids = list.map(function (y) { return y.id; });
             var j = i + d;
             ids.splice(i, 1); ids.splice(j, 0, x.id);
-            act(f, [up, down, rm], function () { return T.request('POST', '/api/admin/mockups/' + enc(removable) + '/reorder', { fileIds: ids }); }, 'Order saved.', load, 'save the order', fail);
+            act(f, [up, down, rm], function () { return T.request('POST', '/api/admin/mockups/' + enc(removable) + '/reorder', optionId != null ? { fileIds: ids, optionId: optionId } : { fileIds: ids }); }, 'Order saved.', load, 'save the order', fail);
           };
           var up = btn('Up', 'line sm', function () { move(-1); });
           var down = btn('Down', 'line sm', function () { move(1); });
@@ -421,21 +423,34 @@
       var card = h('div', { class: 'tb-vcard tb-product', 'data-mockup': String(m.id == null ? '' : m.id) });
       card.appendChild(I.cardHead(m, { selection: linesText(m.lines), roundText: open ? 'Next: round ' + (num(m.round) + 1) : 'Round ' + num(m.round), when: m.updatedAt || m.submittedAt }));
       var right = h('div', { class: 'tb-vstack' });
-      if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) right.appendChild(h('p', { class: 'hint', text: 'The client changed the colours, sizes or quantities after this round was submitted.' }));
+      if (m.linesChanged && (m.status === 'submitted' || m.status === 'approved')) right.appendChild(h('p', { class: 'hint', text: 'The client changed the Shortlist note of this product after this round was submitted.' }));
+      if (m.picked) right.appendChild(h('p', { class: 'tb-sub mw-picked-by', text: 'Picked: ' + (m.picked.label ? 'option ' + m.picked.label : 'an option') + (m.picked.by ? ' by ' + m.picked.by : '') + (m.picked.at ? ' on ' + T.when(m.picked.at) : '') }));
       var dec = I.decision(m, { commentUrl: function (id) { return adminFileUrl(id, 'comment'); } });
       if (dec) right.appendChild(dec);
       var err = h('div', { class: 'tb-msg tb-msg-err hidden', role: 'alert' });
       function fail(t) { err.textContent = t; T.show(err, !!t); }
       var files = objs(m.files);
       var prep = files.filter(function (x) { return x.round == null; });
+      // the options of the round in preparation; an older server sends only `files` (one option without an id)
+      var prepOpts = Array.isArray(m.preparing) ? objs(m.preparing) : (prep.length ? [{ id: null, label: 'A', description: '', files: prep }] : []);
       var tables = h('div');
-      if (prep.length) tables.appendChild(I.table({ title: 'Round ' + (num(m.round) + 1) + ' in preparation (the client cannot see these yet)', head: I.MOCKUP_HEAD.concat(['']), caption: 'Files in preparation', rows: fileRows(prep, m.id, fail) }));
-      // the submitted set (the latest round only: no history of older rounds, D32) is shown in the gallery above (preview, thumbnails, viewer)
+      if (prepOpts.length) tables.appendChild(prepBlock(m, prepOpts, open && confirmed, fail));
+      // the submitted set is shown in the gallery above (preview, thumbnails, viewer); several options and earlier rounds are listed below it
       right.appendChild(err);
-      if (open && confirmed) right.appendChild(uploadRow(m, prep.length, fail));
-      else if (open) right.appendChild(h('p', { class: 'hint', text: 'Upload and submit are paused until the client confirms the selection.' }));
+      if (open && confirmed) {
+        if (!prepOpts.length) right.appendChild(uploadRow(m, null, fail));
+        right.appendChild(roundRow(m, prepOpts, fail));
+      } else if (open) right.appendChild(h('p', { class: 'hint', text: 'Upload and submit are paused until the client confirms the selection.' }));
       card.appendChild(I.cardBody(I.latestDesign(m, { fileUrl: function (id) { return adminFileUrl(id); } }), right));
       if (tables.firstChild) card.appendChild(tables);
+      var sent = objs(m.options);
+      if (sent.length > 1) card.appendChild(optionList('Options sent in round ' + num(m.round), sent, m.pickedOptionId));
+      var earlier = objs(m.earlierRounds);
+      if (earlier.length) {
+        var ed = h('details', { class: 'tb-history mw-earlier' }, h('summary', { text: 'Earlier rounds (' + earlier.length + ')' }));
+        earlier.forEach(function (er) { ed.appendChild(optionList('Round ' + num(er.round), objs(er.options), null)); });
+        card.appendChild(ed);
+      }
       var comments = objs(m.comments);
       var ul = h('ul', { class: 'tb-thread' });
       comments.forEach(function (c) {
@@ -461,15 +476,88 @@
       });
       return h('div', { class: 'tb-commentbox' }, [T.field(id, 'Add a comment', ta), pick.el, post]);
     }
-    function uploadRow(m, prepCount, fail) {
-      var id = 'tbUp' + String(m.id).replace(/[^A-Za-z0-9]/g, '');
+    // Read-only list of submitted options: label, description, images (links to the admin file route), the client's pick.
+    function optionList(title, opts, pickedId) {
+      var box = h('div', { class: 'mw-admin-opts' }, h('h4', { text: title }));
+      opts.forEach(function (o) {
+        var on = pickedId != null && String(pickedId) === String(o.id);
+        box.appendChild(I.table({ title: 'Option ' + o.label + (on ? ' (picked by the client)' : '') + (o.description ? ': ' + o.description : ''), head: I.MOCKUP_HEAD, caption: 'Option ' + o.label,
+          rows: objs(o.files).map(function (x) { return I.mockupRow({ label: x.label || 'Design', contentType: x.contentType }, { url: adminFileUrl(x.id), sub: [[T.when(x.createdAt), T.bytes(x.size)].filter(Boolean).join(' · ')] }); }) }));
+      });
+      return box;
+    }
+    // The round in preparation: one block per option (description, order, delete, its images and its own upload).
+    function prepBlock(m, opts, editable, fail) {
+      var box = h('div', { class: 'mw-prep' });
+      box.appendChild(h('h4', { text: 'Round ' + (num(m.round) + 1) + ' in preparation (the client cannot see these yet)' }));
+      var ids = opts.map(function (o) { return o.id; });
+      var movable = ids.every(function (x) { return x != null; });
+      opts.forEach(function (o, i) {
+        var ob = h('div', { class: 'mw-prep-opt', 'data-option': String(o.id == null ? '' : o.id) });
+        var head = h('div', { class: 'row' }, [h('b', { text: 'Option ' + o.label }), h('span', { class: 'tb-sub', text: objs(o.files).length + ' / ' + MAX_IMAGES_PER_DESIGN + ' images' })]);
+        if (editable && o.id != null) {
+          var moveOpt = function (d) {
+            var next = ids.slice(); next.splice(i, 1); next.splice(i + d, 0, o.id);
+            act(f, [oup, odown, odel], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/reorder', { optionIds: next }); }, 'Order of the options saved.', load, 'save the order of the options', fail);
+          };
+          var oup = btn('Move option up', 'line sm', function () { moveOpt(-1); });
+          var odown = btn('Move option down', 'line sm', function () { moveOpt(1); });
+          if (!movable || i === 0) oup.disabled = true;
+          if (!movable || i === opts.length - 1) odown.disabled = true;
+          var odel = btn('Delete option', 'line sm', function () {
+            T.openModal({ title: 'Delete option ' + o.label, confirmLabel: 'Delete', body: h('p', { text: 'Delete option ' + o.label + ' and its images? This cannot be undone.' }),
+              onConfirm: function () { return T.runAction([oup, odown, odel], function () { return T.request('DELETE', '/api/admin/mockup-options/' + enc(o.id), undefined); }).then(function (r) { if (r.kind === 'ok') { load('Option ' + o.label + ' deleted.'); return { ok: true }; } return { ok: false, message: amsg(r, 'delete the option') }; }); } });
+          });
+          head.appendChild(h('span', { class: 'row' }, [oup, odown, odel]));
+        }
+        ob.appendChild(head);
+        if (editable && o.id != null) {
+          var did = 'tbOd' + String(o.id).replace(/[^A-Za-z0-9]/g, '');
+          var ta = h('textarea', { id: did, maxlength: MAX_OPTION_DESCRIPTION, rows: 2 }); ta.value = o.description || '';
+          var save = btn('Save description', 'line sm', function () {
+            act(f, [save], function () { return T.request('PUT', '/api/admin/mockup-options/' + enc(o.id), { description: ta.value.trim() }); }, 'Description saved.', load, 'save the description', fail);
+          });
+          ob.appendChild(h('div', { class: 'tb-bar' }, [T.field(did, 'Description for the client (optional, up to ' + MAX_OPTION_DESCRIPTION + ' characters)', ta), save]));
+        } else if (o.description) ob.appendChild(h('p', { class: 'hint', text: o.description }));
+        var list = objs(o.files);
+        if (list.length) ob.appendChild(I.table({ head: I.MOCKUP_HEAD.concat(['']), caption: 'Images of option ' + o.label, rows: fileRows(list, editable ? m.id : null, fail, o.id) }));
+        if (editable) ob.appendChild(uploadRow(m, o, fail));
+        box.appendChild(ob);
+      });
+      return box;
+    }
+    // Add an option and submit the whole round.
+    function roundRow(m, opts, fail) {
+      var aid = 'tbAo' + String(m.id).replace(/[^A-Za-z0-9]/g, '');
+      var desc = h('textarea', { id: aid, maxlength: MAX_OPTION_DESCRIPTION, rows: 1 });
+      var add = btn('Add option', 'line sm', function () {
+        act(f, [add], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/options', { description: desc.value.trim() }); }, 'Option added.', load, 'add the option', fail);
+      });
+      var submit = h('button', { type: 'button', class: 'primary sm', text: 'Submit round ' + (num(m.round) + 1) + ' to client' });
+      var empty = opts.filter(function (o) { return !objs(o.files).length; });
+      if (!opts.length) { submit.disabled = true; submit.title = 'Upload at least one file first.'; }
+      else if (empty.length) { submit.disabled = true; submit.title = 'Option ' + empty[0].label + ' has no image yet.'; }
+      var n = opts.length;
+      submit.addEventListener('click', function () {
+        T.openModal({ title: 'Submit round ' + (num(m.round) + 1) + ' to the client', confirmLabel: 'Submit', body: h('p', { text: 'Submit ' + (n > 1 ? 'these ' + n + ' options' : 'these images') + ' for ' + (m.productName || 'this product') + '? The client sees them straight away, no e-mail is sent, and the images are locked. They replace the earlier design as a whole set.' + (n > 1 ? ' The client picks one option.' : '') + ' To change them later you need a new round.' }),
+          onConfirm: function () { return T.runAction([add, submit], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/submit', {}); }).then(function (r) { if (r.kind === 'ok') { load('Submitted to the client.'); return { ok: true }; } return { ok: false, message: amsg(r, 'submit this round') }; }); } });
+      });
+      return h('div', { class: 'tb-adm-upload' }, [
+        h('div', { class: 'tb-bar' }, [T.field(aid, 'New option: description (optional)', desc), add]),
+        h('div', { class: 'row' }, [submit])
+      ]);
+    }
+    // Upload images to one option (opt null: the server uses the only option or creates option A).
+    function uploadRow(m, opt, fail) {
+      var key = String(m.id) + (opt && opt.id != null ? 'o' + opt.id : '');
+      var id = 'tbUp' + key.replace(/[^A-Za-z0-9]/g, '');
+      var have = opt ? objs(opt.files).length : 0;
       var file = h('input', { type: 'file', id: id, accept: 'image/png,image/jpeg,image/webp', multiple: true });
       var label = h('input', { type: 'text', id: id + 'l', maxlength: 80 });
       var up = h('button', { type: 'button', class: 'line sm', text: 'Upload file', disabled: true });
-      var submit = h('button', { type: 'button', class: 'primary sm', text: 'Submit round ' + (num(m.round) + 1) + ' to client' });
-      if (!prepCount) { submit.disabled = true; submit.title = 'Upload at least one file first.'; }
-      var room = MAX_IMAGES_PER_DESIGN - prepCount;
+      var room = MAX_IMAGES_PER_DESIGN - have;
       var picked = function () { return Array.prototype.slice.call(file.files || []); };
+      var full = function () { return 'A design holds up to ' + MAX_IMAGES_PER_DESIGN + ' images (' + have + ' already uploaded).'; };
       file.addEventListener('change', function () {
         fail(''); up.disabled = true;
         var list = picked();
@@ -478,32 +566,29 @@
           if (FILE_TYPES.indexOf(list[i].type) < 0) { fail('Only PNG, JPEG or WebP images can be uploaded.'); return; }
           if (list[i].size > MAX_FILE) { fail('This file is larger than 10 MB.'); return; }
         }
-        if (list.length > room) { fail('A design holds up to ' + MAX_IMAGES_PER_DESIGN + ' images (' + prepCount + ' already uploaded).'); return; }
+        if (list.length > room) { fail(full()); return; }
         up.disabled = false;
       });
       up.addEventListener('click', function () {
         var list = picked();
         if (!list.length) return;
-        if (list.length > room) { fail('A design holds up to ' + MAX_IMAGES_PER_DESIGN + ' images (' + prepCount + ' already uploaded).'); return; }
+        if (list.length > room) { fail(full()); return; }
         // one request per image, in the order picked (so the order of the set follows the order of selection); stop at the first failure
         var done = 0;
         var next = function () {
           var x = list[done];
           var fd = new FormData(); fd.append('file', x); fd.append('label', list.length === 1 ? label.value.trim() : '');
+          if (opt && opt.id != null) fd.append('optionId', String(opt.id));
           return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/files', fd).then(function (r) {
             if (r.kind === 'ok' && ++done < list.length) return next();
             return r;
           });
         };
-        act(f, [up, submit], next, list.length > 1 ? list.length + ' images uploaded.' : 'File uploaded.', load, 'upload the file', fail);
-      });
-      submit.addEventListener('click', function () {
-        T.openModal({ title: 'Submit round ' + (num(m.round) + 1) + ' to the client', confirmLabel: 'Submit', body: h('p', { text: 'Submit these images for ' + (m.productName || 'this product') + '? The client sees them straight away, no e-mail is sent, and the images are locked. They replace the earlier design as a whole set. To change them later you need a new round.' }),
-          onConfirm: function () { return T.runAction([up, submit], function () { return T.request('POST', '/api/admin/mockups/' + enc(m.id) + '/submit', {}); }).then(function (r) { if (r.kind === 'ok') { load('Submitted to the client.'); return { ok: true }; } return { ok: false, message: amsg(r, 'submit this round') }; }); } });
+        act(f, [up], next, list.length > 1 ? list.length + ' images uploaded.' : 'File uploaded.', load, 'upload the file', fail);
       });
       return h('div', { class: 'tb-adm-upload' }, [
         h('div', { class: 'tb-bar' }, [T.field(id, 'Design images (up to ' + MAX_IMAGES_PER_DESIGN + '; PNG, JPEG or WebP, up to 10 MB each)', file), T.field(id + 'l', 'Label (optional, for a single image)', label)]),
-        h('div', { class: 'row' }, [up, submit])
+        h('div', { class: 'row' }, [up])
       ]);
     }
     function assetsInto(box, assets) {

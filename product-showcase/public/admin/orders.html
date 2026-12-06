@@ -518,6 +518,8 @@ async function changeStatus(o,to,btn){
   if(!to)return;
   const msg='Change '+o.orderNo+' from '+label(o.status)+' to '+label(to)+'?';
   if(!confirm(msg))return;
+  // New-flow orders: warn (never block) when the client has not accepted the final price yet.
+  if(to==='processing'&&['estimate','offered','questioned'].includes(o.priceState)&&!confirm('Price not accepted by the client yet. Move '+o.orderNo+' to '+label(to)+' anyway?'))return;
   if(to==='cancelled'&&!confirm('Cancelling is final: a cancelled order cannot be reopened. Cancel '+o.orderNo+'?'))return;
   btn.disabled=true;hide($('dMsg'));
   try{

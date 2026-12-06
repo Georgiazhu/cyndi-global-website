@@ -222,7 +222,7 @@ function renderTab(p){
       const behalf=o.createdOnBehalf?'<div class="behalf">Created by Cyndi on behalf of '+esc(o.createdOnBehalf.for||'the client')+' · '+esc(o.createdOnBehalf.by||'')+' · '+esc(o.createdOnBehalf.at||'')+'</div>':'';
       return '<div style="border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px"><h3>'+esc(o.id)+' · <span class="pill">'+esc(o.channelLabel||o.channel||'M1')+'</span> · '+esc(o.created)+' · current total '+money(o.total)+'</h3>'+behalf+
         '<table><thead><tr><th>Product</th><th>SKU</th><th>Variant</th><th>Qty</th><th>Unit</th><th>Decoration</th><th>Setup fee</th><th>Print fee / pc</th><th>Line</th></tr></thead><tbody>'+lines+'</tbody></table>'+
-        '<div class="row" style="margin-top:8px"><button class="line sm" data-price-order="'+esc(o.id)+'">Save fees & update total</button><span class="hint">Clients see the updated total in their Orders page.</span></div></div>';
+        '<div class="row" style="margin-top:8px"><button class="line sm" data-price-order="'+esc(o.id)+'">Save fees & update total</button><span class="hint">Clients see the updated total in their Orders page.</span></div>'+priceStateHtml(o)+'</div>';
     }).join('')||'<div class="hint">No orders for this project yet.</div>';
     const gate=orderGate(p);
     box.innerHTML='<h3>Orders</h3><div class="hint">The client can confirm the purchase order after every design is approved, or Cyndi can create it here on the client\'s behalf (same checks: the client\'s confirmed selection and all mockups approved; the lines come only from that selection). Add setup and per-piece decoration fees below; clients see the updated total in their Orders page.</div>'+
@@ -230,9 +230,33 @@ function renderTab(p){
       ordersHtml+
       '<h3>Latest actions</h3><ul class="feed">'+feedHtml(p)+'</ul>';
     document.querySelectorAll('[data-price-order]').forEach(b=>b.addEventListener('click',()=>saveOrderPricing(p,b.dataset.priceOrder)));
+    document.querySelectorAll('[data-send-price]').forEach(b=>b.addEventListener('click',()=>sendFinalPrice(p,b.dataset.sendPrice)));
     if(gate.ok)$('createForClient').addEventListener('click',()=>openCreateForClient(p));
     if($('completeProject'))$('completeProject').addEventListener('click',()=>completeProject(p));
   }
+}
+// Final price of an order of the new flow: estimate -> offered (client accepts or questions) -> accepted. Old orders ('fixed') show nothing here.
+const PRICE_STATE_LABEL={estimate:'Estimate (goods only)',offered:'Final price sent, waiting for the client',questioned:'Client questioned the price',accepted:'Price accepted by the client'};
+function priceStateHtml(o){
+  const st=o.priceState||'fixed';
+  if(st==='fixed')return '';
+  const offers=o.offers||[],last=offers[0]||null,locked=st==='accepted';
+  const hist=offers.length?'<details style="margin-top:6px"><summary class="hint">Price history ('+offers.length+')</summary><ul class="feed">'+offers.map(f=>'<li><b>v'+Number(f.version)+'</b> · '+esc(f.status)+' · goods '+money(f.goods)+' + fees '+money(f.fees)+' + shipping '+money(f.shipping)+' = <b>'+money(f.total)+'</b> <span class="t">· sent by '+esc(f.offeredBy)+' · '+esc(String(f.offeredAt||'').slice(0,16).replace('T',' '))+(f.decidedBy?' · '+esc(f.status)+' by '+esc(f.decidedBy)+' · '+esc(String(f.decidedAt||'').slice(0,16).replace('T',' ')):'')+'</span>'+(f.reason?'<div class="hint">“'+esc(f.reason)+'”</div>':'')+'</li>').join('')+'</ul></details>':'';
+  const ship=o.shippingCharge==null?'':Number(o.shippingCharge);
+  const btn=locked?'':'<button class="primary sm" data-send-price="'+esc(o.id)+'">'+(st==='estimate'?'Send final price to client':'Revise and resend')+'</button>';
+  return '<div style="margin-top:10px;border-top:1px dashed var(--line);padding-top:8px"><div class="row"><span class="pill">'+esc(PRICE_STATE_LABEL[st]||st)+'</span>'+(o.priceVersion?'<span class="hint">version '+Number(o.priceVersion)+'</span>':'')+
+    '<span class="hint">Estimate (goods) '+money(o.estimateTotal)+(last&&st!=='estimate'?' · last sent total '+money(last.total):'')+'</span></div>'+
+    (st==='questioned'&&last&&last.reason?'<div class="hint" style="margin-top:4px">Client: “'+esc(last.reason)+'”</div>':'')+
+    '<div class="row" style="margin-top:6px"><label class="hint">Shipping charge ($) <input type="number" min="0" step="0.01" value="'+ship+'" data-ship="'+esc(o.id)+'"'+(locked?' disabled':'')+'></label>'+btn+
+    '<span class="hint">'+(locked?'The client accepted this price; it can no longer be changed.':'Sends goods + the fees above + shipping as the final price for the client admin to accept.')+'</span></div>'+hist+'</div>';
+}
+async function sendFinalPrice(p,orderNo){
+  const o=(p.orders||[]).find(x=>x.id===orderNo);if(!o)return;
+  const inp=document.querySelector('[data-ship="'+CSS.escape(orderNo)+'"]');
+  const raw=inp?inp.value.trim():'';const ship=Number(raw);
+  if(raw===''||!Number.isFinite(ship)||ship<0){if(inp)inp.focus();msg('Enter the shipping charge (0 or more)',false);return}
+  if(!window.confirm('Send the final price of '+orderNo+' to the client? Shipping '+money(ship)+'. Save any fee changes first.'))return;
+  try{const r=await post({action:'sendFinalPrice',orderNo,shippingCharge:ship,expectedVersion:o.priceVersion});await refresh();msg('Final price v'+r.version+' sent for '+orderNo+' · '+money(r.total),true)}catch(e){msg(e.message,false)}
 }
 function orderGate(p){
   if(p.phase==='COMPLETED')return{ok:false,reason:'This project is completed'};
@@ -252,23 +276,40 @@ async function openCreateForClient(p){
   try{pv=await post({action:'previewClientOrder',projectNo:p.id})}catch(e){msg(e.message,false);return}
   if(!pv.ready){msg(pv.message||'The order cannot be created yet',false);return}
   const back=document.createElement('div');back.className='ofc-back';back.id='ofcBack';
-  const rows=pv.lines.map(l=>'<tr><td><b>'+esc(l.name)+'</b><div class="hint">'+esc(l.sku)+'</div></td><td>'+esc(l.color||'—')+'</td><td>'+esc(l.size||'—')+'</td><td>'+Number(l.confirmed)+'</td><td>'+Number(l.remaining)+'</td>'+
-    '<td><input class="up" type="number" min="0" max="'+Number(l.remaining)+'" step="1" data-q="'+Number(l.lineNo)+'" value="'+Number(l.remaining)+'"'+(l.remaining>0?'':' disabled')+'></td>'+
-    '<td><input class="up" type="number" min="0.01" step="0.01" data-up="'+Number(l.lineNo)+'" value="'+(l.tierUnitPrice==null?'':Number(l.tierUnitPrice))+'" placeholder="required"></td></tr>').join('');
+  // One block per approved Shortlist product: a colour x size grid of quantities (empty = 0) and an optional unit price (blank = tier price).
+  const prods=pv.products||[];
+  const qIn=(pi,c,sz,label)=>'<input class="up" type="number" min="0" max="100000" step="1" placeholder="0" data-q="'+pi+'" data-c="'+esc(c)+'" data-s="'+esc(sz)+'" aria-label="'+esc(label)+'">';
+  const blocks=prods.map((pr,pi)=>{
+    const cols=(pr.colors||[]).length?pr.colors:[{id:'',name:''}],sizes=(pr.sizes||[]).length?pr.sizes:[''];
+    const head='<tr><th>Colour</th>'+sizes.map(sz=>'<th>'+esc(sz||'Qty')+'</th>').join('')+'</tr>';
+    const body=cols.map(c=>'<tr><td>'+esc(c.name||'—')+'</td>'+sizes.map(sz=>'<td>'+qIn(pi,c.id,sz,[pr.name,c.name,sz].filter(Boolean).join(' ')+' quantity')+'</td>').join('')+'</tr>').join('');
+    const tiers=(pr.tiers||[]).length?'<div class="hint">Tier prices: '+pr.tiers.map(t=>esc(t.quantity)+'+ '+money(t.price)).join(' · ')+(pr.moq?' · MOQ '+esc(pr.moq):'')+'</div>':'<div class="hint">No tier price set for this product: enter a unit price.</div>';
+    return '<div class="ofc-prod" style="border:1px solid var(--line);border-radius:9px;padding:10px;margin-top:10px"><b>'+esc(pr.name)+'</b> <span class="hint">'+esc(pr.sku)+'</span>'+tiers+
+      '<table style="margin-top:6px"><thead>'+head+'</thead><tbody>'+body+'</tbody></table>'+
+      '<label class="hint" style="display:block;margin-top:6px">Unit price ($, optional) <input class="up" type="number" min="0.01" step="0.01" data-up="'+pi+'" placeholder="'+(pr.tierUnitPrice==null?'required':'tier price')+'"></label></div>';
+  }).join('');
   back.innerHTML='<div class="ofc" role="dialog" aria-modal="true" aria-label="Create order for client"><h2>Create order for client</h2>'+
-    '<div class="hint">'+esc(p.title)+' · '+esc(p.id)+' · for '+esc(p.customerName||p.customerEmail||'the client')+'. The order takes effect immediately, as if the client had confirmed it; it is marked "Created by Cyndi on behalf of the client". It is a batch of the client\'s confirmed selection: choose the pieces of this order per line (default: everything that is left).</div>'+
-    '<table style="margin-top:10px"><thead><tr><th>Product</th><th>Colour</th><th>Size</th><th>Confirmed</th><th>Left</th><th>This order</th><th>Unit price ($)</th></tr></thead><tbody>'+rows+'</tbody></table>'+
+    '<div class="hint">'+esc(p.title)+' · '+esc(p.id)+' · for '+esc(p.customerName||p.customerEmail||'the client')+'. The order takes effect immediately, as if the client had confirmed it; it is marked "Created by Cyndi on behalf of the client". Enter the pieces per colour and size. Leave the unit price blank to use the quantity tier of the product\'s total pieces. The total is an estimate until you send the final price.</div>'+
+    blocks+
     '<div class="row" style="margin-top:14px;justify-content:flex-end"><button class="line" id="ofcCancel">Cancel</button><button class="primary" id="ofcOk">Create the order now</button></div></div>';
   document.body.appendChild(back);
   $('ofcCancel').addEventListener('click',closeCreateForClient);
   $('ofcOk').addEventListener('click',async()=>{
-    const unitPrices=[],items=[];
-    for(const q of back.querySelectorAll('[data-q]')){const n=Number(q.value);if(!Number.isInteger(n)||n<0||n>Number(q.max)){q.focus();msg('Enter a whole number of pieces, at most what is left',false);return}if(n>0)items.push({lineNo:Number(q.dataset.q),qty:n})}
-    if(!items.length){msg('Choose at least one piece',false);return}
-    const chosen=new Set(items.map(i=>i.lineNo));
-    for(const inp of back.querySelectorAll('[data-up]')){if(!chosen.has(Number(inp.dataset.up)))continue;const v=Number(inp.value);if(!(v>0)){inp.focus();msg('Enter a unit price above 0 for every line in this order',false);return}unitPrices.push({lineNo:Number(inp.dataset.up),unitPrice:v})}
+    const unitPrices=[],items=[],used=new Set();
+    for(const q of back.querySelectorAll('[data-q]')){
+      if(q.value.trim()==='')continue;
+      const n=Number(q.value);if(!Number.isInteger(n)||n<0||n>100000){q.focus();msg('Enter a whole number of pieces',false);return}
+      if(n>0){const pi=Number(q.dataset.q);used.add(pi);items.push({productId:prods[pi].productId,colorId:q.dataset.c,size:q.dataset.s,qty:n})}
+    }
+    if(!items.length){msg('Enter a quantity for at least one product',false);return}
+    for(const inp of back.querySelectorAll('[data-up]')){
+      const pi=Number(inp.dataset.up);if(!used.has(pi))continue;
+      if(inp.value.trim()===''){if(prods[pi].tierUnitPrice==null){inp.focus();msg('Enter a unit price for '+prods[pi].name,false);return}continue}
+      const v=Number(inp.value);if(!(v>0)){inp.focus();msg('Enter a unit price above 0',false);return}
+      unitPrices.push({productId:prods[pi].productId,unitPrice:v});
+    }
     $('ofcOk').disabled=true;
-    try{const r=await post({action:'createOrderForClient',projectNo:p.id,unitPrices,items});closeCreateForClient();state.tab=3;await refresh();msg('Order '+r.orderNo+' created for the client · '+money(r.total),true)}
+    try{const r=await post({action:'createOrderForClient',projectNo:p.id,unitPrices,items});closeCreateForClient();state.tab=3;await refresh();msg('Order '+r.orderNo+' created for the client · estimate '+money(r.total),true)}
     catch(e){$('ofcOk').disabled=false;msg(e.message,false)}
   });
 }
@@ -350,6 +391,6 @@ AdminAuth.require({onReady:()=>refresh().then(loadNewCats)});
 </script>
 <script src="/portal/dashboard/tabs-common.js"></script>
 <script src="/portal/dashboard/item-views.js"></script>
-<script src="/admin/project-tabs.js?v=20261208c"></script>
+<script src="/admin/project-tabs.js?v=20261214a"></script>
 </body>
 </html>
