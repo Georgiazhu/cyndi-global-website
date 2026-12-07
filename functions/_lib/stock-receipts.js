@@ -5,7 +5,7 @@
 //   waitingReceipts(db, { clientId })               orders still to receive, delivered first
 //   receiptHistory(db, { clientId, q })             newest receipts
 //   receiptSummaries(db, orderRows)                 Map orderNo -> { state, arrived, ordered, remaining } (the tag of the admin order list)
-//   clientInventory(db, clientId)                   what the client Portal shows: stock, goods on the way, history (no discrepancy, no money)
+//   clientInventory(db, clientId)                   what the client Portal shows: stock per variant with the goods on the way (no history, no discrepancy, no money)
 //
 // Rules (design 3.6): remaining = ordered - (good + damaged) of earlier receipts, per product + colour + size. Damaged goods did arrive.
 // A line may not go over without the admin ticking "Accept extra" (checked here and again inside the batch). One request key = one receipt.
@@ -15,7 +15,7 @@
 import { auditStatement } from './audit.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { invClassifyError, invSkuCode, invSkuProductPart } from './inventory.js';
-import { lowerStatus, orderStage } from './order-progress.js';
+import { lowerStatus } from './order-progress.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { parseLines } from './project-orders.js';
 import { TRACKING_FROM_KEY, ensureStockReceiptSchema } from './stock-receipt-schema.js';
@@ -30,7 +30,6 @@ const MAX_NOTE = 500;
 const MAX_WAITING = 200;
 const MAX_HISTORY = 100;
 const MAX_PORTAL_ORDERS = 200;
-const MAX_PORTAL_HISTORY = 200;
 const RECEIVE_ATTEMPTS = 3;
 const DAY_MS = 86400000;
 
@@ -528,7 +527,6 @@ export async function receiptHistory(db, { clientId = null, q = '' } = {}) {
 
 // ---- Client Portal ----------------------------------------------------------------------------------------------------------------
 
-const HISTORY_KIND = { receive: 'in', reserve: 'out', release: 'back', adjust: 'correction', stocktake: 'correction' };
 
 function colourName(colorsJson, colorId) {
   if (!colorId) return '';
@@ -538,29 +536,23 @@ function colourName(colorsJson, colorId) {
 
 /**
  * GET /api/client/inventory for one client (the id comes from the session). Selected through showcase_products.client_id only, so another
- * client's stock, history or orders can never appear. No damaged, incoming, threshold, discrepancy, reason, receiver or money.
+ * client's stock or orders can never appear. No damaged, incoming, threshold, discrepancy, reason, receiver or money.
  */
 export async function clientInventory(db, clientId) {
   await ensureStockReceiptSchema(db);
   await ensureOrderPricingSchema(db);
   const cid = Number(clientId);
-  const [stockRes, orderRes, histRes, from] = await Promise.all([
+  const [stockRes, orderRes, from] = await Promise.all([
     db.prepare(`SELECT i.sku, i.product_id, i.color_id, i.size, i.available, i.reserved, p.name, p.image, p.colors_json
       FROM inventory i JOIN showcase_products p ON p.id = i.product_id WHERE p.client_id = ?1 ORDER BY p.name, i.color_id, i.size`).bind(cid).all(),
     db.prepare(`SELECT order_no, status, items_json, project_no, price_state, status_updated_at, created_at FROM orders
       WHERE client_id = ?1 AND order_no LIKE 'ORD-%' AND lower(status) <> 'cancelled' AND price_state IN ('accepted', 'fixed')
       ORDER BY created_at DESC LIMIT ?2`).bind(cid, MAX_PORTAL_ORDERS).all(),
-    db.prepare(`SELECT m.id, m.created_at, m.type, m.d_available, m.d_reserved, m.ref_order_no, i.product_id, i.color_id, i.size, p.name, p.colors_json
-      FROM inventory_movements m JOIN inventory i ON i.sku = m.sku JOIN showcase_products p ON p.id = i.product_id
-      WHERE p.client_id = ?1 AND ((m.type = 'receive' AND m.d_available > 0) OR (m.type = 'reserve' AND m.d_reserved > 0)
-        OR (m.type = 'release' AND m.d_available > 0) OR (m.type IN ('adjust', 'stocktake') AND m.d_available <> 0))
-      ORDER BY m.id DESC LIMIT ?2`).bind(cid, MAX_PORTAL_HISTORY + 1).all(),
     trackingFromOf(db),
   ]);
   const orders = orderRes.results || [];
   const totals = await receiptTotals(db, orders.map((o) => o.order_no));
   const wayByVariant = new Map();
-  const onTheWay = [];
   const meta = new Map();
   for (const o of orders) {
     const lines = rcpOrderLines(o.items_json);
@@ -568,15 +560,12 @@ export async function clientInventory(db, clientId) {
       totals.meta.get(o.order_no) || {}, from);
     if (s.state === 'received' || s.untracked || s.remaining <= 0) continue;
     const arrived = totals.arrived.get(o.order_no) || new Map();
-    const outLines = [];
     for (const l of lines.values()) {
       const qty = Math.max(0, l.ordered - (arrived.get(l.key) || 0));
       if (!qty) continue;
-      outLines.push({ name: l.name, colour: l.color, size: l.size, qty });
       wayByVariant.set(l.key, (wayByVariant.get(l.key) || 0) + qty);
       meta.set(l.key, { productId: l.productId, colorId: l.colorId, size: l.size, name: l.name, colour: l.color });
     }
-    if (outLines.length) onTheWay.push({ orderNo: o.order_no, projectNo: o.project_no || '', stage: orderStage(o.status, o.price_state).label, lines: outLines });
   }
   const stock = [];
   const seen = new Set();
@@ -600,11 +589,5 @@ export async function clientInventory(db, clientId) {
       stock.push({ productId: m.productId, sku: null, name: p.name || m.name, colour: m.colour, size: m.size, image: p.image || '', inStock: 0, reserved: 0, onTheWay: wayByVariant.get(k) });
     }
   }
-  const histRows = histRes.results || [];
-  const history = histRows.slice(0, MAX_PORTAL_HISTORY).map((m) => {
-    const kind = HISTORY_KIND[m.type];
-    const qty = kind === 'out' ? -num(m.d_reserved) : num(m.d_available);
-    return { at: m.created_at, kind, qty, name: m.name, colour: colourName(m.colors_json, m.color_id), size: m.size, ref: m.ref_order_no || '' };
-  });
-  return { stock, onTheWay, history, truncated: histRows.length > MAX_PORTAL_HISTORY };
+  return { stock };
 }

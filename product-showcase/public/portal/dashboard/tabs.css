@@ -785,12 +785,5 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #view-inventory .inv-empty{padding:22px 16px;text-align:center;color:var(--muted)}
 #view-inventory .inv-prod{display:flex;align-items:center;gap:10px}
 #view-inventory .inv-thumb{width:34px;height:34px;border-radius:8px;object-fit:cover;border:1px solid var(--line);background:var(--band);flex:none}
-#view-inventory .inv-order{border:1px solid var(--line);border-radius:12px;margin:0 0 12px;overflow:hidden}
-#view-inventory .inv-order:last-child{margin-bottom:0}
-#view-inventory .inv-order-head{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--band);border-bottom:1px solid var(--line)}
-#view-inventory .inv-order-head .pill{margin-left:auto}
-#view-inventory .inv-up{color:var(--green);font-weight:600}
-#view-inventory .inv-down{color:#B42318;font-weight:600}
-#view-inventory .inv-more{padding:10px 16px}
 #view-inventory .info [data-state]{margin:0}
 @media(max-width:700px){#view-inventory .inv-table{font-size:11px}#view-inventory .inv-table th,#view-inventory .inv-table td{padding:8px}}

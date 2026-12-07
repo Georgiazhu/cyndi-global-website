@@ -207,7 +207,7 @@ test('an order delivered before go-live has no tag and is not waiting; receiving
   assert.equal((await state(w)).state, 'none');
   assert.deepEqual((await jsonOf(await w.view('view=waiting'))).orders, []);
   const portal = await jsonOf(await w.portal());
-  assert.deepEqual(portal.onTheWay, []);
+  assert.ok(portal.stock.every((r) => r.onTheWay === 0));
   const form = await jsonOf(await w.form());
   assert.equal(form.canReceive, true);
   assert.equal((await w.receive(w.body([w.line(TOTE, 5)]))).status, 201);

@@ -1,4 +1,4 @@
-// GET /api/client/inventory -> { stock[], onTheWay[], history[], truncated }  the caller's own goods at the Cyndi warehouse.
+// GET /api/client/inventory -> { stock[] }  the caller's own goods at the Cyndi warehouse.
 // Capability inventory.view; the company comes from the membership row, never from the request (there are no parameters).
 // Read only. No damaged, incoming, threshold, discrepancy, receiver, reason text or money: see clientInventory in functions/_lib/stock-receipts.js.
 import { json } from '../../_lib/auth.js';

@@ -161,20 +161,13 @@
     if (path === '/api/client/inventory' && method === 'GET') {
       if (!has('inventory.view')) return forbid();
       if (forced === 'error') return { status: 500, data: { error: 'Could not load your inventory', code: 'SERVER_ERROR' } };
-      // the real shape (functions/_lib/stock-receipts.js clientInventory): no damaged, short or over numbers, no money
-      return ok(forced === 'empty' ? { stock: [], onTheWay: [], history: [], truncated: false } : {
+      // the real shape (functions/_lib/stock-receipts.js clientInventory): no damaged, short or over numbers, no history, no money
+      return ok(forced === 'empty' ? { stock: [] } : {
         stock: [
           { productId: 'hoodie', sku: 'CW-HOOD-01-BLK-M', name: 'Heavyweight Hoodie', colour: 'Black', size: 'M', image: '', inStock: 480, reserved: 0, onTheWay: 0 },
           { productId: 'cap', sku: 'KP-CAP-02-OS', name: 'Embroidered Cap', colour: 'Navy', size: 'OS', image: '', inStock: 90, reserved: 12, onTheWay: 0 },
           { productId: 'tote', sku: null, name: 'Recycled Tote Bag', colour: 'Natural', size: 'OS', image: '', inStock: 0, reserved: 0, onTheWay: 320 },
         ],
-        onTheWay: [{ orderNo: 'ORD-26-004-01', projectNo: 'PRJ-26-004', stage: 'Shipped', lines: [{ name: 'Recycled Tote Bag', colour: 'Natural', size: 'OS', qty: 320 }] }],
-        history: [
-          { at: '2026-11-28T10:00:00.000Z', kind: 'out', qty: -12, name: 'Embroidered Cap', colour: 'Navy', size: 'OS', ref: 'RDM-26-OP-003' },
-          { at: '2026-11-20T09:00:00.000Z', kind: 'in', qty: 102, name: 'Embroidered Cap', colour: 'Navy', size: 'OS', ref: 'ORD-26-005-01' },
-          { at: '2026-11-20T09:00:00.000Z', kind: 'in', qty: 480, name: 'Heavyweight Hoodie', colour: 'Black', size: 'M', ref: 'ORD-26-003-01' },
-        ],
-        truncated: false,
       });
     }
     if (path === '/api/client/shortlist' && method === 'GET') { if (!has('shortlist.view')) return forbid(); return forcedList() || ok(strip({ projects: filterProjects(DB.shortlist, q) })); }

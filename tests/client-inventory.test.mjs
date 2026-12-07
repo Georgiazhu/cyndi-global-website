@@ -1,4 +1,4 @@
-// GET /api/client/inventory (Portal Inventory): real stock of the caller's own company, goods on the way and history; never a discrepancy,
+// GET /api/client/inventory (Portal Inventory): real stock of the caller's own company with the goods on the way per variant (no history); never a discrepancy,
 // never another company's rows, never money. Same stand-in database and cookies as tests/stock-receipts.test.mjs. Every name and id is made up.
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/client-inventory.test.mjs
 import { test } from 'node:test';
@@ -11,8 +11,7 @@ const keysOf = (v, out = new Set()) => {
   else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.add(k); keysOf(x, out); }
   return out;
 };
-const ALLOWED_KEYS = new Set(['stock', 'onTheWay', 'history', 'truncated', 'productId', 'sku', 'name', 'colour', 'size', 'image', 'inStock', 'reserved', 'onTheWay',
-  'orderNo', 'projectNo', 'stage', 'lines', 'qty', 'at', 'kind', 'ref']);
+const ALLOWED_KEYS = new Set(['stock', 'productId', 'sku', 'name', 'colour', 'size', 'image', 'inStock', 'reserved', 'onTheWay']);
 const get = async (w, who = 'admin') => { const res = await w.portal(who); assert.equal(res.status, 200, who); return jsonOf(res); };
 const otherClientStock = (w) => {
   // client 8 owns q1; a product with no client (p7) also has stock; both must stay invisible to client 7
@@ -34,8 +33,7 @@ test('scoping: client A never sees a row, sku, history line or order of client B
   // an order of client B for a product of client B stays out of A and the other way round
   const b = await get(w, 'adminB');
   assert.deepEqual(b.stock.map((r) => [r.sku, r.name, r.inStock, r.reserved]), [['XX-01-OS', 'Other client item', 7, 2]]);
-  assert.deepEqual(b.history.map((h) => [h.kind, h.qty, h.ref]), [['in', 7, 'ORD-26-777-01']]);
-  assert.deepEqual(b.onTheWay, []);
+  assert.deepEqual(Object.keys(b), ['stock'], 'no history and no per-order list are sent');
   const btext = JSON.stringify(b);
   for (const leak of ['HD-01', 'Hoodie', 'Tote', w.orderNo, 'MG-07']) assert.ok(!btext.includes(leak), `B must not see ${leak}`);
   // a viewer of client B (no inventory.view) and a viewer of A are refused, whatever the data
@@ -58,84 +56,56 @@ test('the answer has only the documented keys: no damaged, incoming, threshold, 
   }
 });
 
-test('a receipt of 480 good and 20 damaged for an order of 500: the Portal shows +480 in stock and nothing about the 20 or the rest', async () => {
+test('a receipt of 480 good and 20 damaged for an order of 500: the Portal shows 485 in stock, nothing on the way and nothing about the 20', async () => {
   const w = await receiptsWorld({ priceState: 'accepted' });
   w.sqlite.prepare('UPDATE orders SET items_json = ? WHERE order_no = ?').run(JSON.stringify([{ productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorId: 'blk', color: 'Black', size: 'S', quantity: 500, unitPrice: 38, lineTotal: 19000 }]), w.orderNo);
-  assert.equal((await get(w)).onTheWay.length, 1, 'before the receipt the order is on the way');
+  assert.equal((await get(w)).stock.find((r) => r.sku === 'HD-01-BLK-S').onTheWay, 500, 'before the receipt the order is on the way');
   assert.equal((await w.receive(w.body([w.line(HOODIE, 480, 20)]))).status, 201);
   const a = await get(w);
-  assert.deepEqual(a.onTheWay, [], 'damaged units arrived too: nothing remains on the way, so no shortage shows');
   const hood = a.stock.find((r) => r.sku === 'HD-01-BLK-S');
   assert.deepEqual([hood.inStock, hood.reserved, hood.onTheWay], [485, 1, 0]);
-  assert.deepEqual(a.history.map((h) => [h.kind, h.qty, h.ref, h.name, h.colour, h.size]), [['in', 480, w.orderNo, 'Hoodie', 'Black', 'S']]);
+  assert.equal(a.history, undefined, 'the client gets no history');
   const numbers = (v, out = []) => { if (typeof v === 'number') out.push(v); else if (v && typeof v === 'object') Object.values(v).forEach((x) => numbers(x, out)); return out; };
   assert.ok(!numbers(a).includes(20) && !numbers(a).includes(500), 'neither the damaged number nor the ordered quantity is in the answer');
-  // a damaged-only receipt writes no history line for the client
-  const w2 = await receiptsWorld({ priceState: 'accepted' });
-  await w2.receive(w2.body([w2.line(HOODIE, 0, 3)]));
-  assert.deepEqual((await get(w2)).history, []);
 });
 
-test('on the way: accepted-price orders not yet received, with the stage and the remaining quantity; a variant without a stock row shows with 0 in stock; hidden rows are included', async () => {
+test('on the way: accepted-price orders not yet received add their remaining quantity to the variant; a variant without a stock row shows with 0 in stock; hidden rows are included', async () => {
   const w = await receiptsWorld({ priceState: 'accepted' });
   let a = await get(w);
-  assert.deepEqual(a.onTheWay.map((o) => [o.orderNo, o.stage, o.lines.map((l) => [l.name, l.colour, l.size, l.qty])]),
-    [[w.orderNo, 'Shipped', [['Hoodie', 'Black', 'S', 10], ['Tote', '', '', 5]]]]);
+  assert.equal(a.onTheWay, undefined, 'no per-order list is sent');
   const tote = a.stock.find((r) => r.name === 'Tote');
-  assert.deepEqual([tote.sku, tote.inStock, tote.onTheWay], [null, 0, 5]);
+  assert.deepEqual([tote.sku, tote.inStock, tote.reserved, tote.onTheWay], [null, 0, 0, 5], 'only on the way: still listed, with In stock 0');
   assert.equal(a.stock.find((r) => r.sku === 'HD-01-BLK-S').onTheWay, 10);
   await w.receive(w.body([w.line(HOODIE, 6), w.line(TOTE, 5)]));
   a = await get(w);
-  assert.deepEqual(a.onTheWay[0].lines.map((l) => [l.name, l.qty]), [['Hoodie', 4]]);
+  assert.equal(a.stock.find((r) => r.name === 'Hoodie').onTheWay, 4);
   const t = a.stock.find((r) => r.name === 'Tote');
   assert.deepEqual([t.inStock, t.onTheWay, t.sku !== null], [5, 0, true], 'the hidden row the receipt created is shown in the Portal');
   assert.equal(w.variantRow(TOTE).catalog_hidden, 1);
   // closing the order short takes it off the way
   await w.receive(w.body([w.line(HOODIE, 1)], { closeShort: true }));
-  assert.deepEqual((await get(w)).onTheWay, []);
+  assert.equal((await get(w)).stock.find((r) => r.name === 'Hoodie').onTheWay, 0);
 });
-
-test('on the way: the stages follow the order; an estimate price, a cancelled order and an order delivered before go-live are not listed', async () => {
-  for (const [status, price, stage] of [['processing', 'accepted', 'In production'], ['in_transit', 'fixed', 'In transit'], ['delivered', 'accepted', 'Delivered'], ['confirmed', 'accepted', 'Price accepted']]) {
-    const w = await receiptsWorld({ status, priceState: price });
-    assert.deepEqual((await get(w)).onTheWay.map((o) => o.stage), [stage], `${status}/${price}`);
+test('on the way: an order of any stage with an accepted or fixed price counts; an estimate price, a cancelled order and an order delivered before go-live do not', async () => {
+  const way = async (w) => (await get(w)).stock.reduce((sum, r) => sum + r.onTheWay, 0);
+  for (const [status, price] of [['processing', 'accepted'], ['in_transit', 'fixed'], ['delivered', 'accepted'], ['confirmed', 'accepted']]) {
+    assert.equal(await way(await receiptsWorld({ status, priceState: price })), 15, `${status}/${price}`);
   }
   for (const [status, price] of [['shipped', 'estimate'], ['shipped', 'offered'], ['shipped', 'questioned'], ['cancelled', 'accepted']]) {
-    const w = await receiptsWorld({ status, priceState: price });
-    assert.deepEqual((await get(w)).onTheWay, [], `${status}/${price}`);
+    assert.equal(await way(await receiptsWorld({ status, priceState: price })), 0, `${status}/${price}`);
   }
   const old = await receiptsWorld({ status: 'delivered', priceState: 'accepted' });
   old.setStatus('delivered', old.orderNo, '2020-01-01T00:00:00.000Z');
-  assert.deepEqual((await get(old)).onTheWay, [], 'delivered before go-live and never received: not tracked');
+  assert.equal(await way(old), 0, 'delivered before go-live and never received: not tracked');
 });
-
-test('history: receipts in, requisition draws out, returns back, corrections as a number only; ship, track, threshold and damage events are not shown; newest first', async () => {
+test('the client answer has no history: stock movements are never sent', async () => {
   const w = await receiptsWorld();
   await w.receive(w.body([w.line(HOODIE, 10)]));
-  w.sqlite.exec("INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at) VALUES ('RDM-00001', 6, 'N', 'n@example.com', '[]', 1, 1, 'pending', 't', 't')");
-  await w.db.batch(invReserveStatements(w.db, { orderNo: 'RDM-00001', now: '2026-12-02T00:00:00.000Z', actor: 'customer:6', needs: new Map([['HD-01-BLK-S', { qty: 3 }]]) }));
-  await w.db.batch(invTransitionStatements(w.db, { effect: 'release', orderNo: 'RDM-00001', now: '2026-12-03T00:00:00.000Z', actor: 'system', guardSql: '1 = 1' }));
-  w.sqlite.exec(`INSERT INTO inventory_movements (sku, type, d_available, d_damaged, reason, actor, created_at) VALUES
-    ('HD-01-BLK-S', 'adjust', -2, 0, 'secret reason', 'admin:x', 't1'), ('HD-01-BLK-S', 'stocktake', 1, 0, 'count', 'admin:x', 't2'),
-    ('HD-01-BLK-S', 'track', 5, 0, NULL, 'admin:x', 't3'), ('HD-01-BLK-S', 'threshold', 0, 0, NULL, 'admin:x', 't4'),
-    ('HD-01-BLK-S', 'damage', 0, 2, NULL, 'admin:x', 't5'), ('HD-01-BLK-S', 'adjust', 0, 0, 'zero', 'admin:x', 't6'),
-    ('HD-01-BLK-S', 'ship', 0, 0, NULL, 'system', 't7'), ('HD-01-BLK-S', 'writeoff', -1, 0, 'x', 'admin:x', 't8')`);
+  w.sqlite.exec("INSERT INTO inventory_movements (sku, type, d_available, reason, actor, created_at) VALUES ('HD-01-BLK-S', 'adjust', -2, 'secret reason', 'admin:x', 't1')");
   const a = await get(w);
-  assert.deepEqual(a.history.map((h) => [h.kind, h.qty]), [['correction', 1], ['correction', -2], ['back', 3], ['out', -3], ['in', 10]]);
-  assert.deepEqual(a.history.filter((h) => h.kind === 'out' || h.kind === 'back').map((h) => h.ref), ['RDM-00001', 'RDM-00001']);
-  assert.deepEqual(a.history.find((h) => h.kind === 'correction' && h.qty === -2), { at: 't1', kind: 'correction', qty: -2, name: 'Hoodie', colour: 'Black', size: 'S', ref: '' });
-  assert.equal(a.truncated, false);
+  assert.deepEqual(Object.keys(a), ['stock']);
+  assert.ok(!/secret|admin:x|RDM-|history|truncated/i.test(JSON.stringify(a)));
 });
-
-test('history: the latest 200 with a truncated flag', async () => {
-  const w = await receiptsWorld();
-  const ins = w.sqlite.prepare("INSERT INTO inventory_movements (sku, type, d_available, actor, created_at) VALUES ('HD-01-BLK-S', 'adjust', 1, 'admin:x', ?)");
-  for (let i = 0; i < 201; i++) ins.run(`2026-12-01T00:00:${String(i % 60).padStart(2, '0')}.${String(i).padStart(3, '0')}Z`);
-  const a = await get(w);
-  assert.equal(a.history.length, 200);
-  assert.equal(a.truncated, true);
-});
-
 test('the route: signed out 401, a role without inventory.view 403, no parameters are read, no-store, read only, under withDbTiming', async () => {
   const w = await receiptsWorld();
   assert.equal((await w.portal(null)).status, 401);
