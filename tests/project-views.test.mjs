@@ -1164,3 +1164,39 @@ test('project stepper circle keeps its 32px size: no other rule may style .ps-do
   assert.equal((views.match(/class: 'ps-dot'/g) || []).length, 1, 'only the project stepper uses .ps-dot');
   assert.match(views, /class: 'ps-swatch'/, 'colour swatches use their own class');
 });
+// Receipt tag and "View in Inventory" on the order cards: the tag comes from the derived state only; the link needs a receipt and inventory.view.
+const receiptCtx = async (caps, receipts) => {
+  const data = ORDERS();
+  data.orders.forEach((o, i) => { o.receipt = receipts[i]; });
+  const ctx = await orderPage(caps, data);
+  ctx.P.go('PRJ-26-004', 'order'); await flush();
+  return ctx;
+};
+const tagsOf = (n) => allNodes(n).filter((x) => x.hasClass('ps-receipt'));
+const linksOf = (n) => allNodes(n).filter((x) => x.hasClass('ps-ocard-inv'));
+test('order cards: Partly received / Received tag per state; none, not received or missing show no tag and no link; no discrepancy words', async () => {
+  for (const [state, label] of [['partly', 'Partly received'], ['received', 'Received']]) {
+    const ctx = await receiptCtx(ADMIN, [state, null]);
+    const tags = tagsOf(cards(ctx).find((c) => c.attrs['data-order'] === 'ORD-26-004-01'));
+    assert.deepEqual(tags.map((t) => t.textContent), [label], state);
+    assert.equal(tagsOf(cards(ctx).find((c) => c.attrs['data-order'] === 'ORD-26-004-02')).length, 0);
+  }
+  for (const state of [null, undefined, 'none', 'not_received']) {
+    const ctx = await receiptCtx(ADMIN, [state, state]);
+    assert.equal(tagsOf(ctx.project).length, 0, String(state));
+    assert.equal(linksOf(ctx.project).length, 0, `${state}: no link`);
+  }
+  const ctx = await receiptCtx(ADMIN, ['partly', 'received']);
+  assert.doesNotMatch(texts(ctx.project), /damaged|short|over-?received|discrepan/i);
+});
+test('order cards: "View in Inventory" shows with a receipt and inventory.view; hidden without the capability (tag stays) or without a receipt', async () => {
+  const ctx = await receiptCtx(ADMIN, ['partly', null]);
+  const one = cards(ctx).find((c) => c.attrs['data-order'] === 'ORD-26-004-01');
+  assert.deepEqual(linksOf(one).map((l) => l.textContent), ['View in Inventory']);
+  assert.match(linksOf(one)[0].attrs.href, /view=inventory$/);
+  assert.equal(linksOf(cards(ctx).find((c) => c.attrs['data-order'] === 'ORD-26-004-02')).length, 0, 'no receipt, no link');
+  const noInv = new Set([...ADMIN].filter((c) => c !== 'inventory.view'));
+  const ctx2 = await receiptCtx(noInv, ['partly', 'received']);
+  assert.equal(tagsOf(ctx2.project).length, 2, 'the tag stays');
+  assert.equal(linksOf(ctx2.project).length, 0, 'no inventory.view, no link');
+});
