@@ -21,6 +21,7 @@ import { orderableProducts, productVisuals } from './order-lines.js';
 import { offersByOrder, priceView } from './order-pricing.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { gate2Summary } from './mockups.js';
+import { receiptSummaries } from './stock-receipts.js';
 
 const MAX_ORDERS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -112,6 +113,16 @@ function shapeOrder(r, behalf, detail, amounts, shipments, brief, offers, caps) 
 const ORDER_COLUMNS = `order_no, customer_name, items_json, item_count, total, status, created_at, status_updated_at,
   shipping_name, shipping_city, shipping_state, shipping_country_code, shipping_address_line1, shipping_address_line2, shipping_postal_code,
   price_state, price_version, shipping_charge`;
+// order.receipt: 'partly' | 'received' (closed short counts as received) once at least one receipt exists, else null. Only this derived state is sent:
+// no counts, no damaged, short or over numbers (the Cyndi-side receipt detail stays in the admin pages). A failure here only hides the tag.
+async function addReceiptStates(db, rows, orders) {
+  let sums = new Map();
+  try { sums = await receiptSummaries(db, rows); } catch (e) { console.error('client order receipts:', String(e?.message || e).slice(0, 160)); }
+  orders.forEach((o, i) => {
+    const st = sums.get(rows[i].order_no)?.state;
+    o.receipt = st === 'partly' || st === 'received' ? st : null;
+  });
+}
 async function orderingOf(db, p, caps, detail, orders) {
   const phase = String(p.phase || '');
   const open = phase === 'MOCKUP_APPROVED' || phase === 'ORDER_CONFIRMED';
@@ -179,6 +190,7 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   const offers = await offersByOrder(db, rows.map((r) => r.order_no));
   const orders = rows.map((r, i) => shapeOrder(r, behalf, detail, amounts, detail ? ships[i] : [], shipmentBrief(ships[i]), offers.get(r.order_no) || [], caps));
   await nameAcceptors(db, orders, cid);
+  await addReceiptStates(db, rows, orders);
   if (detail) await addLineVisuals(db, p.project_no, cid, orders, caps.has('mockup.view'));
   const byStatus = {};
   for (const o of orders) byStatus[o.stage.key] = (byStatus[o.stage.key] || 0) + 1;

@@ -179,3 +179,31 @@ test('shipments of a project order: carrier tracking and photos for order.view, 
   assert.equal((await photo(w.cookies.viewer)).status, 404, 'no order.view');
   assert.equal((await photo(undefined)).status, 404, 'anonymous');
 });
+
+test('receipt state on the client orders: partly / received (closed short counts) / null; only the derived state, never counts or discrepancy; another company sees nothing', async () => {
+  const w = await world();
+  const { ensureStockReceiptSchema } = await import('../functions/_lib/stock-receipt-schema.js');
+  await ensureStockReceiptSchema(w.db);
+  const item = (productId, quantity) => JSON.stringify([{ productId, colorId: '', size: '', name: 'Thing', sku: 'T-1', quantity, unitPrice: 5 }]);
+  const set = w.sqlite.prepare('UPDATE orders SET items_json = ?1 WHERE order_no = ?2');
+  set.run(item('p1', 30), 'ORD-26-001-01'); set.run(item('p2', 5), 'ORD-26-001-02');
+  await insertLegacyOrder(w.db, { orderNo: 'ORD-26-001-03', projectNo: w.projectNo, user: USER, clientId: CLIENT_A, items: [{ name: 'Cap', sku: 'CP-1', quantity: 5, unitPrice: 8 }] });
+  set.run(item('p3', 5), 'ORD-26-001-03');
+  w.sqlite.prepare("UPDATE orders SET status = 'shipped' WHERE order_no IN ('ORD-26-001-01', 'ORD-26-001-03')").run();
+  const receipt = (n, orderNo, good, damaged, productId, closes) => {
+    w.sqlite.prepare("INSERT INTO stock_receipts (receipt_no, request_key, order_no, client_id, received_on, received_by, closes_short, has_discrepancy, created_at) VALUES (?1, ?1, ?2, ?3, '2026-12-05', 'ops-a', ?4, 1, 't')").run(n, orderNo, CLIENT_A, closes);
+    w.sqlite.prepare("INSERT INTO stock_receipt_lines (receipt_id, order_no, product_id, sku, ordered_qty, good_qty, damaged_qty) VALUES ((SELECT id FROM stock_receipts WHERE receipt_no = ?1), ?2, ?3, 'T-1', 30, ?4, ?5)").run(n, orderNo, productId, good, damaged);
+  };
+  receipt('RCV-T1', 'ORD-26-001-01', 10, 2, 'p1', 0); // 12 of 30: partly
+  receipt('RCV-T2', 'ORD-26-001-02', 3, 0, 'p2', 1); // 3 of 5, closed short: received
+  const body = await jsonOf(await get(w, 'admin', w.projectNo));
+  const by = Object.fromEntries(body.orders.map((o) => [o.orderNo, o.receipt]));
+  assert.deepEqual(by, { 'ORD-26-001-01': 'partly', 'ORD-26-001-02': 'received', 'ORD-26-001-03': null });
+  const text = JSON.stringify(body);
+  assert.ok(!/damaged|discrepan|RCV-|ops-a|has_discrepancy|closes|remaining|arrived/i.test(text), 'no discrepancy or receipt detail in the payload');
+  assert.ok(!/"short"|"over"/i.test(text));
+  // every member sees the state (it is a status, like the shipment brief); another company's project is still refused
+  const viewer = await jsonOf(await get(w, 'viewer', w.projectNo));
+  assert.deepEqual(Object.fromEntries(viewer.orders.map((o) => [o.orderNo, o.receipt])), by);
+  assert.equal((await get(w, 'admin', w.other)).status, 404);
+});

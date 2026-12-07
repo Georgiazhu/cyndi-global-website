@@ -74,7 +74,6 @@
   function render() {
     clear(root);
     var bar = h('div', { class: 'inv-bar' }, [
-      h('span', { class: 'inv-sub', text: 'Your goods at the Cyndi warehouse.' }),
       h('button', { type: 'button', class: 'btn gray inv-refresh', text: state.loading ? 'Loading\u2026' : 'Refresh', disabled: state.loading }),
     ]);
     bar.lastChild.addEventListener('click', function () { load(true); });

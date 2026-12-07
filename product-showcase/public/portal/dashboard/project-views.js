@@ -5,7 +5,7 @@
  *   GET /api/client/projects        { projects:[{ projectNo, title, company, stage, steps[5], waitingOn, badge, nextAction, waitingText, progress, updatedAt }],
  *                                     tasks:[{ type, label, step, projectNo, title }], truncated }
  *   GET /api/client/projects/:no    { project (same fields + brief, deliveryCity), summary, activity[] }
- *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, gate2?:{ok,approved,total}, pieces?:{confirmed,ordered,left}, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, shipment: null|{count,carrier,statusLabel}, lines?, totals?, shipments? }], progress }
+ *   GET /api/client/projects/:no/orders   { project, access:{lines,money}, ordering:{ phase, completed, canOrder, canComplete, allOrdered, gate2?:{ok,approved,total}, pieces?:{confirmed,ordered,left}, lines? }, orders:[{ orderNo, status, statusLabel, createdAt, pieces, placedBy, receipt: null|'partly'|'received', shipment: null|{count,carrier,statusLabel}, lines?, totals?, shipments? }], progress }
  *   POST /api/portal/dashboard/           { action:'confirmOrder', projectNo, items:[{ lineNo, qty }] } places one batch of the confirmed Shortlist;
  *                                         { action:'completeProject', projectNo } closes the project by hand (both order.confirm; the server checks again)
  * Project payloads may carry orderProgress { label, orders } (status only, no amounts): shown in the list and the project header.
@@ -201,6 +201,19 @@
     var pill = h('span', { class: 'ps-st ' + (TONE_CLASS[g.tone] || TONE_CLASS.cyndi), text: g.label });
     return g.note ? h('span', { class: 'ps-stage' }, [pill, h('span', { class: 'ps-stage-note', text: g.note })]) : pill;
   }
+  // Receipt tag from the derived state only ('partly' | 'received'); 'View in Inventory' only for a member who can see Inventory.
+  var RECEIPT_TAG = { partly: ['Partly received', 'pill orange'], received: ['Received', 'pill green'] };
+  function receiptPill(o) {
+    var t = RECEIPT_TAG[o.receipt];
+    return t ? h('span', { class: 'ps-st ps-receipt ' + t[1], 'data-receipt': o.receipt, text: t[0] }) : null;
+  }
+  function inventoryLink(o) {
+    if (!RECEIPT_TAG[o.receipt] || !can('inventory.view')) return null;
+    return h('a', { class: 'ps-ocard-inv', href: '/portal/dashboard/?view=inventory', text: 'View in Inventory', onclick: function (e) {
+      var nav = doc.querySelector('.mainnav [data-view="inventory"]');
+      if (nav && typeof nav.click === 'function') { e.preventDefault(); nav.click(); }
+    } });
+  }
   function usd(n) { return (Number(n) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function placedText(o) { var b = o.placedBy || {}; return b.by === 'cyndi' ? 'Cyndi Global, on your behalf' : (b.name || 'Your company'); }
   function loadOrders(no) {
@@ -282,7 +295,7 @@
     var meta = [h('span', { text: 'Placed ' + o.createdAt }), h('span', { text: placedText(o) })];
     var ship = shipmentLine(o);
     if (ship) meta.push(h('span', { class: 'ps-ocard-ship', text: ship }));
-    var top = [h('b', { class: 'ps-ocard-no', text: o.orderNo }), orderPill(o), h('span', { class: 'ps-ocard-pcs', text: plural(Number(o.pieces) || 0, 'pc', 'pcs') })];
+    var top = [h('b', { class: 'ps-ocard-no', text: o.orderNo }), orderPill(o), receiptPill(o), h('span', { class: 'ps-ocard-pcs', text: plural(Number(o.pieces) || 0, 'pc', 'pcs') })];
     if (money && o.totals) top.push(h('span', { class: 'ps-ocard-amt', text: cardAmount(o) }));
     var inner = [h('div', { class: 'ps-ocard-top' }, top), h('div', { class: 'ps-ocard-meta' }, meta)];
     var head;
@@ -291,6 +304,8 @@
         onclick: function () { S.ui.order = open ? null : { no: p.projectNo, orderNo: o.orderNo }; draw(S.detail[p.projectNo]); } }, inner);
     } else head = h('div', { class: 'ps-ocard-head' }, inner);
     var kids = [head];
+    var invLink = inventoryLink(o);
+    if (invLink) kids.push(h('div', { class: 'ps-ocard-links' }, invLink));
     if (open) kids.push(h('div', { class: 'ps-ocard-body' }, orderDetailBody(p, o, money)));
     return h('div', { class: 'ps-ocard' + (o.status === 'cancelled' ? ' ps-ocard-off' : '') + (open ? ' ps-ocard-on' : ''), 'data-order': o.orderNo }, kids);
   }
