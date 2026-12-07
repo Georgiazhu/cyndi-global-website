@@ -198,7 +198,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261223b" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261224a" />
 </head>
 <body>
 
@@ -459,7 +459,7 @@ function syncViewUrl(v,project,step){
       if(step&&step!=='overview')u.searchParams.set('step',step);else u.searchParams.delete('step');
       u.hash='';
     }else{
-      u.searchParams.delete('project');u.searchParams.delete('step');
+      u.searchParams.delete('project');u.searchParams.delete('step');if(v!=='inventory')u.searchParams.delete('order');
       if(v==='projects')u.searchParams.delete('view');else u.searchParams.set('view',pub);
       const own={'tab-shortlist':'#shortlist','tab-mockups':'#mockups'}[v]||'';
       const h=u.hash.split('?')[0];
@@ -839,14 +839,14 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261223b"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261223b"></script>
-<script src="/portal/dashboard/project-views.js?v=20261223b"></script>
-<script src="/portal/dashboard/item-views.js?v=20261223b"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261223b"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261223b"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261223b"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20261223b"></script>
-<script src="/portal/dashboard/user-menu.js?v=20261223b"></script>
+<script src="/portal/dashboard/access.js?v=20261224a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261224a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261224a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261224a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261224a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261224a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261224a"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20261224a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20261224a"></script>
 </body>
 </html>

@@ -112,3 +112,45 @@ test('the page wiring: #invRoot and the script in index.html, the old order-sum 
   const preview = readFileSync(new URL('../product-showcase/public/portal/dashboard/preview-data.js', import.meta.url), 'utf8');
   assert.match(preview, /path === '\/api\/client\/inventory'/);
 });
+
+// Order filter in the tab: ?order= in the address, the bar, Show all, the nav.
+test('order filter: the script asks for the order, shows the "Showing items from" bar, Show all clears it and reads again; the nav shows everything', async () => {
+  const urls = [];
+  const FILTERED = { stock: [SAMPLE.stock[1]], order: 'ORD-26-099-01' };
+  const routes = (url) => { if (!url.startsWith('/api/client/inventory')) return undefined; urls.push(url); return J(/order=ORD-26-099-01/.test(url) ? FILTERED : SAMPLE); };
+  const b = boot({ page: 'portal', files: [], routes, search: '?view=inventory&order=ord-26-099-01' });
+  const nav = b.doc.createElement('nav'); nav.className = 'mainnav';
+  const btn = b.doc.createElement('button'); btn.setAttribute('data-view', 'inventory'); nav.appendChild(btn);
+  const section = b.doc.createElement('section'); section.setAttribute('id', 'view-inventory'); section.className = 'view active';
+  const root = b.doc.createElement('div'); root.setAttribute('id', 'invRoot'); section.appendChild(root);
+  b.doc.body.appendChild(nav); b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/inventory-tab.js'), b.sandbox, { filename: 'inventory-tab.js' });
+  await flush();
+  assert.deepEqual(urls, ['/api/client/inventory?order=ORD-26-099-01']);
+  assert.match(text(root.querySelector('.inv-order')), /^Showing items from ORD-26-099-01 Show all$/);
+  assert.equal(root.querySelectorAll('#invStockBody tbody tr').length, 1);
+  assert.equal(cells(root.querySelectorAll('#invStockBody tbody tr')[0]), 'Tote | — | — | 0 | — | 320');
+  click(buttonsWithText(root, /^Show all$/)[0]); await flush();
+  assert.equal(urls[1], '/api/client/inventory');
+  assert.equal(root.querySelector('.inv-order'), null);
+  assert.equal(root.querySelectorAll('#invStockBody tbody tr').length, 2);
+  // the link sets the filter, then clicks the nav: the nav click must keep it; a later plain nav click clears it
+  assert.ok(b.sandbox.window.CyndiPortalInventory.showOrder('ORD-26-099-01'));
+  click(btn); await flush();
+  assert.match(urls[urls.length - 1], /order=ORD-26-099-01$/);
+  assert.ok(root.querySelector('.inv-order'));
+  click(btn); await flush();
+  assert.equal(urls[urls.length - 1], '/api/client/inventory');
+  assert.equal(root.querySelector('.inv-order'), null);
+  assert.equal(b.sandbox.window.CyndiPortalInventory.showOrder('not an order'), false);
+});
+test('order filter: an order with no items shows a neutral message', async () => {
+  const routes = (url) => (url.startsWith('/api/client/inventory') ? J({ stock: [], order: 'ORD-26-999-99' }) : undefined);
+  const b = boot({ page: 'portal', files: [], routes, search: '?view=inventory&order=ORD-26-999-99' });
+  const section = b.doc.createElement('section'); section.setAttribute('id', 'view-inventory'); section.className = 'view active';
+  const root = b.doc.createElement('div'); root.setAttribute('id', 'invRoot'); section.appendChild(root);
+  b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/inventory-tab.js'), b.sandbox, { filename: 'inventory-tab.js' });
+  await flush();
+  assert.match(text(root.querySelector('#invStockBody')), /No items found for this order\./);
+});

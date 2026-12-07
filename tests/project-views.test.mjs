@@ -1193,7 +1193,7 @@ test('order cards: "View in Inventory" shows with a receipt and inventory.view; 
   const ctx = await receiptCtx(ADMIN, ['partly', null]);
   const one = cards(ctx).find((c) => c.attrs['data-order'] === 'ORD-26-004-01');
   assert.deepEqual(linksOf(one).map((l) => l.textContent), ['View in Inventory']);
-  assert.match(linksOf(one)[0].attrs.href, /view=inventory$/);
+  assert.match(linksOf(one)[0].attrs.href, /view=inventory&order=ORD-26-004-01$/);
   assert.equal(linksOf(cards(ctx).find((c) => c.attrs['data-order'] === 'ORD-26-004-02')).length, 0, 'no receipt, no link');
   const noInv = new Set([...ADMIN].filter((c) => c !== 'inventory.view'));
   const ctx2 = await receiptCtx(noInv, ['partly', 'received']);

@@ -209,9 +209,14 @@
   }
   function inventoryLink(o) {
     if (!RECEIPT_TAG[o.receipt] || !can('inventory.view')) return null;
-    return h('a', { class: 'ps-ocard-inv', href: '/portal/dashboard/?view=inventory', text: 'View in Inventory', onclick: function (e) {
+    return h('a', { class: 'ps-ocard-inv', href: '/portal/dashboard/?view=inventory&order=' + encodeURIComponent(o.orderNo || ''), text: 'View in Inventory', onclick: function (e) {
       var nav = doc.querySelector('.mainnav [data-view="inventory"]');
-      if (nav && typeof nav.click === 'function') { e.preventDefault(); nav.click(); }
+      var inv = global.CyndiPortalInventory;
+      if (nav && typeof nav.click === 'function') {
+        e.preventDefault();
+        if (inv && typeof inv.showOrder === 'function') inv.showOrder(o.orderNo);
+        nav.click();
+      }
     } });
   }
   function usd(n) { return (Number(n) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }

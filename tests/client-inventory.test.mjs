@@ -106,7 +106,7 @@ test('the client answer has no history: stock movements are never sent', async (
   assert.deepEqual(Object.keys(a), ['stock']);
   assert.ok(!/secret|admin:x|RDM-|history|truncated/i.test(JSON.stringify(a)));
 });
-test('the route: signed out 401, a role without inventory.view 403, no parameters are read, no-store, read only, under withDbTiming', async () => {
+test('the route: signed out 401, a role without inventory.view 403, only ?order= is read, no-store, read only, under withDbTiming', async () => {
   const w = await receiptsWorld();
   assert.equal((await w.portal(null)).status, 401);
   for (const who of ['viewer', 'designer', 'viewerB']) assert.equal((await w.portal(who)).status, 403, who);
@@ -119,5 +119,54 @@ test('the route: signed out 401, a role without inventory.view 403, no parameter
   const spoof = await w.call(onRequestGet, '/api/client/inventory?clientId=8&productId=q1', { cookie: w.cookies.admin });
   assert.deepEqual(await jsonOf(spoof), await jsonOf(res));
   const src = (await import('node:fs')).readFileSync(new URL('../functions/api/client/inventory.js', import.meta.url), 'utf8');
-  assert.ok(!/onRequestPost|onRequestPut|onRequestDelete|searchParams|params\./.test(src));
+  assert.ok(!/onRequestPost|onRequestPut|onRequestDelete|params\./.test(src));
+  assert.deepEqual([...src.matchAll(/searchParams\.get\('(\w+)'\)/g)].map((m) => m[1]), ['order'], 'order is the only query parameter');
+});
+
+// Order filter: GET /api/client/inventory?order=ORD-..
+const withOrder = async (w, orderNo, who = 'admin') => {
+  const { onRequestGet } = await import('../functions/api/client/inventory.js');
+  const res = await w.call(onRequestGet, `/api/client/inventory?order=${encodeURIComponent(orderNo)}`, { cookie: w.cookies[who] });
+  assert.equal(res.status, 200);
+  return jsonOf(res);
+};
+test('order filter: only the variants that are lines of that order, with the pooled real numbers; a variant without a stock row still shows (In stock 0)', async () => {
+  const w = await receiptsWorld({ priceState: 'accepted' });
+  const all = await get(w);
+  assert.ok(all.stock.some((r) => r.sku === 'CP-02-OS'), 'the unfiltered list also has a variant that is not on the order');
+  assert.equal(all.order, undefined);
+  const a = await withOrder(w, w.orderNo);
+  assert.deepEqual(Object.keys(a).sort(), ['order', 'stock']);
+  assert.equal(a.order, w.orderNo);
+  assert.deepEqual(a.stock.map((r) => r.name).sort(), ['Hoodie', 'Tote']);
+  const hood = a.stock.find((r) => r.name === 'Hoodie');
+  const tote = a.stock.find((r) => r.name === 'Tote');
+  assert.deepEqual([hood.inStock, hood.reserved, hood.onTheWay], [5, 1, 10], 'the variant\'s real stock, not a per-order number');
+  assert.deepEqual([tote.sku, tote.inStock, tote.reserved, tote.onTheWay], [null, 0, 0, 5]);
+  assert.deepEqual(a.stock.map((r) => r.sku), all.stock.filter((r) => r.name !== 'Cap' && r.sku !== 'CP-02-OS').map((r) => r.sku), 'same rows as the unfiltered list, minus the others');
+  assert.ok([...keysOf(a)].every((k) => ALLOWED_KEYS.has(k) || k === 'order'));
+  assert.equal((await withOrder(w, w.orderNo.toLowerCase())).stock.length, 2, 'the number is case-insensitive');
+});
+test('order filter: another client\'s order number and an unknown number give an empty, neutral list', async () => {
+  const w = await receiptsWorld({ priceState: 'accepted' });
+  otherClientStock(w);
+  w.sqlite.prepare('UPDATE orders SET client_id = 8 WHERE order_no = ?').run(w.orderNo);
+  for (const no of [w.orderNo, 'ORD-26-999-99', 'ORD-', 'SC-1', "ORD-1' OR '1'='1", 'x'.repeat(300)]) {
+    const a = await withOrder(w, no);
+    assert.deepEqual(a.stock, [], no);
+  }
+  const text = JSON.stringify(await withOrder(w, w.orderNo));
+  for (const leak of ['Hoodie', 'Tote', 'HD-01', 'Other client', 'XX-01']) assert.ok(!text.includes(leak), leak);
+  const own = await withOrder(w, w.orderNo, 'adminB');
+  assert.ok(own.stock.length === 2 || own.stock.length === 0, 'client B resolves only variants of its own products');
+  assert.ok(!JSON.stringify(own).includes('Other client'), 'a product of another client is never listed through the order');
+});
+test('order filter: the answer has no received, ordered, damaged, short or over data', async () => {
+  const w = await receiptsWorld({ priceState: 'accepted' });
+  await w.receive(w.body([w.line(HOODIE, 6, 2), w.line(TOTE, 1)]));
+  const a = await withOrder(w, w.orderNo);
+  assert.deepEqual(Object.keys(a).sort(), ['order', 'stock']);
+  assert.ok(!/damaged|short|over|received|ordered|discrepan|incoming|reason|note/i.test(JSON.stringify(keysOf(a) && [...keysOf(a)])));
+  const hood = a.stock.find((r) => r.name === 'Hoodie');
+  assert.deepEqual([hood.inStock, hood.onTheWay], [11, 2], 'pooled stock and the rest still on the way');
 });

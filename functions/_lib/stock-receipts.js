@@ -538,7 +538,18 @@ function colourName(colorsJson, colorId) {
  * GET /api/client/inventory for one client (the id comes from the session). Selected through showcase_products.client_id only, so another
  * client's stock or orders can never appear. No damaged, incoming, threshold, discrepancy, reason, receiver or money.
  */
-export async function clientInventory(db, clientId) {
+export async function clientInventory(db, clientId, orderNoRaw = '') {
+  // Optional order filter: only the variants that are lines of this order, and only when the order belongs to this client (anything else is an empty list).
+  const wanted = String(orderNoRaw || '').trim().toUpperCase();
+  let orderKeys = null;
+  let orderLines = new Map();
+  if (wanted) {
+    orderKeys = new Set();
+    if (RECEIPT_ORDER_NO_RE.test(wanted)) {
+      const row = await db.prepare(`SELECT items_json FROM orders WHERE client_id = ?1 AND order_no = ?2`).bind(Number(clientId), wanted).first();
+      if (row) { orderLines = rcpOrderLines(row.items_json); for (const k of orderLines.keys()) orderKeys.add(k); }
+    }
+  }
   await ensureStockReceiptSchema(db);
   await ensureOrderPricingSchema(db);
   const cid = Number(clientId);
@@ -567,10 +578,14 @@ export async function clientInventory(db, clientId) {
       meta.set(l.key, { productId: l.productId, colorId: l.colorId, size: l.size, name: l.name, colour: l.color });
     }
   }
+  for (const l of orderLines.values()) {
+    if (!meta.has(l.key)) meta.set(l.key, { productId: l.productId, colorId: l.colorId, size: l.size, name: l.name, colour: l.color });
+  }
   const stock = [];
   const seen = new Set();
   for (const r of stockRes.results || []) {
     const k = keyOf(r.product_id, r.color_id, r.size);
+    if (orderKeys && !orderKeys.has(k)) continue;
     seen.add(k);
     stock.push({
       productId: r.product_id, sku: r.sku, name: r.name, colour: colourName(r.colors_json, r.color_id), size: r.size, image: r.image || '',
@@ -578,7 +593,7 @@ export async function clientInventory(db, clientId) {
     });
   }
   // goods on the way for a variant that has no stock row yet: shown with 0 in stock, but only for products of this client
-  const missing = [...wayByVariant.keys()].filter((k) => !seen.has(k));
+  const missing = [...(orderKeys ? orderKeys : wayByVariant.keys())].filter((k) => !seen.has(k) && meta.has(k));
   if (missing.length) {
     const ids = [...new Set(missing.map((k) => meta.get(k).productId))];
     const prods = await loadProducts(db, ids);
@@ -586,8 +601,8 @@ export async function clientInventory(db, clientId) {
       const m = meta.get(k);
       const p = prods.get(m.productId);
       if (!p || p.client_id == null || Number(p.client_id) !== cid) continue;
-      stock.push({ productId: m.productId, sku: null, name: p.name || m.name, colour: m.colour, size: m.size, image: p.image || '', inStock: 0, reserved: 0, onTheWay: wayByVariant.get(k) });
+      stock.push({ productId: m.productId, sku: null, name: p.name || m.name, colour: m.colour, size: m.size, image: p.image || '', inStock: 0, reserved: 0, onTheWay: wayByVariant.get(k) || 0 });
     }
   }
-  return { stock };
+  return orderKeys ? { stock, order: wanted } : { stock };
 }

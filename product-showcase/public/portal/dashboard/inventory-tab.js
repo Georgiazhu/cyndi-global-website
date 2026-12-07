@@ -5,6 +5,7 @@
  * not counted in yet; a variant that is only on the way shows with In stock 0. The server never sends damaged, short or over numbers, reasons, prices or history.
  *
  * Plain script, no bundler. Server values go in with textContent / createTextNode / setAttribute only, never innerHTML. No inline handlers.
+ * Order filter: ?view=inventory&order=ORD-.. (or the link on an order card) asks the server for that order's variants only; "Show all" and the nav clear it.
  * The data is read the first time the tab opens (click, deep link ?view=inventory) and again with Refresh.
  */
 (function () {
@@ -13,7 +14,19 @@
   var root = doc.getElementById('invRoot');
   var view = doc.getElementById('view-inventory');
   if (!root || !view) return;
-  var state = { loaded: false, loading: false, data: null, error: '', q: '' };
+  var state = { loaded: false, loading: false, data: null, error: '', q: '', order: '', loadedFor: '', keep: false };
+  var ORDER_RE = /^ORD-[0-9A-Z-]{3,40}$/;
+  function orderFromUrl() {
+    try { var o = String(new URLSearchParams(location.search).get('order') || '').trim().toUpperCase(); return ORDER_RE.test(o) ? o : ''; } catch { return ''; }
+  }
+  function dropOrderFromUrl() {
+    try {
+      var u = new URL(location.href);
+      if (u.searchParams.has('order')) { u.searchParams.delete('order'); history.replaceState(null, '', u.pathname + u.search + u.hash); }
+    } catch { /* the filter is still cleared */ }
+  }
+  state.order = orderFromUrl();
+  function clearOrder() { dropOrderFromUrl(); if (!state.order) return; state.order = ''; load(true); }
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) {
@@ -65,7 +78,7 @@
     if (!host) return;
     clear(host);
     var rows = stockRows(list);
-    var empty = list.length ? 'Nothing matches your search.' : 'Nothing in stock yet. Goods appear here after Cyndi receives them.';
+    var empty = list.length ? 'Nothing matches your search.' : state.order ? 'No items found for this order.' : 'Nothing in stock yet. Goods appear here after Cyndi receives them.';
     host.appendChild(table([['Product'], ['Colour'], ['Size'], ['In stock', 'inv-num'], ['Reserved', 'inv-num'], ['On the way', 'inv-num']], rows, empty));
   }
   function card(title, body, id) {
@@ -86,6 +99,11 @@
     }
     if (!state.data) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: 'Loading\u2026' })); return; }
     var d = state.data;
+    if (state.order && state.loadedFor === state.order) {
+      var all = h('button', { type: 'button', class: 'btn gray inv-showall', text: 'Show all' });
+      all.addEventListener('click', clearOrder);
+      root.appendChild(h('div', { class: 'info inv-order', 'data-order': state.order }, [h('span', { text: 'Showing items from ' + state.order + ' ' }), all]));
+    }
     var search = h('input', { type: 'search', class: 'inv-search', placeholder: 'Search product, colour or size', 'aria-label': 'Search your stock', maxlength: '60', value: state.q });
     search.addEventListener('input', function () { state.q = search.value; drawStock(d.stock || []); });
     root.appendChild(card('In stock', h('div', { class: 'body tight' }, [h('div', { class: 'inv-tools' }, search), h('div', { id: 'invStockBody' })]), 'invCardStock'));
@@ -94,29 +112,40 @@
   // One read of the endpoint. CyndiTabs.request also serves the ?preview=1 sample data; without it a plain fetch does the same.
   function read() {
     var T = typeof window !== 'undefined' ? window.CyndiTabs : null;
-    if (T && typeof T.request === 'function') return T.request('GET', '/api/client/inventory');
-    return fetch('/api/client/inventory', { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
+    var url = '/api/client/inventory' + (state.order ? '?order=' + encodeURIComponent(state.order) : '');
+    if (T && typeof T.request === 'function') return T.request('GET', url);
+    return fetch(url, { cache: 'no-store', credentials: 'same-origin' }).then(function (r) {
       return r.json().catch(function () { return null; }).then(function (data) { return { status: r.status, ok: r.ok && !!data, data: data }; });
     }, function () { return { status: 0, ok: false, data: null }; });
   }
   function load(force) {
-    if (state.loading || (state.loaded && !force)) return Promise.resolve();
+    if (state.loading || (state.loaded && !force && state.loadedFor === state.order)) return Promise.resolve();
     state.loading = true; state.error = '';
+    var asked = state.order;
     render();
     return read().then(function (x) {
       state.loading = false;
+      if (asked !== state.order) { return load(true); } // the filter changed while this read was out
       if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/%3Fview%3Dinventory'); return; }
-      if (x.ok && x.data && Array.isArray(x.data.stock)) { state.data = x.data; state.loaded = true; state.error = ''; }
+      if (x.ok && x.data && Array.isArray(x.data.stock)) { state.data = x.data; state.loaded = true; state.loadedFor = asked; state.error = ''; }
       else state.error = x.status === 403 ? 'Your role cannot see the inventory.' : 'The inventory could not be loaded right now.';
       render();
     });
   }
   function active() { return view.classList && view.classList.contains('active'); }
   var nav = doc.querySelector('.mainnav [data-view="inventory"]');
-  if (nav) nav.addEventListener('click', function () { load(false); });
+  // Opening Inventory from the nav shows everything; the "View in Inventory" link on an order sets the filter first (showOrder) and then clicks the nav.
+  if (nav) nav.addEventListener('click', function () { if (state.keep) state.keep = false; else { dropOrderFromUrl(); state.order = ''; } load(false); });
+  function showOrder(no) {
+    var o = String(no || '').trim().toUpperCase();
+    if (!ORDER_RE.test(o)) return false;
+    state.order = o; state.keep = true;
+    try { var u = new URL(location.href); u.searchParams.set('order', o); history.replaceState(null, '', u.pathname + u.search + u.hash); } catch { /* the filter still applies */ }
+    return true;
+  }
   if (typeof MutationObserver === 'function') new MutationObserver(function () { if (active()) load(false); }).observe(view, { attributes: true, attributeFilter: ['class'] });
   if (active()) load(false);
   else render();
   root.setAttribute('data-ready', '1');
-  if (typeof window !== 'undefined') window.CyndiPortalInventory = { load: load, render: render, state: state };
+  if (typeof window !== 'undefined') window.CyndiPortalInventory = { showOrder: showOrder, load: load, render: render, state: state };
 })();
