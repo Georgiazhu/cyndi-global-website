@@ -12,7 +12,7 @@ test('every reference to the new admin scripts and the stylesheet carries the sa
   const tokens = new Set();
   let refs = 0;
   for (const f of readdirSync(DIR).filter((x) => x.endsWith('.html'))) {
-    for (const m of read(f).matchAll(/(?:src|href)="\/admin\/(admin-ui\.css|admin-shell\.js|admin-steps\.js|admin-dashboard\.js|admin-projects\.js|admin-project\.js|admin-brief-panel\.js|admin-mockups\.js|admin-shipments-panel\.js|admin-orders-panel\.js|admin-new-project\.js|product-requests\.js)(\?v=(\w+))?"/g)) {
+    for (const m of read(f).matchAll(/(?:src|href)="\/admin\/(admin-ui\.css|admin-shell\.js|admin-steps\.js|admin-dashboard\.js|admin-projects\.js|admin-project\.js|admin-brief-panel\.js|admin-mockups\.js|admin-shipments-panel\.js|admin-receipts-panel\.js|admin-orders-panel\.js|admin-new-project\.js|product-requests\.js)(\?v=(\w+))?"/g)) {
       if (m[1] === 'product-requests.js' && !/index\.html/.test(f)) continue; // the older pages load it without a token
       refs += 1;
       assert.ok(m[3], `${f}: ${m[1]} has a ?v= token`);
@@ -80,7 +80,7 @@ test('project.html: Portal panel styles first, admin-ui.css last, the panel scri
   assert.deepEqual(css, ['/portal/dashboard/tabs.css', '/admin/admin-ui.css?v=e1'], 'tabs.css first, admin-ui.css last');
   const js = [...page.matchAll(/<script src="([^"]+)"/g)].map((m) => m[1].replace(/\?v=\w+$/, ''));
   assert.deepEqual(js, ['/admin/admin-auth.js', '/admin/admin-shell.js', '/admin/admin-steps.js', '/portal/dashboard/tabs-common.js', '/portal/dashboard/item-views.js',
-    '/admin/project-tabs.js', '/admin/admin-brief-panel.js', '/admin/admin-mockups.js', '/admin/admin-shipments-panel.js', '/admin/admin-orders-panel.js', '/admin/admin-project.js']);
+    '/admin/project-tabs.js', '/admin/admin-brief-panel.js', '/admin/admin-mockups.js', '/admin/admin-shipments-panel.js', '/admin/admin-receipts-panel.js', '/admin/admin-orders-panel.js', '/admin/admin-project.js']);
   for (const m of page.matchAll(/<script src="\/admin\/(?!admin-auth)([^"?]+)(\?v=\w+)?"/g)) assert.equal(m[2], '?v=e1', m[1]);
   assert.match(page, /AdminAuth\.require\(/);
 });

@@ -24,6 +24,7 @@ export const MIGRATIONS_0023 = { A: '0023_mockup_comment_images_limit.sql' }; //
 export const MIGRATIONS_0025 = { A: '0025_product_shortlist.sql', B: '0025_product_shortlist_copy.sql', C: '0025_product_shortlist_finish.sql' };
 export const MIGRATIONS_0026 = { A: '0026_order_price_offers.sql', B: '0026_order_price_offers_columns.sql', C: '0026_order_price_offers_finish.sql' };
 export const MIGRATIONS_0027 = { A: '0027_mockup_options.sql', B: '0027_mockup_options_columns.sql', C: '0027_mockup_options_finish.sql', D: '0027_mockup_options_after_deploy.sql' };
+export const MIGRATIONS_0028 = { A: '0028_stock_receipts.sql', B: '0028_stock_receipts_columns.sql', C: '0028_stock_receipts_finish.sql' };
 export const T0 = '2026-03-01T10:00:00.000Z';
 // Accounts of tenancy-fixture: 6 admin-a (client 7), 8 viewer-a (client 7), 10 admin-b (client 8).
 export const A_ADMIN = { kind: 'client_user', id: '6' };

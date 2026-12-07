@@ -31,7 +31,7 @@
     var p = new global.URLSearchParams(String(search || '').replace(/^\?/, ''));
     var no = p.get('project');
     var step = p.get('step');
-    var out = { project: PROJECT_NO_RE.test(no || '') ? no : '', step: STEP_KEYS.indexOf(step) >= 0 || step === 'invoice' ? step : '', panel: p.get('panel') === 'requests' ? 'requests' : '' };
+    var out = { project: PROJECT_NO_RE.test(no || '') ? no : '', step: STEP_KEYS.indexOf(step) >= 0 || step === 'invoice' ? step : '', panel: p.get('panel') === 'requests' ? 'requests' : p.get('panel') === 'receive' ? 'receive' : '' };
     var m = p.get('mockup'); if (/^\d{1,12}$/.test(m || '')) out.mockup = m;
     var o = p.get('order'); if (/^ORD-\d{2}-\d{3,}-\d{2,}$/.test(o || '')) out.order = o;
     return out;
@@ -205,7 +205,7 @@
       if (step === 'order') {
         if (!global.CyndiAdminOrders) { panel.appendChild(el('p', { class: 'as-note err' }, 'This panel could not be loaded. Reload the page.')); return; }
         global.CyndiAdminOrders.render(panel, d, {
-          order: q.order, call: call,
+          order: q.order, call: call, openReceive: q.panel === 'receive',
           onSelect: function (no) { q.order = no; },
           refreshHeader: function () { load(true, true); },
           onComplete: function () { dialog('complete', st.data); },

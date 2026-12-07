@@ -24,8 +24,8 @@
 |---|---|---|
 | **Available 可售** | 当前可下单的数量，前台显示 "N in stock" | admin 手动维护 |
 | **Reserved 已预留** | 已下单、尚未发货的数量 | 系统自动（下单 / 取消 / 发货时） |
-| **Incoming 在途** | 采购/补货在路上、还没到仓 | _(Phase 2)_ 只读 |
-| **Damaged 残次** | 残次、不可售 | _(Phase 2)_ 只读 |
+| **Incoming 在途** | 旧字段，目前不使用。"在路上"的货由未入库的采购订单（ORD-）推算，客户端 Inventory 页显示 | 只读 |
+| **Damaged 残次** | 残次、不可售 | 由入库单（Receive into stock）写入，只读；客户看不到 |
 
 > 单仓假设：目前唯一仓库是广州，不区分仓库。
 
@@ -105,7 +105,7 @@ Time（时间）｜Event（事件）｜Variant（变体）｜Change（各桶增�
 | Shipment reversed | 撤回发货 | 系统 |
 | Relinked to product | 变体重新关联 | 系统 |
 
-> 面板里还预留了 Tracking stopped / Stocktake / Incoming expected / Received into stock / Marked damaged / Repaired / Written off 等标签，属于 _(Phase 2)_，Phase 1 不会产生。
+> 面板里还预留了 Tracking stopped / Stocktake / Incoming expected / Marked damaged / Repaired / Written off 等标签，属于 _(Phase 2)_，目前不会产生。**Received into stock**（入库）由入库单产生，见第 6 节。
 
 ---
 
@@ -123,7 +123,7 @@ A：Phase 1 暂无"停止跟踪"入口，见 _(Phase 2)_ 的 Tracking stopped。
 ---
 
 ## 5. Phase 2 预告（尚未上线）
-- Incoming（在途）录入与到货入库（`incoming` / `receive`）
+- Incoming 字段的手工录入（在途货现在由订单推算，入库见第 6 节）
 - Damaged（残次）标记、修复、报废（`damage` / `repair` / `writeoff`）
 - 低库存**邮件提醒**
 - 停止跟踪（`untrack`）、整仓盘点（`stocktake`）
@@ -132,5 +132,30 @@ A：Phase 1 暂无"停止跟踪"入口，见 _(Phase 2)_ 的 Tracking stopped。
 - Inventory 列表分页（当前一次性最多显示 500 个商品，超出需靠搜索缩小；Phase 2 做分页/翻页）
 
 ---
+## 6. 入库单（Receive into stock）与客户端 Inventory
 
-_文档版本：Phase 1。如功能有更新，请同步修订本指南。_
+货到仓并点数后，由 **Cyndi 后台管理员**手动确认入库。把订单标为 Delivered **不会**自动加库存；没有补录：上线之前已送达的旧订单不显示入库标签，现有库存行和流水保持原样。
+
+### 6.1 怎么入库
+1. 打开项目页 → Purchase order 步骤 → 选中订单（状态为 Shipped / In transit / Delivered）→ 在 **Stock receipt** 区点 **Receive into stock**。也可以在 Inventory 页的 **Receipts** 标签里点订单右边的 **Receive**，会直接打开这张订单的入库表。
+2. 每行默认 Good = 还没到的数量，Damaged = 0。按实际点数修改：好货填 Good，坏货填 Damaged。右边的 Check 只给后台看：Short by N（少了）、Over by N（多了）、OK。
+3. 某行多于订单数量时，必须勾选 **Accept extra** 才能确认。最后一次收货、剩下的不会再来时，勾选 **Close order as short**。
+4. 点 **Confirm receipt**，确认弹窗会写明加多少库存。入库单不能修改或删除；填错了用 Inventory 页的 **Adjust**（必须写原因）更正。
+5. 同一张订单可以分多次入库（部分到货）。订单旁的标签：**Not received** / **Partly received** / **Received**。重复点击或网络重试不会重复入库（每次提交带一个唯一的请求号）。
+
+### 6.2 库存怎么变
+- 好货加到该变体的 `available`，坏货加到 `damaged`；坏货也算"已到"，不再算在路上。
+- 该变体还没有库存行时自动建一行，并标记 **Not shown in Catalog**：这类库存不在 Catalog / Showcase 显示数字，也不限购；申领（requisition）仍然可以从中扣减。原来就跟踪的变体不受影响。
+- 每个入库行写一条 `receive` 流水（带订单号和入库单号）和一条审计记录。库存按客户隔离：商品属于哪个客户，库存就属于哪个客户，订单客户和商品客户不一致时入库会被拒绝。
+
+### 6.3 Receipts 标签
+- **Waiting to be received**：待入库订单，已送达的排在前面。
+- **Recent receipts**：最近 100 张入库单，可按入库单号、订单号、项目号搜索。Short / Damaged / Closed short 只在后台显示。
+- Stock 标签增加了 Client 列和客户筛选。
+
+### 6.4 客户端 Inventory 页
+客户看到自己公司的：**In stock**（现有库存、已预留、在路上）、**On the way**（已接受价格、尚未入库的订单及其阶段）、**History**（入库、申领扣减、退回、更正，只显示数量）。客户**看不到**坏货、少收、多收、备注、原因和任何金额。
+
+---
+
+_文档版本：Phase 1 + 入库单（item 11）。如功能有更新，请同步修订本指南。_

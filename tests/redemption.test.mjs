@@ -256,7 +256,7 @@ test('M3 approval can be switched on; M4 approval cannot be switched off', async
   assert.ok(idem());
 });
 
-test('dashboard inventory nets purchase orders in and requisitions out', async () => {
+test('the dashboard no longer nets stock from orders (stock has its own endpoint); purchase orders and requisitions are still told apart', async () => {
   const { db, customer } = await fixture();
   const created = await insertLegacyProject(db, { user: customer, title: 'Stock flow' });
   const projectNo = created.projectNo;
@@ -273,9 +273,5 @@ test('dashboard inventory nets purchase orders in and requisitions out', async (
   const req = dash.orders.filter((o) => o.kind === 'REQUISITION');
   assert.equal(po.length, 1);
   assert.equal(req.length, 1);
-  const row = dash.inventory.find((r) => r.sku === 'HD-01' && r.size === 'S');
-  assert.ok(row, 'inventory row exists');
-  assert.equal(row.purchaseOrders, 2, 'purchase order adds stock');
-  assert.equal(row.requisitions, 1, 'requisition draws stock');
-  assert.equal(row.onHand, 1, 'on hand is the net');
+  assert.equal(Object.hasOwn(dash, 'inventory'), false, 'no stock view is built from the order rows any more');
 });

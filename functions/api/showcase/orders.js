@@ -373,7 +373,7 @@ export async function onRequestPost({ request, env }) {
   // ---- Stock: map lines to tracked skus and pre-check (advisory; the CHECK is the guard) ----
   let stockRows;
   try {
-    stockRows = await invLoadForProducts(env.DB, ids);
+    stockRows = await invLoadForProducts(env.DB, ids, { includeHidden: false });
   } catch (e) {
     console.error('showcase orders: stock lookup', e?.message);
     return reply({ error: 'Could not place order' }, 500);
@@ -435,7 +435,7 @@ export async function onRequestPost({ request, env }) {
         if (kind === 'insufficient') {
           console.warn('showcase orders: stock constraint rollback', orderNo);
           try {
-            const fresh = invResolveOrderLines(products, lines, await invLoadForProducts(env.DB, ids));
+            const fresh = invResolveOrderLines(products, lines, await invLoadForProducts(env.DB, ids, { includeHidden: false }));
             if (!fresh.error && fresh.shortages.length) {
               return reply({ error: invStockShortMessage(fresh.shortages), code: 'INSUFFICIENT_STOCK', shortages: fresh.shortages }, 409);
             }

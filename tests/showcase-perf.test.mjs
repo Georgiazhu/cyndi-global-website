@@ -50,6 +50,7 @@ test('showcase GET: the JSON is the same as before the change (client_admin and 
 test('showcase GET: warm request is one batch (4 reads) plus the session lookup; Server-Timing carries the counter', async () => {
   const w = await p2World();
   w.sqlite.exec(SHOWCASE_INDEXES.join(';'));
+  w.sqlite.exec('ALTER TABLE inventory ADD COLUMN catalog_hidden INTEGER NOT NULL DEFAULT 0'); // production after migration 0028 B: no failed first read
   const c = counting(w.db);
   await get(w, c.db, 'admin'); // cold: schema probes
   c.log.length = 0;

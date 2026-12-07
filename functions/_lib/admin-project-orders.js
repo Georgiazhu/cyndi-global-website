@@ -4,10 +4,11 @@
 //     { project, client, gate: { ready, code?, message? }, canCreate, canComplete, orders[] }
 //     order: { orderNo, status, statusText, stage, priceState, priceLabel, priceVersion, needsCyndi, priceAccepted, canEditFees, canSendPrice,
 //              createdAt, updatedAt, placedBy, pieces, lines[], totals, shippingCharge, offers[], question?, accepted?, allowedNext[],
-//              warnings, shipment, shipTo }
+//              warnings, shipment, receipt, shipTo }
 //   statusMoveWarning(order, to)  -> text | '' (pure): the warning shown before an order whose price is not accepted moves on
 //   priceIsAccepted(priceState)   -> boolean (pure)
 //
+//     receipt: { state: 'none' | 'not_received' | 'partly' | 'received', label, arrived, ordered, remaining } (stock receipts, design item 11)
 // Read only. Nothing here writes; the writes are the existing admin routes (orders, shipments, projects). Statement count does not grow with the
 // number of orders (one statement per 80 orders for the offers, one for the shipment counts, one for the newest shipment of each order).
 import { adminOrderGate, onBehalfMarkers } from './dashboard.js';
@@ -18,6 +19,7 @@ import { allowedNext, statusLabel } from './order-status.js';
 import { parseLines } from './project-orders.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { shipmentStatusLabel } from './shipment-status.js';
+import { RECEIPT_STATE_LABEL, receiptSummaries } from './stock-receipts.js';
 
 export const MAX_ORDERS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -85,7 +87,7 @@ function shapeLines(raw) {
   }));
 }
 
-function shapeOrder(r, behalf, offers, shipment) {
+function shapeOrder(r, behalf, offers, shipment, receipt) {
   const status = lowerStatus(r.status) || 'confirmed';
   const priceState = OPEN_PRICE.has(r.price_state) || r.price_state === 'accepted' ? r.price_state : 'fixed';
   const lines = shapeLines(r.items_json);
@@ -111,6 +113,7 @@ function shapeOrder(r, behalf, offers, shipment) {
     offers,
     allowedNext: allowedNext(status).map((value) => ({ value, label: statusLabel(value), warning: statusMoveWarning({ status, priceState }, value) })),
     shipment: shipment || { count: 0, withTracking: 0 },
+    receipt: receipt ? { state: receipt.state, label: RECEIPT_STATE_LABEL[receipt.state] || '', arrived: receipt.arrived, ordered: receipt.ordered, remaining: receipt.remaining } : { state: 'none', label: '', arrived: 0, ordered: 0, remaining: 0 },
     shipTo: r.shipping_name ? { name: r.shipping_name, city: r.shipping_city || '', state: r.shipping_state || '', countryCode: r.shipping_country_code || '' } : null,
   };
   if (q) order.question = { reason: q.reason || '', at: q.decidedAt, by: q.decidedBy, version: q.version };
@@ -134,10 +137,10 @@ export async function getAdminProjectOrders(db, projectNo) {
   }
   const clientId = p.client_id == null ? null : Number(p.client_id);
   const nos = rows.map((r) => r.order_no);
-  const [behalf, offers, ships] = nos.length
-    ? await Promise.all([clientId === null ? new Map() : onBehalfMarkers(db, clientId), offersByOrder(db, nos), shipmentSummaries(db, nos)])
-    : [new Map(), new Map(), new Map()];
-  const orders = rows.map((r) => shapeOrder(r, behalf, offers.get(r.order_no) || [], ships.get(r.order_no)));
+  const [behalf, offers, ships, receipts] = nos.length
+    ? await Promise.all([clientId === null ? new Map() : onBehalfMarkers(db, clientId), offersByOrder(db, nos), shipmentSummaries(db, nos), receiptSummaries(db, rows)])
+    : [new Map(), new Map(), new Map(), new Map()];
+  const orders = rows.map((r) => shapeOrder(r, behalf, offers.get(r.order_no) || [], ships.get(r.order_no), receipts.get(r.order_no)));
   let gate = { ready: false, code: 'PROJECT_NO_CLIENT', message: 'This project has no client, so no order can be created.' };
   if (clientId !== null) gate = await adminOrderGate(db, p.project_no);
   const live = orders.some((o) => o.status !== 'cancelled');

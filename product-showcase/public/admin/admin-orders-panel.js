@@ -9,7 +9,7 @@
  *   GET  /api/admin/projects/:no/orders
  *   POST /api/admin/projects { action: previewClientOrder | createOrderForClient | updateOrderPricing | sendFinalPrice }
  *   POST /api/admin/orders { orderNo, status, expectedStatus }       (status pipeline)
- *   shipments: admin-shipments-panel.js
+ *   shipments: admin-shipments-panel.js        stock receipts: admin-receipts-panel.js (Receive into stock; deep link &panel=receive)
  * Every server value goes in with textContent (T.h), never innerHTML. Deep link: &order=ORD-.. selects the order.
  *   CyndiAdminOrders.render(panel, detail, { order, call, say, onSelect, refreshHeader, onComplete })
  *   pure: nextAction(order)  staffTone(order)  money(n)  summarise(order, edits, shipping)  pipeline(order)  errorText(code, fallback)
@@ -173,6 +173,7 @@
           h('span', { class: 'as-ow-meta', text: o.pieces + ' pcs \u00b7 ' + money(o.priceState === 'accepted' && o.accepted ? o.accepted.total : o.totals.total) + (o.placedBy.by === 'cyndi' ? ' \u00b7 by Cyndi' : '') }),
           na.text ? h('span', { class: 'as-ow-todo' + (na.tone === 'wait' ? ' wait' : ''), text: na.text }) : null,
           o.shipment && o.shipment.count ? h('span', { class: 'as-ow-meta', text: (o.shipment.carrier || 'Shipment') + (o.shipment.trackingNo ? ' \u00b7 ' + o.shipment.trackingNo : ' \u00b7 no tracking yet') }) : null,
+          global.CyndiAdminReceipts ? global.CyndiAdminReceipts.tag(o.receipt) : null, // Received / Partly received / Not received (item 11)
         ]);
         if (o.orderNo === st.sel) item.setAttribute('aria-current', 'true');
         ul.appendChild(h('li', null, item));
@@ -358,6 +359,13 @@
         var first = true; // the first call reports the list that was just loaded, later calls follow a write
         st.shp = global.CyndiAdminShipments.mount(inner, { orderNo: o.orderNo, onChange: function () { if (first) { first = false; return; } shipmentsChanged(); } });
       } else inner.appendChild(h('p', { class: 'as-note err', text: 'The shipments panel could not be loaded. Reload the page.' }));
+      // receive into stock (admin-receipts-panel.js); a receipt refreshes the tag in the list
+      if (global.CyndiAdminReceipts) {
+        var rcvHost = h('div', { class: 'as-ow-sec as-rcv', 'data-sec': 'receipts' }, [h('h4', { text: 'Stock receipt' })]);
+        work.appendChild(rcvHost);
+        global.CyndiAdminReceipts.mount(rcvHost.appendChild(h('div', null)), { orderNo: o.orderNo, orderStatus: o.status, autoOpen: !!opts.openReceive && !st.receiveOpened && o.orderNo === opts.order, onChange: shipmentsChanged });
+        if (opts.openReceive) st.receiveOpened = true; // the deep link opens the form once
+      }
     }
     // a shipment write changes the list line and the header chips (tracking to update); the open shipment editor and the rest of the detail stay as they are
     function shipmentsChanged() {

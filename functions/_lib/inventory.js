@@ -171,21 +171,30 @@ export function invClassifyError(e) {
 }
 
 // Tracked rows for the given products; [] when 0013 has not been applied.
-export async function invLoadForProducts(db, productIds) {
+// includeHidden (default true): false leaves out rows a stock receipt created (inventory.catalog_hidden = 1), so the caller treats those
+// variants as untracked (Showcase-style orders). Before migration 0028 B the column does not exist and no row can be hidden: every row is returned.
+export async function invLoadForProducts(db, productIds, { includeHidden = true } = {}) {
   const ids = [...new Set((productIds || []).filter((v) => typeof v === 'string' && v))];
   const rows = [];
-  try {
-    for (let i = 0; i < ids.length; i += INV_LOAD_CHUNK) {
-      const chunk = ids.slice(i, i + INV_LOAD_CHUNK);
-      const ph = chunk.map((_, j) => `?${j + 1}`).join(', ');
-      const res = await db.prepare(
-        `SELECT sku, product_id, color_id, size, available FROM inventory WHERE product_id IN (${ph})`
-      ).bind(...chunk).all();
+  for (let i = 0; i < ids.length; i += INV_LOAD_CHUNK) {
+    const chunk = ids.slice(i, i + INV_LOAD_CHUNK);
+    const ph = chunk.map((_, j) => `?${j + 1}`).join(', ');
+    const read = (hidden) => db.prepare(
+      `SELECT sku, product_id, color_id, size, available FROM inventory WHERE product_id IN (${ph})${hidden ? ' AND catalog_hidden = 0' : ''}`
+    ).bind(...chunk).all();
+    try {
+      let res;
+      try {
+        res = await read(!includeHidden);
+      } catch (e) {
+        if (includeHidden || !/no such column: catalog_hidden/i.test(String(e?.message || e))) throw e;
+        res = await read(false);
+      }
       rows.push(...(res?.results || []));
+    } catch (e) {
+      if (invClassifyError(e) === 'missing_table') return [];
+      throw e;
     }
-  } catch (e) {
-    if (invClassifyError(e) === 'missing_table') return [];
-    throw e;
   }
   return rows;
 }

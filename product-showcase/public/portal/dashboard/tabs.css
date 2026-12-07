@@ -774,3 +774,23 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .mw-comments .tb-pickedlist{flex:1 1 100%}
 
 .ps-stage{display:inline-flex;flex-wrap:wrap;align-items:center;gap:2px 6px}.ps-stage-note{font-size:11px;color:var(--muted,#6B7280)}
+
+/* Inventory tab (inventory-tab.js): real stock, goods on the way, history. Same cards, pills and spacing as Projects. */
+#view-inventory .inv-bar{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 0 14px}
+#view-inventory .inv-sub{font-size:10.5px;color:var(--muted)}
+#view-inventory .inv-tools{padding:12px 16px;border-bottom:1px solid #EEF0F3}
+#view-inventory .inv-search{width:100%;max-width:320px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font:inherit;font-size:11.6px;background:#fff;color:var(--ink)}
+#view-inventory .inv-search:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#view-inventory .inv-table th.inv-num,#view-inventory .inv-table td.inv-num{text-align:right;font-variant-numeric:tabular-nums}
+#view-inventory .inv-empty{padding:22px 16px;text-align:center;color:var(--muted)}
+#view-inventory .inv-prod{display:flex;align-items:center;gap:10px}
+#view-inventory .inv-thumb{width:34px;height:34px;border-radius:8px;object-fit:cover;border:1px solid var(--line);background:var(--band);flex:none}
+#view-inventory .inv-order{border:1px solid var(--line);border-radius:12px;margin:0 0 12px;overflow:hidden}
+#view-inventory .inv-order:last-child{margin-bottom:0}
+#view-inventory .inv-order-head{display:flex;align-items:center;gap:10px;padding:10px 14px;background:var(--band);border-bottom:1px solid var(--line)}
+#view-inventory .inv-order-head .pill{margin-left:auto}
+#view-inventory .inv-up{color:var(--green);font-weight:600}
+#view-inventory .inv-down{color:#B42318;font-weight:600}
+#view-inventory .inv-more{padding:10px 16px}
+#view-inventory .info [data-state]{margin:0}
+@media(max-width:700px){#view-inventory .inv-table{font-size:11px}#view-inventory .inv-table th,#view-inventory .inv-table td{padding:8px}}

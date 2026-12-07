@@ -21,7 +21,7 @@ import { buildOrderLines, orderableProducts } from './order-lines.js';
 import { acceptPrice, breakdownOf, offersByOrder, questionPrice } from './order-pricing.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { schemaPresent } from './schema-probe.js';
-import { clientIdOfMember, hasPrice, hasStock, loadClientCatalog, priceOnly } from './client-scope.js';
+import { clientIdOfMember, hasPrice, loadClientCatalog, priceOnly } from './client-scope.js';
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, channelLabel, orderKind,
 } from './order-channels.js';
@@ -309,7 +309,7 @@ async function turnFacts(db, projectNos, canMockups) {
 // One read assembles every dashboard section from real D1 rows.
 // `scope` = { clientId, caps } from requireClientCapability (the client tier, P2): projects and orders are
 // read by client_id (every member of the company sees the same projects), and the sections a role may not see
-// are not generated at all: orders and inventory need order.view / inventory.view, amounts need price.view.
+// are not generated at all: orders need order.view, amounts need price.view (stock has its own endpoint, /api/client/inventory).
 // Without a scope (admin tooling, old callers) the legacy per-account behaviour is unchanged.
 export async function loadDashboard(db, user, scope = null) {
   await ensureDashboardSchema(db);
@@ -328,10 +328,8 @@ export async function loadDashboard(db, user, scope = null) {
     : db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
   // Orders carry amounts: the section needs order.view AND price.view (no role has the first without the second).
   const withOrders = !scope || (caps.has('order.view') && hasPrice(caps));
-  // The stock view is netted from the order rows, so they are read for inventory.view too; they are only
-  // returned (with amounts) when withOrders is true.
-  const withInventory = !scope || hasStock(caps);
-  const oPromise = !(withOrders || withInventory) ? { results: [] }
+  // Stock is no longer netted from the orders: GET /api/client/inventory reads the real stock (item 11).
+  const oPromise = !withOrders ? { results: [] }
     : scope
       ? db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
       : db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
@@ -417,58 +415,6 @@ export async function loadDashboard(db, user, scope = null) {
     };
   });
 
-  // Dashboard stock is the net of purchase orders (in) and requisitions (out).
-  // The warehouse table is the source of truth for admin; this is the client-facing view.
-  // Never let a stock-shaping edge case take down the whole Projects page.
-  let inventory = [];
-  if (withInventory) try {
-    const stock = new Map();
-    for (const o of orders) {
-      const cancelled = ['cancelled', 'rejected'].includes(String(o.status || '').toLowerCase())
-        || String(o.approvalStatus || '').toUpperCase() === 'REJECTED';
-      // TEST orders never touched stock (workflow-redesign §9.5), so they are not part of the net.
-      if (cancelled || o.isTest) continue;
-      const isReq = o.kind === 'REQUISITION';
-      for (const it of o.items) {
-        const color = it[4] || '';
-        const key = `${it[1]}::${it[2]}::${color}`;
-        const row = stock.get(key) || {
-          sku: it[1], name: it[0], color, size: it[2], onHand: 0,
-          purchaseOrders: 0, requisitions: 0, source: 'Purchase orders − requisitions',
-        };
-        const qty = int(it[3], 0);
-        row.purchaseOrders += isReq ? 0 : qty;
-        row.requisitions += isReq ? qty : 0;
-        row.onHand += isReq ? -qty : qty;
-        stock.set(key, row);
-      }
-    }
-    inventory = [...stock.values()].sort((a, b) => b.onHand - a.onHand);
-  } catch (e) {
-    console.error('dashboard stock:', e?.message);
-    // Fallback: keep the old positive-only view so Projects / Orders still load.
-    try {
-      const stock = new Map();
-      for (const o of orders) {
-        if (!Array.isArray(o.items)) continue;
-        for (const it of o.items) {
-          if (!Array.isArray(it)) continue;
-          const color = it[4] || '';
-          const key = `${it[1]}::${it[2]}::${color}`;
-          const row = stock.get(key) || {
-            sku: it[1], name: it[0], color, size: it[2], onHand: 0,
-            purchaseOrders: int(it[3], 0), requisitions: 0, source: 'Purchase orders',
-          };
-          row.onHand += int(it[3], 0);
-          stock.set(key, row);
-        }
-      }
-      inventory = [...stock.values()].sort((a, b) => b.onHand - a.onHand);
-    } catch {
-      inventory = [];
-    }
-  }
-
   // Product picker: id, sku, name, image, category, colours, sizes always; price and tiers only with price.view.
   const catalogue = await cataloguePromise;
   const pickable = scope ? catalogue.map((p) => ({
@@ -481,7 +427,6 @@ export async function loadDashboard(db, user, scope = null) {
     ...(scope ? { capabilities: [...caps].sort() } : {}),
     showcase: pickable,
     ...(withOrders ? { orders } : {}),
-    ...(withInventory ? { inventory } : {}),
     showcases: [
       ['Cyndi Design | Global Onboarding', '74', '04/08/2026'],
       ['Brand Refresh | Holiday Event', '73', '04/02/2026'],

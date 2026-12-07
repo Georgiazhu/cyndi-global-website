@@ -1,11 +1,11 @@
-// GET  /api/portal/dashboard/  — projects, orders, inventory from the real D1 database.
+// GET  /api/portal/dashboard/  — projects and orders from the real D1 database (stock: /api/client/inventory).
 // POST /api/portal/dashboard/  — shortlist / mockup / order actions, written back to D1.
 // Uses the same customer session as /api/me and /api/login (cookie: customer_session).
 //
 // P2: a live company membership is required. GET needs an active membership only (each section is built from the member's own capabilities); every POST action needs its own
 // capability (DASHBOARD_ACTION_CAPS in _lib/dashboard.js, enforced there too). Projects and orders are read by
 // the member's client_id; another company's project number is a 404. Without the matching capability the
-// price, order and stock sections are not generated.
+// price and order sections are not generated.
 import { json } from '../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { ANY_MEMBER } from '../../_lib/capabilities.js';

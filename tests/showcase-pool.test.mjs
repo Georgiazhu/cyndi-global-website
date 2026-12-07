@@ -87,7 +87,7 @@ test('legacy order and pricing flow on the old columns, delivery city on the pro
   assert.deepEqual(placed.items.map((it) => [it[1], it[2], it[3], it[4]]), [
     ['BT-08', 'OS', 12, 'Steel'], ['BT-08', 'OS', 8, 'Black'],
   ]);
-  assert.equal(afterOrder.inventory.find((r) => r.sku === 'BT-08' && r.color === 'Steel').onHand, 12);
+  assert.equal(Object.hasOwn(afterOrder, 'inventory'), false);
   assert.equal(placed.total, 440); // (12 + 8) × $22 base price
   // Cyndi adds setup / per-piece decoration fees to the final order (one guarded batch with an audit row, so audit_log must exist).
   await ensureRedemptionSchema(db);

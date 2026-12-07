@@ -33,6 +33,7 @@ import {
   b64urlDecode, count, customerCookie, p2World, prodBefore0020, req, rolesWith, world,
 } from './helpers/tenancy-fixture.mjs';
 import { onRequestGet as showcaseGet } from '../functions/api/showcase.js';
+import { onRequestGet as clientInventoryGet } from '../functions/api/client/inventory.js';
 import { onRequestGet as adminShowcaseGet, onRequestPost as adminShowcasePost } from '../functions/api/admin/showcase.js';
 import { onRequestGet as showcaseMediaGet } from '../functions/api/showcase/media.js';
 import { onRequestGet as scOrdersGet, onRequestPost as scOrdersPost } from '../functions/api/showcase/orders.js';
@@ -1013,6 +1014,7 @@ test('T4: price and stock keys are absent for viewer and designer in every clien
     ['mine', callOf(ordersMineGet, w.env), '/api/orders/mine'],
     ['legacy me', callOf(meLegacyGet, w.env), '/api/me'],
     ['showcase auth', callOf(scAuthGet, w.env), '/api/showcase/auth'],
+    ['inventory', callOf(clientInventoryGet, w.env), '/api/client/inventory'],
   ];
   for (const name of ['viewer', 'designer']) {
     for (const [label, call, path] of reads) {
@@ -1028,10 +1030,12 @@ test('T4: price and stock keys are absent for viewer and designer in every clien
   const admin = {
     showcase: await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies.admin })),
     dashboard: await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies.admin })),
+    inventory: await jsonOf(await callOf(clientInventoryGet, w.env)('/api/client/inventory', { cookie: w.cookies.admin })),
     order: await jsonOf(await callOf(ordersGet, w.env)('/api/orders?orderNo=SHOWCASE-20260101-001', { cookie: w.cookies.admin })),
   };
   assert.ok(badKeys(admin.showcase, PRICE_KEY_RE).length >= 3 && badKeys(admin.showcase, STOCK_KEY_RE).length >= 1);
-  assert.ok(badKeys(admin.dashboard, PRICE_KEY_RE).length >= 2 && badKeys(admin.dashboard, STOCK_KEY_RE).length >= 1);
+  assert.ok(badKeys(admin.dashboard, PRICE_KEY_RE).length >= 2);
+  assert.ok(badKeys(admin.inventory, STOCK_KEY_RE).length >= 1, 'the stock endpoint carries stock keys for a role with inventory.view');
   assert.ok(badKeys(admin.order, PRICE_KEY_RE).includes('total'));
 });
 test('T4: what a viewer / designer does see: the catalogue without price keys, no stock, shortlist price slot empty, no orders or inventory section, no recipient e-mail', async () => {
@@ -2500,7 +2504,8 @@ test('pages (P3): admin Users page (replaces Customers and Client users): nav li
   for (const needle of ['AdminAuth.require', "'closeShared'", "'extendShared'", "'setRole'", "'setStatus'", "'resetAccess'", "'resendInvite'", "'revokeInvite'", 'What can they do?', 'capabilityCatalog', 'lastAdmin', 'Keep at least one administrator', 'Shut down', 'Change expiry', 'confirm:true']) {
     assert.ok(page.includes(needle), needle);
   }
-  for (const f of ['inventory', 'logistics', 'orders', 'portal-projects', 'products', 'showcase']) {
+  // inventory.html (item 11) has no hard-coded navigation any more: the shell draws its header (checked below)
+  for (const f of ['logistics', 'orders', 'portal-projects', 'products', 'showcase']) {
     assert.match(src(`${PUBLIC_DIR}/admin/${f}.html`), /href="\/admin\/users\.html"/, `${f}.html links to Users`);
   }
   // the new pages draw their header with the shell, whose navigation has the Clients & users entry

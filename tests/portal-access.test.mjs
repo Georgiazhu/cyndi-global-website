@@ -68,8 +68,7 @@ test('matrix: dashboard sections follow the role: projects, mockups, orders, sto
       if (!has(role, 'mockup.view')) assert.deepEqual(p.mockups, [], `${role}: no mockups`);
     }
     assert.equal(Object.hasOwn(d, 'orders'), has(role, 'order.view') && has(role, 'price.view'), `${role}: orders key`);
-    assert.equal(Object.hasOwn(d, 'inventory'), has(role, 'inventory.view'), `${role}: inventory key`);
-    if (has(role, 'inventory.view')) assert.ok(d.inventory.length > 0, `${role}: stock rows are built even without order.view`);
+    assert.equal(Object.hasOwn(d, 'inventory'), false, `${role}: stock is no longer netted from orders; it has its own endpoint (/api/client/inventory)`);
     if (!has(role, 'price.view')) assert.deepEqual(badKeys(d, PRICE_KEY_RE), [], `${role}: no price keys`);
     if (!has(role, 'inventory.view')) assert.deepEqual(badKeys(d, STOCK_KEY_RE), [], `${role}: no stock keys`);
     assert.ok(Array.isArray(d.showcase) && d.showcase.length > 0, `${role}: catalogue picker`);
@@ -84,7 +83,7 @@ test('matrix: the transitional shared account sees projects and shortlist, price
   const d = await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', w.cookies.shared));
   assert.deepEqual(d.projects.map((p) => p.id).sort(), ['PRJ-26-001', 'PRJ-26-003']);
   assert.ok(d.projects.find((p) => p.id === 'PRJ-26-001').shortlist.length > 0);
-  assert.ok(d.inventory.length > 0);
+  assert.equal(Object.hasOwn(d, 'inventory'), false);
   assert.equal((await callOf(portalsGet, w.env)('/api/portal/portals/', w.cookies.shared)).status, 200);
   assert.equal((await callOf(usersGet, w.env)('/api/client/users', w.cookies.shared)).status, 403);
   assert.deepEqual(d.projects.find((p) => p.id === 'PRJ-26-001').mockups, []);
@@ -126,7 +125,8 @@ test('page: the dashboard makes the requisition-channel call only with redemptio
   // the team tab asks for the user list only after /api/client/me listed users.manage
   assert.match(page('dashboard/team-tab.js'), /indexOf\('users\.manage'\) === -1\) return;/);
   // the sign-in page still sends everyone to the dashboard: that page must work for every role (tests above)
-  assert.match(page('login/index.html'), /'\/portal\/dashboard\/'/);
+  // (the sign-in page opens the catalogue by default since 7a64db8; a safe `next` still wins)
+  assert.match(page('login/index.html'), /'\/showcase\/'/);
 });
 
 // Speed: a fresh isolate (new binding object, empty ensure caches) must not replay schema DDL when the schema is there.

@@ -93,7 +93,6 @@ const hostileState = () => {
     user: { email: a },
     projects: [project, done],
     orders: [order, req],
-    inventory: [{ sku: a, name: b, color: c, size: a, purchaseOrders: a, requisitions: b, onHand: c }],
     showcase: [{ id: a, sku: b, name: c, image: EVIL_URL, price: 5, colors: [{ name: a }], sizes: [b] }],
     showcases: [], portals: [],
   };
@@ -144,7 +143,7 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
   assert.ok(written.length >= 12, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
   for (const id of ['ofMeta', 'ofRows',
-    'reqPending', 'reqRows', 'invRows', 'portalRows', 'portalPending', 'ptItems',
+    'reqPending', 'reqRows', 'portalRows', 'portalPending', 'ptItems',
     'ptInviteRows', 'ptDetailLinks']) {
     assert.ok(targets.has(id), `${id} was rendered`);
   }
@@ -234,7 +233,8 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // portal-redesign: 16 -> 13 (the project cards and the Projects and Past Projects lists moved to project-views.js, which builds DOM nodes only;
   // the new-project form and its start-picking prompt are gone).
   // purchase-orders-in-projects: 13 -> 11 (the Purchase Orders tab, orderRows and idInfo, is gone; orders are drawn by project-views.js as DOM nodes).
-  assert.equal(sites, 11, 'innerHTML assignments across the page (re-classify if this changes)');
+  // inventory (item 11): 11 -> 10 (the order-sum stock table, invRows, is gone; the tab is drawn by inventory-tab.js as DOM nodes only).
+  assert.equal(sites, 10, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still

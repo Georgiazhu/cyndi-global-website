@@ -16,11 +16,13 @@ import {
   invOpenOrderLines,
 } from '../../_lib/inventory.js';
 import { SHOWCASE_ORDERS_WHERE } from '../../_lib/orders.js';
+import { ensureStockReceiptSchema } from '../../_lib/stock-receipt-schema.js';
+import { parseIdParam } from '../../_lib/selection-http.js';
 
 /**
  * /api/admin/inventory — Guangzhou warehouse stock for Showcase variants (Phase 1).
  *
- *  GET  /api/admin/inventory?q=            -> { products: product totals, skus: flat per-colour stock rows }
+ *  GET  /api/admin/inventory?q=[&clientId=] -> { products: product totals, skus: flat per-colour stock rows } (each with clientId, clientName; skus with catalogHidden)
  *  GET  /api/admin/inventory?productId=    -> one product: colour × size matrix, unlinked rows, movements
  *  POST {op:'track', productId, variants?, reason?}             -> start tracking variants
  *  POST {op:'set', sku, available, expected, reason}            -> set available (optimistic lock)
@@ -75,6 +77,7 @@ function rowOut(r) {
     low: threshold !== null && r.available <= threshold,
     out: r.available === 0,
     updatedAt: r.updated_at,
+    catalogHidden: Number(r.catalog_hidden) === 1,
   };
 }
 
@@ -124,17 +127,24 @@ const loadRow = (db, sku) => db.prepare('SELECT * FROM inventory WHERE sku = ?1'
 
 // ---- GET ------------------------------------------------------------------------------
 
-async function listProducts(db, q) {
-  const where = q
-    ? `WHERE p.name LIKE ?1 ESCAPE '\\' OR p.sku LIKE ?1 ESCAPE '\\' OR p.id LIKE ?1 ESCAPE '\\'
-         OR p.id IN (SELECT product_id FROM inventory WHERE sku LIKE ?1 ESCAPE '\\')`
-    : '';
-  const stmt = db.prepare(
-    `SELECT p.id, p.sku, p.name, p.category_id, p.colors_json, p.sizes_json
-     FROM showcase_products p ${where}
+async function listProducts(db, q, clientId = null) {
+  const conds = [];
+  const binds = [];
+  if (q) {
+    binds.push(`%${escapeLike(q)}%`);
+    conds.push(`(p.name LIKE ?1 ESCAPE '\\' OR p.sku LIKE ?1 ESCAPE '\\' OR p.id LIKE ?1 ESCAPE '\\'
+         OR p.id IN (SELECT product_id FROM inventory WHERE sku LIKE ?1 ESCAPE '\\'))`);
+  }
+  if (clientId !== null) {
+    binds.push(clientId);
+    conds.push(`p.client_id = ?${binds.length}`);
+  }
+  const where = conds.length ? `WHERE ${conds.join(' AND ')}` : '';
+  const prodRes = await db.prepare(
+    `SELECT p.id, p.sku, p.name, p.category_id, p.colors_json, p.sizes_json, p.client_id, c.name AS client_name
+     FROM showcase_products p LEFT JOIN clients c ON c.id = p.client_id ${where}
      ORDER BY p.sort, p.name LIMIT 500`
-  );
-  const prodRes = await (q ? stmt.bind(`%${escapeLike(q)}%`) : stmt).all();
+  ).bind(...binds).all();
   const aggRes = await db.prepare(
     `SELECT product_id, COUNT(*) AS n, SUM(available) AS a, SUM(reserved) AS r,
             SUM(incoming) AS inc, SUM(damaged) AS dmg,
@@ -152,6 +162,8 @@ async function listProducts(db, q) {
       sku: p.sku,
       name: p.name,
       categoryId: p.category_id,
+      clientId: p.client_id == null ? null : Number(p.client_id),
+      clientName: p.client_name || '',
       variantCount: invProductMatrix(p).length,
       trackedCount: Number(a?.n) || 0,
       available: Number(a?.a) || 0,
@@ -166,13 +178,13 @@ async function listProducts(db, q) {
   });
   // Stock rows of products deleted from the Showcase stay in inventory (deleting a product
   // never deletes stock). List them too, so every tracked unit stays visible.
-  const deletedRes = await db.prepare(
+  const deletedRes = clientId !== null ? null : await db.prepare(
     `SELECT DISTINCT product_id FROM inventory
      WHERE product_id NOT IN (SELECT id FROM showcase_products)
        ${q ? `AND (product_id LIKE ?1 ESCAPE '\\' OR sku LIKE ?1 ESCAPE '\\')` : ''}
      ORDER BY product_id LIMIT 500`
   );
-  const deleted = await (q ? deletedRes.bind(`%${escapeLike(q)}%`) : deletedRes).all();
+  const deleted = deletedRes ? await (q ? deletedRes.bind(`%${escapeLike(q)}%`) : deletedRes).all() : { results: [] };
   for (const { product_id: pid } of deleted.results || []) {
     const a = agg.get(pid);
     const lowCount = Number(a?.low) || 0;
@@ -181,6 +193,8 @@ async function listProducts(db, q) {
       sku: null,
       name: deletedProductName(pid),
       categoryId: null,
+      clientId: null,
+      clientName: '',
       deleted: true,
       variantCount: 0,
       trackedCount: Number(a?.n) || 0,
@@ -194,7 +208,7 @@ async function listProducts(db, q) {
       updatedAt: a?.upd || null,
     });
   }
-  return reply({ products, skus: await ivwListStockSkus(db, q) });
+  return reply({ products, skus: await ivwListStockSkus(db, q, clientId) });
 }
 
 const deletedProductName = (id) => `Deleted product (${id})`;
@@ -203,17 +217,19 @@ const deletedProductName = (id) => `Deleted product (${id})`;
 // colour (+ size). Products with no stock row are absent by construction, so the
 // list only shows items that were actually ordered / stocked. Colour names come
 // from the live showcase_products.colors_json, matched by the stable colour id.
-async function ivwListStockSkus(db, q) {
+async function ivwListStockSkus(db, q, clientId = null) {
   const res = await db.prepare(
     `SELECT i.sku, i.product_id, i.color_id, i.size, i.available, i.reserved,
-            i.incoming, i.damaged, i.low_stock_threshold, i.updated_at,
-            p.sku AS p_sku, p.name AS p_name, p.colors_json, p.sizes_json, p.sort AS p_sort
+            i.incoming, i.damaged, i.low_stock_threshold, i.updated_at, i.catalog_hidden,
+            p.sku AS p_sku, p.name AS p_name, p.colors_json, p.sizes_json, p.sort AS p_sort, p.client_id AS p_client, c.name AS client_name
      FROM inventory i
-     LEFT JOIN showcase_products p ON p.id = i.product_id`
+     LEFT JOIN showcase_products p ON p.id = i.product_id
+     LEFT JOIN clients c ON c.id = p.client_id`
   ).all();
   const needle = q ? q.toLowerCase() : '';
   const out = [];
   for (const r of res.results || []) {
+    if (clientId !== null && Number(r.p_client) !== clientId) continue;
     const live = !!(r.p_sku || r.p_name);
     const matrix = live
       ? invProductMatrix({ id: r.product_id, sku: r.p_sku, colors_json: r.colors_json, sizes_json: r.sizes_json })
@@ -232,6 +248,9 @@ async function ivwListStockSkus(db, q) {
       productSku: r.p_sku || null,
       productName,
       deleted: !r.p_name,
+      clientId: r.p_client == null ? null : Number(r.p_client),
+      clientName: r.client_name || '',
+      catalogHidden: Number(r.catalog_hidden) === 1,
       colorId: r.color_id,
       colorName,
       colorHex,
@@ -299,7 +318,7 @@ async function productDetail(db, productId) {
     const o = rowOut(row);
     return { ...base, sku: o.sku, available: o.available, reserved: o.reserved,
       shipped: shippedBySku.get(o.sku) || 0, incoming: o.incoming, damaged: o.damaged,
-      threshold: o.threshold, low: o.low, out: o.out, updatedAt: o.updatedAt };
+      threshold: o.threshold, low: o.low, out: o.out, updatedAt: o.updatedAt, catalogHidden: o.catalogHidden };
   });
   const unlinked = rows.filter((r) => !matched.has(r.sku)).map((r) => {
     const o = rowOut(r);
@@ -343,9 +362,13 @@ export async function onRequestGet({ request, env }) {
   const q = (params.get('q') || '').trim();
   if (q.length > MAX_Q) return reply({ error: `Search is too long (max ${MAX_Q} characters)` }, 400);
 
+  const client = parseIdParam(params.get('clientId'));
+  if (client.invalid) return reply({ error: 'Invalid client' }, 400);
   await ensureSchema(env);
+  // adds inventory.catalog_hidden when migration 0028 B has not been pasted yet; a failure here leaves the old behaviour
+  try { await ensureStockReceiptSchema(env.DB); } catch (e) { console.error('admin inventory: receipt schema', String(e?.message || e).slice(0, 120)); }
   try {
-    return productId ? await productDetail(env.DB, productId) : await listProducts(env.DB, q);
+    return productId ? await productDetail(env.DB, productId) : await listProducts(env.DB, q, client.value);
   } catch (e) {
     if (invClassifyError(e) === 'missing_table') {
       return reply(productId ? { migrationRequired: true }

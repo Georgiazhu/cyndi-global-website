@@ -185,8 +185,9 @@ async function handleGet({ request, env }) {
     // One round trip: categories, products, this client's stock rows (only for roles that see stock) and the settings.
     const wantStock = hasStock(ctx.caps);
     // ORDER BY rowid keeps the row order of the old full-table read (the variants of a product keep their order).
-    const stockStmt = () => env.DB.prepare(
-      'SELECT product_id, color_id, size, available FROM inventory WHERE product_id IN (SELECT id FROM showcase_products WHERE client_id = ?1) ORDER BY rowid')
+    // Rows a stock receipt created (catalog_hidden = 1) are left out: the Catalog shows no number and sets no limit for them.
+    const stockStmt = (hidden = true) => env.DB.prepare(
+      `SELECT product_id, color_id, size, available FROM inventory WHERE product_id IN (SELECT id FROM showcase_products WHERE client_id = ?1)${hidden ? ' AND catalog_hidden = 0' : ''} ORDER BY rowid`)
       .bind(Number(ctx.clientId));
     const metaStmt = env.DB.prepare('SELECT data_json FROM showcase_meta_client WHERE client_id = ?1').bind(Number(ctx.clientId));
     const base = catalogStatements(env.DB, ctx,
@@ -201,8 +202,13 @@ async function handleGet({ request, env }) {
       try {
         results = await env.DB.batch([...base, metaStmt, stockStmt()]);
       } catch (e) {
-        // inventory table missing (or unreadable): same result as before, no stock, the rest still loads
-        if (invClassifyError(e) !== 'missing_table') console.error('showcase: stock lookup', e?.message);
+        if (/no such column: catalog_hidden/i.test(String(e?.message || e))) {
+          // before migration 0028 B no row can be hidden: read every row
+          try { results = await env.DB.batch([...base, metaStmt, stockStmt(false)]); } catch (e2) { console.error('showcase: stock lookup', e2?.message); }
+        } else if (invClassifyError(e) !== 'missing_table') {
+          // inventory table missing (or unreadable): same result as before, no stock, the rest still loads
+          console.error('showcase: stock lookup', e?.message);
+        }
       }
     }
     if (!results) results = await env.DB.batch([...base, metaStmt]);

@@ -424,3 +424,24 @@ a.as-slink:hover{background:var(--as-soft)}
 .as-panel .tb-adm th,.as-panel .tb-adm td{text-align:left;padding:8px;border-bottom:1px solid var(--as-line);vertical-align:top}
 .as-panel .tb-adm th{font-size:10.5px;text-transform:uppercase;color:var(--as-muted)}
 .as-panel .tb-adm .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+/* Receive into stock (admin-receipts-panel.js): the receipt tag on the order list, the section of the order and its inline form */
+.as-rcv-tag.as-rcv-not_received{color:var(--as-amber-tx);background:var(--as-amber-bg);border-color:var(--as-amber-bd)}
+.as-rcv-tag.as-rcv-partly{color:var(--as-blue-tx);background:var(--as-blue-bg);border-color:var(--as-blue-bd)}
+.as-rcv-tag.as-rcv-received{color:var(--as-green-tx);background:var(--as-green-bg);border-color:var(--as-green-bd)}
+.as-rcv-box .hidden,.as-rcv-msg.hidden{display:none}
+.as-rcv-head{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.as-rcv-sum{flex:1;min-width:160px}
+.as-rcv-why{margin:6px 0 0;font-size:12px}
+.as-rcv-form{margin-top:12px;border:1px solid var(--as-line);border-radius:12px;padding:12px;background:#fff}
+.as-rcv-lines td.num,.as-rcv-lines th.num,.as-rcv-past td.num,.as-rcv-past th.num{text-align:right;font-variant-numeric:tabular-nums}
+.as-rcv-in{width:86px;padding:4px 8px;border:1px solid #D1D5DB;border-radius:8px;font:inherit;text-align:right}
+.as-rcv-chip-ok{color:var(--as-green-tx);background:var(--as-green-bg);border-color:var(--as-green-bd)}
+.as-rcv-chip-short{color:var(--as-amber-tx);background:var(--as-amber-bg);border-color:var(--as-amber-bd)}
+.as-rcv-chip-over{color:#B91C1C;background:#FEF2F2;border-color:#FECACA}
+.as-rcv-over,.as-rcv-close{display:block;margin-top:4px;font-size:12px;color:var(--as-ink2)}
+.as-rcv-close{margin:10px 0 0}
+.as-rcv-fields{display:flex;gap:16px;flex-wrap:wrap;margin-top:12px}
+.as-rcv-fields label{display:block;font-size:11.5px;font-weight:600;color:var(--as-muted);margin-bottom:3px}
+.as-rcv-fields input,.as-rcv-fields textarea{font:inherit;padding:5px 8px;border:1px solid #D1D5DB;border-radius:8px;min-width:200px}
+.as-rcv-actions{display:flex;gap:8px;margin-top:12px}
+.as-rcv-h{margin:14px 0 6px;font-size:12px;color:var(--as-muted);text-transform:uppercase;letter-spacing:.03em}

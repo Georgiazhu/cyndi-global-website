@@ -198,7 +198,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261222c" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261223a" />
 </head>
 <body>
 
@@ -333,8 +333,8 @@ tr:last-child td{border-bottom:0}
 <!-- INVENTORY -->
 <section class="view" id="view-inventory">
   <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
-  <div class="band"><h1>Inventory</h1><div class="meta">Purchase orders add stock; Requisitions draw it down. Rejected or cancelled requests release stock back.</div></div>
-  <div class="section"><h2>Stock on hand</h2><div class="body tight"><table><thead><tr><th>SKU</th><th>Product</th><th>Color</th><th>Size</th><th>PO in</th><th>Req out</th><th>On hand</th></tr></thead><tbody id="invRows"></tbody></table></div></div>
+  <div class="band"><h1>Inventory</h1><div class="meta">Your goods at the Cyndi warehouse. Stock grows when Cyndi counts a delivery in; requisitions draw it down and rejected or cancelled ones return it.</div></div>
+  <div id="invRoot"></div>
 </section>
 
 </div>
@@ -365,13 +365,6 @@ const DEMO={
   {id:'RDM-26-OP-003',portalId:'demo',created:'2026-11-20',status:'processing',kind:'REQUISITION',channel:'M4',approvalStatus:'PENDING',
    shipping:{city:'New York',countryCode:'US'},items:[['Embroidered Cap','KP-CAP-02','OS',12]]}
  ],
- inventory:[
-  {sku:'CW-HOOD-01',name:'Heavyweight Hoodie',size:'S–XXL',purchaseOrders:1240,requisitions:0,onHand:1240},
-  {sku:'CW-TEE-04',name:'Organic Cotton Tee',size:'S–XXL',purchaseOrders:860,requisitions:0,onHand:860},
-  {sku:'BG-TP-12',name:'Recycled Tote Bag',size:'OS',purchaseOrders:320,requisitions:0,onHand:320},
-  {sku:'BT-BTL-08',name:'Insulated Bottle',size:'OS',purchaseOrders:540,requisitions:0,onHand:540},
-  {sku:'KP-CAP-02',name:'Embroidered Cap',size:'OS',purchaseOrders:102,requisitions:12,onHand:90}
- ],
  showcases:[['Cyndi Design | Global Onboarding','74','04/08/2026'],['Brand Refresh | Holiday Event','73','04/02/2026'],['EMEA Client Gifts | Swag','143','03/25/2026']],
  showcase:[
   {id:'hoodie',sku:'CW-HOOD-01',name:'Heavyweight Hoodie',image:'',price:38,category:'Apparel',colors:[{name:'Black'},{name:'Navy'},{name:'Heather Grey'}],sizes:['S','M','L','XL','XXL']},
@@ -381,7 +374,7 @@ const DEMO={
  ],
  portals:['New Hire Kits (/newhire-welcome)','Employee Swag (/employeeswag)','Client Gifts (/clientgifts)','EMEA Portal (/emea)']
 };
-let projects=[],orders=[],inventory=[],showcases=[],showcase=[],portals=[],currentProject=null,live=false;
+let projects=[],orders=[],showcases=[],showcase=[],portals=[],currentProject=null,live=false;
 const $ = id=>document.getElementById(id);
 const esc = s => String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 // Server-supplied URLs used in href/src: http(s) or a relative/same-origin path only, never javascript:/data:/protocol-relative.
@@ -393,7 +386,7 @@ let myCaps=null;
 function can(c){return !myCaps||myCaps.indexOf(c)!==-1;}
 function apply(d){
   myCaps=Array.isArray(d.capabilities)?d.capabilities:null;
-  projects=d.projects||[];orders=d.orders||[];inventory=d.inventory||[];
+  projects=d.projects||[];orders=d.orders||[];
   showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
   live=!!d.user;
   renderAll();
@@ -406,7 +399,7 @@ async function load(){
       // P2: 403 carries a code. No company / disabled -> the no-access page; a role without project access still gets the other tabs.
       const e=await r.json().catch(()=>({}));
       if(e.code==='NO_MEMBERSHIP'||e.code==='MEMBER_DISABLED'){location.replace('/portal/no-access/'+(e.code==='MEMBER_DISABLED'?'?reason=disabled':''));return;}
-      if(e.code==='NO_CAPABILITY'){apply({user:true,projects:[],orders:[],inventory:[],showcase:[],showcases:[],portals:[]});return;}
+      if(e.code==='NO_CAPABILITY'){apply({user:true,projects:[],orders:[],showcase:[],showcases:[],portals:[]});return;}
     }
     if(!r.ok)throw new Error('HTTP '+r.status);
     const d=await r.json();
@@ -548,7 +541,6 @@ function renderRequisitions(){
       +'<td>'+approval+'</td><td><span class="pill '+statusClass+'">'+esc(o.status||'Received')+'</span></td><td>'+action+'</td></tr>';
   }).join('')||'<tr><td colspan="10" style="color:var(--muted)">No requisitions yet.</td></tr>';
 }
-function renderInventory(){$('invRows').innerHTML=inventory.map(r=>'<tr><td><b>'+esc(r.sku)+'</b></td><td>'+esc(r.name)+'</td><td>'+esc(r.color||'—')+'</td><td>'+esc(r.size)+'</td><td>'+esc((Number(r.purchaseOrders)||0).toLocaleString())+'</td><td>'+esc((Number(r.requisitions)||0).toLocaleString())+'</td><td><b>'+esc((Number(r.onHand)||0).toLocaleString())+'</b></td></tr>').join('')||'<tr><td colspan="7" style="color:var(--muted)">No stock yet.</td></tr>';}
 /* ---- Requisition portals (M1–M4) ---- */
 const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Open portal'};
 let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
@@ -811,7 +803,7 @@ async function reviewOrder(orderNo,decision){
 }
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(renderInventory,'inventory');safeRender(renderPortals,'portals');loadPortals();}
+function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(renderPortals,'portals');loadPortals();}
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
@@ -847,13 +839,14 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261222c"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261222c"></script>
-<script src="/portal/dashboard/project-views.js?v=20261222c"></script>
-<script src="/portal/dashboard/item-views.js?v=20261222c"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261222c"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261222c"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261222c"></script>
-<script src="/portal/dashboard/user-menu.js?v=20261222c"></script>
+<script src="/portal/dashboard/access.js?v=20261223a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20261223a"></script>
+<script src="/portal/dashboard/project-views.js?v=20261223a"></script>
+<script src="/portal/dashboard/item-views.js?v=20261223a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20261223a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20261223a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20261223a"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20261223a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20261223a"></script>
 </body>
 </html>

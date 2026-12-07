@@ -26,7 +26,7 @@ function order(over = {}) {
 const payload = (orders, over = {}) => ({ project: { projectNo: NO, title: 'Autumn kit', phase: 'ORDER_CONFIRMED', status: 'active' }, client: { id: 7, name: 'Acme' }, gate: { ready: true }, canCreate: true, canComplete: false, orders, ...over });
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
 
-async function open({ data = payload([order()]), opts = {}, post, shipments } = {}) {
+async function open({ data = payload([order()]), opts = {}, post, shipments, receipts } = {}) {
   const state = { data, status: 200 };
   const routes = (url, method, body) => {
     if (url === `/api/admin/projects/${NO}/orders` && method === 'GET') return state.status === 200 ? J(state.data) : J({ error: 'x' }, state.status);
@@ -37,6 +37,8 @@ async function open({ data = payload([order()]), opts = {}, post, shipments } = 
   const b = boot({ page: 'admin', files: ['portal/dashboard/tabs-common.js'], routes, globals: { AdminAuth: { requireLogin() { b.relogin = (b.relogin || 0) + 1; }, user: () => ({ username: 'ops' }) } } });
   b.mounts = [];
   b.sandbox.CyndiAdminShipments = shipments === false ? undefined : { mount: (host, o) => { b.mounts.push(o); host.appendChild(b.doc.createTextNode('SHIPMENTS ' + o.orderNo)); return { reload() {} }; } };
+  b.rmounts = [];
+  if (receipts) b.sandbox.CyndiAdminReceipts = { tag: (r) => (r && r.state !== 'none' ? b.doc.createTextNode('TAG ' + r.state) : null), mount: (host, o) => { b.rmounts.push(o); host.appendChild(b.doc.createTextNode('RECEIPTS ' + o.orderNo)); return { reload() {} }; } };
   vm.runInContext(src('admin/admin-orders-panel.js'), b.sandbox, { filename: 'admin-orders-panel.js' });
   b.O = b.sandbox.CyndiAdminOrders;
   b.state = state; b.headerRefreshes = 0; b.selected = [];
@@ -346,4 +348,29 @@ test('styles: the order workspace and the shared shipments panel have their rule
   assert.match(css, /@media\(max-width:860px\)\{\.as-shp \.ship-grid\{grid-template-columns:1fr\}\}/);
   const page = readFileSync(new URL('../product-showcase/public/admin/project.html', import.meta.url), 'utf8');
   assert.ok(page.indexOf('admin-shipments-panel.js') < page.indexOf('admin-orders-panel.js') && page.indexOf('admin-orders-panel.js') < page.indexOf('admin-project.js'), 'shipments panel, then orders panel, then the page script');
+});
+test('item 11: the list item carries the receipt tag, the order has one Stock receipt section with the receipts panel, the deep link opens the form once, and a change refreshes the list', async () => {
+  const shipped = order({ status: 'shipped', receipt: { state: 'partly', label: 'Partly received', arrived: 6, ordered: 20, remaining: 14 } });
+  const plain = order({ orderNo: 'ORD-26-014-02', receipt: { state: 'none', label: '', arrived: 0, ordered: 0, remaining: 0 } });
+  const b = await open({ data: payload([shipped, plain]), receipts: true, opts: { order: 'ORD-26-014-01', openReceive: true } });
+  assert.match(text(b.item('ORD-26-014-01')), /TAG partly/);
+  assert.ok(!/TAG/.test(text(b.item('ORD-26-014-02'))), 'no tag when there is nothing to receive');
+  const sec = b.work().querySelector('[data-sec="receipts"]');
+  assert.ok(sec);
+  assert.match(text(sec), /Stock receipt.*RECEIPTS ORD-26-014-01/);
+  assert.deepEqual(b.rmounts.map((m) => [m.orderNo, m.orderStatus, m.autoOpen]), [['ORD-26-014-01', 'shipped', true]]);
+  // opening another order and coming back does not open the form again
+  click(b.item('ORD-26-014-02')); await flush(); click(b.item('ORD-26-014-01')); await flush();
+  assert.deepEqual(b.rmounts.map((m) => m.autoOpen), [true, false, false]);
+  // a receipt reloads the order list (one GET), the open section stays
+  const before = b.calls.filter((c) => c.method === 'GET').length;
+  b.rmounts[2].onChange({ receiptState: 'received' }); await flush();
+  assert.equal(b.calls.filter((c) => c.method === 'GET').length, before + 1);
+  assert.equal(b.headerRefreshes >= 1, true);
+  // without the receipts script the page still works
+  const c = await open({ data: payload([shipped]) });
+  assert.ok(c.item('ORD-26-014-01'));
+  assert.equal(c.work().querySelector('[data-sec="receipts"]'), null);
+  const code = readFileSync(new URL('../product-showcase/public/admin/admin-orders-panel.js', import.meta.url), 'utf8');
+  assert.equal((code.match(/CyndiAdminReceipts/g) || []).length, 4, 'the inventory additions in this file stay small: one line each in the list, the section and its mount');
 });
