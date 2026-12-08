@@ -255,7 +255,7 @@ tr:last-child td{border-bottom:0}
   <div class="ways">
     <div class="way">
       <span class="wtag">R1</span>
-      <h3>Bulk shipment</h3>
+      <h3>Bulk requisition</h3>
       <p>Purchase order delivered to your event; confirming it adds units to stock.</p>
       <div class="way-actions"><button class="btn line small" onclick="startBulkPortal()">Create purchase order</button></div>
     </div>
@@ -542,7 +542,7 @@ function renderRequisitions(){
   }).join('')||'<tr><td colspan="10" style="color:var(--muted)">No requisitions yet.</td></tr>';
 }
 /* ---- Requisition portals (M1–M4) ---- */
-const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Public link'};
+const METHOD_LABELS={BULK_SHIPMENT:'Bulk requisition',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Public link'};
 let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
 
 async function loadPortals(){
