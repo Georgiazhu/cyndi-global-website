@@ -254,26 +254,26 @@ tr:last-child td{border-bottom:0}
 
   <div class="ways">
     <div class="way">
-      <span class="wtag">M1</span>
+      <span class="wtag">R1</span>
       <h3>Bulk shipment</h3>
       <p>Purchase order delivered to your event; confirming it adds units to stock.</p>
       <div class="way-actions"><button class="btn line small" onclick="startBulkPortal()">Create purchase order</button></div>
     </div>
     <div class="way">
-      <span class="wtag">M2</span>
+      <span class="wtag">R2</span>
       <h3>Employee rewards store</h3>
       <p>You issue points; employees redeem gifts from a company-controlled catalog. Each redemption is a requisition that draws down stock.</p>
       <div class="way-actions"><button class="btn line small" disabled title="Coming soon">Coming soon</button></div>
     </div>
     <div class="way">
-      <span class="wtag">M3</span>
+      <span class="wtag">R3</span>
       <h3>Personal links</h3>
       <p>A unique requisition link per person. Named recipients are pre-approved; units are reserved when submitted.</p>
       <div class="way-actions"><button class="btn line small" onclick="startPortal('PERSONAL_LINK')">Set up links</button></div>
     </div>
     <div class="way">
-      <span class="wtag">M4</span>
-      <h3>Open portal</h3>
+      <span class="wtag">R4</span>
+      <h3>Public link</h3>
       <p>One shared requisition link. Every request waits for your approval before fulfillment and reduces stock until released.</p>
       <div class="way-actions"><button class="btn line small" onclick="startPortal('OPEN_PORTAL')">Set up portal</button></div>
     </div>
@@ -325,9 +325,9 @@ tr:last-child td{border-bottom:0}
 
   <div class="section"><h2>Your requisition portals</h2><div class="body" id="portalRows"></div></div>
 
-  <div class="section"><h2>Requisitions awaiting your approval (M4)</h2><div class="body tight"><div id="reqPending"></div></div></div>
+  <div class="section"><h2>Requisitions awaiting your approval (R4)</h2><div class="body tight"><div id="reqPending"></div></div></div>
 
-  <div class="section"><h2>Requisition history (M2 – M4)</h2><div class="body tight"><table><thead><tr><th>Req ID</th><th>Channel</th><th>Portal / Ship to</th><th>Items</th><th>Units</th><th>Total</th><th>Created</th><th>Approval</th><th>Status</th><th>Action</th></tr></thead><tbody id="reqRows"></tbody></table></div></div>
+  <div class="section"><h2>Requisition history (R2 – R4)</h2><div class="body tight"><table><thead><tr><th>Req ID</th><th>Channel</th><th>Portal / Ship to</th><th>Items</th><th>Units</th><th>Total</th><th>Created</th><th>Approval</th><th>Status</th><th>Action</th></tr></thead><tbody id="reqRows"></tbody></table></div></div>
 </section>
 
 <!-- INVENTORY -->
@@ -501,7 +501,7 @@ function confirmOrder(){
   // then back to the project's Purchase order step, which now lists the new order
   act({action:'confirmOrder',projectNo:p.id},()=>{if(window.CyndiPortal)window.CyndiPortal.go(p.id,'order');else setView('projects');});
 }
-const CHANNEL_NAMES={M1:'M1 · Bulk',M2:'M2 · Rewards',M3:'M3 · Personal',M4:'M4 · Open'};
+const CHANNEL_NAMES={M1:'R1 · Bulk',M2:'R2 · Rewards',M3:'R3 · Personal',M4:'R4 · Public link'};
 function channelPill(ch){const c=['M3','M4'].includes(ch)?'individual':'company';return '<span class="pill '+c+'">'+esc(CHANNEL_NAMES[ch]||ch||'M1')+'</span>';}
 function approvalPill(status){
   const s=String(status||'NOT_REQUIRED').toUpperCase();
@@ -523,7 +523,7 @@ function isReqOrder(o){return o?.kind==='REQUISITION'||(!o?.kind&&!!o?.portalId)
 function renderRequisitions(){
   const reqs=orders.filter(isReqOrder);
   const pending=portalData.pending||[];
-  $('reqPending').innerHTML=pending.map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval. Pre-approved M2/M3 requests still appear in the history below.</div>';
+  $('reqPending').innerHTML=pending.map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval. Pre-approved R2/R3 requests still appear in the history below.</div>';
   $('reqRows').innerHTML=reqs.map(o=>{
     const approval=approvalPill(o.approvalStatus);
     const statusClass=['pending','cancelled'].includes(o.status)?'orange':'green';
@@ -542,7 +542,7 @@ function renderRequisitions(){
   }).join('')||'<tr><td colspan="10" style="color:var(--muted)">No requisitions yet.</td></tr>';
 }
 /* ---- Requisition portals (M1–M4) ---- */
-const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Open portal'};
+const METHOD_LABELS={BULK_SHIPMENT:'Bulk shipment',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Public link'};
 let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
 
 async function loadPortals(){
@@ -608,7 +608,7 @@ function setupEditorFields(p){
   const box=$('ptApproval');
   box.checked=open?true:!!p.requiresApproval;
   box.disabled=open;
-  $('ptApprovalNote').textContent=open?' Always on for an open portal: it cannot be switched off.':' Off by default. Turn on to review every personal-link order.';
+  $('ptApprovalNote').textContent=open?' Always on for a public link: it cannot be switched off.':' Off by default. Turn on to review every personal-link order.';
   $('ptCap').value=p.maxTotalOrders?String(Number(p.maxTotalOrders)):'';
   const sel=$('ptCountries');sel.textContent='';
   const chosen=new Set(Array.isArray(p.countries)?p.countries:[]);
