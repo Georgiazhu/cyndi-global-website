@@ -7,6 +7,7 @@
  *   POST /api/admin/orders { orderNo, status:'cancelled', expectedStatus:'processing' }   (the existing route)
  *   POST /api/admin/orders { orderNo, status:'delivered', expectedStatus:'shipped'|'in_transit' }   ("Mark delivered", the same route; no stock change)
  * Printing: tick orders and "Print selected" (at most 25, one per page), or "Print" in the order panel; both open shipping-order-print.html.
+ * CSV: "Download CSV" fetches /api/admin/shipping-orders-export with the ticked orders (at most 200) or, with none ticked, the current filters (at most 1000 orders).
  * Plain script, no bundler. Every server value is written with textContent / createTextNode / setAttribute; no innerHTML, no inline handlers.
  */
 (function () {
@@ -18,6 +19,8 @@
     ['postalCode', 'Postal code', 40], ['address1', 'Address line 1', 200], ['address2', 'Address line 2', 200], ['reference', 'Reference', 60], ['note', 'Note for Cyndi', 300],
   ];
   var MAX_PRINT = 25;
+  var MAX_CSV = 200;
+  var MAX_CSV_ORDERS = 1000;
   var state = { orders: [], counts: null, openCount: null, countries: [], picked: {}, open: '', seq: 0 };
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
@@ -73,13 +76,48 @@
     $('printSel').disabled = n === 0 || n > MAX_PRINT;
     $('printSel').textContent = n > MAX_PRINT ? 'Print selected (at most ' + MAX_PRINT + ')' : 'Print selected' + (n ? ' (' + n + ')' : '');
   }
+  function syncCsv() {
+    var n = pickedList().length;
+    $('csv').disabled = n > MAX_CSV;
+    $('csv').textContent = n > MAX_CSV ? 'Download CSV (at most ' + MAX_CSV + ' ticked)' : n ? 'Download CSV (' + n + ' ticked)' : 'Download CSV';
+  }
+  function csvUrl() {
+    var picked = pickedList();
+    if (picked.length) return '/api/admin/shipping-orders-export?orderNos=' + encodeURIComponent(picked.join(','));
+    return '/api/admin/shipping-orders-export?status=' + encodeURIComponent($('status').value) + '&type=' + encodeURIComponent($('type') ? $('type').value : 'all') + '&q=' + encodeURIComponent($('search').value.trim());
+  }
+  function downloadCsv() {
+    var btn = $('csv');
+    btn.disabled = true; say($('msg'), 'Preparing the CSV...', false);
+    return fetch(csvUrl(), { method: 'GET', cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'text/csv' } }).then(function (r) {
+      if (r.status === 401 && window.AdminAuth) window.AdminAuth.requireLogin();
+      if (!r.ok) {
+        return r.json().catch(function () { return null; }).then(function (d) {
+          say($('msg'), r.status === 401 ? 'Please sign in.' : (d && d.error) || 'Could not download the CSV.', true);
+        });
+      }
+      var hd = function (n) { return r.headers && r.headers.get ? r.headers.get(n) : null; };
+      return r.blob().then(function (blob) {
+        var name = /filename="([^"]+)"/.exec(hd('Content-Disposition') || '');
+        var href = window.URL.createObjectURL(blob);
+        var a = doc.createElement('a');
+        a.setAttribute('href', href); a.setAttribute('download', name ? name[1] : 'shipping-orders.csv');
+        doc.body.appendChild(a); if (a.click) a.click(); doc.body.removeChild(a);
+        window.setTimeout(function () { window.URL.revokeObjectURL(href); }, 4000);
+        var orders = Number(hd('X-Export-Orders')) || 0, rows = Number(hd('X-Export-Rows')) || 0;
+        var text = 'CSV downloaded: ' + orders + (orders === 1 ? ' order, ' : ' orders, ') + rows + (rows === 1 ? ' row.' : ' rows.');
+        if (hd('X-Export-Truncated') === '1') text += ' Only the newest ' + MAX_CSV_ORDERS + ' orders were exported. Narrow the filters to get the rest.';
+        say($('msg'), text, false);
+      });
+    }, function () { say($('msg'), 'Could not download the CSV.', true); }).then(function () { syncCsv(); });
+  }
   function drawRows() {
     var body = clear($('rows'));
-    if (!state.orders.length) { body.appendChild(h('tr', null, h('td', { colspan: 10, class: 'empty', text: 'No orders here.' }))); syncPrint(); return; }
+    if (!state.orders.length) { body.appendChild(h('tr', null, h('td', { colspan: 10, class: 'empty', text: 'No orders here.' }))); syncPrint(); syncCsv(); return; }
     state.orders.forEach(function (o) {
       var box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + o.orderNo, 'data-order': o.orderNo });
       box.checked = !!state.picked[o.orderNo];
-      on(box, 'change', function () { state.picked[o.orderNo] = box.checked; syncPrint(); });
+      on(box, 'change', function () { state.picked[o.orderNo] = box.checked; syncPrint(); syncCsv(); });
       var open = h('button', { type: 'button', class: 'secondary small', text: 'Open', 'data-order': o.orderNo });
       on(open, 'click', function () { openOrder(o.orderNo); });
       body.appendChild(h('tr', { 'data-order': o.orderNo }, [
@@ -88,7 +126,7 @@
         h('td', { class: 'num', text: String(o.units) }), h('td', null, pill(o)), h('td', { text: trackingText(o.shipment) }), h('td', null, open),
       ]));
     });
-    syncPrint();
+    syncPrint(); syncCsv();
   }
   function load() {
     var seq = ++state.seq;
@@ -209,6 +247,7 @@
     var timer = null;
     on($('search'), 'input', function () { if (timer) clearTimeout(timer); timer = setTimeout(load, 300); });
     on($('reload'), 'click', load);
+    on($('csv'), 'click', downloadCsv);
     on($('pClose'), 'click', function () { state.open = ''; $('panel').classList.add('hidden'); });
     on($('all'), 'change', function () { state.orders.forEach(function (o) { state.picked[o.orderNo] = $('all').checked; }); drawRows(); });
     on($('printSel'), 'click', function () { var l = pickedList(); if (l.length && l.length <= MAX_PRINT) window.open(printUrl(l), '_blank', 'noopener'); });

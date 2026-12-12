@@ -145,7 +145,8 @@ export function boot(opts = {}) {
       const ct = s.html ? 'text/html; charset=utf-8' : 'application/json';
       return {
         ok: s.status >= 200 && s.status < 300, status: s.status,
-        headers: { get: (n) => (String(n).toLowerCase() === 'content-type' ? ct : null) },
+        headers: { get: (n) => (String(n).toLowerCase() === 'content-type' ? ct : (s.headers && s.headers[n]) ?? null) },
+        blob: () => Promise.resolve(s.blob),
         json: () => (s.html ? Promise.reject(new SyntaxError('not json')) : Promise.resolve(s.json)),
       };
     });

@@ -17,13 +17,14 @@ const DETAIL = (no, over = {}) => ({
   lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 7, image: '/img/h.jpg' }, { name: 'Cap', sku: 'CP-02', colorName: '', size: 'OS', quantity: 1, image: 'javascript:alert(1)' }], ...over,
 });
 const COUNTRIES = [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }];
-const IDS = { type: 'select', headCount: 'span', status: 'select', search: 'input', reload: 'button', printSel: 'button', counter: 'span', rows: 'tbody', msg: 'div', panel: 'div', pTitle: 'h2', pClose: 'button', pMsg: 'div', pBody: 'div', all: 'input' };
+const IDS = { type: 'select', headCount: 'span', status: 'select', search: 'input', reload: 'button', printSel: 'button', csv: 'button', counter: 'span', rows: 'tbody', msg: 'div', panel: 'div', pTitle: 'h2', pClose: 'button', pMsg: 'div', pBody: 'div', all: 'input' };
 
-async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'javascript:alert(1)' } })], detail, post = {}, search = '' } = {}) {
+async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'javascript:alert(1)' } })], detail, post = {}, search = '', exportRes } = {}) {
   const calls = [];
   const opened = [];
   const routes = (url, method, body) => {
     calls.push({ url, method, body });
+    if (url.startsWith('/api/admin/shipping-orders-export')) return exportRes ? exportRes(url) : J({ ok: true });
     if (url.startsWith('/api/admin/shipping-orders?orderNo=')) return J({ order: (detail || DETAIL)(decodeURIComponent(url.split('=')[1])), countries: COUNTRIES });
     if (url.startsWith('/api/admin/shipping-orders?')) return J({ orders: list, counts: { open: 1, shipped: 1, delivered: 0, cancelled: 0 }, openCount: 4, countries: COUNTRIES });
     if (method === 'POST') return (post[url] || (() => J({ ok: true, changed: ['city'] })))(body);
@@ -32,6 +33,10 @@ async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: '
   const b = boot({ page: 'admin', files: ['admin/admin-thumb.js'], routes, search, globals: { AdminAuth: { require: (o) => o.onReady({ username: 'ops' }), requireLogin() {} }, confirm: () => true } });
   b.sandbox.open = (...a) => { opened.push(a); return null; };
   b.sandbox.window.open = b.sandbox.open;
+  const blobs = [], anchors = [];
+  b.sandbox.URL = { createObjectURL: (blob) => { blobs.push(blob); return 'blob:test/1'; }, revokeObjectURL() {} };
+  const mkEl = b.doc.createElement;
+  b.doc.createElement = (tag) => { const el = mkEl(tag); if (tag === 'a') { el.click = () => anchors.push({ href: el.getAttribute('href'), download: el.getAttribute('download') }); anchors.length; } return el; };
   const main = b.doc.createElement('main');
   const made = {};
   for (const [id, tag] of Object.entries(IDS)) { const el = b.doc.createElement(tag); el.setAttribute('id', id); if (id === 'panel') el.className = 'card hidden'; if (id === 'status') el.value = 'open'; if (id === 'type') el.value = 'all'; made[id] = el; }
@@ -39,7 +44,7 @@ async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: '
   b.doc.body.appendChild(main);
   vm.runInContext(src('admin/admin-shipping-orders.js'), b.sandbox, { filename: 'admin-shipping-orders.js' });
   await flush();
-  Object.assign(b, { calls, opened, byId: (id) => b.doc.getElementById(id) });
+  Object.assign(b, { calls, opened, blobs, anchors, byId: (id) => b.doc.getElementById(id) });
   return b;
 }
 
@@ -242,4 +247,57 @@ test('merged page: Type and status filters are sent together, and Mark delivered
     click(buttonsWithText(panel, /Mark delivered/)[0]); await flush();
     assert.deepEqual(page.calls.find((c) => c.url === '/api/admin/orders' && c.method === 'POST').body, { orderNo: no, status: 'delivered', expectedStatus: status });
   }
+});
+
+const csvRes = (headers = {}) => () => ({ status: 200, blob: 'BLOB', headers: { 'Content-Disposition': 'attachment; filename="shipping-orders-2026-12-13.csv"', 'X-Export-Orders': '2', 'X-Export-Rows': '5', 'X-Export-Truncated': '0', ...headers } });
+test('Download CSV with nothing ticked: asks for the current filters, then downloads the file', async () => {
+  const b = await openPage({ exportRes: csvRes() });
+  const btn = b.byId('csv');
+  assert.equal(text(btn), 'Download CSV');
+  assert.equal(btn.disabled, false);
+  b.byId('status').value = 'shipped'; b.byId('type').value = 'personal'; b.byId('search').value = ' rita & co ';
+  click(btn); await flush();
+  const call = b.calls.find((c) => c.url.startsWith('/api/admin/shipping-orders-export'));
+  assert.equal(call.method, 'GET');
+  assert.equal(call.url, '/api/admin/shipping-orders-export?status=shipped&type=personal&q=rita%20%26%20co');
+  assert.deepEqual(b.anchors, [{ href: 'blob:test/1', download: 'shipping-orders-2026-12-13.csv' }]);
+  assert.match(text(b.byId('msg')), /CSV downloaded: 2 orders, 5 rows\./);
+  assert.ok(!b.byId('msg').classList.contains('err'));
+  assert.equal(btn.disabled, false);
+});
+test('Download CSV with orders ticked: only those numbers are asked for, the label counts them, the select-all box ticks every visible row', async () => {
+  const b = await openPage({ exportRes: csvRes() });
+  const boxes = b.byId('rows').querySelectorAll('input');
+  boxes[1].checked = true; fire(boxes[1], 'change');
+  assert.equal(text(b.byId('csv')), 'Download CSV (1 ticked)');
+  click(b.byId('csv')); await flush();
+  assert.equal(b.calls.filter((c) => c.url.startsWith('/api/admin/shipping-orders-export')).pop().url, '/api/admin/shipping-orders-export?orderNos=RDM-00001');
+  b.byId('all').checked = true; fire(b.byId('all'), 'change');
+  assert.equal(text(b.byId('csv')), 'Download CSV (2 ticked)');
+  click(b.byId('csv')); await flush();
+  assert.equal(b.calls.filter((c) => c.url.startsWith('/api/admin/shipping-orders-export')).pop().url, '/api/admin/shipping-orders-export?orderNos=RDM-00001%2CRDM-00002');
+  b.byId('all').checked = false; fire(b.byId('all'), 'change');
+  assert.equal(text(b.byId('csv')), 'Download CSV');
+});
+test('Download CSV: more than 200 ticked is refused by the button; a cut export says so; errors are shown and nothing is downloaded', async () => {
+  const many = Array.from({ length: 201 }, (_, i) => ROW(`RDM-${String(10000 + i)}`));
+  const big = await openPage({ list: many, exportRes: csvRes() });
+  big.byId('all').checked = true; fire(big.byId('all'), 'change');
+  assert.equal(big.byId('csv').disabled, true);
+  assert.match(text(big.byId('csv')), /at most 200/);
+  const cut = await openPage({ exportRes: csvRes({ 'X-Export-Truncated': '1', 'X-Export-Orders': '1000', 'X-Export-Rows': '2400' }) });
+  click(cut.byId('csv')); await flush();
+  assert.match(text(cut.byId('msg')), /1000 orders, 2400 rows\. Only the newest 1000 orders were exported\. Narrow the filters/);
+  const limited = await openPage({ exportRes: () => J({ error: 'Too many exports. Please wait a minute.' }, 429) });
+  click(limited.byId('csv')); await flush();
+  assert.equal(text(limited.byId('msg')), 'Too many exports. Please wait a minute.');
+  assert.ok(limited.byId('msg').classList.contains('err'));
+  assert.equal(limited.anchors.length, 0);
+  assert.equal(limited.byId('csv').disabled, false, 'the button works again');
+});
+test('the page has the Download CSV button and the script writes nothing from the server as HTML', () => {
+  assert.match(file('shipping-orders.html'), /id="csv"[^>]*>Download CSV</);
+  const code = file('admin-shipping-orders.js').replace(/\/\*[\s\S]*?\*\//, '');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write/.test(code));
+  assert.match(code, /shipping-orders-export/);
 });

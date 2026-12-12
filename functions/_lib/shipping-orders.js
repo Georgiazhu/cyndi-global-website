@@ -391,11 +391,11 @@ export async function listShippingStock(db, clientId) {
   return [...byProduct.values()];
 }
 
-const SHIPMENT_SUB = `(SELECT carrier FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id DESC LIMIT 1) AS carrier,
+export const SHIPMENT_SUB = `(SELECT carrier FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id DESC LIMIT 1) AS carrier,
   (SELECT tracking_no FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id DESC LIMIT 1) AS tracking_no,
   (SELECT tracking_url FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id DESC LIMIT 1) AS tracking_url`;
 // shipments (migration 0012) may not exist on a fresh install: retry without it.
-async function withShipments(db, build) {
+export async function withShipments(db, build) {
   try { return await build(true); } catch (e) {
     if (/no such table: shipments/i.test(String(e?.message || e))) return build(false);
     throw e;
@@ -462,7 +462,7 @@ function detailOf(r, edited) {
     lines, editedByCyndi: !!edited,
   };
 }
-const DETAIL_COLS = `o.order_no, o.created_at, o.status, o.item_count, o.items_json, o.notes, o.client_ref, o.client_id, o.shipping_name, o.shipping_phone,
+export const DETAIL_COLS = `o.order_no, o.created_at, o.status, o.item_count, o.items_json, o.notes, o.client_ref, o.client_id, o.shipping_name, o.shipping_phone,
   o.shipping_country_code, o.shipping_state, o.shipping_city, o.shipping_postal_code, o.shipping_address_line1, o.shipping_address_line2`;
 async function wasEdited(db, orderNo) {
   const r = await db.prepare(`SELECT 1 AS n FROM audit_log WHERE entity = 'redemption_order' AND entity_id = ?1 AND action = 'shipping.edit' LIMIT 1`).bind(orderNo).first();
@@ -496,6 +496,8 @@ const STATUS_GROUPS = Object.freeze({
  */
 export async function adminListShippingOrders(db, opts = {}) {
   await ensureShippingOrderSchema(db);
+  // opts.limit (the CSV export asks for more) is optional; without it the list stays at 200.
+  const cap = Number.isInteger(opts.limit) && opts.limit > 0 ? Math.min(opts.limit, 5000) : SHIPPING_LIMITS.maxOrders;
   const type = opts.type === 'all' || Object.prototype.hasOwnProperty.call(ADMIN_ORDER_TYPES, opts.type) ? opts.type : 'shipping';
   const sources = type === 'all' ? Object.values(ADMIN_ORDER_TYPES).map((t) => t.source) : [ADMIN_ORDER_TYPES[type].source];
   const where = [`o.source_type IN (${sources.map((x) => `'${x}'`).join(',')})`, 'COALESCE(o.is_test, 0) = 0',
@@ -513,7 +515,7 @@ export async function adminListShippingOrders(db, opts = {}) {
   const res = await withShipments(db, (withShip) => db.prepare(`SELECT o.order_no, o.created_at, o.status, o.item_count, o.client_id, o.shipping_name, o.shipping_city,
       o.shipping_country_code, o.client_ref, o.source_type, c.name AS client_name${withShip ? `, ${SHIPMENT_SUB}` : ''}
     FROM orders o LEFT JOIN clients c ON c.id = o.client_id WHERE ${where.join(' AND ')}
-    ORDER BY o.created_at DESC, o.order_no DESC LIMIT ${SHIPPING_LIMITS.maxOrders}`).bind(...binds).all());
+    ORDER BY o.created_at DESC, o.order_no DESC LIMIT ${cap}`).bind(...binds).all());
   const counted = await db.prepare(`SELECT source_type, status, COUNT(*) AS n FROM orders
     WHERE source_type IN ('SHIPPING_ORDER','PERSONAL_LINK','OPEN_PORTAL') AND COALESCE(is_test, 0) = 0 GROUP BY source_type, status`).all();
   const rows = counted.results || [];
