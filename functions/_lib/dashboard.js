@@ -87,6 +87,7 @@ export async function ensureDashboardSchema(db) {
 }
 
 const now = () => new Date().toISOString();
+const LIMITED_ADDRESS_SOURCES = new Set(['PERSONAL_LINK', 'OPEN_PORTAL', 'SHIPPING_ORDER']);
 const day = (v) => String(v || '').slice(0, 10);
 const uid = (user) => String(user?.id ?? '');
 const uname = (user) => user?.display_name || user?.displayName || user?.email || 'Cyndi client';
@@ -359,7 +360,11 @@ export async function loadDashboard(db, user, scope = null) {
       approvalStatus: r.approval_status || 'NOT_REQUIRED',
       fulfilmentStatus: r.fulfilment_status || 'READY_FOR_DISPATCH',
       createdOnBehalf: behalf.has(r.order_no) ? { at: behalf.get(r.order_no).at, for: String(r.customer_name || '') } : null,
-      shipping: r.shipping_name ? {
+      // Orders for a person outside the client (personal link, open link, shipping order): only city and country leave the server in
+      // this payload. The full address is shown on the approval card and the Cyndi pages, never in a list.
+      shipping: r.shipping_name && LIMITED_ADDRESS_SOURCES.has(r.source_type) ? {
+        countryCode: r.shipping_country_code || '', city: r.shipping_city || '',
+      } : r.shipping_name ? {
         name: r.shipping_name, email: r.shipping_email || '', phone: r.shipping_phone || '',
         countryCode: r.shipping_country_code || '', state: r.shipping_state || '',
         city: r.shipping_city || '', postalCode: r.shipping_postal_code || '',
