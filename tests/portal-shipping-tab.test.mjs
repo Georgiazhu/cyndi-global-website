@@ -11,12 +11,12 @@ const EVIL = '<img src=x onerror=alert(1)>';
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
 const URL_API = '/api/portal/shipping-orders';
 const ORDER = { orderNo: 'RDM-00007', created: '2026-12-01', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Rita Example', city: 'Springfield', country: 'US' }, reference: '', shipment: null };
-const SHIPPED = { ...ORDER, orderNo: 'RDM-00006', status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } };
+const SHIPPED = { ...ORDER, orderNo: 'RDM-00006', status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } };
 const BAD = { ...ORDER, orderNo: 'RDM-00005', to: { name: EVIL, city: EVIL, country: 'US' }, shipment: { carrier: EVIL, trackingNo: 'x', trackingUrl: 'javascript:alert(1)' } };
 const SAMPLE = {
   stock: [
-    { productId: 'p1', name: 'Hoodie', sku: 'HD-01', image: '', variants: [{ colorId: 'blk', colorName: 'Black', colorHex: '#000', size: 'S', available: 50 }, { colorId: 'blk', colorName: 'Black', colorHex: '#000', size: 'M', available: 3 }] },
-    { productId: 'p2', name: EVIL, sku: 'CP-02', image: '', variants: [{ colorId: '', colorName: '', size: 'OS', available: 10 }] },
+    { productId: 'p1', name: 'Hoodie', sku: 'HD-01', image: '/img/h.jpg', variants: [{ colorId: 'blk', colorName: 'Black', colorHex: '#000', image: '/img/blk.jpg', size: 'S', available: 50 }, { colorId: 'blk', colorName: 'Black', colorHex: '#000', size: 'M', available: 3 }] },
+    { productId: 'p2', name: EVIL, sku: 'CP-02', image: 'javascript:alert(1)', variants: [{ colorId: '', colorName: '', size: 'OS', available: 10 }] },
   ],
   orders: [ORDER, SHIPPED, BAD], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], limits: { maxLines: 300, maxUnits: 200000 }, canCancel: true,
 };
@@ -30,7 +30,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true } = {}) {
     if (method === 'GET') return state.get();
     return (state[body && body.action] || (() => J({}, 404)))(body);
   };
-  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer } });
+  const b = boot({ page: 'portal', files: ['portal/dashboard/thumb-common.js'], routes: route, globals: { confirm: () => confirmAnswer } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'shipRoot'); section.appendChild(root);
   const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'shipNewBtn'); section.appendChild(newBtn);
@@ -43,7 +43,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true } = {}) {
 const DETAIL = {
   ...ORDER, createdAt: 't', editedByCyndi: true,
   destination: { name: EVIL, phone: '+1 555 0100', countryCode: 'US', state: '', city: 'Springfield', postalCode: '', address1: `1 ${EVIL}`, address2: '', reference: '', note: '' },
-  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 12 }],
+  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', colorHex: '#000', image: '/img/h.jpg', size: 'S', quantity: 12 }],
 };
 const find = (root, sel) => root.querySelector(sel);
 const setValue = (el, v) => { el.value = v; fire(el, 'input'); fire(el, 'change'); };
@@ -59,7 +59,7 @@ test('the screen reads once when the Requisitions tab is active and lists the or
   const rows = b.root.querySelectorAll('tbody tr');
   assert.equal(rows.length, 3);
   assert.match(text(rows[0]), /RDM-00007.*Rita Example.*Springfield, US.*12.*Pending Cyndi/);
-  assert.match(text(rows[1]), /Completed.*TestCarrier TRK1/);
+  assert.match(text(rows[1]), /Shipped.*TestCarrier TRK1/);
   // hostile name, city and carrier stay text; a javascript: tracking link is not a link
   assert.ok(text(rows[2]).includes(EVIL));
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'no element was created from a server value');
@@ -87,7 +87,7 @@ test('three steps: products, destination, review; preview and create carry the l
     },
   });
   click(b.newBtn); await flush();
-  assert.match(text(b.root), /1\. Products/);
+  assert.match(text(b.root), /Products \(current step\)/);
   assert.match(text(b.root), /50 available/);
   const next = () => buttonsWithText(b.root, /^Next/)[0];
   assert.equal(next().disabled, true, 'no product chosen yet');
@@ -96,18 +96,20 @@ test('three steps: products, destination, review; preview and create carry the l
   assert.equal(m.value, '3', 'a quantity is capped at the available stock');
   assert.match(text(find(b.root, '[data-total]')), /3 line\(s\), 10 unit\(s\)/);
   click(next()); await flush();
-  assert.match(text(b.root), /2\. Destination/);
-  // required fields
-  click(next()); await flush();
-  assert.match(text(b.root), /Contact name is required/);
+  assert.match(text(b.root), /Destination \(current step\)/);
+  // required fields: Next stays disabled until they are filled
+  assert.equal(next().disabled, true);
+  fillDestination(b.root, { name: '' });
+  assert.equal(next().disabled, true, 'a required field is empty');
   fillDestination(b.root);
+  assert.equal(next().disabled, false);
   click(next()); await flush();
   const pre = b.api.find((c) => c.method === 'POST' && c.body.action === 'preview');
   assert.ok(pre, 'preview was asked');
   assert.deepEqual(pre.body.lines, [{ productId: 'p1', colorId: 'blk', size: 'S', quantity: 5 }, { productId: 'p1', colorId: 'blk', size: 'M', quantity: 3 }, { productId: 'p2', colorId: '', size: 'OS', quantity: 2 }]);
   assert.equal(pre.body.destination.name, 'Rita Example');
   assert.equal(pre.body.destination.countryCode, 'US');
-  assert.match(text(b.root), /3\. Review/);
+  assert.match(text(b.root), /Review \(current step\)/);
   assert.match(text(b.root), /some carriers need one/);
   click(buttonsWithText(b.root, /Generate shipping order/)[0]); await flush();
   const made = b.api.find((c) => c.method === 'POST' && c.body.action === 'create');
@@ -115,10 +117,8 @@ test('three steps: products, destination, review; preview and create carry the l
   assert.deepEqual(made.body.lines, pre.body.lines);
   assert.match(text(b.root), /RDM-00008.*created.*pending cyndi/i);
   assert.equal(b.api.filter((c) => c.method === 'GET' && !c.url.includes('orderNo')).length, 2, 'the list was read again');
-  // "Create another with the same products" starts a new key
-  click(buttonsWithText(b.root, /Create another with the same products/)[0]); await flush();
-  assert.match(text(b.root), /1\. Products/);
-  assert.equal(qtyInputs(b.root)[0].value, '5', 'the quantities are kept');
+  assert.equal(buttonsWithText(b.root, /Create another/).length, 0, 'no repeat button');
+  assert.equal(buttonsWithText(b.root, /New shipping order/).length, 1, 'the list is shown');
 });
 
 test('a shortage on Generate lists the variants, nothing is created, and the quantities are kept', async () => {
@@ -136,7 +136,7 @@ test('a shortage on Generate lists the variants, nothing is created, and the qua
   click(buttonsWithText(b.root, /Generate shipping order/)[0]); await flush();
   assert.match(text(b.root), /Not enough stock. Nothing was created/);
   assert.match(text(b.root), /Hoodie \/ Black \/ S: you asked for 5, 2 available/);
-  assert.match(text(b.root), /1\. Products/);
+  assert.match(text(b.root), /Products \(current step\)/);
   assert.equal(qtyInputs(b.root)[0].value, '5');
 });
 
@@ -151,7 +151,7 @@ test('server field errors send the member back to the destination step with the 
   click(buttonsWithText(b.root, /^Next/)[0]); await flush();
   fillDestination(b.root);
   click(buttonsWithText(b.root, /^Next/)[0]); await flush();
-  assert.match(text(b.root), /2\. Destination/);
+  assert.match(text(b.root), /Destination \(current step\)/);
   assert.match(text(b.root), /Phone is too long/);
 });
 
@@ -161,7 +161,7 @@ test('detail: address and lines as text, "edited by Cyndi" note, Cancel only whi
   assert.ok(b.api.some((c) => c.url === `${URL_API}?orderNo=RDM-00007`));
   assert.match(text(b.root), /Cyndi corrected the destination/);
   assert.ok(text(b.root).includes(EVIL));
-  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.deepEqual(allNodes(b.root).filter((n) => n.tag === 'img').map((n) => n.getAttribute('src')), ['/img/h.jpg'], 'only the line picture, never an element made from text');
   click(buttonsWithText(b.root, /Cancel this order/)[0]); await flush();
   const posted = b.api.find((c) => c.method === 'POST' && c.body.action === 'cancel');
   assert.deepEqual(posted.body, { action: 'cancel', orderNo: 'RDM-00007' });
@@ -174,12 +174,19 @@ test('detail: address and lines as text, "edited by Cyndi" note, Cancel only whi
   const noRight = await open({ routes: { get: () => J({ ...SAMPLE, canCancel: false }) } });
   click(buttonsWithText(noRight.root, /^View$/)[0]); await flush();
   assert.equal(buttonsWithText(noRight.root, /Cancel this order/).length, 0);
-  const shipped = await open({ routes: { detail: () => J({ order: { ...DETAIL, status: 'shipped', statusWord: 'Completed', shipment: SHIPPED.shipment } }) } });
+  const shipped = await open({ routes: { detail: () => J({ order: { ...DETAIL, status: 'shipped', statusWord: 'Shipped', shipment: SHIPPED.shipment } }) } });
   click(buttonsWithText(shipped.root, /^View$/)[0]); await flush();
   assert.equal(buttonsWithText(shipped.root, /Cancel this order/).length, 0);
   assert.match(text(shipped.root), /TestCarrier TRK1/);
 });
 
+test('the list shows each client status word with its pill style (Delivered is ok, Shipped is info, Closed is grey)', async () => {
+  const words = [['processing', 'Pending Cyndi', 'wait'], ['shipped', 'Shipped', 'company'], ['in_transit', 'Shipped', 'company'], ['delivered', 'Delivered', 'ok'], ['cancelled', 'Closed', 'tb-muted']];
+  const b = await open({ routes: { get: () => J({ ...SAMPLE, orders: words.map(([status, statusWord], i) => ({ ...ORDER, orderNo: `RDM-0001${i}`, status, statusWord })) }) } });
+  const pills = allNodes(b.root).filter((n) => n.className && /\bpill\b/.test(n.className));
+  assert.deepEqual(pills.map((n) => [text(n), n.className.replace('pill', '').trim()]), words.map(([, w, c]) => [w, c]));
+  assert.ok(!text(b.root).includes('Completed'));
+});
 test('static: no innerHTML, no inline handlers, text only; the page wiring, the card text, the styles and the preview sample', () => {
   const dir = new URL('../product-showcase/public/portal/dashboard/', import.meta.url);
   const code = readFileSync(new URL('shipping-tab.js', dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
@@ -194,9 +201,70 @@ test('static: no innerHTML, no inline handlers, text only; the page wiring, the 
   assert.match(page, /id="shipNewBtn"/);
   assert.ok(!page.includes('startBulkPortal') && !page.includes('Create purchase order'));
   const css = readFileSync(new URL('tabs.css', dir), 'utf8');
-  for (const sel of ['#shipRoot .ship-table', '#shipRoot .ship-qty']) assert.ok(css.includes(sel), sel);
+  assert.ok(!code.includes('ship-steps'), 'the project stepper classes are used');
+  assert.ok(page.indexOf('thumb-common.js') < page.indexOf('inventory-tab.js') && page.indexOf('thumb-common.js') < page.indexOf('shipping-tab.js'));
+  for (const sel of ['#shipRoot .ship-table', '#shipRoot .ship-qty', '.cy-thumb']) assert.ok(css.includes(sel), sel);
   const preview = readFileSync(new URL('preview-data.js', dir), 'utf8');
   assert.match(preview, /path === '\/api\/portal\/shipping-orders'/);
   // no price anywhere on the screen
   for (const word of ['price', 'money', '$']) assert.ok(!code.toLowerCase().includes(word), word);
+});
+
+test('the picker rows show thumbnail, name, SKU, colour swatch, size and availability; a failing or unsafe picture falls back to a placeholder', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const rows = b.root.querySelectorAll('label.ship-variant');
+  assert.equal(rows.length, 3);
+  const first = text(rows[0]);
+  assert.match(first, /Hoodie.*HD-01.*Black.*S.*50 available/);
+  const img = (r) => allNodes(r).filter((n) => n.tag === 'img');
+  assert.equal(img(rows[0])[0].getAttribute('src'), '/img/blk.jpg', 'the colour picture comes first');
+  assert.equal(img(rows[0])[0].getAttribute('alt'), '');
+  assert.equal(img(rows[1])[0].getAttribute('src'), '/img/h.jpg', 'no colour picture: the product picture');
+  assert.equal(img(rows[2]).length, 0, 'javascript: is never a picture');
+  assert.ok(rows[2].querySelector('.cy-thumb-empty'));
+  assert.ok(rows[0].querySelector('.ps-swatch'));
+  assert.equal(rows[0].querySelector('.ps-swatch').style.backgroundColor, '#000');
+  fire(img(rows[0])[0], 'error');
+  assert.equal(img(rows[0])[0].getAttribute('src'), '/img/h.jpg', 'a failing colour picture falls through to the product picture');
+  fire(img(rows[0])[0], 'error');
+  assert.equal(img(rows[0]).length, 0);
+  assert.ok(rows[0].querySelector('.cy-thumb-empty'));
+  // search keeps the same rows
+  setValue(find(b.root, 'input.ship-search'), 'cp-02');
+  assert.equal(b.root.querySelectorAll('label.ship-variant').length, 1);
+});
+test('the step view is the project stepper: states, check icon, only done steps are links, a summary line', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const items = () => b.root.querySelectorAll('ol.ps-stepper li');
+  assert.equal(items().length, 3);
+  assert.match(text(items()[0]), /1Products \(current step\)/);
+  assert.ok(items()[0].querySelector('.ps-current'));
+  assert.ok(items()[1].querySelector('.ps-locked') && items()[2].querySelector('.ps-locked'));
+  assert.equal(b.root.querySelectorAll('ol.ps-stepper a').length, 0, 'nothing to go back to yet');
+  assert.equal(text(find(b.root, '.ship-summary')), '');
+  const [s, m] = qtyInputs(b.root);
+  setValue(s, '5'); setValue(m, '2');
+  assert.equal(text(find(b.root, '.ship-summary')), '1 product, 7 units');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  assert.ok(items()[0].querySelector('.ps-done'));
+  assert.match(text(items()[0]), /^✓Products \(done\)/);
+  assert.ok(items()[1].querySelector('.ps-current'));
+  assert.equal(b.root.querySelectorAll('ol.ps-stepper a').length, 1);
+  assert.equal(text(find(b.root, '.ship-summary')), '1 product, 7 units');
+  fillDestination(b.root, { city: 'Shelbyville' });
+  click(b.root.querySelector('ol.ps-stepper a')); await flush();
+  assert.ok(items()[0].querySelector('.ps-current'));
+  assert.equal(qtyInputs(b.root)[0].value, '5', 'going back keeps the quantities');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  assert.equal(find(b.root, '#ship-f-city').value, 'Shelbyville', 'and the destination');
+});
+test('the order detail shows a thumbnail per line', async () => {
+  const b = await open();
+  click(buttonsWithText(b.root, /^View$/)[0]); await flush();
+  const imgs = allNodes(b.root).filter((n) => n.tag === 'img');
+  assert.equal(imgs.length, 1);
+  assert.equal(imgs[0].getAttribute('src'), '/img/h.jpg');
+  assert.ok(b.root.querySelector('.ps-swatch'));
 });

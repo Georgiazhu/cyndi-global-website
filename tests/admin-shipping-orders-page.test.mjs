@@ -14,22 +14,22 @@ const ROW = (no, over = {}) => ({ orderNo: no, type: 'shipping', typeLabel: 'Shi
 const DETAIL = (no, over = {}) => ({
   ...ROW(no), editedByCyndi: false,
   destination: { name: 'Rita Example', phone: '+1 555 0100', countryCode: 'US', state: '', city: 'Springfield', postalCode: '', address1: `1 ${EVIL}`, address2: '', reference: 'GIFT-7', note: '' },
-  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 7 }], ...over,
+  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 7, image: '/img/h.jpg' }, { name: 'Cap', sku: 'CP-02', colorName: '', size: 'OS', quantity: 1, image: 'javascript:alert(1)' }], ...over,
 });
 const COUNTRIES = [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }];
 const IDS = { type: 'select', headCount: 'span', status: 'select', search: 'input', reload: 'button', printSel: 'button', counter: 'span', rows: 'tbody', msg: 'div', panel: 'div', pTitle: 'h2', pClose: 'button', pMsg: 'div', pBody: 'div', all: 'input' };
 
-async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'javascript:alert(1)' } })], detail, post = {}, search = '' } = {}) {
+async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'javascript:alert(1)' } })], detail, post = {}, search = '' } = {}) {
   const calls = [];
   const opened = [];
   const routes = (url, method, body) => {
     calls.push({ url, method, body });
     if (url.startsWith('/api/admin/shipping-orders?orderNo=')) return J({ order: (detail || DETAIL)(decodeURIComponent(url.split('=')[1])), countries: COUNTRIES });
-    if (url.startsWith('/api/admin/shipping-orders?')) return J({ orders: list, counts: { open: 1, shipped: 1, cancelled: 0 }, openCount: 4, countries: COUNTRIES });
+    if (url.startsWith('/api/admin/shipping-orders?')) return J({ orders: list, counts: { open: 1, shipped: 1, delivered: 0, cancelled: 0 }, openCount: 4, countries: COUNTRIES });
     if (method === 'POST') return (post[url] || (() => J({ ok: true, changed: ['city'] })))(body);
     return undefined;
   };
-  const b = boot({ page: 'admin', files: [], routes, search, globals: { AdminAuth: { require: (o) => o.onReady({ username: 'ops' }), requireLogin() {} }, confirm: () => true } });
+  const b = boot({ page: 'admin', files: ['admin/admin-thumb.js'], routes, search, globals: { AdminAuth: { require: (o) => o.onReady({ username: 'ops' }), requireLogin() {} }, confirm: () => true } });
   b.sandbox.open = (...a) => { opened.push(a); return null; };
   b.sandbox.window.open = b.sandbox.open;
   const main = b.doc.createElement('main');
@@ -46,7 +46,7 @@ async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: '
 test('the list: counters, rows as text, a javascript: tracking link is plain text, nothing is selected at first', async () => {
   const b = await openPage();
   assert.equal(b.calls[0].url, '/api/admin/shipping-orders?status=open&type=all&q=');
-  assert.equal(text(b.byId('counter')), '1 open, 1 shipped');
+  assert.equal(text(b.byId('counter')), '1 open, 1 shipped, 0 delivered');
   assert.equal(text(b.byId('headCount')), '4 open', 'the open count of every type is in the page header');
   const rows = b.byId('rows').querySelectorAll('tr');
   assert.equal(rows.length, 2);
@@ -72,7 +72,11 @@ test('open an order: items and address are text; edit saves only through updateD
   const panel = b.byId('panel');
   assert.ok(!panel.classList.contains('hidden'));
   assert.ok(text(panel).includes(EVIL));
-  assert.equal(allNodes(panel).filter((n) => n.tag === 'img').length, 0);
+  const pimgs = allNodes(panel).filter((n) => n.tag === 'img');
+  assert.deepEqual(pimgs.map((n) => [n.getAttribute('src'), n.getAttribute('alt')]), [['/img/h.jpg', '']], 'one safe thumbnail, empty alt; javascript: is not a picture');
+  assert.equal(panel.querySelectorAll('.line-thumb-empty').length, 1);
+  fire(pimgs[0], 'error');
+  assert.equal(allNodes(panel).filter((n) => n.tag === 'img').length, 0, 'a failing picture leaves the placeholder');
   const city = allNodes(panel).filter((n) => n.tag === 'input' && n.value === 'Springfield')[0];
   city.value = 'Shelbyville'; fire(city, 'input');
   click(buttonsWithText(panel, /Save destination/)[0]); await flush();
@@ -96,7 +100,7 @@ test('cancel uses the existing status route and asks first; a shipped order cann
   click(buttonsWithText(b.byId('panel'), /Cancel order/)[0]); await flush();
   const cancel = b.calls.find((c) => c.url === '/api/admin/orders' && c.method === 'POST');
   assert.deepEqual(cancel.body, { orderNo: 'RDM-00002', status: 'cancelled', expectedStatus: 'processing' });
-  const done = await openPage({ detail: (no) => DETAIL(no, { status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } }) });
+  const done = await openPage({ detail: (no) => DETAIL(no, { status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } }) });
   click(buttonsWithText(done.byId('rows'), /^Open$/)[0]); await flush();
   const panel = done.byId('panel');
   assert.equal(buttonsWithText(panel, /Mark as shipped|Cancel order/).length, 0);
@@ -105,6 +109,33 @@ test('cancel uses the existing status route and asks first; a shipped order cann
   assert.equal(allNodes(panel).filter((n) => n.tag === 'a').map((a) => a.getAttribute('href')).join(), 'https://track.example.test/TRK1');
 });
 
+test('Mark delivered: offered for shipped and in-transit orders only, asks first, uses the existing status route; the pill shows the real status', async () => {
+  for (const status of ['shipped', 'in_transit']) {
+    const b = await openPage({ detail: (no) => DETAIL(no, { status, statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: '' } }) });
+    click(buttonsWithText(b.byId('rows'), /^Open$/)[0]); await flush();
+    let asked = '';
+    b.sandbox.window.confirm = (m) => { asked = m; return true; };
+    click(buttonsWithText(b.byId('panel'), /Mark delivered/)[0]); await flush();
+    assert.match(asked, /RDM-00002/);
+    assert.deepEqual(b.calls.find((c) => c.url === '/api/admin/orders' && c.method === 'POST').body, { orderNo: 'RDM-00002', status: 'delivered', expectedStatus: status });
+    assert.ok(b.calls.filter((c) => c.url === '/api/admin/shipping-orders?orderNo=RDM-00002').length >= 2, 'the order is read again');
+  }
+  const declined = await openPage({ detail: (no) => DETAIL(no, { status: 'shipped', statusWord: 'Shipped' }) });
+  click(buttonsWithText(declined.byId('rows'), /^Open$/)[0]); await flush();
+  declined.sandbox.window.confirm = () => false;
+  click(buttonsWithText(declined.byId('panel'), /Mark delivered/)[0]); await flush();
+  assert.equal(declined.calls.filter((c) => c.method === 'POST').length, 0);
+  for (const status of ['processing', 'cancelled', 'delivered']) {
+    const b = await openPage({ detail: (no) => DETAIL(no, { status }) });
+    click(buttonsWithText(b.byId('rows'), /^Open$/)[0]); await flush();
+    assert.equal(buttonsWithText(b.byId('panel'), /Mark delivered/).length, 0, status);
+  }
+  const labels = await openPage({ list: ['processing', 'shipped', 'in_transit', 'delivered', 'cancelled'].map((status, i) => ROW(`RDM-0002${i}`, { status })) });
+  const pills = allNodes(labels.byId('rows')).filter((n) => /\bpill\b/.test(n.className || '')).map((n) => text(n));
+  assert.deepEqual(pills, ['Open', 'Shipped', 'In transit', 'Delivered', 'Cancelled']);
+  const html = file('shipping-orders.html');
+  assert.match(html, /<option value="delivered">Delivered<\/option>/);
+});
 test('an error from the server is shown in the panel and the order stays as it was', async () => {
   const b = await openPage({ post: { '/api/admin/shipping-orders': () => J({ error: 'x', code: 'NOT_EDITABLE', details: undefined }, 409) } });
   click(buttonsWithText(b.byId('rows'), /^Open$/)[0]); await flush();
@@ -124,6 +155,8 @@ test('static: the pages use text only, the print page is A4 with no prices, the 
   assert.match(print, /@page\{size:A4/);
   assert.match(print, /@media print/);
   assert.match(print, /Print \/ Save as PDF/);
+  assert.match(print, /admin-thumb\.js/);
+  assert.match(print, /\.line-thumb\{[^}]*print-color-adjust:exact/);
   const printJs = file('shipping-order-print.js');
   for (const label of ['Cyndi Global, Shipping order', 'Ship to', 'Items', 'Total units', 'Carrier', 'Tracking number', 'Packed by']) assert.ok(printJs.includes(label), label);
   assert.ok(!/price|lineTotal/i.test(printJs.replace(/\/\*[\s\S]*?\*\//g, '')), 'no prices on the printed order');
@@ -136,7 +169,7 @@ test('static: the pages use text only, the print page is A4 with no prices, the 
 });
 
 test('the print page draws every order with the shared helper, hostile text stays text', async () => {
-  const b = boot({ page: 'admin', files: [], search: '?no=RDM-00002,RDM-00001,bad', routes: (url) => {
+  const b = boot({ page: 'admin', files: ['admin/admin-thumb.js'], search: '?no=RDM-00002,RDM-00001,bad', routes: (url) => {
     if (!url.startsWith('/api/admin/shipping-orders?orderNos=')) return undefined;
     assert.equal(url, '/api/admin/shipping-orders?orderNos=RDM-00002%2CRDM-00001');
     return J({ orders: [DETAIL('RDM-00002'), DETAIL('RDM-00001')], countries: COUNTRIES });
@@ -146,8 +179,12 @@ test('the print page draws every order with the shared helper, hostile text stay
   await flush();
   const sheets = b.doc.getElementById('sheets').querySelectorAll('section');
   assert.equal(sheets.length, 2);
-  assert.match(text(sheets[0]), /Cyndi Global, Shipping order.*RDM-00002.*Ship to.*Rita Example.*United States.*Items.*Total units7/);
+  assert.match(text(sheets[0]), /Cyndi Global, Shipping order.*RDM-00002.*Ship to.*Rita Example.*United States.*Items.*Total units8/);
   assert.ok(text(sheets[0]).includes(EVIL));
+  const simgs = allNodes(sheets[0]).filter((n) => n.tag === 'img');
+  assert.deepEqual(simgs.map((n) => [n.getAttribute('src'), n.getAttribute('alt')]), [['/img/h.jpg', '']]);
+  assert.equal(sheets[0].querySelectorAll('.line-thumb').length, 2, 'every line has a thumbnail box, a placeholder when there is no picture');
+  fire(simgs[0], 'error');
   assert.equal(allNodes(sheets[0]).filter((n) => n.tag === 'img').length, 0);
   assert.match(text(b.doc.getElementById('count')), /2 shipping order/);
 });
@@ -188,4 +225,21 @@ test('the print page names the kind of order and copes with an empty phone', asy
   const sheet = text(b.doc.getElementById('sheets').querySelectorAll('section')[0]);
   assert.match(sheet, /Cyndi Global, Personal link.*RDM-00005.*Ship to.*Rita Example/);
   assert.ok(!/undefined|null/.test(sheet));
+});
+test('merged page: Type and status filters are sent together, and Mark delivered works for a shipped personal link and an open link but edits stay off', async () => {
+  const list = [ROW('RDM-00009', { type: 'personal', typeLabel: 'Personal link', status: 'shipped', statusWord: 'Shipped' }), ROW('RDM-00008', { type: 'open', typeLabel: 'Open link', status: 'in_transit', statusWord: 'Shipped' })];
+  const detail = (no) => DETAIL(no, { type: no === 'RDM-00009' ? 'personal' : 'open', typeLabel: no === 'RDM-00009' ? 'Personal link' : 'Open link', editable: false, status: no === 'RDM-00009' ? 'shipped' : 'in_transit', shipment: null });
+  const b = await openPage({ list, detail });
+  b.byId('type').value = 'personal'; b.byId('status').value = 'delivered';
+  fire(b.byId('status'), 'change'); await flush();
+  assert.equal(b.calls[b.calls.length - 1].url, '/api/admin/shipping-orders?status=delivered&type=personal&q=');
+  for (const [no, status] of [['RDM-00009', 'shipped'], ['RDM-00008', 'in_transit']]) {
+    const page = await openPage({ list, detail });
+    const row = page.byId('rows').querySelectorAll('tr').find((r) => text(r).includes(no));
+    click(buttonsWithText(row, /Shipped/)[0] || buttonsWithText(row, /./)[0]); await flush();
+    const panel = page.byId('panel');
+    assert.ok(buttonsWithText(panel, /Save destination/)[0].disabled, no);
+    click(buttonsWithText(panel, /Mark delivered/)[0]); await flush();
+    assert.deepEqual(page.calls.find((c) => c.url === '/api/admin/orders' && c.method === 'POST').body, { orderNo: no, status: 'delivered', expectedStatus: status });
+  }
 });

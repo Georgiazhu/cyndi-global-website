@@ -364,13 +364,13 @@ test('ship updates the progress the client and Cyndi see; the tracking link must
   const w = await shippingWorld();
   const { orderNo } = await created(w);
   const open = await jsonOf(await w.adminList());
-  assert.deepEqual(open.counts, { open: 1, shipped: 0, cancelled: 0 });
+  assert.deepEqual(open.counts, { open: 1, shipped: 0, delivered: 0, cancelled: 0 });
   assert.equal((await w.ship(orderNo, { trackingUrl: 'https://track.example.test/T1' })).status, 200);
   const row = (await jsonOf(await w.list())).orders[0];
   assert.equal(row.status, 'shipped');
-  assert.equal(row.statusWord, 'Completed');
+  assert.equal(row.statusWord, 'Shipped');
   assert.deepEqual(row.shipment, { carrier: 'TestCarrier', trackingNo: 'TRK123', trackingUrl: 'https://track.example.test/T1' });
-  assert.deepEqual((await jsonOf(await w.adminList())).counts, { open: 0, shipped: 1, cancelled: 0 });
+  assert.deepEqual((await jsonOf(await w.adminList())).counts, { open: 0, shipped: 1, delivered: 0, cancelled: 0 });
   assert.equal((await jsonOf(await w.adminList('?status=shipped'))).orders[0].shipment.carrier, 'TestCarrier');
   assert.equal(w.order(orderNo).fulfilment_status, 'ON_THE_WAY');
   // a stored non-http link is never handed to the page
@@ -410,7 +410,56 @@ test('the old dashboard payload no longer carries shipping orders (and their add
 
 test('status words', () => {
   assert.deepEqual(['processing', 'shipped', 'in_transit', 'delivered', 'cancelled'].map(shippingStatusWord),
-    ['Pending Cyndi', 'Completed', 'Completed', 'Completed', 'Closed']);
+    ['Pending Cyndi', 'Shipped', 'Shipped', 'Delivered', 'Closed']);
+});
+test('Mark delivered: allowed from shipped and in transit, refused from processing and cancelled, no stock movement, audit without personal data', async () => {
+  const w = await shippingWorld();
+  const a = (await created(w, [L(HOODIE_S, 5)])).orderNo;
+  const b = (await created(w, [L(HOODIE_S, 4)])).orderNo;
+  const c = (await created(w, [L(CAP, 2)])).orderNo;
+  assert.equal((await w.adminStatus(a, 'delivered', 'processing')).status, 409, 'refused from processing');
+  assert.equal((await w.ship(a)).status, 200);
+  assert.equal((await w.ship(b)).status, 200);
+  assert.equal((await w.cancel(c)).status, 200);
+  assert.equal((await w.adminStatus(c, 'delivered', 'cancelled')).status, 409, 'refused from cancelled');
+  assert.equal(w.order(c).status, 'cancelled');
+  assert.equal((await w.adminStatus(b, 'in_transit', 'shipped')).status, 200);
+  assert.equal((await jsonOf(await w.detail(b))).order.statusWord, 'Shipped', 'in transit still reads Shipped');
+  const stock = JSON.stringify([w.stock('HD-01-BLK-S'), w.stock('CP-02-OS')]);
+  const ledger = w.count('inventory_movements');
+  const fromShipped = await w.adminStatus(a, 'delivered', 'shipped');
+  assert.equal(fromShipped.status, 200, JSON.stringify(await jsonOf(fromShipped)));
+  assert.equal((await w.adminStatus(b, 'delivered', 'in_transit')).status, 200);
+  assert.equal(w.order(a).status, 'delivered');
+  assert.equal(w.order(a).fulfilment_status, 'DELIVERED');
+  assert.equal(w.order(b).status, 'delivered');
+  assert.equal(JSON.stringify([w.stock('HD-01-BLK-S'), w.stock('CP-02-OS')]), stock, 'delivering never moves stock');
+  assert.equal(w.count('inventory_movements'), ledger);
+  const rows = (await jsonOf(await w.list())).orders;
+  assert.deepEqual(rows.filter((o) => o.orderNo === a || o.orderNo === b).map((o) => o.statusWord), ['Delivered', 'Delivered']);
+  assert.equal((await jsonOf(await w.detail(a))).order.statusWord, 'Delivered');
+  assert.equal((await w.adminStatus(a, 'delivered', 'shipped')).status, 409, 'a second click is refused');
+  const audit = w.sqlite.prepare("SELECT actor_kind, before_json, after_json, note FROM audit_log WHERE entity_id = ? AND action = 'order.status'").all(a);
+  const last = audit.map((r) => [JSON.parse(r.before_json), JSON.parse(r.after_json)]).pop();
+  assert.deepEqual(last, [{ status: 'shipped' }, { status: 'delivered' }]);
+  assert.equal(audit.filter((r) => JSON.parse(r.after_json).status === 'delivered').length, 1, 'one audit row per change');
+  const text = JSON.stringify(w.sqlite.prepare('SELECT * FROM audit_log WHERE entity_id = ?').all(a));
+  for (const pii of PII) assert.ok(!text.includes(pii), pii);
+  // the admin list: the new Delivered filter and counter
+  const list = await jsonOf(await w.adminList('?status=delivered'));
+  assert.deepEqual(list.orders.map((o) => o.orderNo).sort(), [a, b].sort());
+  assert.deepEqual(list.counts, { open: 0, shipped: 0, delivered: 2, cancelled: 1 });
+  assert.equal((await jsonOf(await w.adminList('?status=shipped'))).orders.length, 0);
+  assert.equal((await jsonOf(await w.adminList('?status=all'))).orders.find((o) => o.orderNo === a).status, 'delivered', 'Cyndi sees the internal status');
+});
+test('a client of another company never sees a delivered order', async () => {
+  const w = await shippingWorld();
+  const a = (await created(w, [L(HOODIE_S, 5)])).orderNo;
+  assert.equal((await w.ship(a)).status, 200);
+  assert.equal((await w.adminStatus(a, 'delivered', 'shipped')).status, 200);
+  assert.equal((await jsonOf(await w.detail(a, 'adminB'))).order ?? null, null);
+  assert.equal((await w.detail(a, 'adminB')).status, 404);
+  assert.ok(!(await jsonOf(await w.list('adminB'))).orders.some((o) => o.orderNo === a));
 });
 
 test('Cyndi list and detail: filters, full address, lines', async () => {
@@ -430,7 +479,8 @@ test('Cyndi list and detail: filters, full address, lines', async () => {
   assert.equal(d.destination.address1, '12 Example Street');
   assert.equal(d.destination.phone, '+1 555 0100');
   assert.equal(d.lines.length, 2);
-  assert.deepEqual(d.lines[0], { name: 'Hoodie', sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 5 });
+  assert.deepEqual(d.lines[0], { name: 'Hoodie', sku: 'HD-01', colorName: 'Black', colorHex: '#000', size: 'S', quantity: 5, image: '/img/h.jpg' });
+  assert.ok(!('productId' in d.lines[0]) && !('colorIndex' in d.lines[0]), 'only the picture is added, no ids');
   const print = await jsonOf(await w.adminList(`?orderNos=${a},${b},RDM-77777`));
   assert.deepEqual(print.orders.map((o) => o.orderNo), [a, b]);
   assert.equal((await w.adminList('?orderNo=RDM-77777')).status, 404);

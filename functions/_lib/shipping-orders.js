@@ -67,11 +67,12 @@ const httpUrl = (v) => { try { const u = new URL(String(v || '')); return u.prot
 const parseArray = (raw) => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const cleanText = (v) => String(v).replace(CONTROL_RE, '').trim();
 
-/** The four words the Portal shows (design 2.6). processing = Pending Cyndi; shipped, in transit, delivered = Completed; cancelled = Closed. */
+/** The words the Portal shows (design 2.6). processing = Pending Cyndi; shipped and in transit = Shipped; delivered = Delivered; cancelled = Closed. */
 export function shippingStatusWord(status) {
   const s = String(status || '').toLowerCase();
   if (s === 'processing') return 'Pending Cyndi';
-  if (['shipped', 'in_transit', 'delivered'].includes(s)) return 'Completed';
+  if (s === 'shipped' || s === 'in_transit') return 'Shipped';
+  if (s === 'delivered') return 'Delivered';
   if (s === 'cancelled') return 'Closed';
   return 'Pending Cyndi';
 }
@@ -144,7 +145,7 @@ async function loadOwnedProducts(db, clientId, ids) {
   const out = new Map();
   for (let i = 0; i < ids.length; i += 80) {
     const chunk = ids.slice(i, i + 80);
-    const res = await db.prepare(`SELECT id, sku, name, colors_json FROM showcase_products WHERE client_id = ?1 AND id IN (${marks(chunk.length, 2)})`)
+    const res = await db.prepare(`SELECT id, sku, name, image, colors_json FROM showcase_products WHERE client_id = ?1 AND id IN (${marks(chunk.length, 2)})`)
       .bind(Number(clientId), ...chunk).all();
     for (const r of res.results || []) out.set(String(r.id), r);
   }
@@ -176,6 +177,7 @@ async function resolveShippingLines(db, clientId, lines) {
       colorIndex: colorIndex >= 0 ? colorIndex : null,
       colorName: color?.name ? String(color.name).slice(0, 60) : '',
       colorHex: color?.hex ? String(color.hex).slice(0, 20) : '',
+      image: pickImage(color?.image, p.image),
       stockSku: row?.sku || null,
       available,
       status: !row ? 'unavailable' : l.quantity > available ? 'short' : 'ok',
@@ -183,8 +185,13 @@ async function resolveShippingLines(db, clientId, lines) {
   });
 }
 
+// Thumbnail of a line: the colour's own picture, else the product picture; '' when neither is a text value.
+const pickImage = (colorImage, productImage) => {
+  for (const v of [colorImage, productImage]) if (typeof v === 'string' && v && v.length <= 600) return v;
+  return '';
+};
 const publicLine = (r) => ({
-  n: r.n, productId: r.productId, colorId: r.colorId, size: r.size, name: r.name, colorName: r.colorName,
+  n: r.n, productId: r.productId, colorId: r.colorId, size: r.size, name: r.name, colorName: r.colorName, colorHex: r.colorHex, image: r.image,
   quantity: r.quantity, available: r.available, status: r.status,
 });
 const shortageList = (rows) => rows.filter((r) => r.status !== 'ok').map((r) => ({
@@ -379,7 +386,7 @@ export async function listShippingStock(db, clientId) {
       byProduct.set(r.product_id, p);
     }
     const color = parseArray(r.colors_json).find((c) => c && String(c.id || '') === r.color_id);
-    p.variants.push({ colorId: r.color_id || '', colorName: color?.name || '', colorHex: color?.hex || '', size: r.size || '', available: num(r.available) });
+    p.variants.push({ colorId: r.color_id || '', colorName: color?.name || '', colorHex: color?.hex || '', image: pickImage(color?.image, ''), size: r.size || '', available: num(r.available) });
   }
   return [...byProduct.values()];
 }
@@ -422,9 +429,27 @@ export async function listShippingOrders(db, clientId) {
   return (res.results || []).map(summary);
 }
 
+/** The thumbnail of each line from the company's own product (colour picture first). The ids are then dropped: only the picture is added. */
+async function addLineImages(db, clientId, lines) {
+  const ids = [...new Set(lines.map((l) => l.productId).filter(Boolean))].slice(0, 400);
+  if (ids.length && clientId != null) {
+    try {
+      const products = await loadOwnedProducts(db, clientId, ids);
+      for (const l of lines) {
+        const p = products.get(l.productId);
+        if (!p) continue;
+        const color = l.colorIndex != null ? parseArray(p.colors_json)[l.colorIndex] : null;
+        l.image = pickImage(color?.image, p.image);
+      }
+    } catch (e) { console.error('shipping line images:', String(e?.message || e).slice(0, 120)); }
+  }
+  for (const l of lines) { delete l.productId; delete l.colorIndex; }
+}
 function detailOf(r, edited) {
   const lines = parseArray(r.items_json).map((l) => ({
-    name: String(l?.name || ''), sku: String(l?.sku || ''), colorName: String(l?.colorName || ''), size: String(l?.size || ''), quantity: num(l?.quantity),
+    name: String(l?.name || ''), sku: String(l?.sku || ''), colorName: String(l?.colorName || ''), colorHex: String(l?.colorHex || '').slice(0, 20),
+    size: String(l?.size || ''), quantity: num(l?.quantity), image: '',
+    productId: String(l?.productId || ''), colorIndex: Number.isInteger(l?.colorIndex) ? l.colorIndex : null,
   }));
   return {
     ...summary(r),
@@ -451,17 +476,20 @@ export async function getShippingOrder(db, clientId, orderNoRaw) {
   if (!/^RDM-\d{4,}$/.test(orderNo)) return null;
   const row = await withShipments(db, (withShip) => db.prepare(`SELECT ${DETAIL_COLS}${withShip ? `, ${SHIPMENT_SUB}` : ''} FROM orders o
     WHERE o.order_no = ?1 AND o.client_id = ?2 AND o.source_type = 'SHIPPING_ORDER'`).bind(orderNo, Number(clientId)).first());
-  return row ? detailOf(row, await wasEdited(db, orderNo)) : null;
+  if (!row) return null;
+  const o = detailOf(row, await wasEdited(db, orderNo));
+  await addLineImages(db, row.client_id, o.lines);
+  return o;
 }
 
 // ---------------- Cyndi side ----------------
 
 const STATUS_GROUPS = Object.freeze({
-  open: ['processing'], shipped: ['shipped', 'in_transit', 'delivered'], cancelled: ['cancelled'],
+  open: ['processing'], shipped: ['shipped', 'in_transit'], delivered: ['delivered'], cancelled: ['cancelled'],
 });
 
 /**
- * Newest first, at most 200. opts = { status: open|shipped|cancelled|all, type: shipping|personal|open|all, client, q }.
+ * Newest first, at most 200. opts = { status: open|shipped|delivered|cancelled|all, type: shipping|personal|open|all, client, q }.
  * q matches the order number or the contact name. An omitted type means shipping orders only (the original behaviour); the page asks for
  * "all". Test orders and orders still waiting for the client's approval are never listed: Cyndi cannot ship them.
  * counts cover the chosen type (all clients), openCount covers every type: the number in the page header.
@@ -494,7 +522,7 @@ export async function adminListShippingOrders(db, opts = {}) {
   const perType = Object.fromEntries(Object.entries(ADMIN_ORDER_TYPES).map(([k, v]) => [k, sumOf(STATUS_GROUPS.open, [v.source])]));
   return {
     orders: (res.results || []).map((r) => ({ ...summary(r), clientId: r.client_id ?? null, clientName: r.client_name || '' })),
-    counts: { open: sumOf(STATUS_GROUPS.open, sources), shipped: sumOf(STATUS_GROUPS.shipped, sources), cancelled: sumOf(STATUS_GROUPS.cancelled, sources) },
+    counts: { open: sumOf(STATUS_GROUPS.open, sources), shipped: sumOf(STATUS_GROUPS.shipped, sources), delivered: sumOf(STATUS_GROUPS.delivered, sources), cancelled: sumOf(STATUS_GROUPS.cancelled, sources) },
     openCount: sumOf(STATUS_GROUPS.open, all),
     openByType: perType,
     type,
@@ -511,6 +539,7 @@ export async function adminGetShippingOrder(db, orderNoRaw) {
   const detail = detailOf(row, await wasEdited(db, orderNo));
   // A personal or open link order has no client reference, and its notes hold an internal marker, not a note for Cyndi.
   if (row.source_type !== 'SHIPPING_ORDER') { detail.destination.note = ''; detail.destination.reference = ''; }
+  await addLineImages(db, row.client_id, detail.lines);
   return { ...detail, editable: row.source_type === 'SHIPPING_ORDER', clientId: row.client_id ?? null, clientName: row.client_name || '' };
 }
 

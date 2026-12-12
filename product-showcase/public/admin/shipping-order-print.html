@@ -20,6 +20,9 @@ body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111;background:#f3f4
 .sheet th{background:#f3f4f6;font-size:11px;text-transform:uppercase}
 .sheet td.num,.sheet th.num{text-align:right}
 .shipto{font-size:15px;line-height:1.5}
+.thumb-cell{width:34px;padding:3px 4px!important}
+.line-thumb{display:inline-block;width:28px;height:28px;border:1px solid #bbb;border-radius:3px;background:#f3f4f6;overflow:hidden;vertical-align:middle;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.line-thumb img{width:100%;height:100%;object-fit:cover;display:block}
 .boxes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
 .box{border:1px solid #888;min-height:34px;padding:4px 8px;font-size:11px;color:#555}
 #state{padding:30px;text-align:center;color:#555}
@@ -34,6 +37,7 @@ body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111;background:#f3f4
 <div id="sheets"></div>
 <script src="/admin/admin-auth.js"></script>
 <script src="/admin/admin-shell.js?v=e1"></script>
+<script src="/admin/admin-thumb.js?v=e1"></script>
 <script src="/admin/shipping-order-print.js?v=e1"></script>
 </body>
 </html>

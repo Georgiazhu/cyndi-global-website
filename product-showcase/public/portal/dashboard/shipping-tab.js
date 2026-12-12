@@ -51,6 +51,7 @@
     var b = h('button', Object.assign({ type: 'button', class: 'btn ' + (cls || ''), text: text }, extra || {}));
     return fn ? on(b, 'click', fn) : b;
   }
+  var TH = window.CyndiThumb || { thumb: function () { return h('span', { class: 'cy-thumb cy-thumb-empty' }); }, colour: function (name) { return h('span', { text: name || '\u2014' }); } };
   function httpHref(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : ''; }
   function vkey(p, v) { return p.productId + '\u0001' + v.colorId + '\u0001' + v.size; }
   function randomKey() {
@@ -74,16 +75,17 @@
     ((state.data && state.data.stock) || []).forEach(function (p) {
       p.variants.forEach(function (v) {
         var q = n(state.qty[vkey(p, v)]);
-        if (q > 0) out.push({ productId: p.productId, colorId: v.colorId, size: v.size, quantity: q, name: p.name, colorName: v.colorName, available: v.available });
+        if (q > 0) out.push({ productId: p.productId, colorId: v.colorId, size: v.size, quantity: q, name: p.name, sku: p.sku, colorName: v.colorName, colorHex: v.colorHex, image: v.image || p.image, available: v.available });
       });
     });
     return out;
   }
+  function products() { var seen = {}; lines().forEach(function (l) { seen[l.productId] = 1; }); return Object.keys(seen).length; }
   function units() { return lines().reduce(function (a, l) { return a + l.quantity; }, 0); }
   function destBody() { var d = {}; FIELDS.forEach(function (f) { d[f[0]] = String(state.dest[f[0]] == null ? '' : state.dest[f[0]]); }); return d; }
   function lineBody() { return lines().map(function (l) { return { productId: l.productId, colorId: l.colorId, size: l.size, quantity: l.quantity }; }); }
   function pill(statusWord) {
-    var cls = statusWord === 'Completed' ? 'ok' : statusWord === 'Closed' ? 'company' : 'wait';
+    var cls = statusWord === 'Delivered' ? 'ok' : statusWord === 'Shipped' ? 'company' : statusWord === 'Closed' ? 'tb-muted' : 'wait';
     return h('span', { class: 'pill ' + cls, text: statusWord || 'Pending Cyndi' });
   }
   function trackingCell(s) {
@@ -101,9 +103,8 @@
     ]);
     root.appendChild(bar);
     if (state.done) {
-      var again = btn('Create another with the same products', 'line small ship-again', function () { state.mode = 'wizard'; state.step = 1; state.done = null; state.key = ''; state.review = null; render(); });
       root.appendChild(h('div', { class: 'info ship-done', role: 'status', 'data-state': 'done' }, [
-        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '. ', again,
+        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '.',
       ]));
     }
     var rows = (d.orders || []).map(function (o) {
@@ -136,7 +137,7 @@
       kv('City', [d.city, d.state, d.postalCode].filter(Boolean).join(', ')), kv('Country', d.countryCode), kv('Reference', d.reference), kv('Note for Cyndi', d.note),
       h('h3', { text: 'Items' }),
       h('table', { class: 'ship-table' }, [h('thead', null, h('tr', null, ['Product', 'Colour', 'Size', 'Quantity'].map(function (t) { return h('th', { scope: 'col', text: t }); }))),
-        h('tbody', null, o.lines.map(function (l) { return h('tr', null, [h('td', { text: l.name + (l.sku ? ' (' + l.sku + ')' : '') }), h('td', { text: l.colorName || '\u2014' }), h('td', { text: l.size || '\u2014' }), h('td', { class: 'ship-num', text: fmt(l.quantity) })]); }))]),
+        h('tbody', null, o.lines.map(function (l) { return h('tr', null, [h('td', null, prodCell(l.name, l.sku, [l.image])), h('td', null, TH.colour(l.colorName, l.colorHex, '')), h('td', { text: l.size || '\u2014' }), h('td', { class: 'ship-num', text: fmt(l.quantity) })]); }))]),
       h('h3', { text: 'Shipment' }),
       o.shipment ? h('div', null, trackingCell(o.shipment)) : h('div', { class: 'ship-sub', text: o.status === 'cancelled' ? 'This order was cancelled.' : 'Cyndi has not shipped this order yet.' }),
     ];
@@ -147,10 +148,39 @@
     root.appendChild(h('div', { class: 'section' }, [h('h2', { text: 'Shipping order' }), h('div', { class: 'body' }, body)]));
   }
   // ---------- wizard ----------
+  function prodCell(name, sku, urls) {
+    return h('div', { class: 'ship-prod' }, [TH.thumb(urls, 'ship-thumb'), h('span', null, [h('b', { text: name || 'Product' }), sku ? h('div', { class: 'ship-sub', text: sku }) : null])]);
+  }
+  var STEP_NAMES = ['Products', 'Destination', 'Review'];
+  // The same step view as the project page (.ps-stepper): done steps are links back, the current one is marked, later ones are not clickable.
   function steps() {
-    return h('ol', { class: 'ship-steps' }, ['Products', 'Destination', 'Review'].map(function (t, i) {
-      return h('li', { class: i + 1 === state.step ? 'on' : i + 1 < state.step ? 'done' : '', text: (i + 1) + '. ' + t });
-    }));
+    var list = h('ol', { class: 'ps-stepper ship-stepper' });
+    STEP_NAMES.forEach(function (t, i) {
+      var no = i + 1, st = no < state.step ? 'done' : no === state.step ? 'current' : 'locked';
+      var kids = [h('span', { class: 'ps-dot', text: st === 'done' ? '\u2713' : String(no) }), h('span', { class: 'ps-label', text: t }),
+        h('span', { class: 'ps-vh', text: ' (' + (st === 'done' ? 'done' : st === 'current' ? 'current step' : 'not yet') + ')' })];
+      var cls = 'ps-step ps-' + st + ' ship-step';
+      var item;
+      if (st === 'done') {
+        item = h('a', { class: cls, href: '#', title: t, 'data-step': no }, kids);
+        on(item, 'click', function (e) { if (e && e.preventDefault) e.preventDefault(); goStep(no); });
+      } else item = h('span', { class: cls, 'aria-disabled': 'true', 'aria-current': st === 'current' ? 'step' : null, 'data-step': no }, kids);
+      list.appendChild(h('li', { class: no > 1 && no <= state.step ? 'ps-on' : '' }, item));
+    });
+    var wrap = h('div', { class: 'ship-stepwrap' }, list);
+    wrap.appendChild(h('div', { class: 'ship-summary', 'data-summary': '1', text: summaryText() }));
+    return wrap;
+  }
+  function summaryText() {
+    var n1 = products(), u = units();
+    return n1 ? n1 + ' product' + (n1 === 1 ? '' : 's') + ', ' + fmt(u) + ' unit' + (u === 1 ? '' : 's') : '';
+  }
+  function refreshSummary() { var el = root.querySelector('.ship-summary'); if (el) el.textContent = summaryText(); }
+  var destSaver = null;
+  function goStep(no) {
+    if (no >= state.step || state.busy) return;
+    if (destSaver) destSaver();
+    state.step = no; state.message = ''; state.shortages = []; render();
   }
   function shortageBox() {
     if (!state.shortages.length) return null;
@@ -172,6 +202,7 @@
       var tooMany = l.length > lim.maxLines || u > lim.maxUnits;
       total.textContent = l.length + ' line(s), ' + fmt(u) + ' unit(s)' + (tooMany ? ' \u2014 at most ' + lim.maxLines + ' lines and ' + fmt(lim.maxUnits) + ' units' : '');
       next.disabled = !l.length || tooMany;
+      refreshSummary();
     }
     function draw() {
       clear(list);
@@ -180,21 +211,24 @@
       state.data.stock.forEach(function (p) {
         var vs = p.variants.filter(function (v) { return !q || [p.name, p.sku, v.colorName, v.size].some(function (t) { return String(t || '').toLowerCase().indexOf(q) !== -1; }); });
         if (!vs.length) return;
-        shown++;
-        list.appendChild(h('div', { class: 'ship-product' }, [
-          h('div', { class: 'ship-pname' }, [h('b', { text: p.name || 'Product' }), p.sku ? h('span', { class: 'ship-sub', text: ' ' + p.sku }) : null]),
-          vs.map(function (v) {
-            var k = vkey(p, v);
-            var input = h('input', { type: 'number', class: 'ship-qty', min: '0', max: String(v.available), step: '1', inputmode: 'numeric', 'aria-label': 'Quantity of ' + p.name + ' ' + (v.colorName || '') + ' ' + (v.size || ''), value: state.qty[k] ? String(state.qty[k]) : '' });
-            on(input, 'input', function () {
-              var x = Math.floor(n(input.value));
-              state.qty[k] = x > 0 ? Math.min(x, v.available) : 0;
-              if (x > v.available) input.value = String(v.available);
-              totals();
-            });
-            return h('label', { class: 'ship-variant' }, [h('span', { text: [v.colorName, v.size].filter(Boolean).join(' / ') || 'One size' }), h('span', { class: 'ship-sub', text: fmt(v.available) + ' available' }), input]);
-          }),
-        ]));
+        vs.forEach(function (v) {
+          shown++;
+          var k = vkey(p, v);
+          var input = h('input', { type: 'number', class: 'ship-qty', min: '0', max: String(v.available), step: '1', inputmode: 'numeric', 'aria-label': 'Quantity of ' + p.name + ' ' + (v.colorName || '') + ' ' + (v.size || ''), value: state.qty[k] ? String(state.qty[k]) : '' });
+          on(input, 'input', function () {
+            var x = Math.floor(n(input.value));
+            state.qty[k] = x > 0 ? Math.min(x, v.available) : 0;
+            if (x > v.available) input.value = String(v.available);
+            totals();
+          });
+          list.appendChild(h('label', { class: 'ship-variant', 'data-sku': p.sku || '' }, [
+            prodCell(p.name, p.sku, [v.image, p.image]),
+            h('span', { class: 'ship-col' }, TH.colour(v.colorName, v.colorHex, v.image)),
+            h('span', { class: 'ship-col', text: v.size || 'One size' }),
+            h('span', { class: 'ship-sub ship-avail', text: fmt(v.available) + ' available' }),
+            input,
+          ]));
+        });
       });
       if (!shown) list.appendChild(h('div', { class: 'ship-empty', text: state.data.stock.length ? 'Nothing matches your search.' : 'You have no stock to ship yet. Goods appear here after Cyndi receives them.' }));
     }
@@ -223,6 +257,9 @@
         state.fieldErrors[key] ? h('small', { class: 'ship-err', role: 'alert', text: state.fieldErrors[key] }) : null,
       ]);
     }));
+    function valid() { return FIELDS.every(function (f) { return !f[3] || String(inputs[f[0]].value || '').trim(); }); }
+    function sync() { FIELDS.forEach(function (f) { state.dest[f[0]] = inputs[f[0]].value; }); next.disabled = state.busy || !valid(); }
+    destSaver = function () { FIELDS.forEach(function (f) { state.dest[f[0]] = inputs[f[0]].value; }); };
     var next = btn('Next: review', 'ship-next', function () {
       FIELDS.forEach(function (f) { state.dest[f[0]] = inputs[f[0]].value; });
       state.fieldErrors = {};
@@ -230,6 +267,8 @@
       if (Object.keys(state.fieldErrors).length) { render(); return; }
       review();
     }, state.busy ? { disabled: true } : null);
+    FIELDS.forEach(function (f) { on(inputs[f[0]], 'input', sync); on(inputs[f[0]], 'change', sync); });
+    sync();
     return h('div', { class: 'section' }, [h('h2', { text: 'Destination' }), h('div', { class: 'body' }, [
       h('p', { class: 'ship-sub', text: 'One address per shipping order. Cyndi arranges the carrier and adds the tracking.' }), grid,
       state.message ? h('div', { class: 'np-error', role: 'alert', text: state.message }) : null,
@@ -241,7 +280,7 @@
     var country = ((state.data.countries || []).filter(function (c) { return c.code === d.countryCode; })[0] || {}).name || d.countryCode;
     var rows = r.lines.map(function (l) {
       return h('tr', { class: l.status === 'ok' ? '' : 'ship-bad' }, [
-        h('td', { text: l.name }), h('td', { text: l.colorName || '\u2014' }), h('td', { text: l.size || '\u2014' }), h('td', { class: 'ship-num', text: fmt(l.quantity) }),
+        h('td', null, prodCell(l.name, '', [l.image])), h('td', null, TH.colour(l.colorName, l.colorHex, '')), h('td', { text: l.size || '\u2014' }), h('td', { class: 'ship-num', text: fmt(l.quantity) }),
         h('td', { class: 'ship-num', text: l.status === 'ok' ? fmt(l.available) + ' available' : 'only ' + fmt(l.available) }),
       ]);
     });
@@ -259,6 +298,7 @@
     ])]);
   }
   function renderWizard() {
+    if (state.step !== 2) destSaver = null;
     root.appendChild(steps());
     root.appendChild(state.step === 1 ? stepProducts() : state.step === 2 ? stepDestination() : stepReview());
   }

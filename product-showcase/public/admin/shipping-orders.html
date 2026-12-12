@@ -36,6 +36,9 @@
 .so-scope .pill.wait{color:var(--as-amber-tx);background:var(--as-amber-bg);border-color:var(--as-amber-bd)}
 .so-scope .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:0 14px}
 .so-scope .empty{padding:28px;text-align:center;color:var(--as-muted)}
+.line-thumb{display:inline-block;width:30px;height:30px;border:1px solid #ddd;border-radius:6px;background:#f3f4f6;overflow:hidden;vertical-align:middle}
+.line-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.thumb-cell{width:38px}
 </style>
 </head>
 <body class="as-page" data-as-page>
@@ -48,7 +51,7 @@
       <option value="all">All types</option><option value="shipping">Shipping order</option><option value="personal">Personal link</option><option value="open">Open link</option>
     </select>
     <select id="status" aria-label="Show">
-      <option value="open">Open (Pending Cyndi)</option><option value="shipped">Shipped</option><option value="cancelled">Cancelled</option><option value="all">All</option>
+      <option value="open">Open (Pending Cyndi)</option><option value="shipped">Shipped (on the way)</option><option value="delivered">Delivered</option><option value="cancelled">Cancelled</option><option value="all">All</option>
     </select>
     <input id="search" type="search" placeholder="Order number or contact name" aria-label="Search shipping orders" maxlength="40">
     <button class="secondary small" id="reload" type="button">Refresh</button>
@@ -70,6 +73,7 @@
 </main>
 <script src="/admin/admin-auth.js"></script>
 <script src="/admin/admin-shell.js?v=e1"></script>
+<script src="/admin/admin-thumb.js?v=e1"></script>
 <script src="/admin/admin-shipping-orders.js?v=e1"></script>
 </body>
 </html>
