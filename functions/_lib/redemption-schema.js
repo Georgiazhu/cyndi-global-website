@@ -84,6 +84,13 @@ export const RDX_COLUMNS = [
   ['redemption_invites', 'sending_at', 'TEXT'],
   ['redemption_invites', 'first_opened_at', 'TEXT'],
   ['redemption_invites', 'is_test', 'INTEGER NOT NULL DEFAULT 0'],
+  // Migration 0030 (personal links campaign): deadline, client message, total per person, revoke and reminders.
+  ['redemption_portals', 'ends_at', 'TEXT'],
+  ['redemption_portals', 'invite_note', 'TEXT'],
+  ['redemption_portals', 'max_units_per_person', 'INTEGER'],
+  ['redemption_invites', 'revoked_at', 'TEXT'],
+  ['redemption_invites', 'reminded_at', 'TEXT'],
+  ['redemption_invites', 'remind_count', 'INTEGER NOT NULL DEFAULT 0'],
 ];
 
 // Part C indexes (they sit on part B columns, so they are created after the columns).

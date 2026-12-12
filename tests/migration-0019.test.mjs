@@ -124,6 +124,8 @@ test('0019: what the functions create (ensure*Schema) equals what A + B + C crea
   applyWhole(viaSql, MIGRATIONS.C);
   // the dashboard schema also adds the price columns of 0026 B to orders (new ordering flow)
   applyOneByOne(viaSql, '0026_order_price_offers_columns.sql');
+  // the redemption schema also adds the personal links columns of 0030 B to the campaign and invite tables
+  applyOneByOne(viaSql, '0030_personal_links_columns.sql');
   const { sqlite: viaCode } = await fixture();
   const a = describeSchema(viaSql), b = describeSchema(viaCode);
   for (const key of Object.keys(a)) assert.deepEqual(b[key], a[key], `schema of ${key} differs between code and SQL`);
