@@ -170,6 +170,31 @@
         ],
       });
     }
+    if (path === '/api/portal/portals/' || path === '/api/portal/portals') {
+      // personal-links campaigns (sample data, in memory): the real shapes of functions/api/portal/portals.js
+      if (!has('redemption.manage')) return forbid();
+      var camp = { id: 'PT-sample01', customerId: '1', name: 'Spring thank-you gifts', type: 'PERSONAL_LINK', status: 'ACTIVE', customTitle: 'A gift for you', customDescription: '', requiresApproval: true,
+        maxTotalOrders: null, endsAt: '2026-12-31T23:59:59.999Z', endsOn: '2026-12-31', ended: false, inviteNote: 'Thank you for a great year.', maxUnitsPerPerson: 3, countries: null,
+        inviteCount: 5, redeemedCount: 3, pendingCount: 1, created: '2026-11-20', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
+      var people = [
+        { id: 'IN-1', name: 'Ann Sample', email: 'ann@example.test', word: 'Action needed', linkState: 'redeemed', emailStatus: 'SENT', emailSentAt: '2026-11-21T09:00:00Z', sendCount: 1, remindCount: 0, redeemed: true, redeemedAt: '2026-11-22T10:00:00Z', orderId: 'RDM-00021', order: { orderNo: 'RDM-00021', status: 'pending', approvalStatus: 'PENDING', units: 2, carrier: '', trackingNo: '', trackingUrl: '' }, isTest: false },
+        { id: 'IN-2', name: 'Bob Sample', email: 'bob@example.test', word: 'Completed', linkState: 'redeemed', emailStatus: 'SENT', emailSentAt: '2026-11-21T09:00:00Z', sendCount: 1, remindCount: 0, redeemed: true, redeemedAt: '2026-11-22T11:00:00Z', orderId: 'RDM-00022', order: { orderNo: 'RDM-00022', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'SampleCarrier', trackingNo: 'TRK100', trackingUrl: 'https://track.example.test/TRK100' }, isTest: false },
+        { id: 'IN-3', name: 'Cy Sample', email: 'cy@example.test', word: 'Waiting for person', linkState: 'sent', emailStatus: 'SENT', emailSentAt: '2026-11-21T09:00:00Z', sendCount: 1, remindCount: 0, redeemed: false, orderId: '', order: null, isTest: false },
+        { id: 'IN-4', name: 'Di Sample', email: 'di@example.test', word: 'Not sent', linkState: 'not_sent', emailStatus: 'PENDING', emailSentAt: null, sendCount: 0, remindCount: 0, redeemed: false, orderId: '', order: null, isTest: false },
+      ];
+      if (method === 'GET') {
+        var qp = q.get('portalId');
+        var out = { portals: [camp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
+          pending: has('redemption.approve') ? [{ orderNo: 'RDM-00021', portalId: camp.id, name: 'Ann Sample', created: '2026-11-22', expiresAt: '2026-12-06T10:00:00Z', shipping: { city: 'Springfield', countryCode: 'US', address1: '1 Sample Street' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] }] : [],
+          canApprove: has('redemption.approve'), mailConfigured: true, captchaConfigured: false, invites: null, invitesTotal: 0, summary: null, portal: null };
+        if (qp) { out.portal = camp; out.invites = people; out.invitesTotal = people.length; out.summary = { people: 4, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, completed: 1, closed: 0, canRemind: 0 };
+          out.stockCheck = has('inventory.view') ? [{ productId: 'hoodie', name: 'Heavyweight Hoodie', variants: 3, withStockRow: 3, inStock: 2, units: 480 }] : null; }
+        return ok(out);
+      }
+      if (method === 'POST' && body && body.action === 'importInvites') return ok({ ok: true, dryRun: !!body.dryRun, total: (body.invites || []).length, ready: (body.invites || []).length, invalid: 0, duplicates: 0, skipped: 0, problems: [], added: body.dryRun ? 0 : (body.invites || []).length });
+      if (method === 'POST') return ok({ ok: true, sent: 0, failed: 0, remaining: 0, rejected: 0, status: 'ACTIVE', portalId: camp.id });
+      return { status: 404, data: {} };
+    }
     if (path === '/api/portal/shipping-orders') {
       if (!has('inventory.view')) return forbid();
       if (method === 'GET' && q.get('orderNo')) {

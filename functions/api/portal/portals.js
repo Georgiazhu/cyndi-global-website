@@ -42,7 +42,7 @@ import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
-  exportInvitesCsv, peopleSummary,
+  exportInvitesCsv, peopleSummary, campaignStockCheck,
   listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
@@ -99,7 +99,7 @@ export async function onRequestGet(reqCtx) {
         'X-Content-Type-Options': 'nosniff',
       } });
     }
-    const [portals, products, page, pending, one, summary] = await Promise.all([
+    const [portals, products, page, pending, one, summary, stockCheck] = await Promise.all([
       listPortals(env.DB, s.customer),
       catalog(env.DB, ctx0),
       portalId ? listInvitesPage(env.DB, s.customer, portalId, {
@@ -109,9 +109,12 @@ export async function onRequestGet(reqCtx) {
       ctx0.caps.has('redemption.approve') ? listPendingApprovals(env.DB, String(s.customer.id), ctx) : Promise.resolve([]),
       portalId ? getPortal(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
       portalId ? peopleSummary(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
+      // The stock check shows the client's own stock: only for members who may see the inventory.
+      portalId && ctx0.caps.has('inventory.view') ? campaignStockCheck(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
     ]);
     return json({
-      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, portal: one, pending,
+      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, stockCheck, portal: one, pending,
+      canApprove: ctx0.caps.has('redemption.approve'),
       countries: shippingCountries(),
       captchaConfigured: turnstileConfigured(env),
       mailConfigured: mailConfigured(env),

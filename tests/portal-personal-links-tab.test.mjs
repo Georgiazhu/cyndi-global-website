@@ -1,0 +1,341 @@
+// The Portal "Personal links" screen (personal-links-tab.js): campaign list, people table, check-then-add, send / remind / resend / revoke / replace,
+// close with the release option, approve and reject, no cancel, roles, hostile text. The real script runs in node:vm against the tiny DOM of
+// tests/helpers/tabs-dom-stub.mjs with a scripted fetch. Every name and id is made up.
+// Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-personal-links-tab.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { allNodes, boot, buttonsWithText, click, fire, flush, src } from './helpers/tabs-dom-stub.mjs';
+const J = (json, status = 200) => ({ status, json });
+const EVIL = '<img src=x onerror=alert(1)>';
+const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
+const API = '/api/portal/portals/';
+const CAMP = {
+  id: 'PT-1', name: 'Spring gifts', type: 'PERSONAL_LINK', status: 'ACTIVE', customTitle: 'A gift', customDescription: '', requiresApproval: true, maxTotalOrders: null,
+  endsAt: '2099-01-31T23:59:59.999Z', endsOn: '2099-01-31', ended: false, inviteNote: 'Thanks', maxUnitsPerPerson: 3, countries: ['US'], inviteCount: 5, redeemedCount: 3, pendingCount: 1,
+  items: [{ productId: 'p1', maxQty: 2, sortOrder: 0 }],
+};
+const OTHER_TYPE = { ...CAMP, id: 'PT-OPEN', name: 'Public one', type: 'OPEN_PORTAL' };
+const person = (id, over = {}) => ({ id, name: `Person ${id}`, email: `${id.toLowerCase()}@example.test`, word: 'Waiting for person', linkState: 'sent', emailStatus: 'SENT', emailSentAt: '2026-12-01T09:00:00Z',
+  sendCount: 1, remindCount: 0, redeemed: false, orderId: '', order: null, isTest: false, ...over });
+const PEOPLE = [
+  person('IN-1', { name: EVIL, email: 'evil@example.test', word: 'Action needed', linkState: 'redeemed', redeemed: true, redeemedAt: '2026-12-02T10:00:00Z', orderId: 'RDM-00021',
+    order: { orderNo: 'RDM-00021', status: 'pending', approvalStatus: 'PENDING', units: 2, carrier: '', trackingNo: '', trackingUrl: '' } }),
+  person('IN-2', { word: 'Completed', linkState: 'redeemed', redeemed: true, redeemedAt: '2026-12-02T11:00:00Z', orderId: 'RDM-00022',
+    order: { orderNo: 'RDM-00022', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } }),
+  person('IN-3', { word: 'Completed', linkState: 'redeemed', redeemed: true, orderId: 'RDM-00023', order: { orderNo: 'RDM-00023', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'X', trackingNo: 'Y', trackingUrl: 'javascript:alert(1)' } }),
+  person('IN-4'),
+  person('IN-5', { word: 'Not sent', linkState: 'not_sent', emailStatus: 'PENDING', emailSentAt: null, sendCount: 0 }),
+];
+const SUMMARY = { people: 5, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, completed: 2, closed: 0, canRemind: 1 };
+const PENDING = [{ orderNo: 'RDM-00021', portalId: 'PT-1', name: EVIL, created: '2026-12-02', expiresAt: '2026-12-16T10:00:00Z', shipping: { address1: `1 ${EVIL}`, city: 'Springfield', countryCode: 'US' },
+  items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }] }];
+const LIST_BODY = (over = {}) => ({ portals: [CAMP, OTHER_TYPE], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
+  countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: PENDING, canApprove: true, mailConfigured: true, invites: null, invitesTotal: 0, summary: null, portal: null, ...over });
+const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, invites: PEOPLE, invitesTotal: 5, summary: SUMMARY,
+  stockCheck: [{ productId: 'p1', name: 'Hoodie', variants: 3, withStockRow: 3, inStock: 2, units: 480 }], ...over });
+async function open({ routes = {}, active = true, confirmAnswer = true, listBody, detailBody, clipboard } = {}) {
+  const calls = [];
+  const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), ...routes };
+  const route = (url, method, body) => {
+    if (!url.startsWith('/api/portal/portals')) return undefined;
+    calls.push({ url, method, body });
+    if (method === 'GET') return url.includes('portalId=') ? state.detail(url) : state.list(url);
+    return (state[body && body.action] || (() => J({ ok: true })))(body);
+  };
+  const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
+  const root = b.doc.createElement('div'); root.setAttribute('id', 'plRoot'); section.appendChild(root);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'plNewBtn'); section.appendChild(newBtn);
+  b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/personal-links-tab.js'), b.sandbox, { filename: 'personal-links-tab.js' });
+  Object.assign(b, { state, root, section, newBtn, api: calls });
+  await flush();
+  return b;
+}
+async function openCampaign(opts) {
+  const b = await open(opts);
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  return b;
+}
+const find = (root, sel) => root.querySelector(sel);
+const setValue = (el, v) => { el.value = v; fire(el, 'input'); fire(el, 'change'); };
+const posts = (b, action) => b.api.filter((c) => c.method === 'POST' && (!action || c.body.action === action));
+const rowOf = (b, id) => b.root.querySelector(`tr[data-person="${id}"]`);
+test('the list reads once when the tab is active; only personal-links campaigns are listed, every server value is text', async () => {
+  const b = await open({ listBody: LIST_BODY({ portals: [{ ...CAMP, name: EVIL }, OTHER_TYPE] }) });
+  assert.equal(b.api.filter((c) => c.method === 'GET').length, 1);
+  const rows = b.root.querySelectorAll('tbody tr');
+  assert.equal(rows.length, 1, 'the public link is not listed here');
+  assert.ok(text(rows[0]).includes(EVIL));
+  assert.match(text(rows[0]), /Live.*Until 2099-01-31.*5.*3.*1/);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.ok(buttonsWithText(b.root, /New personal-links campaign/).length === 1);
+  assert.match(text(b.root), /Only Cyndi can cancel an order after it was submitted/);
+});
+test('not read until the Requisitions tab opens', async () => {
+  const b = await open({ active: false });
+  assert.equal(b.api.length, 0);
+  b.section.className = 'view active';
+  assert.equal(b.root.getAttribute('data-ready'), '1');
+});
+test('a role without redemption.manage gets a message and no controls', async () => {
+  const b = await open({ routes: { list: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
+  assert.match(text(b.root), /Your role cannot manage personal links/);
+  assert.equal(buttonsWithText(b.root, /New personal-links campaign|Open/).length, 0);
+});
+test('a campaign page: counters, stock check, people with the status words, tracking only for http links', async () => {
+  const b = await openCampaign();
+  const detail = b.api.find((c) => c.url.includes('portalId=PT-1'));
+  assert.match(detail.url, /offset=0&limit=50/);
+  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['5People', '1Not sent', '1Waiting for person', '1Action needed', '0Pending Cyndi', '2Completed', '0Closed']);
+  assert.match(text(b.root), /Deadline: until the end of 2099-01-31 \(UTC\).*Most 3 items per person.*You approve each order/);
+  assert.match(text(find(b.root, '.pl-stock')), /Hoodie2 of 3 \(the others show as Out of stock\)480/);
+  assert.deepEqual([1, 2, 4, 5].map((i) => /Waiting for person|Action needed|Completed|Not sent/.exec(text(rowOf(b, `IN-${i}`)))[0]), ['Action needed', 'Completed', 'Waiting for person', 'Not sent']);
+  assert.ok(text(rowOf(b, 'IN-1')).includes(EVIL));
+  assert.match(text(rowOf(b, 'IN-2')), /RDM-00022 · 1 item TestCarrier TRK1/);
+  const links = allNodes(b.root.querySelector('.pl-people')).filter((n) => n.tag === 'a').map((a) => a.getAttribute('href'));
+  assert.deepEqual(links, ['https://track.example.test/TRK1'], 'a javascript: tracking link is plain text');
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(find(b.root, '.pl-export').getAttribute('href'), '/api/portal/portals/?portalId=PT-1&export=csv');
+});
+test('there is no cancel and no reopen button anywhere on the page', async () => {
+  const b = await openCampaign();
+  const labels = allNodes(b.root).filter((n) => n.tag === 'button').map((n) => text(n));
+  assert.ok(labels.length > 5);
+  assert.deepEqual(labels.filter((l) => /cancel|reopen|choose again|let them/i.test(l)), []);
+  click(buttonsWithText(b.root, /Replace e-mail/)[0]); await flush();
+  assert.deepEqual(allNodes(b.root).filter((n) => n.tag === 'button' && /cancel|reopen/i.test(text(n))), []);
+  const pageSource = readFileSync(new URL('../product-showcase/public/portal/dashboard/personal-links-tab.js', import.meta.url), 'utf8');
+  assert.ok(!/action:\s*'(cancel|reopen)/i.test(pageSource), 'the script never posts a cancel or reopen action');
+});
+test('approve and reject: shown only with redemption.approve, both post the order number', async () => {
+  const b = await openCampaign();
+  assert.match(text(find(b.root, '[data-order="RDM-00021"]')), /expires 2026-12-16/);
+  click(buttonsWithText(find(b.root, '[data-order="RDM-00021"]'), /^Approve$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'approveOrder')[0].body, { action: 'approveOrder', orderNo: 'RDM-00021' });
+  click(buttonsWithText(rowOf(b, 'IN-1'), /^Reject$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'rejectOrder')[0].body, { action: 'rejectOrder', orderNo: 'RDM-00021' });
+  const noRight = await openCampaign({ listBody: LIST_BODY({ canApprove: false, pending: [] }), detailBody: DETAIL_BODY({ canApprove: false, pending: [] }) });
+  assert.equal(buttonsWithText(noRight.root, /Approve|Reject/).length, 0);
+  assert.equal(noRight.root.querySelectorAll('[data-order]').length, 0);
+});
+test('add people: the list is checked first with line numbers, nothing is stored until the box is ticked', async () => {
+  const b = await openCampaign({ routes: { importInvites: (body) => (body.dryRun
+    ? J({ ok: true, dryRun: true, total: 3, ready: 1, duplicates: 1, invalid: 1, problems: [{ line: 3, reason: 'The e-mail is not valid' }, { line: 4, reason: 'This e-mail is already in the campaign' }], added: 0 })
+    : J({ ok: true, added: 1, skipped: 2 })) } });
+  const area = find(b.root, '#pl-paste');
+  setValue(area, 'Name, E-mail\n\nAnn Person, ann@example.test\nBad Person, nope\nDup Person, dup@example.test');
+  click(buttonsWithText(b.root, /Check the list/)[0]); await flush();
+  const dry = posts(b, 'importInvites')[0].body;
+  assert.equal(dry.dryRun, true);
+  assert.deepEqual(dry.invites, [{ line: 3, name: 'Ann Person', email: 'ann@example.test' }, { line: 4, name: 'Bad Person', email: 'nope' }, { line: 5, name: 'Dup Person', email: 'dup@example.test' }], 'the header and the blank line are skipped, line numbers stay');
+  assert.match(text(find(b.root, '.pl-check-result')), /1 ready, 1 duplicate, 1 invalid/);
+  assert.deepEqual(find(b.root, '.pl-problems').querySelectorAll('li').map((li) => text(li)), ['Line 3: The e-mail is not valid', 'Line 4: This e-mail is already in the campaign']);
+  const add = buttonsWithText(b.root, /^Add 1 people$/)[0];
+  assert.ok(add.disabled, 'the box must be ticked first');
+  const box = find(b.root, '#pl-confirm');
+  box.checked = true; fire(box, 'change');
+  assert.equal(add.disabled, false);
+  assert.match(text(b.root), /These people expect to hear from us about this offer/);
+  click(add); await flush();
+  const real = posts(b, 'importInvites')[1].body;
+  assert.equal(real.dryRun, undefined);
+  assert.equal(real.confirmed, true);
+  assert.equal(real.invites.length, 3);
+  assert.match(text(find(b.root, '[data-state="message"]')), /1 added, 2 skipped/);
+});
+test('a CSV file is read in the browser; more than 1000 people or a file over 1 MB never reaches the server', async () => {
+  const b = await openCampaign();
+  const file = find(b.root, '#pl-file');
+  file.files = [{ size: 80, text: async () => 'name,email\n"Doe, Jane",jane@example.test\nJohn,john@example.test\n' }];
+  fire(file, 'change'); await flush();
+  assert.match(find(b.root, '#pl-paste').value, /Doe, Jane/);
+  click(buttonsWithText(b.root, /Check the list/)[0]); await flush();
+  assert.deepEqual(posts(b, 'importInvites')[0].body.invites, [{ line: 2, name: 'Doe, Jane', email: 'jane@example.test' }, { line: 3, name: 'John', email: 'john@example.test' }]);
+  const big = await openCampaign();
+  setValue(find(big.root, '#pl-paste'), Array.from({ length: 1001 }, (_, i) => `P${i}, p${i}@example.test`).join('\n'));
+  click(buttonsWithText(big.root, /Check the list/)[0]); await flush();
+  assert.equal(posts(big, 'importInvites').length, 0);
+  assert.match(text(find(big.root, '[data-state="message"]')), /at most 1,000 people/);
+  const huge = await openCampaign();
+  const f2 = find(huge.root, '#pl-file');
+  f2.files = [{ size: 2 * 1024 * 1024, text: async () => 'x' }];
+  fire(f2, 'change'); await flush();
+  assert.match(text(find(huge.root, '[data-state="message"]')), /larger than 1 MB/);
+  const empty = await openCampaign();
+  click(buttonsWithText(empty.root, /Check the list/)[0]); await flush();
+  assert.match(text(find(empty.root, '[data-state="message"]')), /Paste at least one person/);
+});
+test('send to all not sent repeats while the server has more; the daily limit and a missing mail service are explained', async () => {
+  let round = 0;
+  const b = await openCampaign({ routes: { sendInvites: () => J({ ok: true, sent: 10, failed: 0, remaining: ++round < 3 ? 5 : 0 }) } });
+  click(buttonsWithText(b.root, /Send to all not sent/)[0]); await flush();
+  assert.equal(posts(b, 'sendInvites').length, 3);
+  assert.match(text(find(b.root, '[data-state="message"]')), /30 sent/);
+  const limit = await openCampaign({ routes: { sendInvites: () => J({ ok: true, sent: 4, failed: 0, remaining: 9, reason: 'daily_limit' }) } });
+  click(buttonsWithText(limit.root, /Send to all not sent/)[0]); await flush();
+  assert.equal(posts(limit, 'sendInvites').length, 1);
+  assert.match(text(find(limit.root, '[data-state="message"]')), /4 sent.*mail limit/);
+  const off = await openCampaign({ routes: { sendInvites: () => J({ ok: true, sent: 0, failed: 0, remaining: 5, reason: 'not_configured' }) } });
+  click(buttonsWithText(off.root, /Send to all not sent/)[0]); await flush();
+  assert.match(text(find(off.root, '[data-state="message"]')), /mail service is not configured/);
+  const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }) });
+  assert.ok(buttonsWithText(draft.root, /Send to all not sent/)[0].disabled);
+  assert.match(text(draft.root), /Start the test or activate the campaign before sending/);
+});
+test('remind: enabled only when someone can be reminded, says who is reminded, posts remindInvites', async () => {
+  const b = await openCampaign({ routes: { remindInvites: () => J({ ok: true, sent: 1, failed: 0, remaining: 0 }) } });
+  const remind = buttonsWithText(b.root, /Remind those who have not redeemed/)[0];
+  assert.equal(remind.disabled, false);
+  assert.match(text(b.root), /mailed 3 or more days ago, at most 2 each/);
+  click(remind); await flush();
+  assert.deepEqual(posts(b, 'remindInvites')[0].body, { action: 'remindInvites', portalId: 'PT-1' });
+  assert.match(text(find(b.root, '[data-state="message"]')), /1 sent/);
+  const none = await openCampaign({ detailBody: DETAIL_BODY({ summary: { ...SUMMARY, canRemind: 0 } }) });
+  assert.ok(buttonsWithText(none.root, /Remind those who have not redeemed/)[0].disabled);
+});
+test('row actions: resend, revoke (asks first), replace e-mail (inline), copy link; a redeemed person has none of them', async () => {
+  const copied = [];
+  const b = await openCampaign({ clipboard: copied, routes: { getInviteTokens: () => J({ ok: true, invites: [{ id: 'IN-4', token: 'f'.repeat(64) }] }) } });
+  click(buttonsWithText(rowOf(b, 'IN-4'), /^Resend$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'resendInvite')[0].body, { action: 'resendInvite', portalId: 'PT-1', inviteId: 'IN-4' });
+  click(buttonsWithText(rowOf(b, 'IN-4'), /^Revoke$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'revokeInvite')[0].body, { action: 'revokeInvite', portalId: 'PT-1', inviteId: 'IN-4' });
+  const declined = await openCampaign({ confirmAnswer: false });
+  click(buttonsWithText(rowOf(declined, 'IN-4'), /^Revoke$/)[0]); await flush();
+  assert.equal(posts(declined, 'revokeInvite').length, 0);
+  click(buttonsWithText(rowOf(b, 'IN-4'), /Replace e-mail/)[0]); await flush();
+  setValue(find(b.root, '#pl-replace-email'), '  new.address@example.test ');
+  click(buttonsWithText(b.root, /Replace and send a new link later/)[0]); await flush();
+  assert.deepEqual(posts(b, 'replaceInviteEmail')[0].body, { action: 'replaceInviteEmail', portalId: 'PT-1', inviteId: 'IN-4', email: 'new.address@example.test' });
+  click(buttonsWithText(rowOf(b, 'IN-4'), /^Copy link$/)[0]); await flush();
+  assert.deepEqual(copied, [`https://app.example.com/redeem/?token=${'f'.repeat(64)}`]);
+  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-2'), /Resend|Revoke|Replace|Copy/), [], 'a person who ordered has no link actions');
+  assert.equal(buttonsWithText(rowOf(b, 'IN-5'), /^Resend$/).length, 1);
+});
+test('a failed action shows the server text and nothing else changes', async () => {
+  const b = await openCampaign({ routes: { revokeInvite: () => J({ error: 'This person already used the link or the link was already revoked' }, 409) } });
+  click(buttonsWithText(rowOf(b, 'IN-4'), /^Revoke$/)[0]); await flush();
+  const m = find(b.root, '[data-state="message"]');
+  assert.match(text(m), /already used the link/);
+  assert.equal(m.getAttribute('role'), 'alert');
+});
+test('close: the release option is ticked by default and posted; unticked posts false; a long queue is finished over several calls', async () => {
+  let n = 0;
+  const b = await openCampaign({ routes: { closeCampaign: () => J({ ok: true, status: 'CLOSED', rejected: 25, remaining: ++n < 3 ? 10 : 0 }) } });
+  click(buttonsWithText(b.root, /^Close campaign$/)[0]); await flush();
+  const box = find(b.root, '#pl-close-reject');
+  assert.equal(box.checked, true, 'default on');
+  assert.match(text(find(b.root, '.pl-closebox')), /Also reject requests still waiting for approval and release their stock/);
+  click(buttonsWithText(find(b.root, '.pl-closebox'), /^Close campaign$/)[0]); await flush();
+  const closes = posts(b, 'closeCampaign');
+  assert.equal(closes.length, 3);
+  assert.deepEqual(closes[0].body, { action: 'closeCampaign', portalId: 'PT-1', alsoRejectPending: true });
+  assert.match(text(find(b.root, '[data-state="message"]')), /closed.*75 waiting request\(s\) were rejected/);
+  const keep = await openCampaign({ routes: { closeCampaign: () => J({ ok: true, status: 'CLOSED', rejected: 0, remaining: 0 }) } });
+  click(buttonsWithText(keep.root, /^Close campaign$/)[0]); await flush();
+  const b2 = find(keep.root, '#pl-close-reject'); b2.checked = false; fire(b2, 'change');
+  click(buttonsWithText(find(keep.root, '.pl-closebox'), /^Close campaign$/)[0]); await flush();
+  assert.equal(posts(keep, 'closeCampaign')[0].body.alsoRejectPending, false);
+  const viewer = await openCampaign({ detailBody: DETAIL_BODY({ canApprove: false }) });
+  click(buttonsWithText(viewer.root, /^Close campaign$/)[0]); await flush();
+  assert.equal(find(viewer.root, '#pl-close-reject'), null, 'no release option without redemption.approve');
+  click(buttonsWithText(find(viewer.root, '.pl-closebox'), /^Close campaign$/)[0]); await flush();
+  assert.equal(posts(viewer, 'closeCampaign')[0].body.alsoRejectPending, false);
+  const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
+  assert.equal(buttonsWithText(closed.root, /Close campaign|Check the list|Send to all|Edit/).length, 0, 'a closed campaign is read-only');
+  assert.ok(find(closed.root, '.pl-people'));
+});
+test('state buttons follow the status; an activation refusal lists the missing stock', async () => {
+  const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }), routes: {
+    updatePortal: () => J({ error: 'None of the chosen variants has a stock record yet. Ask Cyndi to add stock for at least one of them first.', code: 'NO_STOCK_ROWS', details: [{ name: EVIL, colorName: 'Black', size: 'S' }] }, 409) } });
+  assert.deepEqual(['Start test', 'Activate', 'Edit', 'Close campaign'].map((t) => buttonsWithText(draft.root, new RegExp(`^${t}$`)).length), [1, 1, 1, 1]);
+  click(buttonsWithText(draft.root, /^Activate$/)[0]); await flush();
+  assert.deepEqual(posts(draft, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-1', status: 'ACTIVE' });
+  const err = find(draft.root, '[role="alert"]');
+  assert.match(text(err), /None of the chosen variants.*Missing a stock record: .*Black \/ S/);
+  assert.ok(text(err).includes(EVIL));
+  assert.equal(allNodes(draft.root).filter((n) => n.tag === 'img').length, 0);
+  const live = await openCampaign();
+  assert.equal(buttonsWithText(live.root, /^Pause$/).length, 1);
+  const paused = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'PAUSED' } }) });
+  assert.equal(buttonsWithText(paused.root, /^Resume$/).length, 1);
+  const test = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'TEST' } }) });
+  assert.equal(buttonsWithText(test.root, /Clear test data/).length, 1);
+  assert.ok(buttonsWithText(test.root, /Remind those/)[0].disabled, 'no reminders in a test');
+});
+test('paging: Next and Previous ask the server for the next page; search asks with q', async () => {
+  const b = await openCampaign({ detailBody: DETAIL_BODY({ invitesTotal: 120 }) });
+  assert.match(text(b.root), /Showing 1 to 50 of 120/);
+  assert.ok(buttonsWithText(b.root, /^Previous$/)[0].disabled);
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(b.api[b.api.length - 1].url, /portalId=PT-1&offset=50&limit=50$/);
+  assert.match(text(b.root), /Showing 51 to 100 of 120/);
+  click(buttonsWithText(b.root, /^Previous$/)[0]); await flush();
+  assert.match(b.api[b.api.length - 1].url, /offset=0&limit=50$/);
+});
+test('create and edit: the form posts the campaign settings; a server error stays on the form', async () => {
+  const b = await open({ routes: { createPortal: () => J({ ok: true, portalId: 'PT-9' }) } });
+  click(buttonsWithText(b.root, /New personal-links campaign/)[0]); await flush();
+  setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
+  setValue(find(b.root, '#pl-f-title'), 'Pick a gift');
+  setValue(find(b.root, '#pl-f-endsOn'), '2099-03-31');
+  setValue(find(b.root, '#pl-f-maxUnits'), '2');
+  setValue(find(b.root, '#pl-f-note'), 'Thank you!');
+  assert.match(text(b.root), /290 characters left\. Plain text, no links\./);
+  const box = find(b.root, '[data-product="p1"]'); box.checked = true;
+  setValue(find(b.root, '[data-max="p1"]'), '2');
+  const approval = find(b.root, '#pl-f-approval'); approval.checked = true;
+  click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
+  const create = posts(b, 'createPortal')[0].body;
+  assert.deepEqual({ ...create, items: undefined }, { action: 'createPortal', type: 'PERSONAL_LINK', name: 'Autumn gifts', customTitle: 'Pick a gift', customDescription: '', endsAt: '2099-03-31',
+    inviteNote: 'Thank you!', maxUnitsPerPerson: 2, maxTotalOrders: null, requiresApproval: true, countries: null, items: undefined });
+  assert.deepEqual(create.items, [{ productId: 'p1', maxQty: 2 }]);
+  const bad = await open({ routes: { createPortal: () => J({ error: 'The message cannot contain links' }, 400) } });
+  click(buttonsWithText(bad.root, /New personal-links campaign/)[0]); await flush();
+  setValue(find(bad.root, '#pl-f-name'), 'X');
+  click(buttonsWithText(bad.root, /Save campaign/)[0]); await flush();
+  assert.match(text(find(bad.root, '[role="alert"]')), /cannot contain links/);
+  assert.equal(find(bad.root, '#pl-f-name').value, 'X', 'the form keeps what was typed');
+  const noName = await open();
+  click(buttonsWithText(noName.root, /New personal-links campaign/)[0]); await flush();
+  click(buttonsWithText(noName.root, /Save campaign/)[0]); await flush();
+  assert.match(text(find(noName.root, '[role="alert"]')), /Enter a campaign name/);
+  assert.equal(posts(noName).length, 0);
+  const edit = await openCampaign();
+  click(buttonsWithText(edit.root, /^Edit$/)[0]); await flush();
+  assert.equal(find(edit.root, '#pl-f-name').value, 'Spring gifts');
+  assert.equal(find(edit.root, '#pl-f-endsOn').value, '2099-01-31');
+  assert.equal(find(edit.root, '#pl-f-maxUnits').value, '3');
+  assert.equal(find(edit.root, '[data-max="p1"]').value, '2');
+  assert.equal(find(edit.root, '[data-product="p1"]').checked, true);
+  click(buttonsWithText(edit.root, /Save campaign/)[0]); await flush();
+  const upd = posts(edit, 'updatePortal')[0].body;
+  assert.equal(upd.portalId, 'PT-1');
+  assert.deepEqual(upd.countries, ['US']);
+});
+test('the card button opens the new campaign form', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  assert.ok(find(b.root, '#pl-f-name'));
+});
+test('static: no innerHTML, no inline handlers, text only; page wiring, old invite list gone, styles and preview sample', () => {
+  const dir = new URL('../product-showcase/public/portal/dashboard/', import.meta.url);
+  const code = readFileSync(new URL('personal-links-tab.js', dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(code));
+  assert.ok(!/\.on(click|change|input)\s*=[^=]|setAttribute\(\s*'on/i.test(code));
+  assert.ok(!/price|money|\$\{/i.test(code), 'no price on the screen');
+  const page = readFileSync(new URL('index.html', dir), 'utf8');
+  assert.match(page, /<div id="plRoot"><\/div>/);
+  assert.match(page, /<script src="\/portal\/dashboard\/personal-links-tab\.js\?v=\w+"><\/script>/);
+  assert.ok(page.indexOf('<script src="/portal/dashboard/tabs-common.js') < page.indexOf('<script src="/portal/dashboard/personal-links-tab.js'));
+  assert.match(page, /id="plNewBtn"/);
+  assert.ok(!page.includes('ptInviteBlock') && !page.includes("startPortal('PERSONAL_LINK')"), 'the old recipient list and its button are gone');
+  const css = readFileSync(new URL('tabs.css', dir), 'utf8');
+  for (const sel of ['#plRoot .pl-table', '#plRoot .pl-counters', '#plRoot .pl-closebox']) assert.ok(css.includes(sel), sel);
+  const preview = readFileSync(new URL('preview-data.js', dir), 'utf8');
+  assert.match(preview, /path === '\/api\/portal\/portals\/'/);
+});

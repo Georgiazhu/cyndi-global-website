@@ -122,8 +122,6 @@ function runHostile() {
     renderPortals();
     renderRequisitions();
     renderItemPicker([{ productId: ${JSON.stringify(a)}, maxQty: ${JSON.stringify(b)} }]);
-    renderInvites([{ id: ${JSON.stringify(a)}, name: ${JSON.stringify(b)}, email: ${JSON.stringify(c)}, redeemed: false, emailStatus: 'SENT', isTest: true },
-      { id: ${JSON.stringify(b)}, name: ${JSON.stringify(c)}, email: ${JSON.stringify(a)}, redeemed: false, emailStatus: ${JSON.stringify(a)} }]);
     activePortal = portalData.portals[0];
     openPortalDetail(${JSON.stringify(a)});
     for (const p of projects) openOrderForm(p.id);
@@ -144,7 +142,7 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
   const targets = new Set(written.map((w) => w.id));
   for (const id of ['ofMeta', 'ofRows',
     'reqPending', 'reqRows', 'portalRows', 'portalPending', 'ptItems',
-    'ptInviteRows', 'ptDetailLinks']) {
+    'ptDetailLinks']) {
     assert.ok(targets.has(id), `${id} was rendered`);
   }
   for (const { id, html: out } of written) {
@@ -176,8 +174,8 @@ test('dashboard page: server ids travel in escaped data-* attributes, not inline
   assert.match(portals, /data-act="openPortalDetail" data-id="&lt;img/);
   const pending = written.filter((w) => w.id === 'reqPending').map((w) => w.html).join('');
   assert.match(pending, /data-review="approve" data-order="&lt;img/);
-  const invites = written.filter((w) => w.id === 'ptInviteRows').map((w) => w.html).join('');
-  assert.match(invites, /data-act="copyInviteLink" data-id="&lt;img/);
+  // The recipient list moved to personal-links-tab.js (DOM nodes only, see tests/portal-personal-links-tab.test.mjs).
+  assert.ok(!html.includes('ptInviteRows') && !html.includes('copyInviteLink'), 'the old innerHTML recipient list is gone');
 });
 
 test('dashboard page: delegated click handler only dispatches allow-listed actions', () => {
@@ -234,7 +232,8 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // the new-project form and its start-picking prompt are gone).
   // purchase-orders-in-projects: 13 -> 11 (the Purchase Orders tab, orderRows and idInfo, is gone; orders are drawn by project-views.js as DOM nodes).
   // inventory (item 11): 11 -> 10 (the order-sum stock table, invRows, is gone; the tab is drawn by inventory-tab.js as DOM nodes only).
-  assert.equal(sites, 10, 'innerHTML assignments across the page (re-classify if this changes)');
+  // personal-links: 10 -> 9 (the old recipient list, ptInviteRows, is gone; the people table is drawn by personal-links-tab.js as DOM nodes only).
+  assert.equal(sites, 9, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still

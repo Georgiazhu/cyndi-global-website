@@ -442,6 +442,31 @@ export async function missingStockRows(db, portalId) {
   return { itemCount: items.length, missing, variants, withRows: variants - missing.length };
 }
 
+/**
+ * Per product of a campaign: how many variants there are, how many have stock and how many units. Counts only (the client sees
+ * its own stock on the Inventory tab). Used by the stock check card of the campaign page.
+ */
+export async function campaignStockCheck(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  await ownedPortal(db, customer, portalId);
+  const items = await portalItems(db, portalId);
+  const rows = items.length ? await invLoadForProducts(db, items.map((r) => String(r.id))) : [];
+  const byKey = new Map(rows.map((r) => [invVariantKey(r.product_id, r.color_id, r.size), int(r.available, 0)]));
+  return items.map((p) => {
+    let variants = 0, withRow = 0, inStock = 0, units = 0;
+    for (const cell of invProductMatrix(p)) {
+      variants++;
+      const key = cell.colorId === null ? null : invVariantKey(String(p.id), cell.colorId, cell.size);
+      if (key !== null && byKey.has(key)) {
+        withRow++;
+        const a = byKey.get(key);
+        if (a > 0) { inStock++; units += a; }
+      }
+    }
+    return { productId: String(p.id), name: p.name || '', variants, withStockRow: withRow, inStock, units };
+  });
+}
+
 async function testDataCounts(db, portalId) {
   const o = await db.prepare('SELECT COUNT(*) AS n FROM orders WHERE portal_id = ?1 AND is_test = 1').bind(portalId).first();
   const i = await db.prepare('SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_test = 1').bind(portalId).first();

@@ -270,7 +270,7 @@ tr:last-child td{border-bottom:0}
       <span class="wtag">R3</span>
       <h3>Personal links</h3>
       <p>A unique requisition link per person. Named recipients are pre-approved; units are reserved when submitted.</p>
-      <div class="way-actions"><button class="btn line small" onclick="startPortal('PERSONAL_LINK')">Set up links</button></div>
+      <div class="way-actions"><button class="btn line small" id="plNewBtn" type="button">New campaign</button></div>
     </div>
     <div class="way">
       <span class="wtag">R4</span>
@@ -282,6 +282,8 @@ tr:last-child td{border-bottom:0}
 
   <!-- shipping orders (filled by the shipping tab script) -->
   <div id="shipRoot"></div>
+  <!-- personal-links campaigns (filled by the personal links tab script) -->
+  <div id="plRoot"></div>
   <!-- create / edit requisition portal form -->
   <div class="section hidden" id="portalEditor">
     <h2 id="portalEditorTitle">Set up a requisition portal</h2>
@@ -317,16 +319,10 @@ tr:last-child td{border-bottom:0}
         <button class="btn gray small" onclick="closePortalDetail()">Close panel</button>
       </div>
       <div class="state-err hidden" id="ptStateErr"></div>
-      <div id="ptInviteBlock" class="hidden" style="margin-top:20px">
-        <h3 style="font-size:13.7px;font-weight:600;margin-bottom:8px">Personal links — recipient list</h3>
-        <div class="field"><label>Paste recipients, one per line: Name, email</label><textarea id="ptInviteText" placeholder="Jane Doe, jane@example.com&#10;John Smith, john@example.com" style="min-height:80px"></textarea></div>
-        <div class="footbar"><button class="btn small" onclick="addInvites()">Add recipients</button><button class="btn line small" onclick="sendInvites()">Send emails</button><span class="note" id="ptInviteNote"></span></div>
-        <div style="margin-top:14px" id="ptInviteRows"></div>
-      </div>
     </div>
   </div>
 
-  <div class="section"><h2>Your requisition portals</h2><div class="body" id="portalRows"></div></div>
+  <div class="section"><h2>Your public links</h2><div class="body" id="portalRows"></div></div>
 
   <div class="section"><h2>Requisitions awaiting your approval (R4)</h2><div class="body tight"><div id="reqPending"></div></div></div>
 
@@ -577,7 +573,8 @@ async function portalPost(body){
 }
 function portalLinkOf(p){return p.openLink?location.origin+p.openLink:'';}
 function renderPortals(){
-  const list=portalData.portals||[];
+  // Personal-links campaigns are managed by personal-links-tab.js; this list is for public links.
+  const list=(portalData.portals||[]).filter(p=>p.type!=='PERSONAL_LINK');
   const rows=$('portalRows'),pending=$('portalPending');
   if(rows)rows.innerHTML=list.map(p=>{
     const badge='<span class="badge '+esc(String(p.status||'').toLowerCase())+'">'+esc(String(p.status||'').toLowerCase())+'</span>';
@@ -589,18 +586,18 @@ function renderPortals(){
       +'<div class="pc-stats"><div><b>'+esc(Number(p.inviteCount)||0)+'</b>invites</div><div><b>'+esc(Number(p.redeemedCount)||0)+'</b>redeemed</div><div><b>'+esc(Number(p.pendingCount)||0)+'</b>pending</div></div>'
       +'<div class="pc-actions"><button class="btn line small" data-act="openPortalDetail" data-id="'+esc(p.id)+'">Manage</button>'
       +'<button class="btn gray small" data-act="editPortal" data-id="'+esc(p.id)+'">Edit</button></div></div>';
-  }).join('')||'<div style="color:var(--muted);font-size:11.6px">No portals yet — choose a method above to set one up.</div>';
+  }).join('')||'<div style="color:var(--muted);font-size:11.6px">No public links yet — choose Public link above to set one up.</div>';
 
   if(pending)pending.innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
 }
 
 function startPortal(type){
-  if(!['PERSONAL_LINK','OPEN_PORTAL'].includes(type)){toast('This delivery method is not available yet');return;}
+  if(type!=='OPEN_PORTAL'){toast('This delivery method is not available yet');return;}
   editingPortal={type};activePortal=null;
   $('portalEditorTitle').textContent='Set up a '+(METHOD_LABELS[type]||type).toLowerCase();
   $('ptName').value='';$('ptTitle').value='';$('ptDesc').value='';
   setupEditorFields({type,requiresApproval:type==='OPEN_PORTAL',maxTotalOrders:null,countries:null});
-  $('ptNote').textContent=type==='PERSONAL_LINK'?'One unique link per recipient — add the list after saving. New channels start as a draft.':type==='OPEN_PORTAL'?'One shared link — every order waits for your approval. New channels start as a draft.':'';
+  $('ptNote').textContent='One shared link — every order waits for your approval. New channels start as a draft.';
   $('ptError').classList.add('hidden');
   renderItemPicker([]);
   $('portalEditor').classList.remove('hidden');
@@ -681,73 +678,13 @@ async function openPortalDetail(id){
   const p=portalData.portals.find(x=>x.id===id);if(!p)return;
   activePortal=p;
   $('ptDetailTitle').textContent=p.name+' · '+(METHOD_LABELS[p.type]||p.type);
-  const link=portalLinkOf(p)||'Add recipients to generate personal links';
+  const link=portalLinkOf(p);
   $('ptDetailLinks').innerHTML='<div class="link-box"><code id="ptLinkText">'+esc(link)+'</code></div>';
   renderPortalState(p);
-  const isPersonal=p.type==='PERSONAL_LINK';
-  $('ptInviteBlock').classList.toggle('hidden',!isPersonal);
   $('portalDetail').classList.remove('hidden');
-  if(isPersonal){
-    try{
-      const r=await fetch('/api/portal/portals/?portalId='+encodeURIComponent(id),{cache:'no-store'});
-      const d=await r.json().catch(()=>({}));
-      renderInvites(d.invites||[]);
-    }catch(e){renderInvites([]);}
-  }
   $('portalDetail').scrollIntoView({behavior:'smooth',block:'start'});
 }
 function closePortalDetail(){$('portalDetail').classList.add('hidden');activePortal=null;}
-function renderInvites(list){
-  $('ptInviteRows').innerHTML=list.length?('<table><thead><tr><th>Name</th><th>Email</th><th>Mail</th><th>Status</th><th>Link</th></tr></thead><tbody>'+list.map(i=>{
-    const badge=i.redeemed?'<span class="badge active">redeemed</span>':'<span class="badge pending">open</span>';
-    const mail=i.emailStatus==='SENT'?'<span class="badge active">sent</span>':i.emailStatus==='FAILED'?'<span class="badge paused">failed</span>':i.emailStatus==='SENDING'?'<span class="badge pending">sending</span>':'<span class="badge archived">not sent</span>';
-    return '<tr><td>'+esc(i.name)+(i.isTest?' <span class="badge test">test</span>':'')+'</td><td>'+esc(i.email)+'</td><td>'+mail+'</td><td>'+badge+'</td>'
-      +'<td><button class="link-btn" data-act="copyInviteLink" data-id="'+esc(i.id)+'">Copy</button></td></tr>';
-  }).join('')+'</tbody></table>'):'<div style="color:var(--muted);font-size:11.6px">No recipients yet.</div>';
-}
-async function addInvites(){
-  if(!activePortal)return;
-  const lines=$('ptInviteText').value.split('\n').map(x=>x.trim()).filter(Boolean);
-  const invites=lines.map(line=>{
-    const i=line.indexOf(',');
-    return i>0?{name:line.slice(0,i).trim(),email:line.slice(i+1).trim()}:{name:line,email:''};
-  });
-  if(!invites.length){toast('Paste at least one recipient');return;}
-  try{
-    const r=await portalPost({action:'importInvites',portalId:activePortal.id,invites});
-    $('ptInviteNote').textContent=r.added+' added'+(r.skipped?' · '+r.skipped+' skipped':'');
-    $('ptInviteText').value='';
-    await loadPortals();
-    const rr=await fetch('/api/portal/portals/?portalId='+encodeURIComponent(activePortal.id),{cache:'no-store'});
-    renderInvites(((await rr.json()).invites)||[]);
-    toast(r.added+' recipient(s) added');
-  }catch(e){$('ptInviteNote').textContent=e.message;}
-}
-async function sendInvites(){
-  if(!activePortal)return;
-  let sent=0,failed=0,reason='',rounds=0;
-  try{
-    // The server sends at most 10 per call; repeat while it reports more waiting.
-    for(;rounds<200;rounds++){
-      const r=await portalPost({action:'sendInvites',portalId:activePortal.id});
-      sent+=Number(r.sent)||0;failed+=Number(r.failed)||0;reason=r.reason||reason;
-      if(r.reason==='not_configured'||r.reason==='daily_limit'||r.reason==='test_mode'||!(Number(r.remaining)>0)||!((Number(r.sent)||0)+(Number(r.failed)||0)))break;
-    }
-    if(reason==='not_configured')toast('Mail service is not configured yet — copy the links instead');
-    else if(reason==='daily_limit')toast(sent+' sent — today\'s mail limit was reached, try again tomorrow');
-    else if(reason==='test_mode')toast('Test mode: '+sent+' test e-mail(s) sent to you only');
-    else toast(sent+' sent'+(failed?' · '+failed+' failed':''));
-    const rr=await fetch('/api/portal/portals/?portalId='+encodeURIComponent(activePortal.id),{cache:'no-store'});
-    renderInvites(((await rr.json()).invites)||[]);
-  }catch(e){toast(e.message);}
-}
-async function copyInviteLink(inviteId){
-  // The token is only returned by a dedicated call; fetch it here.
-  const r=await portalPost({action:'getInviteTokens',portalId:activePortal.id});
-  const inv=(r.invites||[]).find(x=>x.id===inviteId);
-  if(!inv){toast('Link not found');return;}
-  copyText(location.origin+'/redeem/?token='+encodeURIComponent(inv.token),'Personal link copied');
-}
 function copyPortalLink(){
   const el=$('ptLinkText');if(!el)return;
   copyText(el.textContent,'Link copied');
@@ -813,7 +750,7 @@ function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(re
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
-const CLICK_ACTIONS={openOrderForm,openPortalDetail,editPortal,copyInviteLink,portalState,clearTest,rotateLink};
+const CLICK_ACTIONS={openOrderForm,openPortalDetail,editPortal,portalState,clearTest,rotateLink};
 document.addEventListener('click',e=>{
   const t=e.target&&e.target.closest?e.target:null;if(!t)return;
   const act=t.closest('[data-act]');
@@ -854,6 +791,7 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 <script src="/portal/dashboard/team-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/inventory-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/shipping-tab.js?v=20261230a"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/user-menu.js?v=20261230a"></script>
 </body>
 </html>

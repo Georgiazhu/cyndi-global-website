@@ -663,3 +663,20 @@ test('HTTP: dry-run import, import, list with paging and summary, resend, remind
   const closed = await w.call({ action: 'closeCampaign', portalId: w.portalId });
   assert.deepEqual({ s: closed.json.status, r: closed.json.rejected }, { s: 'CLOSED', r: 0 });
 });
+test('the campaign page payload: stock check with counts only, canApprove, people page with the order status words', async () => {
+  const w = await campaignWorld({ people: people(2), approval: true });
+  w.sqlite.exec("DELETE FROM inventory WHERE sku = 'HD-01-BLK-M'");
+  await w.submit(w.tokens[0].token);
+  const r = await w.call(null, 'admin', { method: 'GET', qs: `?portalId=${w.portalId}` });
+  assert.equal(r.status, 200);
+  assert.equal(r.json.canApprove, true);
+  const hood = r.json.stockCheck.find((s) => s.productId === 'pa1');
+  assert.deepEqual({ variants: hood.variants, withRow: hood.withStockRow, inStock: hood.inStock, units: hood.units }, { variants: 2, withRow: 1, inStock: 1, units: 49 });
+  const cap = r.json.stockCheck.find((s) => s.productId === 'pa2');
+  assert.equal(cap.units, 10);
+  assert.ok(!JSON.stringify(r.json.stockCheck).includes('reserved'));
+  assert.deepEqual(r.json.summary, { people: 2, notSent: 1, waiting: 0, actionNeeded: 1, pendingCyndi: 0, completed: 0, closed: 0, canRemind: 0 });
+  assert.equal(r.json.invites.find((p) => p.order).word, 'Action needed');
+  assert.equal(r.json.pending.length, 1);
+  assert.equal((await w.call(null, 'viewer', { method: 'GET' })).status, 403);
+});
