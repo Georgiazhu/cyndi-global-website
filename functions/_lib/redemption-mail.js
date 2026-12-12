@@ -55,6 +55,18 @@ const WORDING = {
     subject: (p) => `Your order ${p.orderNo} is on its way`,
     lines: (p) => ['Your order has been shipped.', ...(p.carrier ? [`Carrier: ${p.carrier}`] : []), ...(p.trackingNo ? [`Tracking number: ${p.trackingNo}`] : [])],
   },
+  // Shipping orders (a client member sends stock from the Cyndi warehouse to one address). Neither mail carries an address, phone or contact name.
+  'shipping.shipped': {
+    subject: (p) => `Your shipping order ${p.orderNo} has shipped`,
+    lines: (p) => ['Your shipping order has left the Cyndi warehouse.', ...(p.carrier ? [`Carrier: ${p.carrier}`] : []),
+      ...(p.trackingNo ? [`Tracking number: ${p.trackingNo}`] : []), ...(p.trackingUrl ? [`Tracking link: ${p.trackingUrl}`] : []),
+      `Units: ${Number(p.units) || 0}`],
+  },
+  'shipping.created': {
+    subject: (p) => `New shipping order ${p.orderNo}`,
+    lines: (p) => [`${p.clientName || 'A client'} created a shipping order.`, `Units: ${Number(p.units) || 0}`,
+      `Destination: ${[p.city, p.country].filter(Boolean).join(', ') || 'not given'}`],
+  },
 };
 export const RECIPIENT_MAIL_KINDS = Object.keys(WORDING);
 
@@ -80,7 +92,7 @@ export function renderRecipientMail(kind, p) {
  * automatically. Never throws; returns {status:'sent'|'failed'|'skipped', reason?}.
  */
 export async function sendRecipientNotice(db, env, {
-  kind, ref, to, clientId = null, params, fetchImpl,
+  kind, ref, to, clientId = null, params, fetchImpl, exemptAddressCap = false,
 }) {
   try {
     const email = String(to || '').trim().toLowerCase();
@@ -97,9 +109,19 @@ export async function sendRecipientNotice(db, env, {
     const finish = (status, error) => db.prepare(`UPDATE email_outbox SET status = ?2, last_error = ?3, sent_at = ?4 WHERE id = ?1`)
       .bind(row.id, status, error ? String(error).slice(0, 200) : null, status === 'sent' ? new Date().toISOString() : null).run();
     if (!mailConfigured(env)) { await finish('failed', 'not_configured'); return { status: 'failed', reason: 'not_configured' }; }
-    const hit = await throttleHit(db, `mail-to:${(await sha256Hex(email)).slice(0, 32)}`,
-      { limit: MAIL_PER_ADDRESS_DAILY, windowSec: DAY_SEC });
-    if (hit.limited) { await finish('failed', 'address_limit'); return { status: 'failed', reason: 'address_limit' }; }
+    if (exemptAddressCap) {
+      // Cyndi's own notices skip the per-address cap but still count against the daily total of the whole service.
+      const dayKeyAll = `mail-day:all:${dayKey()}`;
+      if (await throttlePeek(db, dayKeyAll, DAY_SEC) >= dailyMailLimit(env)) {
+        await finish('failed', 'daily_limit');
+        return { status: 'failed', reason: 'daily_limit' };
+      }
+      await throttleAdd(db, dayKeyAll, DAY_SEC, 1);
+    } else {
+      const hit = await throttleHit(db, `mail-to:${(await sha256Hex(email)).slice(0, 32)}`,
+        { limit: MAIL_PER_ADDRESS_DAILY, windowSec: DAY_SEC });
+      if (hit.limited) { await finish('failed', 'address_limit'); return { status: 'failed', reason: 'address_limit' }; }
+    }
     const msg = renderRecipientMail(kind, params);
     const res = await mailSend(env, { to: email, ...msg, kind, idempotencyKey: `rdm-${kind}-${row.id}` }, fetchImpl || fetch);
     await finish(res.sent ? 'sent' : 'failed', res.sent ? null : res.reason);
@@ -141,6 +163,56 @@ export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra 
     });
   } catch (e) {
     console.error('order notice failed:', String(e?.message || e).slice(0, 120));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
+const NOTIFY_EMAIL_RE = /^[^@\s<>,;"'\r\n]+@[^@\s<>,;"'\r\n]+\.[^@\s<>,;"'\r\n]+$/;
+const httpOnly = (v) => { try { const u = new URL(String(v || '')); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch { return ''; } };
+
+/**
+ * Mail to the member who created a shipping order, once it has shipped. Goes to orders.customer_email (the creator's account address;
+ * the destination contact lives in shipping_*). Skips other kinds of order. Never throws; a missing mail setup leaves a failed outbox row.
+ */
+export async function notifyShippingShipped(db, env, orderNo, { baseUrl = '', carrier = '', trackingNo = '', trackingUrl = '', fetchImpl } = {}) {
+  try {
+    const o = await db.prepare(`SELECT order_no, customer_email, item_count, is_test, source_type, client_id FROM orders WHERE order_no = ?1`).bind(orderNo).first();
+    if (!o || o.source_type !== 'SHIPPING_ORDER' || Number(o.is_test) === 1) return { status: 'skipped', reason: 'not_shipping_order' };
+    return await sendRecipientNotice(db, env, {
+      kind: 'shipping.shipped', ref: orderNo, to: o.customer_email, clientId: o.client_id ?? null, fetchImpl,
+      params: {
+        orderNo, name: '', carrier: String(carrier || '').slice(0, 80), trackingNo: String(trackingNo || '').slice(0, 80),
+        trackingUrl: httpOnly(trackingUrl), units: Number(o.item_count) || 0,
+        trackUrl: baseUrl ? `${baseUrl}/portal/dashboard/` : '', portalTitle: 'Shipping order',
+      },
+    });
+  } catch (e) {
+    console.error('shipping shipped notice failed:', String(e?.message || e).slice(0, 120));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
+/**
+ * Mail to Cyndi when a shipping order is created. The address comes from the optional variable CYNDI_NOTIFY_EMAIL; unset or invalid
+ * sends nothing and writes no outbox row. No street, phone or contact name. Never throws.
+ */
+export async function notifyShippingCreated(db, env, orderNo, { baseUrl = '', fetchImpl } = {}) {
+  try {
+    const to = String(env?.CYNDI_NOTIFY_EMAIL || '').trim();
+    if (!to || to.length > 254 || !NOTIFY_EMAIL_RE.test(to)) return { status: 'skipped', reason: 'not_configured' };
+    const o = await db.prepare(`SELECT o.order_no, o.item_count, o.is_test, o.source_type, o.client_id, o.shipping_country_code, o.shipping_city, c.name AS client_name
+      FROM orders o LEFT JOIN clients c ON c.id = o.client_id WHERE o.order_no = ?1`).bind(orderNo).first();
+    if (!o || o.source_type !== 'SHIPPING_ORDER' || Number(o.is_test) === 1) return { status: 'skipped', reason: 'not_shipping_order' };
+    return await sendRecipientNotice(db, env, {
+      kind: 'shipping.created', ref: orderNo, to, clientId: o.client_id ?? null, fetchImpl, exemptAddressCap: true,
+      params: {
+        orderNo, name: 'Cyndi team', clientName: o.client_name || '', units: Number(o.item_count) || 0,
+        country: o.shipping_country_code || '', city: o.shipping_city || '',
+        trackUrl: baseUrl ? `${baseUrl}/admin/shipping-orders.html` : '', portalTitle: 'Shipping orders',
+      },
+    });
+  } catch (e) {
+    console.error('shipping created notice failed:', String(e?.message || e).slice(0, 120));
     return { status: 'failed', reason: 'error' };
   }
 }

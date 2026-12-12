@@ -1,0 +1,202 @@
+// The Portal "Shipping order" screen (shipping-tab.js): list, three-step flow, shortage, cancel, hostile text. The real script runs in node:vm against
+// the tiny DOM of tests/helpers/tabs-dom-stub.mjs with a scripted fetch. Every name and id is made up.
+// Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-shipping-tab.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { allNodes, boot, buttonsWithText, click, fire, flush, src } from './helpers/tabs-dom-stub.mjs';
+const J = (json, status = 200) => ({ status, json });
+const EVIL = '<img src=x onerror=alert(1)>';
+const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
+const URL_API = '/api/portal/shipping-orders';
+const ORDER = { orderNo: 'RDM-00007', created: '2026-12-01', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Rita Example', city: 'Springfield', country: 'US' }, reference: '', shipment: null };
+const SHIPPED = { ...ORDER, orderNo: 'RDM-00006', status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } };
+const BAD = { ...ORDER, orderNo: 'RDM-00005', to: { name: EVIL, city: EVIL, country: 'US' }, shipment: { carrier: EVIL, trackingNo: 'x', trackingUrl: 'javascript:alert(1)' } };
+const SAMPLE = {
+  stock: [
+    { productId: 'p1', name: 'Hoodie', sku: 'HD-01', image: '', variants: [{ colorId: 'blk', colorName: 'Black', colorHex: '#000', size: 'S', available: 50 }, { colorId: 'blk', colorName: 'Black', colorHex: '#000', size: 'M', available: 3 }] },
+    { productId: 'p2', name: EVIL, sku: 'CP-02', image: '', variants: [{ colorId: '', colorName: '', size: 'OS', available: 10 }] },
+  ],
+  orders: [ORDER, SHIPPED, BAD], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], limits: { maxLines: 300, maxUnits: 200000 }, canCancel: true,
+};
+async function open({ routes = {}, active = true, confirmAnswer = true } = {}) {
+  const calls = [];
+  const state = { get: () => J(SAMPLE), ...routes };
+  const route = (url, method, body) => {
+    if (!url.startsWith(URL_API)) return undefined;
+    calls.push({ url, method, body });
+    if (method === 'GET' && url.includes('orderNo=')) return (state.detail || (() => J({ order: DETAIL })))(url);
+    if (method === 'GET') return state.get();
+    return (state[body && body.action] || (() => J({}, 404)))(body);
+  };
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer } });
+  const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
+  const root = b.doc.createElement('div'); root.setAttribute('id', 'shipRoot'); section.appendChild(root);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'shipNewBtn'); section.appendChild(newBtn);
+  b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/shipping-tab.js'), b.sandbox, { filename: 'shipping-tab.js' });
+  Object.assign(b, { state, root, section, newBtn, api: calls });
+  await flush();
+  return b;
+}
+const DETAIL = {
+  ...ORDER, createdAt: 't', editedByCyndi: true,
+  destination: { name: EVIL, phone: '+1 555 0100', countryCode: 'US', state: '', city: 'Springfield', postalCode: '', address1: `1 ${EVIL}`, address2: '', reference: '', note: '' },
+  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 12 }],
+};
+const find = (root, sel) => root.querySelector(sel);
+const setValue = (el, v) => { el.value = v; fire(el, 'input'); fire(el, 'change'); };
+const qtyInputs = (root) => root.querySelectorAll('input.ship-qty');
+const fillDestination = (root, over = {}) => {
+  const d = { name: 'Rita Example', phone: '+1 555 0100', countryCode: 'US', city: 'Springfield', address1: '1 Example Street', ...over };
+  for (const [k, v] of Object.entries(d)) setValue(find(root, '#ship-f-' + k), v);
+};
+
+test('the screen reads once when the Requisitions tab is active and lists the orders; every server value is text', async () => {
+  const b = await open();
+  assert.equal(b.api.filter((c) => c.method === 'GET').length, 1);
+  const rows = b.root.querySelectorAll('tbody tr');
+  assert.equal(rows.length, 3);
+  assert.match(text(rows[0]), /RDM-00007.*Rita Example.*Springfield, US.*12.*Pending Cyndi/);
+  assert.match(text(rows[1]), /Completed.*TestCarrier TRK1/);
+  // hostile name, city and carrier stay text; a javascript: tracking link is not a link
+  assert.ok(text(rows[2]).includes(EVIL));
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'no element was created from a server value');
+  const links = allNodes(b.root).filter((n) => n.tag === 'a');
+  assert.deepEqual(links.map((a) => a.getAttribute('href')), ['https://track.example.test/TRK1']);
+  assert.equal(links[0].getAttribute('rel'), 'noopener noreferrer');
+});
+
+test('nothing is read before the tab is shown; a forbidden role sees a clear message', async () => {
+  const idle = await open({ active: false });
+  assert.equal(idle.api.length, 0);
+  const denied = await open({ routes: { get: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
+  assert.match(text(denied.root), /Your role cannot create shipping orders/);
+  const down = await open({ routes: { get: () => J({}, 500) } });
+  assert.match(text(down.root), /could not be loaded/);
+  assert.equal(buttonsWithText(down.root, /Try again/).length, 1);
+});
+
+test('three steps: products, destination, review; preview and create carry the lines, the destination and one request key', async () => {
+  const b = await open({
+    routes: {
+      preview: (body) => J({ ok: true, units: 7, lineCount: 2, warnings: ['No postal code: some carriers need one.'], shortages: [],
+        lines: body.lines.map((l, i) => ({ n: i + 1, ...l, name: i ? 'Hoodie' : 'Hoodie', colorName: 'Black', available: 50, status: 'ok' })) }),
+      create: () => J({ ok: true, replayed: false, orderNo: 'RDM-00008', status: 'processing', statusWord: 'Pending Cyndi', units: 7 }),
+    },
+  });
+  click(b.newBtn); await flush();
+  assert.match(text(b.root), /1\. Products/);
+  assert.match(text(b.root), /50 available/);
+  const next = () => buttonsWithText(b.root, /^Next/)[0];
+  assert.equal(next().disabled, true, 'no product chosen yet');
+  const [s, m, cap] = qtyInputs(b.root);
+  setValue(s, '5'); setValue(m, '99'); setValue(cap, '2');
+  assert.equal(m.value, '3', 'a quantity is capped at the available stock');
+  assert.match(text(find(b.root, '[data-total]')), /3 line\(s\), 10 unit\(s\)/);
+  click(next()); await flush();
+  assert.match(text(b.root), /2\. Destination/);
+  // required fields
+  click(next()); await flush();
+  assert.match(text(b.root), /Contact name is required/);
+  fillDestination(b.root);
+  click(next()); await flush();
+  const pre = b.api.find((c) => c.method === 'POST' && c.body.action === 'preview');
+  assert.ok(pre, 'preview was asked');
+  assert.deepEqual(pre.body.lines, [{ productId: 'p1', colorId: 'blk', size: 'S', quantity: 5 }, { productId: 'p1', colorId: 'blk', size: 'M', quantity: 3 }, { productId: 'p2', colorId: '', size: 'OS', quantity: 2 }]);
+  assert.equal(pre.body.destination.name, 'Rita Example');
+  assert.equal(pre.body.destination.countryCode, 'US');
+  assert.match(text(b.root), /3\. Review/);
+  assert.match(text(b.root), /some carriers need one/);
+  click(buttonsWithText(b.root, /Generate shipping order/)[0]); await flush();
+  const made = b.api.find((c) => c.method === 'POST' && c.body.action === 'create');
+  assert.match(made.body.requestKey, /^[a-f0-9]{32}$/);
+  assert.deepEqual(made.body.lines, pre.body.lines);
+  assert.match(text(b.root), /RDM-00008.*created.*pending cyndi/i);
+  assert.equal(b.api.filter((c) => c.method === 'GET' && !c.url.includes('orderNo')).length, 2, 'the list was read again');
+  // "Create another with the same products" starts a new key
+  click(buttonsWithText(b.root, /Create another with the same products/)[0]); await flush();
+  assert.match(text(b.root), /1\. Products/);
+  assert.equal(qtyInputs(b.root)[0].value, '5', 'the quantities are kept');
+});
+
+test('a shortage on Generate lists the variants, nothing is created, and the quantities are kept', async () => {
+  const b = await open({
+    routes: {
+      preview: (body) => J({ ok: true, units: 5, lineCount: 1, warnings: [], shortages: [], lines: body.lines.map((l, i) => ({ n: i + 1, ...l, name: 'Hoodie', colorName: 'Black', available: 50, status: 'ok' })) }),
+      create: () => J({ error: 'x', code: 'INSUFFICIENT_STOCK', details: { shortages: [{ n: 1, productId: 'p1', name: 'Hoodie', colorName: 'Black', size: 'S', requested: 5, available: 2 }] } }, 409),
+    },
+  });
+  click(b.newBtn); await flush();
+  setValue(qtyInputs(b.root)[0], '5');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  fillDestination(b.root);
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  click(buttonsWithText(b.root, /Generate shipping order/)[0]); await flush();
+  assert.match(text(b.root), /Not enough stock. Nothing was created/);
+  assert.match(text(b.root), /Hoodie \/ Black \/ S: you asked for 5, 2 available/);
+  assert.match(text(b.root), /1\. Products/);
+  assert.equal(qtyInputs(b.root)[0].value, '5');
+});
+
+test('server field errors send the member back to the destination step with the message under the field', async () => {
+  const b = await open({
+    routes: {
+      preview: () => J({ error: 'x', code: 'INVALID', details: { fields: [{ field: 'phone', message: 'Phone is too long (at most 40 characters)' }] } }, 400),
+    },
+  });
+  click(b.newBtn); await flush();
+  setValue(qtyInputs(b.root)[0], '1');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  fillDestination(b.root);
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  assert.match(text(b.root), /2\. Destination/);
+  assert.match(text(b.root), /Phone is too long/);
+});
+
+test('detail: address and lines as text, "edited by Cyndi" note, Cancel only while pending and with the right; cancel asks first', async () => {
+  const b = await open({ routes: { cancel: () => J({ ok: true, orderNo: 'RDM-00007', status: 'cancelled', statusWord: 'Closed' }) } });
+  click(buttonsWithText(b.root, /^View$/)[0]); await flush();
+  assert.ok(b.api.some((c) => c.url === `${URL_API}?orderNo=RDM-00007`));
+  assert.match(text(b.root), /Cyndi corrected the destination/);
+  assert.ok(text(b.root).includes(EVIL));
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  click(buttonsWithText(b.root, /Cancel this order/)[0]); await flush();
+  const posted = b.api.find((c) => c.method === 'POST' && c.body.action === 'cancel');
+  assert.deepEqual(posted.body, { action: 'cancel', orderNo: 'RDM-00007' });
+  // declined confirmation: nothing is sent
+  const declined = await open({ confirmAnswer: false });
+  click(buttonsWithText(declined.root, /^View$/)[0]); await flush();
+  click(buttonsWithText(declined.root, /Cancel this order/)[0]); await flush();
+  assert.equal(declined.api.filter((c) => c.method === 'POST').length, 0);
+  // a member without the cancel right does not see the button; a shipped order has none either
+  const noRight = await open({ routes: { get: () => J({ ...SAMPLE, canCancel: false }) } });
+  click(buttonsWithText(noRight.root, /^View$/)[0]); await flush();
+  assert.equal(buttonsWithText(noRight.root, /Cancel this order/).length, 0);
+  const shipped = await open({ routes: { detail: () => J({ order: { ...DETAIL, status: 'shipped', statusWord: 'Completed', shipment: SHIPPED.shipment } }) } });
+  click(buttonsWithText(shipped.root, /^View$/)[0]); await flush();
+  assert.equal(buttonsWithText(shipped.root, /Cancel this order/).length, 0);
+  assert.match(text(shipped.root), /TestCarrier TRK1/);
+});
+
+test('static: no innerHTML, no inline handlers, text only; the page wiring, the card text, the styles and the preview sample', () => {
+  const dir = new URL('../product-showcase/public/portal/dashboard/', import.meta.url);
+  const code = readFileSync(new URL('shipping-tab.js', dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(code));
+  assert.ok(!/\.on(click|change|input)\s*=[^=]|setAttribute\(\s*'on/i.test(code));
+  const page = readFileSync(new URL('index.html', dir), 'utf8');
+  assert.match(page, /<div id="shipRoot"><\/div>/);
+  assert.match(page, /<script src="\/portal\/dashboard\/shipping-tab\.js\?v=\w+"><\/script>/);
+  assert.ok(page.indexOf('tabs-common.js') < page.indexOf('shipping-tab.js'));
+  assert.match(page, /<h3>Shipping order<\/h3>/);
+  assert.match(page, /Send goods from your stock at Cyndi to one address/);
+  assert.match(page, /id="shipNewBtn"/);
+  assert.ok(!page.includes('startBulkPortal') && !page.includes('Create purchase order'));
+  const css = readFileSync(new URL('tabs.css', dir), 'utf8');
+  for (const sel of ['#shipRoot .ship-table', '#shipRoot .ship-qty']) assert.ok(css.includes(sel), sel);
+  const preview = readFileSync(new URL('preview-data.js', dir), 'utf8');
+  assert.match(preview, /path === '\/api\/portal\/shipping-orders'/);
+  // no price anywhere on the screen
+  for (const word of ['price', 'money', '$']) assert.ok(!code.toLowerCase().includes(word), word);
+});

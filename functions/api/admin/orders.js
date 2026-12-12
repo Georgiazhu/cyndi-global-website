@@ -11,7 +11,7 @@ import { rdxBind } from '../../_lib/batch-guard.js';
 import { ensureRedemptionSchema } from '../../_lib/redemption.js';
 import { ensureOrderPricingSchema } from '../../_lib/order-pricing-schema.js';
 import {
-  CHANNELS, allowedNextStatuses, ensureOrderChannelSchema, isPersonalChannel,
+  CHANNELS, allowedNextStatuses, ensureOrderChannelSchema, isPersonalChannel, isShippingChannel,
   normalizeChannel, channelLabel,
 } from '../../_lib/order-channels.js';
 
@@ -56,11 +56,11 @@ const parseItems = (raw) => {
   }
 };
 
-function orderType(orderNo) {
+function orderType(orderNo, row = null) {
   const s = String(orderNo || '');
   if (s.startsWith('SW-')) return 'SW';
   if (isShowcaseOrderNo(s)) return 'SC';
-  if (s.startsWith('RDM-')) return 'M3/M4';
+  if (s.startsWith('RDM-')) return row && String(row.order_channel || '') === 'M5' ? 'Shipping order' : 'M3/M4';
   if (s.startsWith('ORD-')) return 'M1/M2';
   return null;
 }
@@ -118,7 +118,7 @@ function rowToDetail(row) {
   const { placedBy, notes } = splitNotes(row.notes);
   return {
     orderNo: row.order_no,
-    type: orderType(row.order_no),
+    type: orderType(row.order_no, row),
     status: row.status,
     statusLabel: statusLabel(row.status),
     ...channelFields(row),
@@ -228,7 +228,7 @@ async function handleGet({ request, env }) {
   const bind = (v) => { binds.push(v); return `?${binds.length}`; };
   if (type === 'SW') where.push(`order_no LIKE 'SW-%'`);
   else if (type === 'SC') where.push(SHOWCASE_ORDERS_WHERE);
-  else if (['M1', 'M2', 'M3', 'M4'].includes(type)) where.push(`order_channel = ${bind(type)}`);
+  else if (['M1', 'M2', 'M3', 'M4', 'M5'].includes(type)) where.push(`order_channel = ${bind(type)}`);
   if (q) {
     const p = bind(`%${escapeLike(q)}%`);
     where.push(`(order_no LIKE ${p} ESCAPE '\\' OR customer_name LIKE ${p} ESCAPE '\\'`
@@ -264,7 +264,7 @@ async function handleGet({ request, env }) {
 
     const orders = (res.results || []).map((r) => ({
       orderNo: r.order_no,
-      type: orderType(r.order_no),
+      type: orderType(r.order_no, r),
       status: r.status,
       statusLabel: statusLabel(r.status),
       ...channelFields(r),
@@ -449,6 +449,15 @@ async function handlePost({ request, env }) {
       }
     }
 
+    if (isShippingChannel(channel)) {
+      const shippingNext = allowedNextStatuses({ orderChannel: channel, approvalStatus: approval, status: row.status });
+      if (!shippingNext.includes(to)) {
+        return reply({
+          error: `Shipping orders may only move to: ${shippingNext.length ? shippingNext.map(statusLabel).join(', ') : 'no further status'}.`,
+          order: rowToDetail(row),
+        }, 409);
+      }
+    }
     const from = row.status;
     if (expected !== from) {
       return reply({
@@ -467,7 +476,7 @@ async function handlePost({ request, env }) {
     const now = new Date().toISOString();
     const fulfilment = to === 'shipped' || to === 'in_transit' ? 'ON_THE_WAY'
       : to === 'delivered' ? 'DELIVERED' : to === 'cancelled' ? 'CANCELLED' : null;
-    const update = isPersonalChannel(channel) && fulfilment
+    const update = (isPersonalChannel(channel) || isShippingChannel(channel)) && fulfilment
       ? env.DB.prepare(
         'UPDATE orders SET status=?3, status_updated_at=?4, fulfilment_status=?5 WHERE order_no=?1 AND status=?2'
       ).bind(no, from, to, now, fulfilment)

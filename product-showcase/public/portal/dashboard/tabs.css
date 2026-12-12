@@ -789,3 +789,31 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 @media(max-width:700px){#view-inventory .inv-table{font-size:11px}#view-inventory .inv-table th,#view-inventory .inv-table td{padding:8px}}
 .ps-ocard-links{padding:0 14px 10px}
 .ps-ocard-inv{font-size:12px;font-weight:600;color:var(--ink,#111418);text-decoration:underline}
+
+/* Shipping order (shipping-tab.js, inside the Requisitions view) */
+#shipRoot{margin:0 0 18px}
+#shipRoot .ship-bar{display:flex;align-items:center;gap:10px;margin:0 0 14px}
+#shipRoot .ship-sub{font-size:10.5px;color:var(--muted)}
+#shipRoot .ship-table .ship-num,#shipRoot .ship-table td.ship-num{text-align:right;font-variant-numeric:tabular-nums}
+#shipRoot .ship-empty{padding:22px 16px;text-align:center;color:var(--muted)}
+#shipRoot .ship-steps{display:flex;gap:8px;list-style:none;padding:0;margin:0 0 12px;font-size:11.6px;color:var(--muted)}
+#shipRoot .ship-steps li{padding:5px 12px;border:1px solid var(--line);border-radius:999px;background:#fff}
+#shipRoot .ship-steps li.on{color:var(--ink);border-color:var(--ink);font-weight:600}
+#shipRoot .ship-steps li.done{color:var(--ink)}
+#shipRoot .ship-search{width:100%;max-width:320px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font:inherit;font-size:11.6px;background:#fff;color:var(--ink)}
+#shipRoot .ship-search:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#shipRoot .ship-tools{margin:0 0 10px}
+#shipRoot .ship-products{max-height:420px;overflow:auto;border:1px solid var(--line);border-radius:10px}
+#shipRoot .ship-product{padding:10px 14px;border-bottom:1px solid #EEF0F3}
+#shipRoot .ship-product:last-child{border-bottom:0}
+#shipRoot .ship-variant{display:flex;align-items:center;gap:12px;padding:4px 0;font-size:11.6px}
+#shipRoot .ship-variant>span:first-child{min-width:130px}
+#shipRoot .ship-qty{width:90px;margin-left:auto;border:1px solid var(--line);border-radius:8px;padding:5px 8px;font:inherit;font-size:11.6px;text-align:right}
+#shipRoot .ship-total{margin:12px 0 0;font-weight:600;font-size:12px}
+#shipRoot .ship-err{display:block;color:#B42318;margin-top:3px}
+#shipRoot .ship-bad td{color:#B42318}
+#shipRoot .ship-kv{display:flex;gap:10px;font-size:11.6px;padding:2px 0}
+#shipRoot .ship-k{min-width:120px;color:var(--muted)}
+#shipRoot .ship-addr{font-size:11.6px;line-height:1.6;margin:0 0 8px}
+#shipRoot .ship-short ul{margin:6px 0 0 18px}
+@media(max-width:700px){#shipRoot .ship-table{font-size:11px}#shipRoot .ship-table th,#shipRoot .ship-table td{padding:8px}}

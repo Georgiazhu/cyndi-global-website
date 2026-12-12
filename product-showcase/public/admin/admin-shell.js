@@ -33,8 +33,10 @@
     { key: 'catalog', label: 'Catalog', href: '/admin/showcase.html', paths: ['/admin/showcase.html', '/admin/products.html'],
       sub: [{ label: 'Client catalogues', href: '/admin/showcase.html', paths: ['/admin/showcase.html'] }, { label: 'Shop products', href: '/admin/products.html', paths: ['/admin/products.html'] }] },
     { key: 'clients', label: 'Clients & users', href: '/admin/users.html', paths: ['/admin/users.html', '/admin/customers.html', '/admin/client-users.html'] },
-    { key: 'logistics', label: 'Logistics', href: '/admin/orders.html', paths: ['/admin/orders.html', '/admin/logistics.html'],
-      sub: [{ label: 'Orders & shipments', href: '/admin/orders.html', paths: ['/admin/orders.html'] }, { label: 'Tracking records', href: '/admin/logistics.html', paths: ['/admin/logistics.html'] }] },
+    { key: 'logistics', label: 'Logistics', href: '/admin/orders.html', paths: ['/admin/orders.html', '/admin/logistics.html', '/admin/shipping-orders.html', '/admin/shipping-order-print.html'],
+      sub: [{ label: 'Orders & shipments', href: '/admin/orders.html', paths: ['/admin/orders.html'] },
+        { label: 'Shipping orders', href: '/admin/shipping-orders.html', paths: ['/admin/shipping-orders.html', '/admin/shipping-order-print.html'] },
+        { label: 'Tracking records', href: '/admin/logistics.html', paths: ['/admin/logistics.html'] }] },
     { key: 'inventory', label: 'Inventory', href: '/admin/inventory.html', paths: ['/admin/inventory.html'] },
     { key: 'settings', label: 'Settings', href: '/admin/settings.html', paths: ['/admin/settings.html', '/admin/portal-projects.html'] },
   ];

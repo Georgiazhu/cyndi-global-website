@@ -170,6 +170,23 @@
         ],
       });
     }
+    if (path === '/api/portal/shipping-orders') {
+      if (!has('inventory.view')) return forbid();
+      if (method === 'GET' && q.get('orderNo')) {
+        return ok({ order: { orderNo: q.get('orderNo'), created: '2026-11-20', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Sample Recipient', city: 'Springfield', country: 'US' }, reference: '', shipment: null,
+          destination: { name: 'Sample Recipient', phone: '+1 555 0100', countryCode: 'US', state: '', city: 'Springfield', postalCode: '', address1: '1 Sample Street', address2: '', reference: '', note: '' },
+          lines: [{ name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', colorName: 'Black', size: 'M', quantity: 12 }], editedByCyndi: false } });
+      }
+      if (method === 'GET') {
+        return ok({ stock: [{ productId: 'hoodie', name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', image: '', variants: [{ colorId: 'blk', colorName: 'Black', colorHex: '#000', size: 'M', available: 480 }] }],
+          orders: [{ orderNo: 'RDM-00007', created: '2026-11-20', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Sample Recipient', city: 'Springfield', country: 'US' }, reference: '', shipment: null }],
+          countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], limits: { maxLines: 300, maxUnits: 200000 }, canCancel: true });
+      }
+      if (method === 'POST' && body && body.action === 'preview') return ok({ ok: true, lines: (body.lines || []).map(function (l, i) { return { n: i + 1, productId: l.productId, colorId: l.colorId, size: l.size, name: 'Heavyweight Hoodie', colorName: 'Black', quantity: l.quantity, available: 480, status: 'ok' }; }), units: (body.lines || []).reduce(function (a, l) { return a + l.quantity; }, 0), lineCount: (body.lines || []).length, warnings: [], shortages: [] });
+      if (method === 'POST' && body && body.action === 'create') return ok({ ok: true, replayed: false, orderNo: 'RDM-00008', status: 'processing', statusWord: 'Pending Cyndi', units: 1 });
+      if (method === 'POST' && body && body.action === 'cancel') return ok({ ok: true, orderNo: body.orderNo, status: 'cancelled', statusWord: 'Closed' });
+      return { status: 404, data: {} };
+    }
     if (path === '/api/client/shortlist' && method === 'GET') { if (!has('shortlist.view')) return forbid(); return forcedList() || ok(strip({ projects: filterProjects(DB.shortlist, q) })); }
     if (path === '/api/client/mockups' && method === 'GET') {
       if (!has('mockup.view')) return forbid();

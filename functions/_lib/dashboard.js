@@ -332,8 +332,8 @@ export async function loadDashboard(db, user, scope = null) {
   // Stock is no longer netted from the orders: GET /api/client/inventory reads the real stock (item 11).
   const oPromise = !withOrders ? { results: [] }
     : scope
-      ? db.prepare('SELECT * FROM orders WHERE client_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(scope.clientId)).all()
-      : db.prepare('SELECT * FROM orders WHERE customer_id = ?1 ORDER BY created_at DESC LIMIT 200').bind(Number(id)).all();
+      ? db.prepare("SELECT * FROM orders WHERE client_id = ?1 AND COALESCE(order_channel, 'M1') <> 'M5' ORDER BY created_at DESC LIMIT 200").bind(Number(scope.clientId)).all()
+      : db.prepare("SELECT * FROM orders WHERE customer_id = ?1 AND COALESCE(order_channel, 'M1') <> 'M5' ORDER BY created_at DESC LIMIT 200").bind(Number(id)).all();
   const [pRes, oRes] = await Promise.all([pPromise, oPromise]);
   // Orders Cyndi created for the client (the audit rows); the client sees that it was done on their behalf, not which admin did it.
   const behalf = scope && withOrders && (oRes.results || []).some((r) => String(r.order_no || '').startsWith('ORD-'))

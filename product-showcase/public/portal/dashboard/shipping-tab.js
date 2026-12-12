@@ -1,0 +1,357 @@
+/*
+ * Portal "Shipping order" (inside the Requisitions tab): send goods from your stock at the Cyndi warehouse to ONE address.
+ *   GET  /api/portal/shipping-orders               -> { stock[], orders[], countries[], limits, canCancel }
+ *   GET  /api/portal/shipping-orders?orderNo=RDM-n -> { order }
+ *   POST /api/portal/shipping-orders { action: 'preview' | 'create' | 'cancel', ... }
+ * Three steps: 1 Products (your own stock, quantity per variant), 2 Destination, 3 Review and "Generate shipping order".
+ * The order is Pending Cyndi until Cyndi ships it; the tracking then shows here. The server decides everything (company, stock, rights);
+ * hiding a button is a convenience.
+ *
+ * Plain script, no bundler. Server values go in with textContent / createTextNode / setAttribute only, never innerHTML. No inline handlers.
+ * The data is read the first time the Requisitions tab opens and again with Refresh.
+ */
+(function () {
+  'use strict';
+  var doc = document;
+  var root = doc.getElementById('shipRoot');
+  var view = doc.getElementById('view-portals');
+  if (!root || !view) return;
+  var FIELDS = [
+    ['name', 'Contact name', 120, true], ['phone', 'Phone', 40, true], ['countryCode', 'Country', 2, true], ['state', 'State or province', 80, false],
+    ['city', 'City', 120, true], ['postalCode', 'Postal code', 40, false], ['address1', 'Address line 1', 200, true], ['address2', 'Address line 2', 200, false],
+    ['reference', 'Reference', 60, false], ['note', 'Note for Cyndi', 300, false],
+  ];
+  var state = {
+    loaded: false, loading: false, data: null, error: '', mode: 'list', step: 1, q: '', qty: {}, dest: {}, fieldErrors: {}, lineErrors: [], shortages: [],
+    review: null, key: '', busy: false, message: '', detail: null, done: null, cancelError: '',
+  };
+  function h(tag, attrs, kids) {
+    var el = doc.createElement(tag);
+    if (attrs) Object.keys(attrs).forEach(function (k) {
+      var v = attrs[k];
+      if (v == null || v === false) return;
+      if (k === 'class') el.className = v;
+      else if (k === 'text') el.textContent = String(v);
+      else if (k === 'value') el.value = v;
+      else if (k === 'disabled') el.disabled = true;
+      else el.setAttribute(k, v === true ? '' : String(v));
+    });
+    (Array.isArray(kids) ? kids : kids === undefined ? [] : [kids]).forEach(function add(k) {
+      if (k == null || k === false) return;
+      if (Array.isArray(k)) { k.forEach(add); return; }
+      el.appendChild(typeof k === 'object' ? k : doc.createTextNode(String(k)));
+    });
+    return el;
+  }
+  function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
+  function n(v) { var x = Number(v); return isFinite(x) ? x : 0; }
+  function fmt(v) { return n(v).toLocaleString('en-US'); }
+  function on(el, type, fn) { el.addEventListener(type, fn); return el; }
+  function btn(text, cls, fn, extra) {
+    var b = h('button', Object.assign({ type: 'button', class: 'btn ' + (cls || ''), text: text }, extra || {}));
+    return fn ? on(b, 'click', fn) : b;
+  }
+  function httpHref(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : ''; }
+  function vkey(p, v) { return p.productId + '\u0001' + v.colorId + '\u0001' + v.size; }
+  function randomKey() {
+    var a = new Uint8Array(16);
+    if (window.crypto && window.crypto.getRandomValues) window.crypto.getRandomValues(a);
+    else a.forEach(function (_, i) { a[i] = Math.floor(Math.random() * 256); });
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
+  // One read or write. CyndiTabs.request also serves the ?preview=1 sample data; without it a plain fetch does the same.
+  function call(method, url, body) {
+    var T = window.CyndiTabs;
+    if (T && typeof T.request === 'function') return T.request(method, url, body);
+    var init = { method: method, cache: 'no-store', credentials: 'same-origin', headers: { Accept: 'application/json' } };
+    if (body) { init.headers['Content-Type'] = 'application/json'; init.body = JSON.stringify(body); }
+    return fetch(url, init).then(function (r) {
+      return r.json().catch(function () { return null; }).then(function (data) { return { status: r.status, ok: r.ok && !!data, data: data, code: data && data.code || '', message: data && data.error || '' }; });
+    }, function () { return { status: 0, ok: false, data: null, code: '', message: '' }; });
+  }
+  function lines() {
+    var out = [];
+    ((state.data && state.data.stock) || []).forEach(function (p) {
+      p.variants.forEach(function (v) {
+        var q = n(state.qty[vkey(p, v)]);
+        if (q > 0) out.push({ productId: p.productId, colorId: v.colorId, size: v.size, quantity: q, name: p.name, colorName: v.colorName, available: v.available });
+      });
+    });
+    return out;
+  }
+  function units() { return lines().reduce(function (a, l) { return a + l.quantity; }, 0); }
+  function destBody() { var d = {}; FIELDS.forEach(function (f) { d[f[0]] = String(state.dest[f[0]] == null ? '' : state.dest[f[0]]); }); return d; }
+  function lineBody() { return lines().map(function (l) { return { productId: l.productId, colorId: l.colorId, size: l.size, quantity: l.quantity }; }); }
+  function pill(statusWord) {
+    var cls = statusWord === 'Completed' ? 'ok' : statusWord === 'Closed' ? 'company' : 'wait';
+    return h('span', { class: 'pill ' + cls, text: statusWord || 'Pending Cyndi' });
+  }
+  function trackingCell(s) {
+    if (!s) return h('span', { text: '\u2014' });
+    var link = httpHref(s.trackingUrl);
+    var label = [s.carrier, s.trackingNo].filter(Boolean).join(' ') || 'Shipped';
+    return link ? h('a', { href: link, target: '_blank', rel: 'noopener noreferrer', text: label }) : h('span', { text: label });
+  }
+  // ---------- list ----------
+  function renderList() {
+    var d = state.data;
+    var bar = h('div', { class: 'ship-bar' }, [
+      btn('New shipping order', 'ship-new', startNew),
+      btn(state.loading ? 'Loading\u2026' : 'Refresh', 'gray ship-refresh', function () { load(true); }, state.loading ? { disabled: true } : null),
+    ]);
+    root.appendChild(bar);
+    if (state.done) {
+      var again = btn('Create another with the same products', 'line small ship-again', function () { state.mode = 'wizard'; state.step = 1; state.done = null; state.key = ''; state.review = null; render(); });
+      root.appendChild(h('div', { class: 'info ship-done', role: 'status', 'data-state': 'done' }, [
+        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '. ', again,
+      ]));
+    }
+    var rows = (d.orders || []).map(function (o) {
+      var view = btn('View', 'gray small', function () { openDetail(o.orderNo); });
+      view.setAttribute('data-order', o.orderNo);
+      return h('tr', { 'data-order': o.orderNo }, [
+        h('td', null, h('b', { text: o.orderNo })), h('td', { text: o.created }),
+        h('td', { text: [o.to.name, [o.to.city, o.to.country].filter(Boolean).join(', ')].filter(Boolean).join(' \u00b7 ') }),
+        h('td', { class: 'ship-num', text: fmt(o.units) }), h('td', null, pill(o.statusWord)), h('td', null, trackingCell(o.shipment)), h('td', null, view),
+      ]);
+    });
+    if (!rows.length) rows = [h('tr', null, h('td', { colspan: 7, class: 'ship-empty', text: 'No shipping orders yet.' }))];
+    var heads = ['Number', 'Created', 'To', 'Units', 'Status', 'Tracking', ''];
+    root.appendChild(h('div', { class: 'section' }, [h('h2', { text: 'Shipping orders' }), h('div', { class: 'body tight' }, h('table', { class: 'ship-table' }, [
+      h('thead', null, h('tr', null, heads.map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows),
+    ]))]));
+  }
+  // ---------- detail ----------
+  function renderDetail() {
+    var o = state.detail;
+    root.appendChild(h('div', { class: 'ship-bar' }, btn('Back to the list', 'gray ship-back', function () { state.mode = 'list'; state.detail = null; state.cancelError = ''; render(); })));
+    if (!o) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || 'Loading\u2026' })); return; }
+    var d = o.destination;
+    var kv = function (k, v) { return v ? h('div', { class: 'ship-kv' }, [h('span', { class: 'ship-k', text: k }), h('span', { text: v })]) : null; };
+    var body = [
+      h('div', { class: 'ship-head' }, [h('b', { text: o.orderNo }), ' ', pill(o.statusWord), h('span', { class: 'ship-sub', text: ' Created ' + o.created })]),
+      o.editedByCyndi ? h('div', { class: 'info ship-edited', text: 'Cyndi corrected the destination of this order.' }) : null,
+      h('h3', { text: 'Ship to' }),
+      kv('Contact', d.name), kv('Phone', d.phone), kv('Address', [d.address1, d.address2].filter(Boolean).join(', ')),
+      kv('City', [d.city, d.state, d.postalCode].filter(Boolean).join(', ')), kv('Country', d.countryCode), kv('Reference', d.reference), kv('Note for Cyndi', d.note),
+      h('h3', { text: 'Items' }),
+      h('table', { class: 'ship-table' }, [h('thead', null, h('tr', null, ['Product', 'Colour', 'Size', 'Quantity'].map(function (t) { return h('th', { scope: 'col', text: t }); }))),
+        h('tbody', null, o.lines.map(function (l) { return h('tr', null, [h('td', { text: l.name + (l.sku ? ' (' + l.sku + ')' : '') }), h('td', { text: l.colorName || '\u2014' }), h('td', { text: l.size || '\u2014' }), h('td', { class: 'ship-num', text: fmt(l.quantity) })]); }))]),
+      h('h3', { text: 'Shipment' }),
+      o.shipment ? h('div', null, trackingCell(o.shipment)) : h('div', { class: 'ship-sub', text: o.status === 'cancelled' ? 'This order was cancelled.' : 'Cyndi has not shipped this order yet.' }),
+    ];
+    if (o.status === 'processing' && state.data && state.data.canCancel) {
+      body.push(h('div', { class: 'footbar' }, btn('Cancel this order', 'gray ship-cancel', function () { cancelOrder(o.orderNo); })));
+      if (state.cancelError) body.push(h('div', { class: 'np-error', role: 'alert', text: state.cancelError }));
+    }
+    root.appendChild(h('div', { class: 'section' }, [h('h2', { text: 'Shipping order' }), h('div', { class: 'body' }, body)]));
+  }
+  // ---------- wizard ----------
+  function steps() {
+    return h('ol', { class: 'ship-steps' }, ['Products', 'Destination', 'Review'].map(function (t, i) {
+      return h('li', { class: i + 1 === state.step ? 'on' : i + 1 < state.step ? 'done' : '', text: (i + 1) + '. ' + t });
+    }));
+  }
+  function shortageBox() {
+    if (!state.shortages.length) return null;
+    return h('div', { class: 'np-error ship-short', role: 'alert' }, [
+      h('div', { text: 'Not enough stock. Nothing was created. Please lower these quantities:' }),
+      h('ul', null, state.shortages.map(function (s) {
+        return h('li', { text: s.name + (s.colorName ? ' / ' + s.colorName : '') + (s.size ? ' / ' + s.size : '') + ': you asked for ' + fmt(s.requested) + ', ' + fmt(s.available) + ' available' });
+      })),
+    ]);
+  }
+  function stepProducts() {
+    var lim = state.data.limits || { maxLines: 300, maxUnits: 200000 };
+    var search = h('input', { type: 'search', class: 'ship-search', placeholder: 'Search product, colour or size', 'aria-label': 'Search your stock', maxlength: '60', value: state.q });
+    var list = h('div', { class: 'ship-products' });
+    var total = h('div', { class: 'ship-total', 'data-total': '1' });
+    var next = btn('Next: destination', 'ship-next', function () { state.step = 2; state.shortages = []; render(); });
+    function totals() {
+      var l = lines(), u = units();
+      var tooMany = l.length > lim.maxLines || u > lim.maxUnits;
+      total.textContent = l.length + ' line(s), ' + fmt(u) + ' unit(s)' + (tooMany ? ' \u2014 at most ' + lim.maxLines + ' lines and ' + fmt(lim.maxUnits) + ' units' : '');
+      next.disabled = !l.length || tooMany;
+    }
+    function draw() {
+      clear(list);
+      var q = state.q.trim().toLowerCase();
+      var shown = 0;
+      state.data.stock.forEach(function (p) {
+        var vs = p.variants.filter(function (v) { return !q || [p.name, p.sku, v.colorName, v.size].some(function (t) { return String(t || '').toLowerCase().indexOf(q) !== -1; }); });
+        if (!vs.length) return;
+        shown++;
+        list.appendChild(h('div', { class: 'ship-product' }, [
+          h('div', { class: 'ship-pname' }, [h('b', { text: p.name || 'Product' }), p.sku ? h('span', { class: 'ship-sub', text: ' ' + p.sku }) : null]),
+          vs.map(function (v) {
+            var k = vkey(p, v);
+            var input = h('input', { type: 'number', class: 'ship-qty', min: '0', max: String(v.available), step: '1', inputmode: 'numeric', 'aria-label': 'Quantity of ' + p.name + ' ' + (v.colorName || '') + ' ' + (v.size || ''), value: state.qty[k] ? String(state.qty[k]) : '' });
+            on(input, 'input', function () {
+              var x = Math.floor(n(input.value));
+              state.qty[k] = x > 0 ? Math.min(x, v.available) : 0;
+              if (x > v.available) input.value = String(v.available);
+              totals();
+            });
+            return h('label', { class: 'ship-variant' }, [h('span', { text: [v.colorName, v.size].filter(Boolean).join(' / ') || 'One size' }), h('span', { class: 'ship-sub', text: fmt(v.available) + ' available' }), input]);
+          }),
+        ]));
+      });
+      if (!shown) list.appendChild(h('div', { class: 'ship-empty', text: state.data.stock.length ? 'Nothing matches your search.' : 'You have no stock to ship yet. Goods appear here after Cyndi receives them.' }));
+    }
+    on(search, 'input', function () { state.q = search.value; draw(); });
+    draw(); totals();
+    return h('div', { class: 'section' }, [h('h2', { text: 'Choose products' }), h('div', { class: 'body' }, [
+      shortageBox(), h('div', { class: 'ship-tools' }, search), list, total, h('div', { class: 'footbar' }, [btn('Cancel', 'gray', function () { state.mode = 'list'; render(); }), next]),
+    ])]);
+  }
+  function stepDestination() {
+    var inputs = {};
+    var grid = h('div', { class: 'cfg-grid' }, FIELDS.map(function (f) {
+      var key = f[0], label = f[1], max = f[2], req = f[3];
+      var control;
+      if (key === 'countryCode') {
+        control = h('select', { id: 'ship-f-' + key }, [h('option', { value: '', text: 'Choose a country' })].concat((state.data.countries || []).map(function (c) { return h('option', { value: c.code, text: c.name }); })));
+        control.value = state.dest[key] || '';
+      } else if (key === 'note') control = h('textarea', { id: 'ship-f-' + key, maxlength: String(max), value: state.dest[key] || '' });
+      else control = h('input', { id: 'ship-f-' + key, type: key === 'phone' ? 'tel' : 'text', maxlength: String(max), value: state.dest[key] || '', autocomplete: 'off' });
+      on(control, 'input', function () { state.dest[key] = control.value; });
+      on(control, 'change', function () { state.dest[key] = control.value; });
+      inputs[key] = control;
+      return h('div', { class: 'field' + (key === 'note' || key === 'address1' || key === 'address2' ? ' full' : '') }, [
+        h('label', { for: 'ship-f-' + key, text: label + (req ? ' *' : '') }), control,
+        key === 'reference' ? h('small', { class: 'ship-sub', text: 'Do not put personal details in Reference.' }) : null,
+        state.fieldErrors[key] ? h('small', { class: 'ship-err', role: 'alert', text: state.fieldErrors[key] }) : null,
+      ]);
+    }));
+    var next = btn('Next: review', 'ship-next', function () {
+      FIELDS.forEach(function (f) { state.dest[f[0]] = inputs[f[0]].value; });
+      state.fieldErrors = {};
+      FIELDS.forEach(function (f) { if (f[3] && !String(state.dest[f[0]] || '').trim()) state.fieldErrors[f[0]] = f[1] + ' is required'; });
+      if (Object.keys(state.fieldErrors).length) { render(); return; }
+      review();
+    }, state.busy ? { disabled: true } : null);
+    return h('div', { class: 'section' }, [h('h2', { text: 'Destination' }), h('div', { class: 'body' }, [
+      h('p', { class: 'ship-sub', text: 'One address per shipping order. Cyndi arranges the carrier and adds the tracking.' }), grid,
+      state.message ? h('div', { class: 'np-error', role: 'alert', text: state.message }) : null,
+      h('div', { class: 'footbar' }, [btn('Back', 'gray', function () { FIELDS.forEach(function (f) { state.dest[f[0]] = inputs[f[0]].value; }); state.step = 1; render(); }), next]),
+    ])]);
+  }
+  function stepReview() {
+    var r = state.review, d = destBody();
+    var country = ((state.data.countries || []).filter(function (c) { return c.code === d.countryCode; })[0] || {}).name || d.countryCode;
+    var rows = r.lines.map(function (l) {
+      return h('tr', { class: l.status === 'ok' ? '' : 'ship-bad' }, [
+        h('td', { text: l.name }), h('td', { text: l.colorName || '\u2014' }), h('td', { text: l.size || '\u2014' }), h('td', { class: 'ship-num', text: fmt(l.quantity) }),
+        h('td', { class: 'ship-num', text: l.status === 'ok' ? fmt(l.available) + ' available' : 'only ' + fmt(l.available) }),
+      ]);
+    });
+    var go = btn(state.busy ? 'Creating\u2026' : 'Generate shipping order', 'ship-generate', create, state.busy || !r.ok ? { disabled: true } : null);
+    return h('div', { class: 'section' }, [h('h2', { text: 'Review' }), h('div', { class: 'body' }, [
+      shortageBox(),
+      h('h3', { text: 'Ship to' }),
+      h('div', { class: 'ship-addr' }, [d.name, d.phone, [d.address1, d.address2].filter(Boolean).join(', '), [d.city, d.state, d.postalCode].filter(Boolean).join(', '), country, d.reference ? 'Reference: ' + d.reference : '', d.note ? 'Note: ' + d.note : '']
+        .filter(Boolean).map(function (t) { return h('div', { text: t }); })),
+      (r.warnings || []).map(function (w) { return h('div', { class: 'info', text: w }); }),
+      h('h3', { text: 'Items (' + fmt(r.units) + ' unit(s))' }),
+      h('table', { class: 'ship-table' }, [h('thead', null, h('tr', null, ['Product', 'Colour', 'Size', 'Quantity', 'Stock now'].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows)]),
+      state.message ? h('div', { class: 'np-error', role: 'alert', text: state.message }) : null,
+      h('div', { class: 'footbar' }, [btn('Back', 'gray', function () { state.step = 2; state.message = ''; render(); }), go]),
+    ])]);
+  }
+  function renderWizard() {
+    root.appendChild(steps());
+    root.appendChild(state.step === 1 ? stepProducts() : state.step === 2 ? stepDestination() : stepReview());
+  }
+  // ---------- actions ----------
+  function startNew() {
+    state.mode = 'wizard'; state.step = 1; state.qty = {}; state.q = ''; state.shortages = []; state.fieldErrors = {}; state.message = ''; state.done = null; state.review = null; state.key = '';
+    if (!state.loaded) { load(true); return; }
+    render();
+  }
+  function applyServerErrors(x) {
+    state.fieldErrors = {}; state.message = x.message || 'Could not complete the request.';
+    var det = x.data && x.data.details;
+    if (det && Array.isArray(det.fields) && det.fields.length) {
+      det.fields.forEach(function (f) { state.fieldErrors[f.field] = f.message; });
+      state.step = 2; state.message = 'Please check the highlighted fields.';
+    } else if (det && Array.isArray(det.lines) && det.lines.length) {
+      state.step = 1; state.message = det.lines.map(function (l) { return (l.n ? 'Line ' + l.n + ': ' : '') + l.message; }).join(' ');
+    }
+  }
+  function review() {
+    state.busy = true; state.message = ''; render();
+    call('POST', '/api/portal/shipping-orders', { action: 'preview', destination: destBody(), lines: lineBody() }).then(function (x) {
+      state.busy = false;
+      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.ok && x.data) {
+        state.review = x.data; state.shortages = x.data.ok ? [] : (x.data.shortages || []);
+        if (!state.key) state.key = randomKey();
+        state.step = 3;
+      } else applyServerErrors(x);
+      render();
+    });
+  }
+  function create() {
+    state.busy = true; state.message = ''; render();
+    call('POST', '/api/portal/shipping-orders', { action: 'create', requestKey: state.key, destination: destBody(), lines: lineBody() }).then(function (x) {
+      state.busy = false;
+      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.ok && x.data && x.data.orderNo) {
+        state.done = x.data; state.mode = 'list'; state.review = null; state.shortages = [];
+        load(true); return;
+      }
+      if (x.status === 409 && x.data && x.data.details && x.data.details.shortages) {
+        state.shortages = x.data.details.shortages; state.step = 1; state.message = '';
+        load(true); return; // fresh stock numbers; the quantities you typed are kept
+      }
+      applyServerErrors(x);
+      render();
+    });
+  }
+  function openDetail(no) {
+    state.mode = 'detail'; state.detail = null; state.cancelError = ''; state.error = ''; render();
+    call('GET', '/api/portal/shipping-orders?orderNo=' + encodeURIComponent(no)).then(function (x) {
+      if (x.ok && x.data && x.data.order) state.detail = x.data.order; else state.error = 'This shipping order could not be loaded.';
+      render();
+    });
+  }
+  function cancelOrder(no) {
+    if (typeof window.confirm === 'function' && !window.confirm('Cancel shipping order ' + no + '? The reserved stock goes back to your inventory.')) return;
+    call('POST', '/api/portal/shipping-orders', { action: 'cancel', orderNo: no }).then(function (x) {
+      if (x.ok) { state.mode = 'list'; state.detail = null; load(true); return; }
+      state.cancelError = x.message || 'Could not cancel this order.'; render();
+    });
+  }
+  // ---------- load and render ----------
+  function render() {
+    clear(root);
+    if (state.error && !state.data && state.mode !== 'detail') {
+      root.appendChild(h('div', { class: 'info', role: 'alert', 'data-state': 'error' }, [state.error + ' ', btn('Try again', 'gray ship-retry', function () { load(true); })]));
+      return;
+    }
+    if (!state.data) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: 'Loading\u2026' })); return; }
+    if (state.mode === 'wizard') renderWizard();
+    else if (state.mode === 'detail') renderDetail();
+    else renderList();
+  }
+  function load(force) {
+    if (state.loading || (state.loaded && !force)) return Promise.resolve();
+    state.loading = true; state.error = '';
+    render();
+    return call('GET', '/api/portal/shipping-orders').then(function (x) {
+      state.loading = false;
+      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.ok && x.data && Array.isArray(x.data.stock) && Array.isArray(x.data.orders)) { state.data = x.data; state.loaded = true; state.error = ''; }
+      else state.error = x.status === 403 ? 'Your role cannot create shipping orders.' : 'Shipping orders could not be loaded right now.';
+      render();
+    });
+  }
+  function active() { return view.classList && view.classList.contains('active'); }
+  if (typeof MutationObserver === 'function') new MutationObserver(function () { if (active()) load(false); }).observe(view, { attributes: true, attributeFilter: ['class'] });
+  var card = doc.getElementById('shipNewBtn');
+  if (card) on(card, 'click', function () { startNew(); if (root.scrollIntoView) root.scrollIntoView(); });
+  if (active()) load(false);
+  else render();
+  root.setAttribute('data-ready', '1');
+  window.CyndiPortalShipping = { load: load, render: render, state: state, start: startNew };
+})();
