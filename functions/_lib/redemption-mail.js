@@ -4,11 +4,22 @@
 import { mailConfigured, mailSend, sendRedemptionInviteEmail } from './mailer.js';
 import { sha256Hex, throttleAdd, throttleHit, throttlePeek } from './public-guard.js';
 import { auditClientIdForCustomer, auditWrite } from './audit.js';
+import { rdxBind } from './batch-guard.js';
 
 export const MAIL_DAILY_LIMIT_DEFAULT = 500;
 export const MAIL_PER_ADDRESS_DAILY = 3;
 export const INVITE_SEND_BATCH = 10;           // Cloudflare Pages subrequest budget per request
 export const SENDING_STALE_MS = 10 * 60 * 1000; // a SENDING claim older than this counts as failed
+
+// Reminders (manual button only): a person is reminded when the last mail to them is at least 3 days old, at most twice.
+export const REMIND_AFTER_DAYS = 3;
+export const REMIND_AFTER_MS = REMIND_AFTER_DAYS * 86400000;
+export const REMIND_MAX = 2;
+// A single "Resend" of one person waits a few minutes after the previous mail so the button cannot be used to flood one inbox.
+export const RESEND_MIN_GAP_MS = 5 * 60 * 1000;
+// Binds: ?2 = ISO cut-off (now - 3 days), ?3 = REMIND_MAX. Used with the alias `i`.
+export const REMIND_ELIGIBLE_SQL = `i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'SENT'
+  AND i.email_sent_at < ?2 AND COALESCE(i.remind_count, 0) < ?3`;
 
 const DAY_SEC = 86400;
 const escapeHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
@@ -67,6 +78,12 @@ const WORDING = {
     lines: (p) => [`${p.clientName || 'A client'} created a shipping order.`, `Units: ${Number(p.units) || 0}`,
       `Destination: ${[p.city, p.country].filter(Boolean).join(', ') || 'not given'}`],
   },
+};
+// Notice to the campaign owner when a personal-links request waits for approval. No recipient name, address or items.
+WORDING['client.pending'] = {
+  subject: () => 'A request is waiting for your approval',
+  lines: (p) => [`At least one request in "${p.portalTitle || 'your campaign'}" is waiting for your approval.`,
+    'Open the Requisitions tab of your Portal to approve or reject it.'],
 };
 export const RECIPIENT_MAIL_KINDS = Object.keys(WORDING);
 
@@ -167,6 +184,27 @@ export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra 
   }
 }
 
+/**
+ * Tell the campaign owner (the account that created the campaign) that a request waits for approval. One mail per campaign and
+ * day (the outbox key repeats), so a busy campaign cannot flood the owner. Never throws.
+ */
+export async function notifyClientPending(db, env, portal, orderNo, { baseUrl = '', fetchImpl } = {}) {
+  try {
+    const owner = await db.prepare('SELECT email FROM customers WHERE id = ?1').bind(Number(portal.customer_id)).first();
+    if (!owner?.email) return { status: 'skipped', reason: 'no_owner' };
+    return await sendRecipientNotice(db, env, {
+      kind: 'client.pending', ref: `${portal.id}:${dayKey()}`, to: owner.email, clientId: portal.client_id ?? null, fetchImpl,
+      params: {
+        orderNo, name: '', portalTitle: portal.custom_title || portal.name || '',
+        trackUrl: baseUrl ? `${baseUrl}/portal/dashboard/` : '',
+      },
+    });
+  } catch (e) {
+    console.error('client pending notice failed:', String(e?.message || e).slice(0, 120));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
 const NOTIFY_EMAIL_RE = /^[^@\s<>,;"'\r\n]+@[^@\s<>,;"'\r\n]+\.[^@\s<>,;"'\r\n]+$/;
 const httpOnly = (v) => { try { const u = new URL(String(v || '')); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch { return ''; } };
 
@@ -231,9 +269,14 @@ export async function runAfterResponse(waitUntil, promise) {
  * PENDING|FAILED|stale SENDING -> SENDING (one conditional UPDATE) -> SENT|FAILED.
  * A second click claims nothing that is already SENT or freshly SENDING. The caller repeats the
  * call while `remaining > 0`.
+ *
+ * mode 'send'   (default) the people who were not mailed yet or whose mail failed;
+ * mode 'resend' one person (ids = [id]) whose last mail is at least 5 minutes old;
+ * mode 'remind' the people last mailed at least 3 days ago, at most 2 reminders each.
+ * Revoked and redeemed people are never mailed. Every mode counts against the daily cap of the client.
  */
 export async function sendPortalInvites(db, env, customer, portalId, {
-  ids = null, requestUrl = '', fetchImpl,
+  ids = null, requestUrl = '', fetchImpl, mode = 'send',
 } = {}) {
   const customerId = String(customer?.id ?? '');
   // Client tier (P2): the portal is found by the caller's company (customer.clientId); otherwise by owner account.
@@ -247,24 +290,38 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   if (!['ACTIVE', 'TEST'].includes(portal.status)) {
     throw Object.assign(new Error('Start the test or activate this channel before sending invitations'), { status: 409 });
   }
+  if (!['send', 'resend', 'remind'].includes(mode)) throw Object.assign(new Error('Unknown mail mode'), { status: 400 });
+  if (portal.ends_at && Date.parse(portal.ends_at) < Date.now()) {
+    throw Object.assign(new Error('The deadline of this campaign has passed, so nothing can be sent.'), { status: 409, code: 'ENDED' });
+  }
   const idList = Array.isArray(ids) && ids.length ? ids.slice(0, 1000).map(String) : null;
+  if (mode === 'resend' && (!idList || idList.length !== 1)) throw Object.assign(new Error('Choose one person to resend to'), { status: 400 });
+  if (mode !== 'send' && portal.status === 'TEST') {
+    throw Object.assign(new Error('Resend and reminders work on a live campaign only'), { status: 409 });
+  }
   const base = mailBaseUrl(env, requestUrl);
   const title = portal.custom_title || portal.name;
-  const pendingSql = `SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_redeemed = 0 AND email_status = 'PENDING'`;
+  const clientName = await clientNameFor(db, portal);
+  const mailOptions = { clientName, endsAt: portal.ends_at, note: portal.invite_note, privacyEmail: privacyEmailOf(env) };
+  const remindCutoff = new Date(Date.now() - REMIND_AFTER_MS).toISOString();
+  const pendingSql = `SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL AND email_status = 'PENDING'`;
+  const remindSql = `SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1 AND ${REMIND_ELIGIBLE_SQL}`;
+  const remaining = async () => Number((mode === 'remind'
+    ? await db.prepare(remindSql).bind(portal.id, remindCutoff, REMIND_MAX).first()
+    : await db.prepare(pendingSql).bind(portal.id).first())?.n) || 0;
 
   if (!mailConfigured(env)) {
-    const n = await db.prepare(pendingSql).bind(portal.id).first();
-    return { ok: true, sent: 0, failed: 0, remaining: Number(n?.n) || 0, reason: 'not_configured' };
+    return { ok: true, sent: 0, failed: 0, remaining: await remaining(), reason: 'not_configured' };
   }
 
   if (portal.status === 'TEST') {
     // TEST: no recipient is ever mailed. At most 5 [TEST] mails go to the acting user's own address.
     const rows = (await db.prepare(`SELECT id, recipient_name, token FROM redemption_invites
-      WHERE portal_id = ?1 AND is_redeemed = 0 ORDER BY id LIMIT 5`).bind(portal.id).all()).results || [];
+      WHERE portal_id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL ORDER BY rowid LIMIT 5`).bind(portal.id).all()).results || [];
     let sent = 0, failed = 0;
     for (const r of rows) {
       const res = await sendRedemptionInviteEmail(env, customer.email, r.recipient_name,
-        `${base}/redeem/?token=${r.token}`, title, { test: true, fetchImpl });
+        `${base}/redeem/?token=${r.token}`, title, { test: true, fetchImpl, ...mailOptions });
       if (res.sent) sent++; else failed++;
     }
     return { ok: true, sent, failed, remaining: 0, reason: 'test_mode' };
@@ -274,25 +331,30 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   const capKey = `mail-day:${clientId != null ? `c${clientId}` : `u${customerId}`}:${dayKey()}`;
   const limit = dailyMailLimit(env);
   const room = limit - await throttlePeek(db, capKey, DAY_SEC);
-  const pending = async () => Number((await db.prepare(pendingSql).bind(portal.id).first())?.n) || 0;
-  if (room <= 0) return { ok: true, sent: 0, failed: 0, remaining: await pending(), reason: 'daily_limit' };
+  if (room <= 0) return { ok: true, sent: 0, failed: 0, remaining: await remaining(), reason: 'daily_limit' };
 
   const marker = `${new Date().toISOString()}#${randHex(2)}`;
   const cutoff = new Date(Date.now() - SENDING_STALE_MS).toISOString();
-  const batch = Math.min(INVITE_SEND_BATCH, room);
-  const claimable = `portal_id = ?2 AND is_redeemed = 0
-      AND (email_status IN ('PENDING','FAILED') OR (email_status = 'SENDING' AND (sending_at IS NULL OR sending_at < ?3)))`;
-  const claim = idList
-    ? db.prepare(`UPDATE redemption_invites SET email_status = 'SENDING', sending_at = ?1, send_count = send_count + 1
-        WHERE id IN (SELECT id FROM redemption_invites WHERE ${claimable}
-          AND id IN (SELECT value FROM json_each(?5))
-          ORDER BY CASE email_status WHEN 'PENDING' THEN 0 ELSE 1 END, id LIMIT ?4)`)
-      .bind(marker, portal.id, cutoff, batch, JSON.stringify(idList))
-    : db.prepare(`UPDATE redemption_invites SET email_status = 'SENDING', sending_at = ?1, send_count = send_count + 1
-        WHERE id IN (SELECT id FROM redemption_invites WHERE ${claimable}
-          ORDER BY CASE email_status WHEN 'PENDING' THEN 0 ELSE 1 END, id LIMIT ?4)`)
-      .bind(marker, portal.id, cutoff, batch);
-  await claim.run();
+  const batch = Math.min(mode === 'resend' ? 1 : INVITE_SEND_BATCH, room);
+  const live = `portal_id = ?2 AND is_redeemed = 0 AND revoked_at IS NULL`;
+  const stale = `(email_status = 'SENDING' AND (sending_at IS NULL OR sending_at < ?3))`;
+  let claimable, extraBinds = [], remindBump = '';
+  if (mode === 'send') claimable = `${live} AND (email_status IN ('PENDING','FAILED') OR ${stale})`;
+  else if (mode === 'resend') {
+    claimable = `${live} AND (email_status IN ('PENDING','FAILED') OR ${stale} OR (email_status = 'SENT' AND email_sent_at < ?6))`;
+    extraBinds = [new Date(Date.now() - RESEND_MIN_GAP_MS).toISOString()];
+  } else {
+    claimable = `${live} AND ${REMIND_ELIGIBLE_SQL.replace(/\bi\./g, '').replace('?2', '?6').replace('?3', '?7')}`;
+    extraBinds = [remindCutoff, REMIND_MAX];
+    remindBump = ', reminded_at = substr(?1, 1, 24), remind_count = COALESCE(remind_count, 0) + 1';
+  }
+  const idFilter = idList ? ' AND id IN (SELECT value FROM json_each(?5))' : '';
+  // SQL numbering: ?1 marker, ?2 portal, ?3 stale cut-off, ?4 batch, ?5 ids (or unused), ?6 and ?7 mode-specific.
+  const sql = `UPDATE redemption_invites SET email_status = 'SENDING', sending_at = ?1, send_count = send_count + 1${remindBump}
+    WHERE id IN (SELECT id FROM redemption_invites WHERE ${claimable}${idFilter}
+      ORDER BY CASE email_status WHEN 'PENDING' THEN 0 ELSE 1 END, rowid LIMIT ?4)`;
+  const binds = [marker, portal.id, cutoff, batch, idList ? JSON.stringify(idList) : null, ...extraBinds];
+  await rdxBind(db, sql, binds).run();
   const claimed = (await db.prepare(`SELECT id, recipient_name, recipient_email, token, send_count FROM redemption_invites
     WHERE portal_id = ?1 AND sending_at = ?2 AND email_status = 'SENDING'`).bind(portal.id, marker).all()).results || [];
   if (claimed.length) await throttleAdd(db, capKey, DAY_SEC, claimed.length);
@@ -300,11 +362,18 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   let sent = 0, failed = 0;
   for (const r of claimed) {
     const res = await sendRedemptionInviteEmail(env, r.recipient_email, r.recipient_name,
-      `${base}/redeem/?token=${r.token}`, title, { idempotencyKey: `rdm-invite-${r.id}-${r.send_count}`, fetchImpl });
+      `${base}/redeem/?token=${r.token}`, title,
+      { idempotencyKey: `rdm-invite-${r.id}-${r.send_count}`, fetchImpl, reminder: mode === 'remind', ...mailOptions });
     if (res.sent) {
       await db.prepare(`UPDATE redemption_invites SET email_status = 'SENT', email_sent_at = ?3, email_error = NULL
         WHERE id = ?1 AND sending_at = ?2`).bind(r.id, marker, new Date().toISOString()).run();
       sent++;
+    } else if (mode === 'remind') {
+      // The invitation itself was delivered earlier: keep the person "Sent" and give the reminder back.
+      await db.prepare(`UPDATE redemption_invites SET email_status = 'SENT', email_error = ?3, sending_at = NULL,
+          remind_count = MAX(COALESCE(remind_count, 1) - 1, 0)
+        WHERE id = ?1 AND sending_at = ?2`).bind(r.id, marker, String(res.reason || 'send_failed').slice(0, 40)).run();
+      failed++;
     } else {
       await db.prepare(`UPDATE redemption_invites SET email_status = 'FAILED', email_error = ?3
         WHERE id = ?1 AND sending_at = ?2`).bind(r.id, marker, String(res.reason || 'send_failed').slice(0, 40)).run();
@@ -314,8 +383,17 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   if (claimed.length) {
     await auditWrite(db, {
       actorKind: 'client_user', actorId: customerId, clientId, entity: 'channel', entityId: portal.id,
-      action: 'invites.send', after: { sent, failed },
+      action: mode === 'remind' ? 'invites.remind' : (mode === 'resend' ? 'invite.resend' : 'invites.send'), after: { sent, failed },
     });
   }
-  return { ok: true, sent, failed, remaining: await pending(), reason: undefined };
+  return { ok: true, sent, failed, remaining: await remaining(), reason: undefined };
 }
+
+async function clientNameFor(db, portal) {
+  if (portal?.client_id == null) return '';
+  try { return (await db.prepare('SELECT name FROM clients WHERE id = ?1').bind(Number(portal.client_id)).first())?.name || ''; } catch { return ''; }
+}
+const privacyEmailOf = (env) => {
+  const v = String(env?.PRIVACY_CONTACT_EMAIL || '').trim();
+  return v.length <= 254 && /^[^@\s<>,;"'\\]+@[^@\s<>,;"'\\]+\.[^@\s<>,;"'\\]+$/.test(v) ? v : '';
+};

@@ -92,8 +92,8 @@ test('M4 open portal: pending approval, SPU limit, atomic stock rollback on reje
   assert.equal(view.portal.title, 'Gift');
   const m = view.products[0].variants.find((v) => v.size === 'M');
   assert.equal(m.inStock, true);
-  assert.equal(m.orderableMax, 2);
-  assert.ok(!('available' in m), 'no stock numbers');
+  assert.equal(m.maxSelectable, 2, 'the configured limit, not the stock');
+  assert.ok(!('available' in m) && !('orderableMax' in m), 'no stock numbers');
 
   // SPU limit: three units across two sizes exceed max 2 for the same product.
   await assert.rejects(() => submitRedemption(db, {}, {

@@ -149,9 +149,9 @@ test('stock: untracked lines and short stock refuse the order without moving any
   const view = await getPublicRedemption(db, { open: openToken });
   const p3 = view.products.find((p) => p.id === 'p3');
   assert.equal(p3.variants[0].inStock, false, 'a variant with no stock record cannot be ordered');
-  assert.equal(p3.variants[0].orderableMax, 0);
+  assert.equal(p3.variants[0].maxSelectable, 0);
   const p1 = view.products.find((p) => p.id === 'p1');
-  assert.deepEqual(p1.variants.map((v) => [v.size, v.inStock, v.orderableMax]), [['S', true, 5], ['M', true, 2]]);
+  assert.deepEqual(p1.variants.map((v) => [v.size, v.inStock, v.maxSelectable]), [['S', true, 100], ['M', true, 100]], 'the cap, never the stock (5 and 2)');
 
   await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ productId: 'p3', size: 'OS', qty: 1 }]),
     (e) => e.status === 409 && e.code === 'UNAVAILABLE' && !JSON.stringify(e.shortages).match(/\d/));
@@ -400,7 +400,8 @@ test('activation checks: items, a stock row for every variant (listed), captcha 
   sqlite.prepare(`INSERT INTO showcase_products VALUES ('p4','apparel','X-4','No colour id','','[{"name":"Red"}]','["S"]','[]',40,'2026-01-01')`).run();
   const m3 = await createPortal(db, customer, { type: 'PERSONAL_LINK', name: 'm3' }, 'admin');
   await setPortalItems(db, customer, m3.portalId, [{ productId: 'p4', maxQty: null }]);
-  await assert.rejects(() => updatePortal(db, customer, m3.portalId, { status: 'ACTIVE' }, 'admin', {}), (e) => e.code === 'MISSING_STOCK_ROWS');
+  // A personal-links campaign needs at least one variant with a stock row (this one has none), an open link needs every variant.
+  await assert.rejects(() => updatePortal(db, customer, m3.portalId, { status: 'ACTIVE' }, 'admin', {}), (e) => e.code === 'NO_STOCK_ROWS');
 });
 
 test('resume (PAUSED -> ACTIVE) needs stock rows only: a live open portal without captcha keys can pause and resume', async () => {

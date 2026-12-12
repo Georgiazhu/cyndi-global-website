@@ -11,11 +11,18 @@
 //     clearTestData     { portalId }                                -> only while TEST or DRAFT
 //     rotateOpenToken   { portalId }                                -> new secret open link (M4)
 //     setItems          { portalId, items:[{productId,maxQty}] }
-//     importInvites     { portalId, invites:[{name,email}], dedupe? }
-//     listInvites       { portalId }
+//     importInvites     { portalId, invites:[{name,email,line?}], dedupe?, dryRun?, confirmed? }   dryRun checks only (up to 1000 per call, 2000 per campaign)
+//     listInvites       { portalId, offset?, limit?, q? }   one page of people + total
 //     getInviteTokens   { portalId }
 //     sendInvites       { portalId, ids? }   (call again while remaining > 0)
+//     resendInvite      { portalId, inviteId }                 one person, at least 5 minutes after the last mail
+//     remindInvites     { portalId }                           people last mailed 3+ days ago, 2 reminders at most (call again while remaining > 0)
+//     revokeInvite      { portalId, inviteId }
+//     replaceInviteEmail { portalId, inviteId, email }         before the person redeems; new link
+//     closeCampaign     { portalId, alsoRejectPending? (default true) }   call again while remaining > 0
 //     markSent          { portalId, ids }
+//  GET ?portalId=..&export=csv   the people as a CSV file (no street, phone or postal code)
+//  There is deliberately no client action that cancels or reopens an order after it was submitted: only Cyndi can cancel.
 //     approveOrder      { orderNo, note? }
 //     rejectOrder       { orderNo, note? }
 //     pendingApprovals
@@ -34,7 +41,8 @@ import { mailBaseUrl, sendPortalInvites } from '../../_lib/redemption-mail.js';
 import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
-  importInvites, listInvites, getInviteTokens, markInvitesSent,
+  importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
+  exportInvitesCsv, peopleSummary,
   listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
@@ -59,7 +67,8 @@ async function catalog(db, ctx) {
 // Actions that approve or reject recipients' orders need redemption.approve; every other action manage.
 const APPROVE_ACTIONS = new Set(['approveOrder', 'rejectOrder', 'pendingApprovals']);
 const MANAGE_ACTIONS = new Set(['createPortal', 'updatePortal', 'deletePortal', 'clearTestData', 'rotateOpenToken', 'setItems',
-  'importInvites', 'listInvites', 'getInviteTokens', 'markSent', 'sendInvites']);
+  'importInvites', 'listInvites', 'getInviteTokens', 'markSent', 'sendInvites', 'resendInvite', 'remindInvites', 'revokeInvite',
+  'replaceInviteEmail', 'closeCampaign']);
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -78,16 +87,31 @@ export async function onRequestGet(reqCtx) {
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil, clientId: ctx0.clientId };
     // once here, not once per branch below (the branches ran the same schema work side by side)
     await ensureRedemptionSchema(env.DB);
-    const [portals, products, invites, pending, one] = await Promise.all([
+    if (portalId && url.searchParams.get('export') === 'csv') {
+      let csv;
+      try { csv = await exportInvitesCsv(env.DB, s.customer, portalId); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
+      return new Response(csv, { status: 200, headers: {
+        ...CLIENT_NO_STORE, 'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="personal-links-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
+        'X-Content-Type-Options': 'nosniff',
+      } });
+    }
+    const [portals, products, page, pending, one, summary] = await Promise.all([
       listPortals(env.DB, s.customer),
       catalog(env.DB, ctx0),
-      portalId ? listInvites(env.DB, s.customer, portalId).catch(() => []) : Promise.resolve(null),
+      portalId ? listInvitesPage(env.DB, s.customer, portalId, {
+        offset: url.searchParams.get('offset'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') || '',
+      }).catch(() => null) : Promise.resolve(null),
       // The approval queue is part of redemption.approve; a member without it gets an empty list, not the orders.
       ctx0.caps.has('redemption.approve') ? listPendingApprovals(env.DB, String(s.customer.id), ctx) : Promise.resolve([]),
       portalId ? getPortal(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
+      portalId ? peopleSummary(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
     ]);
     return json({
-      portals, products, invites, portal: one, pending,
+      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, portal: one, pending,
       countries: shippingCountries(),
       captchaConfigured: turnstileConfigured(env),
       mailConfigured: mailConfigured(env),
@@ -158,11 +182,36 @@ export async function onRequestPost(reqCtx) {
         result = await setPortalItems(env.DB, s.customer, body.portalId, body.items || [], actor);
         break;
       case 'importInvites':
-        result = await importInvites(env.DB, s.customer, body.portalId, body.invites || [], actor, body.dedupe !== false);
+        result = await importInvites(env.DB, s.customer, body.portalId, body.invites || [], actor, body.dedupe !== false,
+          { dryRun: body.dryRun === true, confirmed: body.confirmed === true });
         break;
       case 'listInvites':
-        result = { invites: await listInvites(env.DB, s.customer, body.portalId) };
+        result = await listInvitesPage(env.DB, s.customer, body.portalId, { offset: body.offset, limit: body.limit, q: body.q });
+        result.summary = await peopleSummary(env.DB, s.customer, body.portalId);
         break;
+      case 'resendInvite':
+        result = await sendPortalInvites(env.DB, env, s.customer, body.portalId, {
+          ids: body.inviteId ? [String(body.inviteId)] : null, requestUrl: request.url, mode: 'resend',
+        });
+        break;
+      case 'remindInvites':
+        result = await sendPortalInvites(env.DB, env, s.customer, body.portalId, { requestUrl: request.url, mode: 'remind' });
+        break;
+      case 'revokeInvite':
+        result = await revokeInvite(env.DB, s.customer, body.portalId, body.inviteId);
+        break;
+      case 'replaceInviteEmail':
+        result = await replaceInviteEmail(env.DB, s.customer, body.portalId, body.inviteId, body.email);
+        break;
+      case 'closeCampaign': {
+        const alsoReject = body.alsoRejectPending !== false;
+        // Rejecting waiting requests is an approval decision: it needs redemption.approve as well.
+        if (alsoReject && !ctx0.caps.has('redemption.approve')) {
+          return json({ error: 'You do not have permission to do this', code: 'NO_CAPABILITY' }, 403, s.cors);
+        }
+        result = await closeCampaign(env.DB, s.customer, body.portalId, { alsoRejectPending: alsoReject }, actor, env, ctx);
+        break;
+      }
       case 'getInviteTokens':
         result = { invites: await getInviteTokens(env.DB, s.customer, body.portalId) };
         break;

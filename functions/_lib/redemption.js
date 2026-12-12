@@ -33,7 +33,9 @@ import {
   INVITE_TOKEN_RE, OPEN_TOKEN_RE, THROTTLE_LIMITS, TRACK_TOKEN_RE, IDEM_KEY_RE,
   throttleHit, turnstileConfigured, verifyTurnstile,
 } from './public-guard.js';
-import { notifyOrder, runAfterResponse } from './redemption-mail.js';
+import {
+  REMIND_AFTER_MS, REMIND_ELIGIBLE_SQL, REMIND_MAX, notifyClientPending, notifyOrder, runAfterResponse,
+} from './redemption-mail.js';
 
 export const PORTAL_TYPES = ['BULK_SHIPMENT', 'REWARDS_STORE', 'PERSONAL_LINK', 'OPEN_PORTAL'];
 // Only these two can be created for now (M1/M2 shells closed; workflow-redesign §16 S0a).
@@ -54,6 +56,17 @@ export const APPROVAL_STATUSES = ['NOT_REQUIRED', 'PENDING', 'APPROVED', 'REJECT
 export const FULFILMENT_STATUSES = ['READY_FOR_DISPATCH', 'ON_THE_WAY', 'DELIVERED', 'CANCELLED', 'REJECTED'];
 export const MAX_TOTAL_ORDERS_LIMIT = 100000;
 export const PENDING_DAYS_DEFAULT = 14;
+// Personal links campaign limits (owner answers): people per campaign and per paste or file, insert chunk size, message length.
+export const MAX_PEOPLE_PER_CAMPAIGN = 2000;
+export const MAX_PEOPLE_PER_IMPORT = 1000;
+export const IMPORT_CHUNK = 50;
+export const MAX_UNITS_PER_PERSON_LIMIT = 1000;
+export const INVITE_NOTE_MAX = 300;
+export const PROBLEMS_SHOWN = 50;
+export const PEOPLE_PAGE_DEFAULT = 100;
+export const PEOPLE_PAGE_MAX = 500;
+// The words the client sees for a person (the four order words, plus two for people who have not submitted).
+export const PERSON_WORDS = ['Not sent', 'Waiting for person', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'];
 export const CLIENT_ADMIN_LABEL = 'Cyndi Global (admin)';
 
 const now = () => new Date().toISOString();
@@ -207,6 +220,41 @@ function inviteToken() { return randomHex(32); }
 // 24 bytes = 192 bits; 48 hex chars. Replaces the guessable slug of open portals.
 function newOpenToken() { return randomHex(24); }
 const normEmail = (v) => String(v || '').trim().toLowerCase();
+// A person's address: no spaces, quotes, angle brackets or separators (the mail sender refuses them anyway).
+const PERSON_EMAIL_RE = /^[^@\s<>,;"'\\]+@[^@\s<>,;"'\\]+\.[^@\s<>,;"'\\]+$/;
+const CONTROL_RE = /[\u0000-\u001f\u007f]/;
+// A link in the client's message would let the Cyndi mail domain carry any URL: reject web addresses and common domain endings.
+const LINK_IN_TEXT_RE = /https?|www\.|ftp:|:\/\/|\b[a-z0-9-]+\.(?:com|net|org|io|co|cn|dev|app|info|biz|xyz|me|ly|gl)\b/i;
+
+/** 'YYYY-MM-DD' -> the last millisecond of that day (UTC) as an ISO timestamp, or null for an empty value. */
+export function endOfDayUtc(value) {
+  if (value === null || value === undefined || String(value).trim() === '') return null;
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value).trim());
+  const d = m ? new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]), 23, 59, 59, 999)) : null;
+  if (!d || Number.isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== m[0]) throw err('The deadline must be a date like 2026-01-31', 400);
+  return d.toISOString();
+}
+const portalEnded = (portal, at = Date.now()) => {
+  const t = portal?.ends_at ? Date.parse(portal.ends_at) : NaN;
+  return Number.isFinite(t) && t < at;
+};
+function parseInviteNote(v) {
+  if (v === null || v === undefined) return null;
+  const s = String(v).replace(/\r\n?/g, '\n').trim();
+  if (!s) return null;
+  if (s.length > INVITE_NOTE_MAX) throw err(`The message can have at most ${INVITE_NOTE_MAX} characters`, 400);
+  if (/[\u0000-\u0009\u000b-\u001f\u007f]/.test(s)) throw err('The message can only contain plain text', 400);
+  if (LINK_IN_TEXT_RE.test(s)) throw err('The message cannot contain links', 400);
+  return s;
+}
+function parseMaxUnits(v) {
+  if (v === null || v === '' || v === undefined) return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_UNITS_PER_PERSON_LIMIT) {
+    throw err(`Max items per person must be a whole number from 1 to ${MAX_UNITS_PER_PERSON_LIMIT}`, 400);
+  }
+  return n;
+}
 
 function portalCountries(portal) {
   const list = arrayOf(parseJson(portal?.countries_json, null)).map((c) => String(c).toUpperCase());
@@ -235,6 +283,11 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     approvalLocked: r.type === 'OPEN_PORTAL',
     captchaRequired: int(r.captcha_required, 0) === 1,
     maxTotalOrders: r.max_total_orders == null ? null : int(r.max_total_orders, 0),
+    endsAt: r.ends_at || null,
+    endsOn: r.ends_at ? day(r.ends_at) : '',
+    ended: portalEnded(r),
+    inviteNote: r.invite_note || '',
+    maxUnitsPerPerson: r.max_units_per_person == null ? null : int(r.max_units_per_person, 0),
     countries: portalCountries(r),
     openToken: withToken && r.type === 'OPEN_PORTAL' ? (r.open_token || '') : undefined,
     openLink: withToken && r.type === 'OPEN_PORTAL' && r.open_token ? `/redeem/?open=${r.open_token}` : undefined,
@@ -313,6 +366,12 @@ export async function createPortal(db, customer, data, actor) {
   const requiresApproval = type === 'OPEN_PORTAL' ? 1 : (data?.requiresApproval === true || data?.requiresApproval === 1 ? 1 : 0);
   const countries = parseCountriesInput(data?.countries === undefined ? null : data.countries);
   const maxTotal = parseMaxTotal(data?.maxTotalOrders);
+  // Campaign settings exist for Personal links only; an open link ignores them.
+  const personal = type === 'PERSONAL_LINK';
+  const endsAt = personal ? endOfDayUtc(data?.endsAt) : null;
+  if (endsAt && Date.parse(endsAt) < Date.now()) throw err('The deadline cannot be in the past', 400);
+  const inviteNote = personal ? parseInviteNote(data?.inviteNote) : null;
+  const maxUnits = personal ? parseMaxUnits(data?.maxUnitsPerPerson) : null;
   const id = randomId('PT-');
   const ts = now();
   const openToken = type === 'OPEN_PORTAL' ? newOpenToken() : null;
@@ -320,20 +379,21 @@ export async function createPortal(db, customer, data, actor) {
   const scoped = customer?.clientId != null;
   await db.prepare(`INSERT INTO redemption_portals
     (id,customer_id,name,type,slug,status,custom_title,custom_description,created_by,created_at,updated_at,
-     requires_approval,open_token,countries_json,max_total_orders,captcha_required${scoped ? ',client_id' : ''})
-    VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,0${scoped ? ',?13' : ''})`).bind(
+     requires_approval,open_token,countries_json,max_total_orders,captcha_required,ends_at,invite_note,max_units_per_person${scoped ? ',client_id' : ''})
+    VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,0,?13,?14,?15${scoped ? ',?16' : ''})`).bind(
     id, customerId, name, type,
     text(data?.customTitle, 200) || name,
     text(data?.customDescription, 1000),
     actor || customer?.email || 'client', ts,
-    requiresApproval, openToken, countries ? JSON.stringify(countries) : null, maxTotal,
+    requiresApproval, openToken, countries ? JSON.stringify(countries) : null, maxTotal, endsAt, inviteNote, maxUnits,
     ...(scoped ? [Number(customer.clientId)] : [])
   ).run();
 
   const items = Array.isArray(data?.items) ? data.items : [];
   if (items.length) await setPortalItems(db, customer, id, items, actor);
   await portalAudit(db, customer, { id }, 'channel.create', null,
-    { type, requiresApproval: !!requiresApproval, maxTotalOrders: maxTotal, countries: countries?.length || 0 });
+    { type, requiresApproval: !!requiresApproval, maxTotalOrders: maxTotal, countries: countries?.length || 0,
+      deadline: !!endsAt, note: !!inviteNote, maxUnitsPerPerson: maxUnits });
 
   return { ok: true, portalId: id, type, status: 'DRAFT', openToken: openToken || undefined, openLink: openToken ? `/redeem/?open=${openToken}` : undefined };
 }
@@ -364,20 +424,22 @@ export async function getPortal(db, customer, portalId) {
   })) };
 }
 
-/** Variants of the channel's products that have no inventory row (activation needs none missing). */
+/** Variants of the channel's products that have no inventory row (an open link needs none missing; a personal-links campaign needs one with a row). */
 export async function missingStockRows(db, portalId) {
   const items = await portalItems(db, portalId);
   const rows = items.length ? await invLoadForProducts(db, items.map((r) => String(r.id))) : [];
   const have = new Set(rows.map((r) => invVariantKey(r.product_id, r.color_id, r.size)));
   const missing = [];
+  let variants = 0;
   for (const p of items) {
     for (const cell of invProductMatrix(p)) {
+      variants++;
       if (cell.colorId === null || !have.has(invVariantKey(String(p.id), cell.colorId, cell.size))) {
         missing.push({ productId: String(p.id), name: p.name || '', colorName: cell.colorName || '', size: cell.size || '' });
       }
     }
   }
-  return { itemCount: items.length, missing };
+  return { itemCount: items.length, missing, variants, withRows: variants - missing.length };
 }
 
 async function testDataCounts(db, portalId) {
@@ -399,7 +461,13 @@ async function changePortalStatus(db, customer, current, to, actor, env) {
   if (to === 'TEST' || to === 'ACTIVE') {
     const stock = await missingStockRows(db, current.id);
     if (!stock.itemCount) throw err('Add at least one product first', 409, { code: 'NO_ITEMS' });
-    if (stock.missing.length) {
+    if (current.type === 'PERSONAL_LINK') {
+      // A campaign may go live as soon as one variant has a stock row; the others show as out of stock to the people.
+      if (stock.withRows < 1) {
+        throw err('None of the chosen variants has a stock record yet. Ask Cyndi to add stock for at least one of them first.', 409,
+          { code: 'NO_STOCK_ROWS', details: stock.missing.slice(0, 20) });
+      }
+    } else if (stock.missing.length) {
       throw err('Some products have no stock record yet. Ask Cyndi to add stock rows for them first.', 409,
         { code: 'MISSING_STOCK_ROWS', details: stock.missing.slice(0, 20) });
     }
@@ -460,6 +528,22 @@ export async function updatePortal(db, customer, portalId, data, actor, env = {}
   if (data?.maxTotalOrders !== undefined) {
     const m = parseMaxTotal(data.maxTotalOrders);
     sets.push('max_total_orders=?'); binds.push(m); audited.maxTotalOrders = m;
+  }
+  if (current.type === 'PERSONAL_LINK') {
+    if (data?.endsAt !== undefined) {
+      const ends = endOfDayUtc(data.endsAt);
+      // Re-saving the stored day is always fine; a new day must not be in the past.
+      if (ends && ends !== current.ends_at && Date.parse(ends) < Date.now()) throw err('The deadline cannot be in the past', 400);
+      sets.push('ends_at=?'); binds.push(ends); audited.deadline = !!ends;
+    }
+    if (data?.inviteNote !== undefined) {
+      const note = parseInviteNote(data.inviteNote);
+      sets.push('invite_note=?'); binds.push(note); audited.note = !!note;
+    }
+    if (data?.maxUnitsPerPerson !== undefined) {
+      const m = parseMaxUnits(data.maxUnitsPerPerson);
+      sets.push('max_units_per_person=?'); binds.push(m); audited.maxUnitsPerPerson = m;
+    }
   }
   if (sets.length) {
     sets.push('updated_at=?'); binds.push(now());
@@ -569,54 +653,278 @@ export async function setPortalItems(db, customer, portalId, items, actor) {
   return { ok: true, count: list.length };
 }
 
-export async function importInvites(db, customer, portalId, invites, actor, dedupe = true) {
+/**
+ * Check a pasted or uploaded list without storing anything: per-line reasons (line numbers as typed), duplicates inside the
+ * list and against the people already in the campaign. Each entry is { name, email, line? }; `line` is the line number the
+ * client saw (header and blank lines included), otherwise the position in the list.
+ */
+function checkPeople(list, existing, dedupe) {
+  const seen = new Map();
+  const ready = [];
+  const problems = [];
+  let invalid = 0, duplicates = 0;
+  const problem = (line, reason, kind) => {
+    if (kind === 'duplicate') duplicates++; else invalid++;
+    if (problems.length < PROBLEMS_SHOWN) problems.push({ line, reason });
+  };
+  list.forEach((inv, i) => {
+    const line = Number.isInteger(inv?.line) && inv.line > 0 ? inv.line : i + 1;
+    const rawName = typeof (inv?.name ?? inv?.recipientName) === 'string' ? (inv?.name ?? inv?.recipientName) : '';
+    const rawEmail = typeof (inv?.email ?? inv?.recipientEmail) === 'string' ? (inv?.email ?? inv?.recipientEmail) : '';
+    const name = rawName.trim();
+    const email = normEmail(rawEmail);
+    if (!name) return problem(line, 'The name is missing', 'invalid');
+    if (name.length > 120) return problem(line, 'The name is longer than 120 characters', 'invalid');
+    if (CONTROL_RE.test(name) || CONTROL_RE.test(rawEmail.trim())) return problem(line, 'The line contains control characters', 'invalid');
+    if (!email) return problem(line, 'The e-mail is missing', 'invalid');
+    if (email.length > 254) return problem(line, 'The e-mail is longer than 254 characters', 'invalid');
+    if (!PERSON_EMAIL_RE.test(email)) return problem(line, 'The e-mail is not valid', 'invalid');
+    if (dedupe && existing.has(email)) return problem(line, 'This e-mail is already in the campaign', 'duplicate');
+    if (dedupe && seen.has(email)) return problem(line, `This e-mail is already on line ${seen.get(email)}`, 'duplicate');
+    seen.set(email, line);
+    ready.push({ name, email });
+  });
+  return { ready, problems, invalid, duplicates };
+}
+
+/**
+ * Add people to a Personal links campaign. options: { dryRun, confirmed }.
+ * A dry run returns the same counts and the first 50 problems and stores nothing. Limits: 1000 per call, 2000 per campaign;
+ * rows go in through db.batch in chunks of 50.
+ */
+export async function importInvites(db, customer, portalId, invites, actor, dedupe = true, options = {}) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   if (portal.type !== 'PERSONAL_LINK') throw err('Invites are only for Personal links', 409);
   if (normStatus(portal.status) === 'CLOSED') throw err('This channel is closed', 409);
-  const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const list = Array.isArray(invites) ? invites : [];
   if (!list.length) throw err('No recipients provided', 400);
-  if (list.length > 1000) throw err('Maximum 1000 recipients per import', 400);
-  const isTest = normStatus(portal.status) === 'TEST' ? 1 : 0;
-  let existingEmails = new Set();
-  if (dedupe) {
-    const rows = await db.prepare('SELECT recipient_email FROM redemption_invites WHERE portal_id = ?1').bind(portalId).all();
-    existingEmails = new Set((rows.results || []).map((r) => normEmail(r.recipient_email)));
+  if (list.length > MAX_PEOPLE_PER_IMPORT) {
+    throw err(`A paste or file can hold at most ${MAX_PEOPLE_PER_IMPORT} people. Split it into smaller parts.`, 400, { code: 'IMPORT_TOO_LARGE' });
   }
-  let added = 0, skipped = 0;
-  for (const inv of list) {
-    const email = normEmail(text(inv?.email ?? inv?.recipientEmail, 254));
-    const name = text(inv?.name ?? inv?.recipientName, 120);
-    if (!EMAIL_RE.test(email) || !name) { skipped++; continue; }
-    if (dedupe && existingEmails.has(email)) { skipped++; continue; }
-    existingEmails.add(email);
-    const withClient = portal.client_id != null;
-    await db.prepare(`INSERT INTO redemption_invites
+  const dryRun = options?.dryRun === true;
+  const isTest = normStatus(portal.status) === 'TEST' ? 1 : 0;
+  const rows = (await db.prepare('SELECT recipient_email FROM redemption_invites WHERE portal_id = ?1').bind(portalId).all()).results || [];
+  const existing = new Set(rows.map((r) => normEmail(r.recipient_email)));
+  const checked = checkPeople(list, existing, dedupe);
+  if (rows.length + checked.ready.length > MAX_PEOPLE_PER_CAMPAIGN) {
+    throw err(`A campaign can hold ${MAX_PEOPLE_PER_CAMPAIGN} people. This one has ${rows.length} and you are adding ${checked.ready.length}.`, 409,
+      { code: 'PEOPLE_LIMIT' });
+  }
+  const summary = {
+    ok: true, dryRun, total: list.length, ready: checked.ready.length, invalid: checked.invalid, duplicates: checked.duplicates,
+    skipped: checked.invalid + checked.duplicates, problems: checked.problems,
+    problemsShown: checked.problems.length, existing: rows.length, limit: MAX_PEOPLE_PER_CAMPAIGN,
+  };
+  if (dryRun) return { ...summary, added: 0 };
+  const withClient = portal.client_id != null;
+  const ts = now();
+  const stmts = checked.ready.map((p) => db.prepare(`INSERT INTO redemption_invites
       (id,portal_id,recipient_name,recipient_email,token,email_status,created_at,email_norm,is_test${withClient ? ',client_id' : ''})
       VALUES (?1,?2,?3,?4,?5,'PENDING',?6,?7,?8${withClient ? ',?9' : ''})`).bind(
-      randomId('IN-'), portalId, name, email, inviteToken(), now(), email, isTest, ...(withClient ? [Number(portal.client_id)] : [])
-    ).run();
-    added++;
-  }
-  await portalAudit(db, customer, portal, 'invites.import', null, { added, skipped });
-  return { ok: true, added, skipped };
+    randomId('IN-'), portalId, p.name, p.email, inviteToken(), ts, p.email, isTest, ...(withClient ? [Number(portal.client_id)] : [])));
+  for (let i = 0; i < stmts.length; i += IMPORT_CHUNK) await db.batch(stmts.slice(i, i + IMPORT_CHUNK));
+  const added = stmts.length;
+  await portalAudit(db, customer, portal, 'invites.import', null,
+    { added, skipped: summary.skipped, confirmed: options?.confirmed === true });
+  return { ...summary, added };
 }
 
+const PERSON_WORD_SQL = `CASE
+    WHEN i.is_redeemed = 1 THEN CASE
+      WHEN o.approval_status = 'PENDING' THEN 'Action needed'
+      WHEN o.approval_status = 'REJECTED' OR o.status = 'cancelled' THEN 'Closed'
+      WHEN o.status IN ('shipped', 'in_transit', 'delivered') THEN 'Completed'
+      ELSE 'Pending Cyndi' END
+    WHEN i.revoked_at IS NOT NULL THEN 'Closed'
+    WHEN ?2 = 1 THEN 'Closed'
+    WHEN i.email_status IN ('PENDING', 'FAILED') THEN 'Not sent'
+    ELSE 'Waiting for person' END`;
+const SHIP_SELECT_ON = `,
+    (SELECT s.carrier FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS carrier,
+    (SELECT s.tracking_no FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS tracking_no,
+    (SELECT s.tracking_url FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS tracking_url`;
+const SHIP_SELECT_OFF = ", NULL AS carrier, NULL AS tracking_no, NULL AS tracking_url";
+const httpUrlOnly = (v) => { try { const u = new URL(String(v || '')); return u.protocol === 'https:' || u.protocol === 'http:' ? u.href : ''; } catch { return ''; } };
+
+function linkState(r, ended) {
+  if (Number(r.is_redeemed) === 1) return 'redeemed';
+  if (r.revoked_at) return 'revoked';
+  if (ended) return 'expired';
+  if (r.email_status === 'FAILED') return 'failed';
+  if (r.email_status === 'PENDING') return 'not_sent';
+  if (r.email_status === 'SENDING') return 'sending';
+  return 'sent';
+}
+function shapePerson(r, ended) {
+  return {
+    id: r.id, name: r.recipient_name, email: r.recipient_email,
+    word: r.word, linkState: linkState(r, ended),
+    emailStatus: r.email_status, emailSentAt: r.email_sent_at, emailError: r.email_error || '',
+    sendCount: int(r.send_count, 0), remindCount: int(r.remind_count, 0), remindedAt: r.reminded_at || null,
+    revokedAt: r.revoked_at || null, firstOpenedAt: r.first_opened_at || null, isTest: int(r.is_test, 0) === 1,
+    redeemed: Number(r.is_redeemed) === 1, redeemedAt: r.redeemed_at, orderId: r.order_id || '',
+    order: r.order_id && r.o_status != null ? {
+      orderNo: r.order_id, status: r.o_status, approvalStatus: r.o_approval || '', units: int(r.o_units, 0),
+      carrier: r.carrier || '', trackingNo: r.tracking_no || '', trackingUrl: httpUrlOnly(r.tracking_url),
+    } : null,
+    created: day(r.created_at),
+  };
+}
+async function peopleRows(db, portal, { limit, offset, q = '', all = false }) {
+  const ended = portalEnded(portal) ? 1 : 0;
+  const needle = text(q, 40).toLowerCase();
+  const build = (ship) => `SELECT i.id, i.recipient_name, i.recipient_email, i.email_status, i.email_sent_at, i.email_error, i.send_count,
+      i.remind_count, i.reminded_at, i.revoked_at, i.first_opened_at, i.is_test, i.is_redeemed, i.redeemed_at, i.order_id, i.created_at,
+      o.status AS o_status, o.approval_status AS o_approval, o.item_count AS o_units, ${PERSON_WORD_SQL} AS word${ship}
+    FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id
+    WHERE i.portal_id = ?1${needle ? " AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)" : ''}
+    ORDER BY i.rowid ASC${all ? '' : ` LIMIT ${limit} OFFSET ${offset}`}`;
+  const binds = needle ? [portal.id, ended, needle] : [portal.id, ended];
+  let res;
+  try { res = await db.prepare(build(SHIP_SELECT_ON)).bind(...binds).all(); } catch (e) {
+    if (!/no such table|no such column/i.test(e?.message || '')) throw e;
+    res = await db.prepare(build(SHIP_SELECT_OFF)).bind(...binds).all();
+  }
+  return (res.results || []).map((r) => shapePerson(r, ended === 1));
+}
+
+/** One page of people (default 100, at most 500) with the total, so nobody is cut off silently. */
+export async function listInvitesPage(db, customer, portalId, { limit = PEOPLE_PAGE_DEFAULT, offset = 0, q = '' } = {}) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const lim = Math.min(PEOPLE_PAGE_MAX, Math.max(1, int(limit, PEOPLE_PAGE_DEFAULT)));
+  const off = Math.max(0, int(offset, 0));
+  const needle = text(q, 40).toLowerCase();
+  const total = int((await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1${needle
+    ? ' AND (instr(lower(i.recipient_name), ?2) > 0 OR instr(i.email_norm, ?2) > 0)' : ''}`)
+    .bind(...(needle ? [portal.id, needle] : [portal.id])).first())?.n, 0);
+  return { invites: await peopleRows(db, portal, { limit: lim, offset: off, q }), total, limit: lim, offset: off };
+}
+
+/** Every person of the campaign (at most 2000), for the callers that need the whole list. */
 export async function listInvites(db, customer, portalId) {
   await ensureRedemptionSchema(db);
-  await ownedPortal(db, customer, portalId);
-  const res = await db.prepare(`
-    SELECT id,recipient_name,recipient_email,email_status,email_sent_at,email_error,send_count,first_opened_at,is_test,
-           is_redeemed,redeemed_at,order_id,created_at
-    FROM redemption_invites WHERE portal_id = ?1 ORDER BY id DESC LIMIT 500`).bind(portalId).all();
-  return (res.results || []).map((r) => ({
-    id: r.id, name: r.recipient_name, email: r.recipient_email,
-    emailStatus: r.email_status, emailSentAt: r.email_sent_at, emailError: r.email_error || '',
-    sendCount: int(r.send_count, 0), firstOpenedAt: r.first_opened_at || null, isTest: int(r.is_test, 0) === 1,
-    redeemed: Number(r.is_redeemed) === 1, redeemedAt: r.redeemed_at, orderId: r.order_id || '',
-    created: day(r.created_at),
-  }));
+  const portal = await ownedPortal(db, customer, portalId);
+  return peopleRows(db, portal, { all: true });
+}
+
+/** Counters over all people of one campaign: each person is counted in exactly one state. */
+export async function peopleSummary(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const ended = portalEnded(portal) ? 1 : 0;
+  const res = await db.prepare(`SELECT ${PERSON_WORD_SQL} AS word, COUNT(*) AS n
+    FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id WHERE i.portal_id = ?1 GROUP BY word`).bind(portal.id, ended).all();
+  const by = Object.fromEntries((res.results || []).map((r) => [r.word, int(r.n, 0)]));
+  const remind = await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1 AND ${REMIND_ELIGIBLE_SQL}`)
+    .bind(portal.id, new Date(Date.now() - REMIND_AFTER_MS).toISOString(), REMIND_MAX).first().catch(() => null);
+  return {
+    people: Object.values(by).reduce((a, b) => a + b, 0),
+    notSent: by['Not sent'] || 0, waiting: by['Waiting for person'] || 0, actionNeeded: by['Action needed'] || 0,
+    pendingCyndi: by['Pending Cyndi'] || 0, completed: by.Completed || 0, closed: by.Closed || 0,
+    canRemind: ended ? 0 : int(remind?.n, 0),
+  };
+}
+
+function csvCell(v) {
+  let t = String(v == null ? '' : v);
+  if (/^[=+\-@\t\r]/.test(t)) t = `'${t}`;
+  return `"${t.replace(/"/g, '""')}"`;
+}
+/** CSV of the people with their status. No street, phone or postal code; every cell quoted, formulas defused. */
+export async function exportInvitesCsv(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const people = await peopleRows(db, portal, { all: true });
+  const head = ['Name', 'E-mail', 'Link', 'Sent', 'Redeemed', 'Order', 'Status', 'Units', 'Carrier', 'Tracking number', 'Tracking link'];
+  const lines = [head.map(csvCell).join(',')];
+  for (const p of people) {
+    lines.push([p.name, p.email, p.linkState, p.emailSentAt ? day(p.emailSentAt) : '', p.redeemedAt ? day(p.redeemedAt) : '',
+      p.order?.orderNo || '', p.word, p.order ? p.order.units : '', p.order?.carrier || '', p.order?.trackingNo || '', p.order?.trackingUrl || '']
+      .map(csvCell).join(','));
+  }
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/** The client withdraws one person's link before it was used. Returns 409 when the person already redeemed or was revoked. */
+export async function revokeInvite(db, customer, portalId, inviteId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const ts = now();
+  const clientId = customer?.clientId ?? await auditClientIdForCustomer(db, customer?.id);
+  const results = await db.batch([
+    rdxBind(db, `UPDATE redemption_invites SET revoked_at = ?3, sending_at = NULL
+      WHERE id = ?1 AND portal_id = ?2 AND is_redeemed = 0 AND revoked_at IS NULL`, [String(inviteId || ''), portal.id, ts]),
+    auditStatement(db, {
+      at: ts, actorKind: 'client_user', actorId: String(customer?.id ?? ''), clientId, entity: 'channel', entityId: portal.id,
+      action: 'invite.revoke', after: { invite: String(inviteId || '') },
+    }, 'changes() > 0', []),
+  ]);
+  if (!int(results[0]?.meta?.changes, 0)) {
+    const exists = await db.prepare('SELECT 1 AS n FROM redemption_invites WHERE id = ?1 AND portal_id = ?2').bind(String(inviteId || ''), portal.id).first();
+    throw err(exists ? 'This person already used the link or the link was already revoked' : 'Person not found', exists ? 409 : 404);
+  }
+  return { ok: true };
+}
+
+/** Replace a person's address before they redeem: new link (the old one stops working), back to "Not sent". */
+export async function replaceInviteEmail(db, customer, portalId, inviteId, newEmail) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  if (normStatus(portal.status) === 'CLOSED') throw err('This channel is closed', 409);
+  const email = normEmail(text(newEmail, 254));
+  if (CONTROL_RE.test(String(newEmail || '')) || !PERSON_EMAIL_RE.test(email)) throw err('The e-mail is not valid', 400);
+  const dup = await db.prepare('SELECT 1 AS n FROM redemption_invites WHERE portal_id = ?1 AND email_norm = ?2 AND id <> ?3')
+    .bind(portal.id, email, String(inviteId || '')).first();
+  if (dup) throw err('This e-mail is already in the campaign', 409, { code: 'DUPLICATE' });
+  const ts = now();
+  const clientId = customer?.clientId ?? await auditClientIdForCustomer(db, customer?.id);
+  // send_count is kept: it is part of the mail idempotency key, so a new address never reuses an old key.
+  const results = await db.batch([
+    rdxBind(db, `UPDATE redemption_invites SET recipient_email = ?3, email_norm = ?3, token = ?4, email_status = 'PENDING',
+        email_sent_at = NULL, email_error = NULL, sending_at = NULL, first_opened_at = NULL, reminded_at = NULL, remind_count = 0
+      WHERE id = ?1 AND portal_id = ?2 AND is_redeemed = 0 AND revoked_at IS NULL`,
+    [String(inviteId || ''), portal.id, email, inviteToken()]),
+    auditStatement(db, {
+      at: ts, actorKind: 'client_user', actorId: String(customer?.id ?? ''), clientId, entity: 'channel', entityId: portal.id,
+      action: 'invite.replace_email', after: { invite: String(inviteId || '') },
+    }, 'changes() > 0', []),
+  ]);
+  if (!int(results[0]?.meta?.changes, 0)) {
+    const exists = await db.prepare('SELECT 1 AS n FROM redemption_invites WHERE id = ?1 AND portal_id = ?2').bind(String(inviteId || ''), portal.id).first();
+    throw err(exists ? 'The address can only be replaced before the person redeems and while the link is not revoked' : 'Person not found', exists ? 409 : 404);
+  }
+  return { ok: true };
+}
+
+/**
+ * Close a campaign. With alsoRejectPending (default) the requests still waiting for approval are rejected and their stock
+ * released, 25 per call: call again while `remaining > 0` (a closed campaign accepts the call to finish). Orders already
+ * approved or pre-approved are not touched.
+ */
+export async function closeCampaign(db, customer, portalId, { alsoRejectPending = true } = {}, actor, env = {}, ctx = {}) {
+  await ensureRedemptionSchema(db);
+  const current = await ownedPortal(db, customer, portalId);
+  if (normStatus(current.status) !== 'CLOSED') await changePortalStatus(db, customer, current, 'CLOSED', actor, env);
+  let rejected = 0, remaining = 0;
+  if (alsoRejectPending) {
+    const rows = (await db.prepare(`SELECT order_no FROM orders WHERE portal_id = ?1 AND approval_status = 'PENDING'
+      ORDER BY created_at ASC LIMIT 26`).bind(current.id).all()).results || [];
+    for (const row of rows.slice(0, 25)) {
+      try {
+        await reviewRedemptionOrder(db, row.order_no, 'REJECT', actor, 'The campaign was closed', {
+          role: 'client', customerId: String(customer?.id ?? ''), clientId: customer?.clientId, env, ...ctx,
+        });
+        rejected++;
+      } catch (e) {
+        if (e?.status !== 409) console.error('close campaign reject:', String(e?.message || e).slice(0, 120));
+      }
+    }
+    remaining = Math.max(0, rows.length - 25);
+  }
+  await portalAudit(db, customer, current, 'channel.close', null, { alsoRejectPending: !!alsoRejectPending, rejected });
+  return { ok: true, status: 'CLOSED', rejected, remaining };
 }
 
 /** Manual "I sent these myself": only PENDING or FAILED rows move to SENT; nothing else is touched. */
@@ -636,7 +944,7 @@ export async function getInviteTokens(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   await ownedPortal(db, customer, portalId);
   const res = await db.prepare(
-    'SELECT id,recipient_name,recipient_email,token,is_redeemed FROM redemption_invites WHERE portal_id = ?1 ORDER BY id DESC LIMIT 1000'
+    'SELECT id,recipient_name,recipient_email,token,is_redeemed FROM redemption_invites WHERE portal_id = ?1 AND revoked_at IS NULL ORDER BY rowid ASC LIMIT 2000'
   ).bind(portalId).all();
   return (res.results || []).map((r) => ({
     id: r.id, name: r.recipient_name, email: r.recipient_email, token: r.token,
@@ -665,7 +973,7 @@ async function portalItems(db, portalId) {
 
 const ORDERABLE_CAP = 100;
 
-// No prices, no stock numbers: a variant is in stock or not, plus how many the person may pick.
+// No prices, no stock numbers: a variant is in stock or not, plus the configured most the person may pick.
 function publicProduct(r, stockRows) {
   const colors = arrayOf(parseJson(r.colors_json, []));
   const sizes = arrayOf(parseJson(r.sizes_json, [])).filter((s) => typeof s === 'string');
@@ -682,7 +990,8 @@ function publicProduct(r, stockRows) {
         colorId, colorName: c?.name || '', colorHex: c?.hex || '',
         size: size || 'OS',
         inStock: available > 0,
-        orderableMax: Math.max(0, Math.min(available, maxQty ?? ORDERABLE_CAP, ORDERABLE_CAP)),
+        // The configured limit only. The real stock is never sent; the server decides at submit.
+        maxSelectable: available > 0 ? Math.min(maxQty ?? ORDERABLE_CAP, ORDERABLE_CAP) : 0,
       });
     }
   }
@@ -692,6 +1001,19 @@ function publicProduct(r, stockRows) {
     colors: colors.filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id || ''), name: c.name || '', hex: c.hex || '' })),
     sizes, variants, maxQty,
   };
+}
+
+/** The optional contact address for the privacy notice (Pages variable PRIVACY_CONTACT_EMAIL); '' when unset or not an address. */
+export function privacyContact(env) {
+  const v = String(env?.PRIVACY_CONTACT_EMAIL || '').trim();
+  return v.length <= 254 && PERSON_EMAIL_RE.test(v) ? v : '';
+}
+async function clientNameOf(db, portal) {
+  if (portal?.client_id == null) return '';
+  try {
+    const r = await db.prepare('SELECT name FROM clients WHERE id = ?1').bind(Number(portal.client_id)).first();
+    return r?.name || '';
+  } catch { return ''; }
 }
 
 function lookupFailed(message) {
@@ -717,6 +1039,13 @@ async function loadPublicPortal(db, { token, open }) {
   if (status === 'PAUSED') throw err('This portal is currently paused', 410);
   if (status === 'CLOSED') throw err('This portal is closed', 410);
   if (status === 'DRAFT') throw err('This portal is not available', 404);
+  if (invite?.revoked_at && Number(invite.is_redeemed) !== 1) {
+    throw err('This link is no longer valid. Please ask the person who sent it to you.', 410, { code: 'REVOKED' });
+  }
+  // The deadline is checked on every read. A person who already ordered can still see the status of the order.
+  if (portalEnded(portal) && !(invite && Number(invite.is_redeemed) === 1)) {
+    throw err('This offer has ended.', 410, { code: 'ENDED' });
+  }
   return { portal, invite, status };
 }
 
@@ -770,13 +1099,17 @@ export async function getPublicRedemption(db, { token, open }, env = {}) {
     type: portal.type,
     test: status === 'TEST',
     requiresApproval: approvalRequired(portal),
+    clientName: await clientNameOf(db, portal),
+    endsAt: portal.type === 'PERSONAL_LINK' ? (portal.ends_at || null) : null,
+    maxUnitsPerPerson: portal.type === 'PERSONAL_LINK' && portal.max_units_per_person != null ? int(portal.max_units_per_person, 0) : null,
   };
+  const privacy = { contactEmail: privacyContact(env) };
   if (invite && Number(invite.is_redeemed) === 1) {
     // Privacy: redeemed links only return a redacted status, never the address.
     const track = invite.order_id ? await orderTrackView(db, invite.order_id) : null;
     return {
       portal: header, redeemed: true, orderId: invite.order_id || '',
-      recipientName: invite.recipient_name || '', track,
+      recipientName: invite.recipient_name || '', track, privacy,
     };
   }
   if (invite && !invite.first_opened_at) {
@@ -795,6 +1128,7 @@ export async function getPublicRedemption(db, { token, open }, env = {}) {
     products: items.map((r) => publicProduct(r, stockRows)),
     countries: allowedCountries(portal),
     captcha,
+    privacy,
   };
 }
 
@@ -830,8 +1164,9 @@ async function findReplay(db, portalId, idemKey) {
 // Why did the claim / guard statements refuse? Priority: link used, e-mail used, cap reached, channel not live.
 async function diagnoseRefusal(db, { portal, invite, emailNorm, resolvedStatus }) {
   if (invite) {
-    const inv = await db.prepare('SELECT is_redeemed FROM redemption_invites WHERE id = ?1').bind(invite.id).first();
+    const inv = await db.prepare('SELECT is_redeemed, revoked_at FROM redemption_invites WHERE id = ?1').bind(invite.id).first();
     if (!inv || Number(inv.is_redeemed) === 1) return err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
+    if (inv.revoked_at) return err('This link is no longer valid. Please ask the person who sent it to you.', 410, { code: 'REVOKED' });
   }
   if (emailNorm) {
     const c = await db.prepare(`SELECT 1 AS n FROM redemption_claims WHERE portal_id = ?1 AND email_norm = ?2
@@ -899,11 +1234,12 @@ export async function submitRedemption(db, env, params) {
 
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const name = text(contact?.name, 120);
-  const email = normEmail(text(contact?.email, 254));
+  // A personal link always uses the invited address (the field is read-only on the page); an open link takes the typed one.
+  const email = isPersonal ? normEmail(invite.recipient_email) : normEmail(text(contact?.email, 254));
   if (!name || !EMAIL_RE.test(email)) throw err('A valid name and email are required', 400);
   const ship = {
     name: text(shipping?.name, 120) || name,
-    email: text(shipping?.email, 254) || email,
+    email: isPersonal ? email : (text(shipping?.email, 254) || email),
     phone: text(shipping?.phone, 40),
     countryCode: text(shipping?.countryCode, 2).toUpperCase(),
     state: text(shipping?.state, 80),
@@ -915,7 +1251,10 @@ export async function submitRedemption(db, env, params) {
   if (!allowedCountries(portal).some((c) => c.code === ship.countryCode)) {
     throw err('Choose a valid delivery country', 400);
   }
-  if (!ship.city || !ship.address1 || !ship.phone) throw err('Phone, city and street address are required', 400);
+  // The phone is optional for a personal link and required for an open link.
+  if (!ship.city || !ship.address1 || (!ship.phone && !isPersonal)) {
+    throw err(isPersonal ? 'City and street address are required' : 'Phone, city and street address are required', 400);
+  }
 
   const allowed = await portalItems(db, portal.id);
   const allowedById = new Map(allowed.map((r) => [String(r.id), r]));
@@ -944,6 +1283,10 @@ export async function submitRedemption(db, env, params) {
       colorName: color?.name || '', colorHex: color?.hex || '', size, quantity: qty, src,
     });
     byProduct.set(productId, int(byProduct.get(productId), 0) + qty);
+  }
+  const maxTotal = isPersonal && portal.max_units_per_person != null ? int(portal.max_units_per_person, 0) : null;
+  if (maxTotal != null && parsedLines.reduce((n, l) => n + l.quantity, 0) > maxTotal) {
+    throw err(`You can choose at most ${maxTotal} item${maxTotal === 1 ? '' : 's'} in total`, 400, { code: 'MAX_PER_PERSON' });
   }
   for (const [productId, qty] of byProduct) {
     const maxQty = allowedById.get(productId)?.max_qty_per_order;
@@ -1010,7 +1353,7 @@ export async function submitRedemption(db, env, params) {
       const batch = [
         // 1. The channel must still be live in the state we resolved it in (and the link unused).
         guardStmt(db, `EXISTS (SELECT 1 FROM redemption_portals WHERE id = ?1 AND status = ?2)
-          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM redemption_invites WHERE id = ?3 AND is_redeemed = 0))`,
+          AND (?3 IS NULL OR EXISTS (SELECT 1 FROM redemption_invites WHERE id = ?3 AND is_redeemed = 0 AND revoked_at IS NULL))`,
         [portal.id, portal.status, invite?.id || null]),
         // 2. The claim: partial unique indexes make the second concurrent submit fail here, the total
         //    cap is part of the INSERT, and a refused INSERT (0 rows) is caught by the guard below.
@@ -1042,7 +1385,7 @@ export async function submitRedemption(db, env, params) {
       if (!isTest && needs.size) batch.push(...invReserveStatements(db, { orderNo, now: createdAt, actor, needs }));
       if (invite) {
         batch.push(rdxBind(db, `UPDATE redemption_invites SET is_redeemed = 1, redeemed_at = ?2, order_id = ?3
-          WHERE id = ?1 AND is_redeemed = 0`, [invite.id, createdAt, orderNo]));
+          WHERE id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL`, [invite.id, createdAt, orderNo]));
       }
       batch.push(auditStatement(db, {
         at: createdAt, actorKind: 'recipient', actorId: invite ? invite.id : null, clientId, entity: 'redemption_order',
@@ -1077,6 +1420,10 @@ export async function submitRedemption(db, env, params) {
   await runAfterResponse(waitUntil, notifyOrder(db, env, orderNo, 'redeem.receipt', {
     baseUrl, extra: { approval: needsApproval }, fetchImpl,
   }));
+  // A personal-links request that waits for approval: one notice per campaign and day to the campaign owner.
+  if (needsApproval && isPersonal && !isTest) {
+    await runAfterResponse(waitUntil, notifyClientPending(db, env, portal, orderNo, { baseUrl, fetchImpl }));
+  }
 
   return {
     ok: true, orderNo, status: orderStatus, approvalStatus, fulfilmentStatus, trackToken, isTest,

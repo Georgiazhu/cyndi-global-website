@@ -136,33 +136,67 @@ export async function mailSend(env, msg, fetchImpl = fetch) {
 }
 
 // Personal-link invitation email (M3 redemption portal). The link is unique per recipient.
+// All wording of this mail lives in INVITE_TEXT so a second language is a text change.
+export const INVITE_TEXT = {
+  subject: (o) => `${o.test ? '[TEST] ' : ''}${o.reminder ? 'Reminder: ' : ''}Your personal gift link \u2014 ${o.title}`,
+  intro: (o) => (o.clientName
+    ? `${o.clientName} has a personal gift link for you for ${o.title}. Open it to choose your items and enter your delivery address:`
+    : `You have a personal gift link for ${o.title}. Open it to choose your items and enter your delivery address:`),
+  reminderLine: 'This is a reminder: your link has not been used yet.',
+  deadline: (d) => `The link works until the end of ${d} (UTC).`,
+  noteHead: (clientName) => (clientName ? `A message from ${clientName}:` : 'A message from the sender:'),
+  unique: 'This link is unique to you and can be used once. If you were not expecting this, you can ignore this email.',
+  privacy: 'Your name and delivery details are used only to send your gift. They are shared with the company that sent you this link, Cyndi Global (packing) and the carrier.',
+  privacyContact: (a) => `Questions or requests about your data: ${a}`,
+  button: 'Open my gift link',
+};
+const NOTE_QUOTE_STYLE = 'margin:14px 0;padding:8px 14px;border-left:3px solid #e07a3a;color:#44403c;white-space:pre-wrap';
+const longDate = (iso) => {
+  const d = iso ? new Date(iso) : null;
+  return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
+};
 export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle, options = {}) {
   const title = portalTitle || 'Your Cyndi Global gift portal';
-  const subject = `${options.test ? '[TEST] ' : ''}Your personal gift link — ${title}`;
+  const o = {
+    title, test: !!options.test, reminder: !!options.reminder, clientName: String(options.clientName || '').trim(),
+  };
+  const until = longDate(options.endsAt);
+  const note = String(options.note || '').trim();
+  const privacyEmail = String(options.privacyEmail || '').trim();
+  const subject = INVITE_TEXT.subject(o);
   const text = [
     `Hi ${recipientName || 'there'},`,
     '',
-    `You have a personal gift link for ${title}. Open it to choose your items and enter your delivery address:`,
+    ...(o.reminder ? [INVITE_TEXT.reminderLine, ''] : []),
+    INVITE_TEXT.intro(o),
     link,
+    ...(until ? ['', INVITE_TEXT.deadline(until)] : []),
+    ...(note ? ['', INVITE_TEXT.noteHead(o.clientName), note] : []),
     '',
-    'This link is unique to you and can be used once. If you were not expecting this, you can ignore this email.',
+    INVITE_TEXT.unique,
+    '',
+    INVITE_TEXT.privacy,
+    ...(privacyEmail ? [INVITE_TEXT.privacyContact(privacyEmail)] : []),
     '',
     'Cyndi Global',
   ].join('\n');
   const html = `
     <div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
       <p>Hi ${escapeHtml(recipientName || 'there')},</p>
-      <p>You have a personal gift link for <b>${escapeHtml(title)}</b>. Open it to choose your items and enter your delivery address:</p>
-      <p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">Open my gift link</a></p>
+      ${o.reminder ? `<p><b>${escapeHtml(INVITE_TEXT.reminderLine)}</b></p>` : ''}
+      <p>${escapeHtml(INVITE_TEXT.intro(o))}</p>
+      <p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(INVITE_TEXT.button)}</a></p>
       <p style="font-size:12px;color:#8C7B66">Or copy this URL: ${escapeHtml(link)}</p>
-      <p style="font-size:12px;color:#8C7B66">This link is unique to you and can be used once.</p>
+      ${until ? `<p>${escapeHtml(INVITE_TEXT.deadline(until))}</p>` : ''}
+      ${note ? `<p style="margin-bottom:0">${escapeHtml(INVITE_TEXT.noteHead(o.clientName))}</p><div style="${NOTE_QUOTE_STYLE}">${escapeHtml(note)}</div>` : ''}
+      <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.unique)}</p>
+      <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}</p>
       <p style="color:#8C7B66;font-size:12px">Cyndi Global</p>
     </div>`;
   return mailSend(env, {
-    to, subject, text, html, kind: 'redeem.invite', idempotencyKey: options.idempotencyKey,
+    to, subject, text, html, kind: o.reminder ? 'redeem.remind' : 'redeem.invite', idempotencyKey: options.idempotencyKey,
   }, options.fetchImpl || fetch);
 }
-
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
     { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]

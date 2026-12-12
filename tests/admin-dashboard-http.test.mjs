@@ -33,7 +33,8 @@ test('dashboard: no-store, Server-Timing with a statement count, ten cards; coun
   assert.equal(body.cards.length, 10);
   assert.deepEqual(Object.keys(body.counts).sort(), ['actionProjects', 'projects', 'requests', 'total']);
   const c = await get(w, dash, '/api/admin/dashboard?countOnly=1', 'cyndi');
-  assert.match(c.headers.get('Server-Timing'), /stmts=9 rt=2/);
+  // 9 statements for the counts plus 2 for the release of overdue approvals (schema probe and one read) that the poll now also runs
+  assert.match(c.headers.get('Server-Timing'), /stmts=11 rt=4/);
   assert.deepEqual(Object.keys(await jsonOf(c)), ['counts']);
 });
 
