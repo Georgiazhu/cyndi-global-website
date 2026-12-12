@@ -198,7 +198,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261230a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270105a" />
 </head>
 <body>
 
@@ -276,7 +276,7 @@ tr:last-child td{border-bottom:0}
       <span class="wtag">R4</span>
       <h3>Public link</h3>
       <p>One shared requisition link. Every request waits for your approval before fulfillment and reduces stock until released.</p>
-      <div class="way-actions"><button class="btn line small" onclick="startPortal('OPEN_PORTAL')">Set up links</button></div>
+      <div class="way-actions"><button class="btn line small" id="puNewBtn" type="button">New public link</button></div>
     </div>
   </div>
 
@@ -284,45 +284,8 @@ tr:last-child td{border-bottom:0}
   <div id="shipRoot"></div>
   <!-- personal-links campaigns (filled by the personal links tab script) -->
   <div id="plRoot"></div>
-  <!-- create / edit requisition portal form -->
-  <div class="section hidden" id="portalEditor">
-    <h2 id="portalEditorTitle">Set up a requisition portal</h2>
-    <div class="body">
-      <div class="cfg-grid">
-        <div class="field"><label>Requisition portal name (internal)</label><input id="ptName" placeholder="e.g. Holiday 2026 Gifts" /></div>
-        <div class="field"><label>Page title (shown to recipients)</label><input id="ptTitle" placeholder="e.g. Pick your holiday gift" /></div>
-        <div class="field full"><label>Description</label><textarea id="ptDesc" placeholder="A short note for recipients…"></textarea></div>
-        <div class="field full" id="ptApprovalField"><label><input type="checkbox" id="ptApproval" style="width:auto;margin-right:6px" /> Require your approval before an order is dispatched</label><small id="ptApprovalNote" style="color:var(--muted)"></small></div>
-        <div class="field"><label>Total order limit (optional)</label><input id="ptCap" type="number" min="1" max="100000" placeholder="e.g. 200 (empty = no limit)" /></div>
-        <div class="field"><label>Allowed countries (none selected = all)</label><select id="ptCountries" multiple size="5"></select></div>
-      </div>
-      <h3 style="font-size:11.6px;margin:18px 0 6px;color:var(--muted)">Products people can choose from</h3>
-      <div id="ptItems"></div>
-      <div class="footbar">
-        <button class="btn" id="ptSaveBtn" onclick="savePortal()">Save requisition portal</button>
-        <button class="btn gray" onclick="closePortalEditor()">Cancel</button>
-        <span class="note" id="ptNote"></span>
-      </div>
-      <div class="np-error hidden" id="ptError"></div>
-    </div>
-  </div>
-
-  <!-- requisition portal detail / invites / approvals -->
-  <div class="section hidden" id="portalDetail">
-    <h2 id="ptDetailTitle">Requisition portal</h2>
-    <div class="body">
-      <div id="ptTestBar" class="testbar hidden"></div>
-      <div id="ptDetailLinks"></div>
-      <div class="footbar" style="margin-top:8px">
-        <button class="btn line small" onclick="copyPortalLink()">Copy link</button>
-        <span id="ptStateBtns"></span>
-        <button class="btn gray small" onclick="closePortalDetail()">Close panel</button>
-      </div>
-      <div class="state-err hidden" id="ptStateErr"></div>
-    </div>
-  </div>
-
-  <div class="section"><h2>Your public links</h2><div class="body" id="portalRows"></div></div>
+  <!-- public link campaigns (filled by the public link tab script) -->
+  <div id="puRoot"></div>
 
   <div class="section"><h2>Requisitions awaiting your approval (R4)</h2><div class="body tight"><div id="reqPending"></div></div></div>
 
@@ -545,24 +508,18 @@ function renderRequisitions(){
   }).join('')||'<tr><td colspan="10" style="color:var(--muted)">No requisitions yet.</td></tr>';
 }
 /* ---- Requisition portals (M1–M4) ---- */
-const METHOD_LABELS={BULK_SHIPMENT:'Bulk requisition',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Public link'};
-let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
+let portalData={portals:[],products:[],pending:[],countries:[]};
 
 async function loadPortals(){
   // Requisition channels belong to redemption.manage; other roles never ask for them (no 403 after sign-in).
-  if(live&&!can('redemption.manage')){renderPortals();renderRequisitions();return;}
+  if(live&&!can('redemption.manage')){renderRequisitions();return;}
   try{
     const r=await fetch('/api/portal/portals/',{cache:'no-store',signal:AbortSignal.timeout(30000)});
     if(!r.ok)return;
     const d=await r.json();
     if(d.error)return;
     portalData={portals:d.portals||[],products:d.products||[],pending:d.pending||[],countries:d.countries||[]};
-    if(activePortal){
-      const found=portalData.portals.find(p=>p.id===activePortal.id);
-      if(found)activePortal=found;
-    }
   }catch(e){console.warn('Portals load failed:',e.message);}
-  safeRender(renderPortals,'portals');
   safeRender(renderRequisitions,'requisitions');
 }
 async function portalPost(body){
@@ -571,171 +528,9 @@ async function portalPost(body){
   if(!r.ok||d.error){const err=new Error(d.error||('HTTP '+r.status));err.code=d.code;err.details=d.details;throw err;}
   return d;
 }
-function portalLinkOf(p){return p.openLink?location.origin+p.openLink:'';}
-function renderPortals(){
-  // Personal-links campaigns are managed by personal-links-tab.js; this list is for public links.
-  const list=(portalData.portals||[]).filter(p=>p.type!=='PERSONAL_LINK');
-  const rows=$('portalRows'),pending=$('portalPending');
-  if(rows)rows.innerHTML=list.map(p=>{
-    const badge='<span class="badge '+esc(String(p.status||'').toLowerCase())+'">'+esc(String(p.status||'').toLowerCase())+'</span>';
-    const link=p.openLink?('<div class="pc-sub">Link: '+esc(p.openLink)+'</div>'):'';
-    const extra=(p.requiresApproval?' · approval required':' · no approval')+(p.maxTotalOrders?(' · limit '+esc(Number(p.maxTotalOrders))):'')+(p.status==='TEST'&&Number(p.testOrderCount)?(' · '+esc(Number(p.testOrderCount))+' test order(s)'):'');
-    return '<div class="portal-card"><div class="pc-main"><b>'+esc(p.name||p.id)+'</b> '
-      +'<span class="badge" style="border-color:var(--line);background:var(--band)">'+esc(METHOD_LABELS[p.type]||p.type)+'</span> '+badge
-      +'<div class="pc-sub">'+esc(METHOD_LABELS[p.type]||p.type)+' · created '+esc(p.created||'')+esc(extra)+'</div>'+link+'</div>'
-      +'<div class="pc-stats"><div><b>'+esc(Number(p.inviteCount)||0)+'</b>invites</div><div><b>'+esc(Number(p.redeemedCount)||0)+'</b>redeemed</div><div><b>'+esc(Number(p.pendingCount)||0)+'</b>pending</div></div>'
-      +'<div class="pc-actions"><button class="btn line small" data-act="openPortalDetail" data-id="'+esc(p.id)+'">Manage</button>'
-      +'<button class="btn gray small" data-act="editPortal" data-id="'+esc(p.id)+'">Edit</button></div></div>';
-  }).join('')||'<div style="color:var(--muted);font-size:11.6px">No public links yet — choose Public link above to set one up.</div>';
-
-  if(pending)pending.innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
-}
-
-function startPortal(type){
-  if(type!=='OPEN_PORTAL'){toast('This delivery method is not available yet');return;}
-  editingPortal={type};activePortal=null;
-  $('portalEditorTitle').textContent='Set up a '+(METHOD_LABELS[type]||type).toLowerCase();
-  $('ptName').value='';$('ptTitle').value='';$('ptDesc').value='';
-  setupEditorFields({type,requiresApproval:type==='OPEN_PORTAL',maxTotalOrders:null,countries:null});
-  $('ptNote').textContent='One shared link — every order waits for your approval. New channels start as a draft.';
-  $('ptError').classList.add('hidden');
-  renderItemPicker([]);
-  $('portalEditor').classList.remove('hidden');
-  $('portalDetail').classList.add('hidden');
-  $('portalEditor').scrollIntoView({behavior:'smooth',block:'start'});
-}
-function closePortalEditor(){$('portalEditor').classList.add('hidden');editingPortal=null;}
-// Approval switch (M3 only), order cap and allowed countries. Options are built with the DOM API, not HTML strings.
-function setupEditorFields(p){
-  const open=p.type==='OPEN_PORTAL';
-  const box=$('ptApproval');
-  box.checked=open?true:!!p.requiresApproval;
-  box.disabled=open;
-  $('ptApprovalNote').textContent=open?' Always on for a public link: it cannot be switched off.':' Off by default. Turn on to review every personal-link order.';
-  $('ptCap').value=p.maxTotalOrders?String(Number(p.maxTotalOrders)):'';
-  const sel=$('ptCountries');sel.textContent='';
-  const chosen=new Set(Array.isArray(p.countries)?p.countries:[]);
-  (portalData.countries||[]).forEach(c=>{const o=document.createElement('option');o.value=String(c.code);o.textContent=String(c.name);o.selected=chosen.has(c.code);sel.appendChild(o);});
-}
-function renderItemPicker(selected){
-  const picked=new Map((selected||[]).map(x=>[String(x.productId||x.id),x.maxQty]));
-  $('ptItems').innerHTML=(portalData.products||[]).map(p=>{
-    const sel=picked.has(String(p.id)),val=picked.get(String(p.id));
-    return '<label class="item-pick">'+(p.image?'<img src="'+esc(safeUrl(p.image))+'" alt="" />':'')
-      +'<span class="nm">'+esc(p.name)+'<small>'+esc(p.sku)+' · '+money(p.price)+'</small></span>'
-      +'<input type="checkbox" data-pid="'+esc(p.id)+'" '+(sel?'checked':'')+' onchange="togglePickItem(this)" />'
-      +'<input type="number" min="1" placeholder="limit" data-max="'+esc(p.id)+'" value="'+(val===null||val===undefined?'':esc(val))+'" '+(sel?'':'disabled')+' title="Leave empty for unlimited" />'
-      +'</label>';
-  }).join('')||'<div style="color:var(--muted);font-size:11.6px">No products in your showcase yet.</div>';
-}
-function togglePickItem(box){
-  const max=document.querySelector('[data-max="'+CSS.escape(box.dataset.pid)+'"]');
-  if(max)max.disabled=!box.checked;
-}
-async function savePortal(){
-  if(!editingPortal)return;
-  const name=$('ptName').value.trim();
-  if(!name){$('ptError').textContent='Enter a portal name.';$('ptError').classList.remove('hidden');return;}
-  const items=[...document.querySelectorAll('#ptItems input[type=checkbox]:checked')].map(box=>{
-    const maxEl=document.querySelector('[data-max="'+CSS.escape(box.dataset.pid)+'"]');
-    const raw=(maxEl?.value||'').trim();
-    return {productId:box.dataset.pid,maxQty:raw===''?null:Number(raw)};
-  });
-  const capRaw=$('ptCap').value.trim();
-  const countries=[...$('ptCountries').selectedOptions].map(o=>o.value);
-  const payload={name,customTitle:$('ptTitle').value.trim(),customDescription:$('ptDesc').value.trim(),items,
-    maxTotalOrders:capRaw===''?null:Number(capRaw),countries:countries.length?countries:null};
-  if(editingPortal.type==='PERSONAL_LINK')payload.requiresApproval=$('ptApproval').checked;
-  if(editingPortal.id){
-    payload.action='updatePortal';payload.portalId=editingPortal.id;
-  }else{
-    payload.action='createPortal';payload.type=editingPortal.type;
-  }
-  const btn=$('ptSaveBtn');btn.disabled=true;btn.textContent='Saving…';
-  try{
-    await portalPost(payload);
-    await loadPortals();
-    closePortalEditor();
-    toast('Portal saved');
-  }catch(e){$('ptError').textContent=e.message;$('ptError').classList.remove('hidden');}
-  finally{btn.disabled=false;btn.textContent='Save portal';}
-}
-async function editPortal(id){
-  const r=await fetch('/api/portal/portals/?portalId='+encodeURIComponent(id),{cache:'no-store'});
-  const d=await r.json().catch(()=>({}));
-  if(!d.portal){toast('Could not open portal');return;}
-  const p=d.portal;
-  editingPortal={type:p.type,id:p.id};
-  $('portalEditorTitle').textContent='Edit '+p.name;
-  $('ptName').value=p.name;$('ptTitle').value=p.customTitle;$('ptDesc').value=p.customDescription;
-  setupEditorFields(p);
-  $('ptNote').textContent='';$('ptError').classList.add('hidden');
-  renderItemPicker(p.items||[]);
-  $('portalEditor').classList.remove('hidden');
-  $('portalEditor').scrollIntoView({behavior:'smooth',block:'start'});
-}
-async function openPortalDetail(id){
-  const p=portalData.portals.find(x=>x.id===id);if(!p)return;
-  activePortal=p;
-  $('ptDetailTitle').textContent=p.name+' · '+(METHOD_LABELS[p.type]||p.type);
-  const link=portalLinkOf(p);
-  $('ptDetailLinks').innerHTML='<div class="link-box"><code id="ptLinkText">'+esc(link)+'</code></div>';
-  renderPortalState(p);
-  $('portalDetail').classList.remove('hidden');
-  $('portalDetail').scrollIntoView({behavior:'smooth',block:'start'});
-}
-function closePortalDetail(){$('portalDetail').classList.add('hidden');activePortal=null;}
-function copyPortalLink(){
-  const el=$('ptLinkText');if(!el)return;
-  copyText(el.textContent,'Link copied');
-}
 function copyText(value,message){
   if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(()=>toast(message)).catch(()=>toast('Copy failed'));}
   else{const t=document.createElement('textarea');t.value=value;document.body.appendChild(t);t.select();try{document.execCommand('copy');toast(message);}catch(e){toast('Copy failed');}t.remove();}
-}
-// Buttons for the channel state machine (DRAFT -> TEST/ACTIVE, TEST -> ACTIVE, ACTIVE <-> PAUSED, any -> CLOSED).
-// Built with the DOM API; the server decides what is allowed and answers 409 with a code otherwise.
-function renderPortalState(p){
-  const box=$('ptStateBtns');box.textContent='';
-  $('ptStateErr').classList.add('hidden');
-  const add=(label,act,to,cls)=>{const b=document.createElement('button');b.type='button';b.className='btn '+(cls||'gray')+' small';b.textContent=label;b.dataset.act=act;b.dataset.id=p.id;if(to)b.dataset.to=to;b.style.marginLeft='6px';box.appendChild(b);};
-  const st=p.status;
-  if(st==='DRAFT'){add('Start test','portalState','TEST','line');add('Activate','portalState','ACTIVE','');}
-  if(st==='TEST'){add('Clear test data','clearTest','','line');add('Activate','portalState','ACTIVE','');}
-  if(st==='ACTIVE')add('Pause','portalState','PAUSED','');
-  if(st==='PAUSED')add('Resume','portalState','ACTIVE','');
-  if(p.type==='OPEN_PORTAL'&&st!=='CLOSED')add('Rotate link','rotateLink','','gray');
-  if(st!=='CLOSED')add('Close channel','portalState','CLOSED','gray');
-  const bar=$('ptTestBar');
-  bar.classList.toggle('hidden',st!=='TEST');
-  if(st==='TEST')bar.textContent='TEST: orders placed now reserve no stock and cannot be shipped. Clear the test data before you activate. Testers get no real e-mail.';
-}
-function showStateError(e){
-  const el=$('ptStateErr');
-  let msg=e.message||'Could not change the channel';
-  if(e.code==='MISSING_STOCK_ROWS'&&Array.isArray(e.details)){
-    msg+='\nMissing a stock record: '+e.details.map(d=>[d.name,[d.colorName,d.size].filter(Boolean).join(' / ')].filter(Boolean).join(' ')).join('; ');
-  }
-  el.textContent=msg;el.classList.remove('hidden');
-}
-async function portalState(id,to){
-  if(!activePortal||activePortal.id!==id||!['TEST','ACTIVE','PAUSED','CLOSED'].includes(to))return;
-  if(to==='CLOSED'&&!confirm('Close this channel? A closed channel cannot be reopened.'))return;
-  try{await portalPost({action:'updatePortal',portalId:id,status:to});await loadPortals();
-    const p=portalData.portals.find(x=>x.id===id);if(p)openPortalDetail(id);toast('Channel is now '+to.toLowerCase());}
-  catch(e){showStateError(e);}
-}
-async function clearTest(id){
-  if(!activePortal||activePortal.id!==id)return;
-  if(!confirm('Delete every test order and test recipient of this channel?'))return;
-  try{const r=await portalPost({action:'clearTestData',portalId:id});await loadPortals();openPortalDetail(id);toast(Number(r.removedOrders||0)+' test order(s) removed');}
-  catch(e){showStateError(e);}
-}
-async function rotateLink(id){
-  if(!activePortal||activePortal.id!==id)return;
-  if(!confirm('Create a new link? The current link stops working immediately and must be shared again.'))return;
-  try{await portalPost({action:'rotateOpenToken',portalId:id});await loadPortals();openPortalDetail(id);toast('New link created');}
-  catch(e){showStateError(e);}
 }
 async function reviewOrder(orderNo,decision){
   try{
@@ -746,11 +541,11 @@ async function reviewOrder(orderNo,decision){
 }
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(renderPortals,'portals');loadPortals();}
+function renderAll(){safeRender(renderRequisitions,'requisitions');loadPortals();}
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
-const CLICK_ACTIONS={openOrderForm,openPortalDetail,editPortal,portalState,clearTest,rotateLink};
+const CLICK_ACTIONS={openOrderForm};
 document.addEventListener('click',e=>{
   const t=e.target&&e.target.closest?e.target:null;if(!t)return;
   const act=t.closest('[data-act]');
@@ -782,17 +577,18 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261230a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261230a"></script>
-<script src="/portal/dashboard/thumb-common.js?v=20261230a"></script>
-<script src="/portal/dashboard/project-views.js?v=20261230a"></script>
-<script src="/portal/dashboard/item-views.js?v=20261230a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/shipping-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/personal-links-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/user-menu.js?v=20261230a"></script>
+<script src="/portal/dashboard/access.js?v=20270105a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20270105a"></script>
+<script src="/portal/dashboard/thumb-common.js?v=20270105a"></script>
+<script src="/portal/dashboard/project-views.js?v=20270105a"></script>
+<script src="/portal/dashboard/item-views.js?v=20270105a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/public-link-tab.js?v=20270105a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20270105a"></script>
 </body>
 </html>

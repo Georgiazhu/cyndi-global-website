@@ -445,6 +445,9 @@ test('Cyndi list: a Public-link request that still waits for the client is not f
   list = await listed();
   assert.deepEqual(list.orders.map((o) => [o.orderNo, o.type]), [[res.orderNo, 'open']]);
   assert.equal(list.openCount, 1);
+  // the Type filter 'Open link' shows it, the shipping-order type does not
+  assert.deepEqual((await jsonOf(await w.adminList('?type=open'))).orders.map((o) => o.orderNo), [res.orderNo]);
+  assert.equal((await jsonOf(await w.adminList('?type=shipping'))).orders.length, 0);
   // a request the requester cancelled, or that expired, never appears
   w.sqlite.prepare("UPDATE orders SET approval_status = 'REJECTED', status = 'cancelled' WHERE order_no = ?").run(res.orderNo);
   assert.equal((await listed()).openCount, 0);

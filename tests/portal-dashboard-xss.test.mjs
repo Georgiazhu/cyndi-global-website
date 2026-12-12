@@ -119,11 +119,7 @@ function runHostile() {
         items: [{ name: ${JSON.stringify(a)}, color: ${JSON.stringify(b)}, size: ${JSON.stringify(c)}, qty: ${JSON.stringify(a)} }] }],
       countries: [],
     };
-    renderPortals();
     renderRequisitions();
-    renderItemPicker([{ productId: ${JSON.stringify(a)}, maxQty: ${JSON.stringify(b)} }]);
-    activePortal = portalData.portals[0];
-    openPortalDetail(${JSON.stringify(a)});
     for (const p of projects) openOrderForm(p.id);
   `, env.ctx);
   return env;
@@ -138,11 +134,10 @@ test('dashboard page: the first inline script is found and parses', () => {
 
 test('dashboard page: hostile project/order/portal/invite data never becomes markup', () => {
   const { written } = runHostile();
-  assert.ok(written.length >= 12, `expected the render functions to run, saw ${written.length} writes`);
+  assert.ok(written.length >= 8, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
   for (const id of ['ofMeta', 'ofRows',
-    'reqPending', 'reqRows', 'portalRows', 'portalPending', 'ptItems',
-    'ptDetailLinks']) {
+    'reqPending', 'reqRows']) {
     assert.ok(targets.has(id), `${id} was rendered`);
   }
   for (const { id, html: out } of written) {
@@ -170,8 +165,6 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
 
 test('dashboard page: server ids travel in escaped data-* attributes, not inline handlers', () => {
   const { written } = runHostile();
-  const portals = written.filter((w) => w.id === 'portalRows').map((w) => w.html).join('');
-  assert.match(portals, /data-act="openPortalDetail" data-id="&lt;img/);
   const pending = written.filter((w) => w.id === 'reqPending').map((w) => w.html).join('');
   assert.match(pending, /data-review="approve" data-order="&lt;img/);
   // The recipient list moved to personal-links-tab.js (DOM nodes only, see tests/portal-personal-links-tab.test.mjs).
@@ -214,13 +207,11 @@ test('dashboard page: esc() escapes quotes and safeUrl() drops script and protoc
   }
 });
 
-test('dashboard page: M2 shell is closed in the UI', () => {
+test('dashboard page: the old public-link editor and detail panel are gone (public-link-tab.js draws them with DOM nodes)', () => {
+  assert.ok(!/startPortal|portalEditor|portalDetail|portalRows|renderPortalState|rotateLink|openPortalDetail|ptSaveBtn|portalPending/.test(html), 'no old editor, detail panel or list');
   assert.ok(!/startPortal\('REWARDS_STORE'\)/.test(html), 'no button starts REWARDS_STORE');
-  const env = makeContext();
-  vm.runInContext(mainScript, env.ctx);
-  vm.runInContext('startPortal("REWARDS_STORE")', env.ctx);
-  assert.equal(vm.runInContext('editingPortal', env.ctx), null, 'editor is not opened for M2');
-  assert.match(env.elements.get('toast').textContent, /not available yet/);
+  assert.ok(!/ptSlug|\?slug=|togglePortalStatus/.test(html), 'the guessable slug link and the old status toggle are gone');
+  assert.ok(html.includes('id="puRoot"') && html.includes('public-link-tab.js'), 'the public link tab has its root and script');
 });
 
 test('dashboard page: source guard on innerHTML sites and inline handlers', () => {
@@ -232,8 +223,9 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // the new-project form and its start-picking prompt are gone).
   // purchase-orders-in-projects: 13 -> 11 (the Purchase Orders tab, orderRows and idInfo, is gone; orders are drawn by project-views.js as DOM nodes).
   // inventory (item 11): 11 -> 10 (the order-sum stock table, invRows, is gone; the tab is drawn by inventory-tab.js as DOM nodes only).
+  // public-link: 9 -> 5 (the old public-link list, the pending list copy and the product picker are drawn by public-link-tab.js as DOM nodes only).
   // personal-links: 10 -> 9 (the old recipient list, ptInviteRows, is gone; the people table is drawn by personal-links-tab.js as DOM nodes only).
-  assert.equal(sites, 9, 'innerHTML assignments across the page (re-classify if this changes)');
+  assert.equal(sites, 5, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still
@@ -242,64 +234,4 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
     const vars = [...attr.matchAll(/\+\s*([A-Za-z_.]+)\s*\+/g)].map((m) => m[1]).concat([...attr.matchAll(/\$\{([^}]+)\}/g)].map((m) => m[1]));
     for (const v of vars) assert.ok(['ln.id', 'i', 'field'].includes(v), `inline handler embeds ${v}: ${attr}`);
   }
-});
-
-test('dashboard page (S1): channel state buttons are built with the DOM API; errors and options use textContent only', () => {
-  const env = makeContext();
-  vm.runInContext(mainScript, env.ctx);
-  const [a, b, c] = EVIL;
-  env.ctx.__p = { id: a, status: 'TEST', type: 'OPEN_PORTAL' };
-  env.written.length = 0;
-  vm.runInContext('renderPortalState(__p)', env.ctx);
-  const buttons = env.created.filter((e) => e.tag === 'button');
-  assert.deepEqual(buttons.map((x) => x.textContent), ['Clear test data', 'Activate', 'Rotate link', 'Close channel']);
-  assert.ok(buttons.every((x) => x.dataset.id === a), 'the id travels in a data attribute set through the DOM');
-  assert.deepEqual(buttons.map((x) => x.dataset.act), ['clearTest', 'portalState', 'rotateLink', 'portalState']);
-  assert.equal(env.written.length, 0, 'no innerHTML written for the state buttons');
-  assert.match(env.elements.get('ptTestBar').textContent, /TEST/);
-
-  env.ctx.__e = { message: a, code: 'MISSING_STOCK_ROWS', details: [{ name: b, colorName: c, size: a }] };
-  vm.runInContext('showStateError(__e)', env.ctx);
-  const err = env.elements.get('ptStateErr');
-  assert.ok(err.textContent.includes(a) && err.textContent.includes('Missing a stock record'), 'shown as plain text');
-  assert.equal(env.written.filter((w) => w.id === 'ptStateErr').length, 0, 'never through innerHTML');
-
-  env.ctx.__c = [{ code: 'US', name: a }, { code: 'CA', name: b }];
-  vm.runInContext('portalData.countries = __c; setupEditorFields({ type: "PERSONAL_LINK", requiresApproval: false, maxTotalOrders: 5, countries: ["US"] })', env.ctx);
-  const opts = env.created.filter((e) => e.tag === 'option');
-  assert.deepEqual(opts.map((o) => o.textContent), [a, b]);
-  assert.deepEqual(opts.map((o) => o.selected), [true, false]);
-  assert.equal(env.elements.get('ptCap').value, '5');
-  assert.equal(env.written.filter((w) => w.id === 'ptCountries').length, 0);
-  // M4: the approval switch is on and locked.
-  vm.runInContext('setupEditorFields({ type: "OPEN_PORTAL", requiresApproval: false })', env.ctx);
-  const box = env.elements.get('ptApproval');
-  assert.equal(box.checked, true);
-  assert.equal(box.disabled, true);
-  vm.runInContext('setupEditorFields({ type: "PERSONAL_LINK", requiresApproval: false })', env.ctx);
-  assert.equal(env.elements.get('ptApproval').checked, false);
-  assert.equal(env.elements.get('ptApproval').disabled, false);
-});
-
-test('dashboard page (S1): the click handler only sends known target states for the open channel', () => {
-  const env = makeContext();
-  vm.runInContext(mainScript, env.ctx);
-  vm.runInContext('activePortal = { id: "PT-1", status: "ACTIVE", type: "OPEN_PORTAL" }', env.ctx);
-  const click = (dataset) => env.clickHandlers[0]({ target: { closest: (sel) => (sel === '[data-act]' ? { dataset } : null) } });
-  env.calls.fetch.length = 0;
-  click({ act: 'portalState', id: 'PT-1', to: 'DRAFT' });         // not an allowed target
-  click({ act: 'portalState', id: 'PT-1', to: '<img>' });
-  click({ act: 'portalState', id: 'PT-OTHER', to: 'PAUSED' });    // not the open channel
-  click({ act: 'portalState', id: 'PT-1', to: undefined });
-  assert.equal(env.calls.fetch.length, 0);
-  click({ act: 'portalState', id: 'PT-1', to: 'PAUSED' });
-  assert.equal(env.calls.fetch.length, 1);
-  assert.deepEqual(JSON.parse(env.calls.fetch[0].body), { action: 'updatePortal', portalId: 'PT-1', status: 'PAUSED' });
-  click({ act: 'clearTest', id: 'PT-OTHER' });
-  assert.equal(env.calls.fetch.length, 1);
-  click({ act: 'rotateLink', id: 'PT-1' });
-  assert.deepEqual(JSON.parse(env.calls.fetch[1].body), { action: 'rotateOpenToken', portalId: 'PT-1' });
-  assert.equal(env.calls.alert, 0);
-  assert.ok(!/ptSlug|\?slug=/.test(html), 'the guessable slug link is gone from the page');
-  assert.ok(!/togglePortalStatus/.test(html));
 });

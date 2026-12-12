@@ -176,6 +176,16 @@
       var camp = { id: 'PT-sample01', customerId: '1', name: 'Spring thank-you gifts', type: 'PERSONAL_LINK', status: 'ACTIVE', customTitle: 'A gift for you', customDescription: '', requiresApproval: true,
         maxTotalOrders: null, endsAt: '2026-12-31T23:59:59.999Z', endsOn: '2026-12-31', ended: false, inviteNote: 'Thank you for a great year.', maxUnitsPerPerson: 3, countries: null,
         inviteCount: 5, redeemedCount: 3, pendingCount: 1, created: '2026-11-20', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
+      // public link campaign (sample data): the real shapes of listPortals / getPortal / campaignCounters / listRequestsPage
+      var openCamp = { id: 'PT-sample02', customerId: '1', name: 'Open day swag', type: 'OPEN_PORTAL', status: 'ACTIVE', customTitle: 'Pick your gift', customDescription: '', requiresApproval: true,
+        captchaRequired: true, maxTotalOrders: 200, maxTotalUnits: 500, maxUnitsPerOrder: 5, holdDays: 7, notifyOnRequest: true, endsAt: '2026-12-31T23:59:59.999Z', endsOn: '2026-12-31', ended: false,
+        inviteNote: '', maxUnitsPerPerson: 5, countries: null, inviteCount: 0, redeemedCount: 0, pendingCount: 2, created: '2026-11-25', openLink: '/redeem/?open=sampletoken0001', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
+      var openCounters = { received: 5, actionNeeded: 2, pendingCyndi: 1, completed: 1, closed: 1, notApproved: 0, expired: 1, cancelled: 0, ordersUsed: 4, maxTotalOrders: 200, unitsUsed: 9, maxTotalUnits: 500, daysLeft: 30 };
+      var openRequests = [
+        { orderNo: 'RDM-00031', created: '2026-12-01', name: 'Eli Sample', email: 'eli@example.test', statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T10:00:00Z', shipping: { address1: '2 Sample Road', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] },
+        { orderNo: 'RDM-00032', created: '2026-12-01', name: 'Fay Sample', email: 'fay@example.test', statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T11:00:00Z', shipping: { address1: '3 Sample Road', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'L', qty: 1 }] },
+        { orderNo: 'RDM-00030', created: '2026-11-28', name: 'Gus Sample', email: 'gus@example.test', statusWord: 'Completed', state: 'shipped', shipping: { city: 'Springfield', countryCode: 'US' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 1 }] },
+      ];
       var people = [
         { id: 'IN-1', name: 'Ann Sample', email: 'ann@example.test', word: 'Action needed', linkState: 'redeemed', emailStatus: 'SENT', emailSentAt: '2026-11-21T09:00:00Z', sendCount: 1, remindCount: 0, redeemed: true, redeemedAt: '2026-11-22T10:00:00Z', orderId: 'RDM-00021', order: { orderNo: 'RDM-00021', status: 'pending', approvalStatus: 'PENDING', units: 2, carrier: '', trackingNo: '', trackingUrl: '' }, isTest: false },
         { id: 'IN-2', name: 'Bob Sample', email: 'bob@example.test', word: 'Completed', linkState: 'redeemed', emailStatus: 'SENT', emailSentAt: '2026-11-21T09:00:00Z', sendCount: 1, remindCount: 0, redeemed: true, redeemedAt: '2026-11-22T11:00:00Z', orderId: 'RDM-00022', order: { orderNo: 'RDM-00022', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'SampleCarrier', trackingNo: 'TRK100', trackingUrl: 'https://track.example.test/TRK100' }, isTest: false },
@@ -184,13 +194,24 @@
       ];
       if (method === 'GET') {
         var qp = q.get('portalId');
-        var out = { portals: [camp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
+        var out = { portals: [camp, openCamp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
           pending: has('redemption.approve') ? [{ orderNo: 'RDM-00021', portalId: camp.id, name: 'Ann Sample', created: '2026-11-22', expiresAt: '2026-12-06T10:00:00Z', shipping: { city: 'Springfield', countryCode: 'US', address1: '1 Sample Street' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] }] : [],
           canApprove: has('redemption.approve'), mailConfigured: true, captchaConfigured: false, invites: null, invitesTotal: 0, summary: null, portal: null };
+        if (qp === openCamp.id) { out.portal = openCamp; out.counters = openCounters; return ok(out); }
         if (qp) { out.portal = camp; out.invites = people; out.invitesTotal = people.length; out.summary = { people: 4, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, completed: 1, closed: 0, canRemind: 0 };
           out.stockCheck = has('inventory.view') ? [{ productId: 'hoodie', name: 'Heavyweight Hoodie', variants: 3, withStockRow: 3, inStock: 2, units: 480 }] : null; }
         return ok(out);
       }
+      if (method === 'POST' && body && body.action === 'listRequests') {
+        if (!has('redemption.approve')) return forbid();
+        return ok({ requests: openRequests, total: openRequests.length, offset: 0, limit: 25 });
+      }
+      if (method === 'POST' && body && body.action === 'reviewBulk') {
+        if (!has('redemption.approve')) return forbid();
+        var nos = body.orderNos || [];
+        return ok({ ok: true, approved: body.decision === 'APPROVE' ? nos.length : 0, rejected: body.decision === 'REJECT' ? nos.length : 0, failed: [], results: nos.map(function (o) { return { orderNo: o, ok: true }; }) });
+      }
+      if (method === 'POST' && body && body.action === 'createPortal') return ok({ ok: true, portalId: openCamp.id, type: 'OPEN_PORTAL', status: 'DRAFT' });
       if (method === 'POST' && body && body.action === 'importInvites') return ok({ ok: true, dryRun: !!body.dryRun, total: (body.invites || []).length, ready: (body.invites || []).length, invalid: 0, duplicates: 0, skipped: 0, problems: [], added: body.dryRun ? 0 : (body.invites || []).length });
       if (method === 'POST') return ok({ ok: true, sent: 0, failed: 0, remaining: 0, rejected: 0, status: 'ACTIVE', portalId: camp.id });
       return { status: 404, data: {} };

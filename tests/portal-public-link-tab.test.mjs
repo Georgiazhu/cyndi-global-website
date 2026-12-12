@@ -1,0 +1,234 @@
+// The Portal "Public link" screen (public-link-tab.js): campaign list with limits, three-step form, link box with copy and rotate, state buttons, counters,
+// filters, single and bulk decisions with a preset reason and a result summary, CSV export link, roles, hostile text. The real script runs in node:vm
+// against the tiny DOM of tests/helpers/tabs-dom-stub.mjs with a scripted fetch. Every name and id is made up.
+// Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-public-link-tab.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { allNodes, boot, buttonsWithText, click, fire, flush, src } from './helpers/tabs-dom-stub.mjs';
+const J = (json, status = 200) => ({ status, json });
+const EVIL = '<img src=x onerror=alert(1)>';
+const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
+const CAMP = {
+  id: 'PT-9', name: 'Open day swag', type: 'OPEN_PORTAL', status: 'ACTIVE', customTitle: 'Pick', customDescription: '', requiresApproval: true, maxTotalOrders: 200, maxTotalUnits: 500,
+  maxUnitsPerOrder: 4, holdDays: 7, notifyOnRequest: true, endsAt: '2099-01-31T23:59:59.999Z', endsOn: '2099-01-31', ended: false, inviteNote: 'Hello', countries: ['US'], pendingCount: 2,
+  openLink: '/redeem/?open=tok123', items: [{ productId: 'p1', maxQty: 2, sortOrder: 0 }],
+};
+const PERSONAL = { ...CAMP, id: 'PT-1', name: 'Personal one', type: 'PERSONAL_LINK' };
+const COUNTERS = { received: 6, actionNeeded: 2, pendingCyndi: 1, completed: 1, closed: 2, notApproved: 1, expired: 1, cancelled: 0, ordersUsed: 4, maxTotalOrders: 200, unitsUsed: 9, maxTotalUnits: 500, daysLeft: 30 };
+const req = (no, over = {}) => ({ orderNo: no, created: '2026-12-01', name: `Name ${no}`, email: `${no.toLowerCase()}@example.test`, statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T10:00:00Z',
+  shipping: { address1: '1 Example Street', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }], ...over });
+const REQS = [req('RDM-1', { name: EVIL }), req('RDM-2'), req('RDM-3', { statusWord: 'Completed', state: 'shipped', shipping: { city: 'Springfield', countryCode: 'US' } })];
+const LIST_BODY = (over = {}) => ({ portals: [CAMP, PERSONAL], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
+  countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: [], canApprove: true, captchaConfigured: true, portal: null, counters: null, ...over });
+const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, counters: COUNTERS, ...over });
+async function open({ routes = {}, active = true, listBody, detailBody, clipboard, confirmAnswer = true } = {}) {
+  const calls = [];
+  const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), listRequests: () => J({ requests: REQS, total: 3, offset: 0, limit: 25 }), ...routes };
+  const route = (url, method, body) => {
+    if (!url.startsWith('/api/portal/portals')) return undefined;
+    calls.push({ url, method, body });
+    if (method === 'GET') return url.includes('portalId=') ? state.detail(url) : state.list(url);
+    return (state[body && body.action] || (() => J({ ok: true })))(body);
+  };
+  const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
+  const root = b.doc.createElement('div'); root.setAttribute('id', 'puRoot'); section.appendChild(root);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'puNewBtn'); section.appendChild(newBtn);
+  b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
+  Object.assign(b, { root, section, newBtn, api: calls });
+  await flush();
+  return b;
+}
+async function openCampaign(opts) {
+  const b = await open(opts);
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  return b;
+}
+const find = (root, sel) => root.querySelector(sel);
+const setValue = (el, v) => { el.value = v; fire(el, 'input'); fire(el, 'change'); };
+const posts = (b, action) => b.api.filter((c) => c.method === 'POST' && (!action || c.body.action === action));
+const tick = (el, on = true) => { el.checked = on; fire(el, 'change'); };
+
+test('the list reads once when the tab is active; only public links are listed with their limits; every server value is text', async () => {
+  const b = await open({ listBody: LIST_BODY({ portals: [{ ...CAMP, name: EVIL }, PERSONAL] }) });
+  assert.equal(b.api.filter((c) => c.method === 'GET').length, 1);
+  const rows = b.root.querySelectorAll('tbody tr');
+  assert.equal(rows.length, 1, 'personal links are not listed here');
+  assert.ok(text(rows[0]).includes(EVIL));
+  assert.match(text(rows[0]), /Live.*4 per order.*7-day hold.*500 units in total.*200 orders in total.*until 2099-01-31.*2/);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(buttonsWithText(b.root, /New public link/).length, 1);
+});
+test('not read until the Requisitions tab opens; the card button opens the form', async () => {
+  const b = await open({ active: false });
+  assert.equal(b.api.length, 0);
+  assert.equal(b.root.getAttribute('data-ready'), '1');
+  b.section.className = 'view active';
+  click(b.newBtn); await flush();
+  assert.equal(find(b.root, '.pu-steps').querySelectorAll('li').length, 3);
+});
+test('a role without redemption.manage gets a message and no controls', async () => {
+  const b = await open({ routes: { list: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
+  assert.match(text(b.root), /Your role cannot manage public links/);
+  assert.equal(buttonsWithText(b.root, /New public link|Open/).length, 0);
+});
+test('the form is a three-step stepper: Basics, Products and rules, Review; the choices go out in one createPortal', async () => {
+  const b = await open();
+  click(buttonsWithText(b.root, /New public link/)[0]); await flush();
+  const steps = () => find(b.root, '.pu-steps').querySelectorAll('li').map((li) => text(li));
+  assert.deepEqual(steps(), ['1Basics', '2Products and rules', '3Review']);
+  assert.ok(find(b.root, '.pu-steps li[data-step="0"]').hasClass('on'));
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /Enter a name/, 'a name is needed to leave step 1');
+  setValue(find(b.root, '#pu-f-name'), 'Autumn event');
+  setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.ok(find(b.root, '.pu-steps li[data-step="1"]').hasClass('on'));
+  assert.deepEqual(find(b.root, '#pu-f-hold').children.map((o) => o.value), ['3', '7', '14']);
+  assert.deepEqual(find(b.root, '#pu-f-hold').children.filter((o) => o.selected).map((o) => o.value), ['7'], 'default hold time is 7 days');
+  assert.equal(find(b.root, '#pu-f-perOrder').value, '5');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /Choose at least one product/);
+  tick(find(b.root, '[data-product="p1"]'));
+  setValue(find(b.root, '[data-max="p1"]'), '2');
+  setValue(find(b.root, '#pu-f-perOrder'), '101');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /1 to 100/);
+  setValue(find(b.root, '#pu-f-perOrder'), '3');
+  setValue(find(b.root, '#pu-f-hold'), '14');
+  setValue(find(b.root, '#pu-f-totalUnits'), '120');
+  setValue(find(b.root, '#pu-f-totalOrders'), '40');
+  tick(find(b.root, '#pu-f-notify'), false);
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.ok(find(b.root, '.pu-steps li[data-step="2"]').hasClass('on'));
+  assert.match(text(find(b.root, '.pu-review')), /Name\s*Autumn event.*Hold time\s*14 days.*Items per order\s*3.*Items in total\s*120.*Orders in total\s*40.*E-mail me on each request\s*No/);
+  assert.equal(posts(b, 'createPortal').length, 0, 'nothing is saved before the last step');
+  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  const sent = posts(b, 'createPortal')[0].body;
+  assert.deepEqual(sent, { action: 'createPortal', type: 'OPEN_PORTAL', name: 'Autumn event', customTitle: '', customDescription: '', endsAt: '2099-02-01', inviteNote: '', holdDays: 14,
+    maxUnitsPerOrder: 3, maxTotalUnits: 120, maxTotalOrders: 40, notifyOnRequest: false, countries: null, items: [{ productId: 'p1', maxQty: 2 }] });
+});
+test('editing starts from the saved values and sends updatePortal', async () => {
+  const b = await openCampaign();
+  click(buttonsWithText(b.root, /^Edit$/)[0]); await flush();
+  assert.equal(find(b.root, '#pu-f-name').value, 'Open day swag');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.equal(find(b.root, '#pu-f-perOrder').value, '4');
+  assert.equal(find(b.root, '#pu-f-totalUnits').value, '500');
+  assert.equal(find(b.root, '[data-max="p1"]').value, '2');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  const sent = posts(b, 'updatePortal')[0].body;
+  assert.equal(sent.portalId, 'PT-9');
+  assert.equal(sent.maxUnitsPerOrder, 4);
+  assert.deepEqual(sent.countries, ['US']);
+});
+test('a campaign page: link box with copy, limits, counters with the closed split, no stock numbers anywhere', async () => {
+  const clip = [];
+  const b = await openCampaign({ clipboard: clip });
+  assert.match(text(find(b.root, '.pu-link')), /^https:\/\/app\.example\.com\/redeem\/\?open=tok123$/);
+  click(find(b.root, '.pu-copy')); await flush();
+  assert.deepEqual(clip, ['https://app.example.com/redeem/?open=tok123']);
+  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['6Received', '2Action needed', '1Pending Cyndi', '1Completed', '2Closed', '9 of 500Units used', '4 of 200Orders used', '30Days left']);
+  assert.match(text(find(b.root, '[data-closed-split]')), /1 not approved, 1 expired, 0 cancelled by the requester/);
+  assert.match(text(find(b.root, '.pu-limits')), /4 per order.*7-day hold.*e-mail on each request/);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+});
+test('state buttons per state; rotate asks first and replaces the link; close keeps waiting requests', async () => {
+  const b = await openCampaign({ routes: { rotateOpenToken: () => J({ ok: true, openLink: '/redeem/?open=new' }) } });
+  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Pause', 'Edit', 'Rotate link', 'Close public link']);
+  click(buttonsWithText(b.root, /^Pause$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-9', status: 'PAUSED' });
+  const declined = await openCampaign({ confirmAnswer: false });
+  click(buttonsWithText(declined.root, /Rotate link/)[0]); await flush();
+  assert.equal(posts(declined, 'rotateOpenToken').length, 0, 'declined: nothing sent');
+  click(buttonsWithText(b.root, /Rotate link/)[0]); await flush();
+  assert.deepEqual(posts(b, 'rotateOpenToken')[0].body, { action: 'rotateOpenToken', portalId: 'PT-9' });
+  click(buttonsWithText(b.root, /^Close public link$/)[0]); await flush();
+  assert.match(text(find(b.root, '.pu-closebox')), /stay in your list and expire normally/);
+  click(find(b.root, '.pu-close-go')); await flush();
+  assert.deepEqual(posts(b, 'closeCampaign')[0].body, { action: 'closeCampaign', portalId: 'PT-9', alsoRejectPending: false });
+  const draft = await openCampaign({ listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }), detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, captchaConfigured: false }) });
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 2), ['Start test', 'Activate']);
+  assert.match(text(find(draft.root, '[data-state="captcha"]')), /Turnstile.*cannot go live/);
+  const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
+  assert.equal(find(closed.root, '.pu-link'), null, 'a closed link shows no address');
+  assert.equal(buttonsWithText(closed.root, /Rotate|Pause|Edit|Close public link/).length, 0);
+});
+test('requests: status, address only for waiting ones, hostile text stays text, tracking-free', async () => {
+  const b = await openCampaign();
+  const first = b.api.find((c) => c.body && c.body.action === 'listRequests').body;
+  assert.deepEqual(first, { action: 'listRequests', portalId: 'PT-9', offset: 0, limit: 25 });
+  const r1 = find(b.root, 'tr[data-order="RDM-1"]');
+  assert.ok(text(r1).includes(EVIL));
+  assert.match(text(r1), /Action needed.*Waiting for your approval.*2 × Hoodie · Black \/ M.*1 Example Street, Springfield, 12345, US/);
+  assert.match(text(find(b.root, 'tr[data-order="RDM-3"]')), /Completed.*Shipped.*Springfield, US/);
+  assert.ok(!text(find(b.root, 'tr[data-order="RDM-3"]')).includes('Example Street'));
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(find(b.root, 'tr[data-order="RDM-3"] .pu-tick'), null, 'decided requests have no tick box');
+  assert.equal(find(b.root, '.pu-export').getAttribute('href'), '/api/portal/portals/?portalId=PT-9&export=csv&kind=requests');
+});
+test('filters send status, age and search with the request', async () => {
+  const b = await openCampaign();
+  const status = find(b.root, '.pu-filter-status');
+  assert.deepEqual(status.children.map((o) => o.value), ['', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed']);
+  setValue(status, 'Action needed'); await flush();
+  setValue(find(b.root, '.pu-filter-older'), '3'); await flush();
+  const last = posts(b, 'listRequests').pop().body;
+  assert.deepEqual([last.status, last.olderThanDays, last.offset], ['Action needed', 3, 0]);
+});
+test('single approve and reject; reject needs a preset reason', async () => {
+  const b = await openCampaign({ routes: { reviewBulk: (body) => J({ ok: true, approved: body.decision === 'APPROVE' ? 1 : 0, rejected: body.decision === 'REJECT' ? 1 : 0, failed: [], results: [] }) } });
+  click(buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Approve$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'reviewBulk')[0].body, { action: 'reviewBulk', orderNos: ['RDM-2'], decision: 'APPROVE' });
+  assert.match(text(find(b.root, '[data-state="summary"]')), /^1 approved, 0 failed\.$/);
+  click(buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Reject$/)[0]); await flush();
+  assert.equal(posts(b, 'reviewBulk').length, 1, 'no reason: nothing was sent');
+  assert.match(text(find(b.root, '[data-state="summary"]')), /Choose a reason first/);
+  const reason = find(b.root, '.pu-reason');
+  assert.deepEqual(reason.children.map((o) => o.value), ['', 'OUT_OF_STOCK', 'NOT_ELIGIBLE', 'OVER_LIMIT', 'DUPLICATE', 'OTHER']);
+  setValue(reason, 'OUT_OF_STOCK');
+  click(buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Reject$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'reviewBulk')[1].body, { action: 'reviewBulk', orderNos: ['RDM-2'], decision: 'REJECT', reason: 'OUT_OF_STOCK' });
+});
+test('bulk: tick rows, send groups of at most 10, the summary says N approved, M failed (reason)', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => req(`RDM-${100 + i}`));
+  const b = await openCampaign({ routes: {
+    listRequests: () => J({ requests: many, total: 12, offset: 0, limit: 25 }),
+    reviewBulk: (body) => J({ ok: true, approved: body.orderNos.length - (body.orderNos.includes('RDM-111') ? 1 : 0), rejected: 0, failed: body.orderNos.includes('RDM-111') ? [{ orderNo: 'RDM-111', code: 'ALREADY_REVIEWED' }] : [], results: [] }),
+  } });
+  assert.equal(find(b.root, '.pu-bulk-approve').disabled, true, 'nothing ticked');
+  tick(find(b.root, '.pu-tick-all'));
+  assert.match(text(find(b.root, '[data-picked]')), /12 selected/);
+  click(find(b.root, '.pu-bulk-approve')); await flush();
+  const sent = posts(b, 'reviewBulk').map((c) => c.body.orderNos.length);
+  assert.deepEqual(sent, [10, 2]);
+  assert.equal(text(find(b.root, '[data-state="summary"]')), '11 approved, 1 failed (1 already decided).');
+  assert.ok(find(b.root, '[data-state="summary"]').hasClass('np-error'));
+});
+test('bulk reject sends the one preset reason with every group', async () => {
+  const b = await openCampaign({ routes: { reviewBulk: (body) => J({ ok: true, approved: 0, rejected: body.orderNos.length, failed: [], results: [] }) } });
+  tick(find(b.root, 'tr[data-order="RDM-1"] .pu-tick')); tick(find(b.root, 'tr[data-order="RDM-2"] .pu-tick'));
+  setValue(find(b.root, '.pu-reason'), 'DUPLICATE');
+  click(find(b.root, '.pu-bulk-reject')); await flush();
+  assert.deepEqual(posts(b, 'reviewBulk')[0].body, { action: 'reviewBulk', orderNos: ['RDM-1', 'RDM-2'], decision: 'REJECT', reason: 'DUPLICATE' });
+  assert.equal(text(find(b.root, '[data-state="summary"]')), '2 rejected, 0 failed.');
+});
+test('a role without redemption.approve sees counters and no request list, no decision button, no request call', async () => {
+  const b = await openCampaign({ listBody: LIST_BODY({ canApprove: false }), detailBody: DETAIL_BODY({ canApprove: false }) });
+  assert.equal(posts(b, 'listRequests').length, 0);
+  assert.equal(buttonsWithText(b.root, /Approve|Reject/).length, 0);
+  assert.equal(b.root.querySelectorAll('[data-order]').length, 0);
+  assert.equal(b.root.querySelectorAll('[data-counter]').length, 8);
+  assert.match(text(find(b.root, '[data-state="no-approve"]')), /needs the approve right/);
+});
+test('the script uses no innerHTML, no inline handlers and never posts a cancel after approval', () => {
+  const source = readFileSync(new URL('../product-showcase/public/portal/dashboard/public-link-tab.js', import.meta.url), 'utf8');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(source));
+  assert.ok(!/\bon(click|change|error|load)\s*=/.test(source) && !/setAttribute\('on/.test(source));
+  assert.ok(!/action:\s*'(cancel|reopen)/i.test(source));
+});
