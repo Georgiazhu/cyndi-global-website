@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fixture, makeChannel } from './helpers/redemption-fixture.mjs';
+import { fixture, makeChannel, submitRedemption } from './helpers/redemption-fixture.mjs';
 import { p2World, req, rolesWith, adminCookie, MEMBERS } from './helpers/tenancy-fixture.mjs';
 import * as portalsRoute from '../functions/api/portal/portals.js';
 import * as dashboardRoute from '../functions/api/portal/dashboard.js';
@@ -13,7 +13,7 @@ import * as adminDashboardRoute from '../functions/api/admin/dashboard.js';
 import * as publicRoute from '../functions/api/public/redeem.js';
 import {
   MAX_PEOPLE_PER_CAMPAIGN, closeCampaign, createPortal, getInviteTokens, getPortal, getPublicRedemption, importInvites, listInvites,
-  listInvitesPage, peopleSummary, replaceInviteEmail, revokeInvite, setPortalItems, submitRedemption, updatePortal, exportInvitesCsv,
+  listInvitesPage, peopleSummary, replaceInviteEmail, revokeInvite, setPortalItems, updatePortal, exportInvitesCsv,
   reviewRedemptionOrder,
 } from '../functions/_lib/redemption.js';
 import { REMIND_MAX, sendPortalInvites } from '../functions/_lib/redemption-mail.js';
@@ -226,14 +226,15 @@ test('phone is optional for a personal link (stored empty), the invited e-mail i
   assert.equal(o.customer_name, 'Ann A');
   await assert.rejects(() => w.submit(w.tokens[0].token), (e) => e.code === 'ALREADY_REDEEMED');
 });
-test('an open link still needs a phone number (unchanged)', async () => {
+test('an open link takes a request without a phone number, like a personal link', async () => {
   const fx = await fixture();
   const { openToken } = await makeChannel(fx.db, fx.customer, { items: [{ productId: 'p2', maxQty: null }] });
-  await assert.rejects(() => submitRedemption(fx.db, {}, { open: openToken, contact: { name: 'Zed', email: 'zed@example.test' },
-    shipping: SHIP({ phone: '', email: 'zed@example.test' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] }), (e) => e.status === 400 && /Phone/.test(e.message));
   const ok = await submitRedemption(fx.db, {}, { open: openToken, contact: { name: 'Zed', email: 'zed@example.test' },
-    shipping: SHIP({ phone: '+1 555 0100', email: 'zed@example.test' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] });
+    shipping: SHIP({ phone: '', email: 'zed@example.test' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] });
   assert.equal(ok.ok, true);
+  assert.equal((await fx.db.prepare('SELECT shipping_phone FROM orders WHERE order_no = ?1').bind(ok.orderNo).first()).shipping_phone, '');
+  await assert.rejects(() => submitRedemption(fx.db, {}, { open: openToken, contact: { name: 'Yan', email: 'yan@example.test' },
+    shipping: SHIP({ email: 'yan@example.test', city: '' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] }), (e) => e.status === 400 && /City/.test(e.message));
 });
 test('campaign message: plain text up to 300 characters, links refused', async () => {
   const w = await campaignWorld({ people: [] });

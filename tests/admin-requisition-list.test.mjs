@@ -5,8 +5,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { shippingWorld, jsonOf, DEST, HOODIE_S, CAP } from './helpers/shipping-world.mjs';
 import {
-  createPortal, getInviteTokens, importInvites, listRedemptionOrders, setPortalItems, submitRedemption, updatePortal,
+  createPortal, getInviteTokens, importInvites, listRedemptionOrders, setPortalItems, updatePortal,
 } from '../functions/_lib/redemption.js';
+import { submitRedemption } from './helpers/redemption-fixture.mjs';
 import * as adminRedemptions from '../functions/api/admin/redemptions.js';
 import { req } from './helpers/tenancy-fixture.mjs';
 const ADMIN = { id: 6, email: 'admin-a@example.com', displayName: 'admin-a', clientId: 7 };

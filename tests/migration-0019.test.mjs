@@ -126,6 +126,10 @@ test('0019: what the functions create (ensure*Schema) equals what A + B + C crea
   applyOneByOne(viaSql, '0026_order_price_offers_columns.sql');
   // the redemption schema also adds the personal links columns of 0030 B to the campaign and invite tables
   applyOneByOne(viaSql, '0030_personal_links_columns.sql');
+  // ... and the public link table, columns and index of 0031 (A, B one by one, C)
+  applyWhole(viaSql, '0031_public_link_tables.sql');
+  applyOneByOne(viaSql, '0031_public_link_columns.sql');
+  applyWhole(viaSql, '0031_public_link_finish.sql');
   const { sqlite: viaCode } = await fixture();
   const a = describeSchema(viaSql), b = describeSchema(viaCode);
   for (const key of Object.keys(a)) assert.deepEqual(b[key], a[key], `schema of ${key} differs between code and SQL`);
@@ -203,7 +207,9 @@ test('0019 D vs code: the engine and the triggers agree on captcha and approval 
   const keys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
   await updatePortal(db, customer, created.portalId, { status: 'TEST' }, 'admin', keys);
   assert.equal(sqlite.prepare('SELECT captcha_required FROM redemption_portals WHERE id=?').get(created.portalId).captcha_required, 1);
-  await updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', {}); // TEST -> ACTIVE needs no keys
+  // TEST -> ACTIVE needs the keys too: a Public link never goes live without its captcha configured (changed with the e-mail check).
+  await assert.rejects(() => updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', {}), (e) => e.code === 'CAPTCHA_NOT_CONFIGURED');
+  await updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', keys);
   await updatePortal(db, customer, created.portalId, { status: 'PAUSED' }, 'admin', {});
   await updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', {}); // resume needs no keys
   await updatePortal(db, customer, created.portalId, { requiresApproval: false }, 'admin', {}); // ignored, never reaches the trigger

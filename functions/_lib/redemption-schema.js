@@ -68,6 +68,22 @@ export const RDX_TABLES_DDL = [
   )`,
   'CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id, at)',
   'CREATE INDEX IF NOT EXISTS idx_audit_client ON audit_log(client_id, at)',
+  // Migration 0031 (public link): e-mail check codes and tickets. No address and no plain code is stored.
+  `CREATE TABLE IF NOT EXISTS redemption_email_checks (
+    id                TEXT PRIMARY KEY,
+    portal_id         TEXT NOT NULL,
+    email_key         TEXT NOT NULL,
+    code_hash         TEXT NOT NULL,
+    salt              TEXT NOT NULL,
+    expires_at        TEXT NOT NULL,
+    tries             INTEGER NOT NULL DEFAULT 0,
+    resend_at         TEXT,
+    ticket_hash       TEXT,
+    ticket_expires_at TEXT,
+    consumed_at       TEXT,
+    created_at        TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_email_checks_portal_key ON redemption_email_checks(portal_id, email_key)',
 ];
 
 // Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).
@@ -91,6 +107,12 @@ export const RDX_COLUMNS = [
   ['redemption_invites', 'revoked_at', 'TEXT'],
   ['redemption_invites', 'reminded_at', 'TEXT'],
   ['redemption_invites', 'remind_count', 'INTEGER NOT NULL DEFAULT 0'],
+  // Migration 0031 (public link): unit cap, hold time, request notice switch, verified e-mail and duplicate key.
+  ['redemption_portals', 'max_total_units', 'INTEGER'],
+  ['redemption_portals', 'hold_hours', 'INTEGER'],
+  ['redemption_portals', 'notify_on_request', 'INTEGER NOT NULL DEFAULT 1'],
+  ['redemption_claims', 'verified_at', 'TEXT'],
+  ['redemption_claims', 'email_key', 'TEXT'],
 ];
 
 // Part C indexes (they sit on part B columns, so they are created after the columns).
@@ -99,6 +121,8 @@ export const RDX_INDEXES_AFTER_COLUMNS = [
     ON redemption_portals(open_token) WHERE open_token IS NOT NULL`,
   `CREATE INDEX IF NOT EXISTS idx_orders_pending_expiry
     ON orders(pending_expires_at) WHERE approval_status = 'PENDING' AND pending_expires_at IS NOT NULL`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS ux_claims_email_key
+    ON redemption_claims(portal_id, email_key) WHERE counts = 1 AND invite_id IS NULL AND email_key IS NOT NULL`,
 ];
 
 /**
@@ -138,7 +162,7 @@ export function ensureRedemptionHardeningSchema(db) {
     // Fast path (one read): everything exists, so no DDL runs.
     if (await schemaPresent(db, RDX_PROBE)) return;
     for (const sql of RDX_TABLES_DDL) await db.prepare(sql).run();
-    await rdxAddMissingColumns(db, ['orders', 'redemption_portals', 'redemption_invites']);
+    await rdxAddMissingColumns(db, ['orders', 'redemption_portals', 'redemption_invites', 'redemption_claims']);
     for (const sql of RDX_INDEXES_AFTER_COLUMNS) {
       try { await db.prepare(sql).run(); } catch (e) { console.error('redemption schema (index):', e?.message); }
     }

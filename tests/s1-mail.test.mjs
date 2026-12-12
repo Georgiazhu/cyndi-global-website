@@ -1,14 +1,14 @@
 // S1 mail: invite state machine, recipient notice outbox, mail modes. Run: node --test tests/s1-mail.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { addr, count, fixture, makeChannel } from './helpers/redemption-fixture.mjs';
+import { addr, count, fixture, makeChannel, submitRedemption } from './helpers/redemption-fixture.mjs';
 import { mailConfigured, mailSend, sendRedemptionInviteEmail } from '../functions/_lib/mailer.js';
 import {
   INVITE_SEND_BATCH, SENDING_STALE_MS, mailBaseUrl, notifyOrder, renderRecipientMail, sendPortalInvites,
   sendRecipientNotice,
 } from '../functions/_lib/redemption-mail.js';
 import {
-  getInviteTokens, listInvites, markInvitesSent, reviewRedemptionOrder, submitRedemption, updatePortal,
+  getInviteTokens, listInvites, markInvitesSent, reviewRedemptionOrder, updatePortal,
 } from '../functions/_lib/redemption.js';
 
 const RESEND = { RESEND_API_KEY: 're_test_key', EMAIL_FROM: 'Cyndi <no-reply@example.com>' };
@@ -224,8 +224,11 @@ test('order notices: M3 mail goes to the invite address (not the typed one); M4 
     open: m4.openToken, contact: { name: 'Al', email: 'al@example.com' }, shipping: addr(), items: [{ productId: 'p2', size: 'OS', qty: 1 }],
     fetchImpl, baseUrl: 'https://app.example.com',
   });
-  assert.equal(calls.at(-1).body.to[0], 'al@example.com');
-  assert.match(calls.at(-1).body.text, /waiting for approval/);
+  // A verified Public-link request also tells the member who may approve it (a second mail, to the client's own address).
+  const lastTo = (a) => calls.filter((c) => c.body.to[0] === a).at(-1);
+  assert.match(lastTo('al@example.com').body.text, /waiting for approval/);
+  assert.match(lastTo('hrt@example.com').body.subject, /waiting for your approval/);
+  assert.doesNotMatch(lastTo('hrt@example.com').body.text, /Broadway|\+1 212|Al\b/, 'no name, address or phone in the approver notice');
   await reviewRedemptionOrder(db, o4.orderNo, 'APPROVE', 'x', '', { env: RESEND, fetchImpl, baseUrl: 'https://app.example.com' });
   assert.match(calls.at(-1).body.subject, /approved/);
   // waitUntil gets the work instead of the request waiting for it.
@@ -234,9 +237,9 @@ test('order notices: M3 mail goes to the invite address (not the typed one); M4 
     open: m4.openToken, contact: { name: 'Bo', email: 'bo@example.com' }, shipping: addr(), items: [{ productId: 'p2', size: 'OS', qty: 1 }],
     fetchImpl, waitUntil: (p) => queued.push(p), baseUrl: 'https://a.example.com',
   });
-  assert.equal(queued.length, 1);
+  assert.equal(queued.length, 2, 'the requester receipt and the approver notice');
   await Promise.all(queued);
-  assert.equal(calls.at(-1).body.to[0], 'bo@example.com');
+  assert.ok(lastTo('bo@example.com'));
   // TEST orders never mail anyone.
   const t = await makeChannel(db, customer, { name: 'T', status: 'TEST', items: [{ productId: 'p2', maxQty: null }] });
   const before = calls.length;

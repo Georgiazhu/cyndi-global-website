@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createPortal, listPortals, getPortal, setPortalItems,
-  importInvites, getInviteTokens, getPublicRedemption, submitRedemption,
+  importInvites, getInviteTokens, getPublicRedemption,
   listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, shippingCountries, updatePortal,
 } from '../functions/_lib/redemption.js';
 import { mutateDashboard, loadDashboard } from '../functions/_lib/dashboard.js';
 import { insertLegacyOrder, insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import { allowedNextStatuses } from '../functions/_lib/order-channels.js';
-import { fixture, addr, idem, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
+import { fixture, addr, idem, makeChannel, stockOf, submitRedemption } from './helpers/redemption-fixture.mjs';
 
 
 test('createPortal: only M3/M4 can be created, they start as DRAFT with a random open_token (no slug)', async () => {

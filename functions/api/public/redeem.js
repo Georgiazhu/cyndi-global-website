@@ -108,6 +108,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
     if (body.items != null && !Array.isArray(body.items)) return reply({ error: 'Invalid request' }, 400);
     if (body.idemKey != null && typeof body.idemKey !== 'string') return reply({ error: 'Invalid request' }, 400);
     if (body.captchaToken != null && typeof body.captchaToken !== 'string') return reply({ error: 'Invalid request' }, 400);
+    if (body.ticket != null && typeof body.ticket !== 'string') return reply({ error: 'Invalid request' }, 400);
     try {
       const result = await submitRedemption(env.DB, env, {
         token, open,
@@ -116,6 +117,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
         items: body.items,
         idemKey: body.idemKey,
         captchaToken: body.captchaToken,
+        ticket: body.ticket,
         ip,
         ipHash: await ipAuditHash(env, ip),
         waitUntil,

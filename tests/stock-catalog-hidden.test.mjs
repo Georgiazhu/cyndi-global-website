@@ -7,9 +7,9 @@ import { p2World, req } from './helpers/tenancy-fixture.mjs';
 import { onRequestGet as showcaseGet } from '../functions/api/showcase.js';
 import { onRequestPost as scOrdersPost } from '../functions/api/showcase/orders.js';
 import { invLoadForProducts, invTrackStatements } from '../functions/_lib/inventory.js';
-import { reviewRedemptionOrder, submitRedemption } from '../functions/_lib/redemption.js';
+import { reviewRedemptionOrder } from '../functions/_lib/redemption.js';
 import { HOODIE, TOTE, jsonOf, receiptsWorld } from './helpers/receipts-world.mjs';
-import { addr, fixture, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
+import { addr, fixture, makeChannel, stockOf, submitRedemption } from './helpers/redemption-fixture.mjs';
 import { ensureThrottleTable } from '../functions/_lib/auth-throttle.js';
 const COLUMN = 'ALTER TABLE inventory ADD COLUMN catalog_hidden INTEGER NOT NULL DEFAULT 0';
 const getCatalog = async (w, who = 'admin') => {
@@ -104,6 +104,7 @@ test('requisitions still draw from hidden stock: reserve, refuse when short, rel
   sqlite.exec(COLUMN);
   sqlite.exec("UPDATE inventory SET catalog_hidden = 1 WHERE sku = 'HD-01-BLK-S'");
   const { openToken: open } = await makeChannel(db, customer, { items: [{ productId: 'p1', maxQty: 9 }] }); // activation needs a stock row: the hidden one counts
+  sqlite.exec('UPDATE redemption_portals SET max_units_per_person = 100'); // the per-request limit is not what this test is about
   const sent = (qty) => submitRedemption(db, {}, { open, contact: { name: 'A', email: 'a@example.com' }, shipping: addr(), items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty }] });
   const first = await sent(2);
   assert.deepEqual([(await stockOf(db, 'HD-01-BLK-S')).available, (await stockOf(db, 'HD-01-BLK-S')).reserved], [3, 2]);

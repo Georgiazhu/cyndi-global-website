@@ -8,6 +8,10 @@ export const THROTTLE_LIMITS = {
   failedLookup: { limit: 10, windowSec: 600 },   // unknown / malformed links per IP
   get: { limit: 120, windowSec: 600 },           // page loads per IP
   track: { limit: 60, windowSec: 3600 },         // tracking lookups per IP
+  codeIpHour: { limit: 5, windowSec: 3600 },     // verification codes sent per IP per hour
+  codeAddrDay: { limit: 3, windowSec: 86400 },   // verification codes per address and campaign per day
+  codePortalHour: { limit: 100, windowSec: 3600 }, // verification codes per campaign per hour
+  verifyIpHour: { limit: 30, windowSec: 3600 },  // code checks per IP per hour
 };
 export const PUBLIC_MAX_BODY_BYTES = 16 * 1024;
 export const INVITE_TOKEN_RE = /^[a-f0-9]{64}$/;
@@ -47,6 +51,13 @@ export async function ipKey(env, ip) {
   const secret = env?.AUDIT_IP_SECRET;
   const full = secret ? await hmacHex(`ip:${ip}`, secret) : await sha256Hex(`ip:${ip}`);
   return full.slice(0, 32);
+}
+
+/** Keyed hash for values that must not be stored readable (an e-mail check key). HMAC with AUDIT_IP_SECRET, else a plain SHA-256. */
+export async function keyedHash(env, label, value) {
+  const input = `${label}:${value}`;
+  const secret = env?.AUDIT_IP_SECRET;
+  return (secret ? await hmacHex(input, secret) : await sha256Hex(input)).slice(0, 48);
 }
 
 /** IP hash stored on claims/audit rows. NULL when AUDIT_IP_SECRET is not set (never an unkeyed hash). */

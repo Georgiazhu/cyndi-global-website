@@ -5,8 +5,9 @@ import { readFileSync } from 'node:fs';
 import { d1 } from './d1.mjs';
 import { ensureDashboardSchema } from '../../functions/_lib/dashboard.js';
 import {
-  createPortal, ensureRedemptionSchema, importInvites, getInviteTokens, setPortalItems,
+  createPortal, ensureRedemptionSchema, importInvites, getInviteTokens, setPortalItems, submitRedemption as submitRedemptionLib,
 } from '../../functions/_lib/redemption.js';
+import { emailCheckKey, hashCode, hashTicketSecret } from '../../functions/_lib/redemption-verify.js';
 import { ensureTenancyColumns, ensureTenancySchema } from '../../functions/_lib/tenancy-schema.js';
 
 export function baseSchemaSql() {
@@ -132,3 +133,35 @@ export async function makeChannel(db, customer, opts = {}) {
 export const stockOf = (db, sku) => db.prepare('SELECT available, reserved FROM inventory WHERE sku = ?1').bind(sku).first();
 export const count = async (db, table, where = '1=1', ...binds) =>
   Number((await db.prepare(`SELECT COUNT(*) AS n FROM ${table} WHERE ${where}`).bind(...binds).first()).n);
+
+let ticketSeq = 0;
+/**
+ * A verified ticket for one address of one Public link, written the way verifyCode would leave it (no mail, no captcha).
+ * `env` must be the one the submit uses (the keyed hash depends on AUDIT_IP_SECRET). opts: { expiresInMs, consume }.
+ */
+export async function issueTicket(db, env, open, email, opts = {}) {
+  const portal = await db.prepare('SELECT id FROM redemption_portals WHERE open_token = ?1').bind(open).first();
+  if (!portal) throw new Error('no such open link in the fixture');
+  const id = `EC-${String(++ticketSeq).padStart(24, '0')}`;
+  const secret = `${String(ticketSeq).padStart(48, 'a')}`.slice(-48).replace(/[^a-f0-9]/g, 'a');
+  const salt = 'ab'.repeat(8);
+  const now = Date.now();
+  await db.prepare(`INSERT INTO redemption_email_checks
+    (id, portal_id, email_key, code_hash, salt, expires_at, tries, resend_at, ticket_hash, ticket_expires_at, consumed_at, created_at)
+    VALUES (?1,?2,?3,?4,?5,?6,1,NULL,?7,?8,?9,?10)`).bind(
+    id, portal.id, await emailCheckKey(env, portal.id, email), await hashCode(salt, '000000'), salt,
+    new Date(now + 900000).toISOString(), await hashTicketSecret(secret), new Date(now + (opts.expiresInMs ?? 3600000)).toISOString(),
+    opts.consume ? new Date(now).toISOString() : null, new Date(now - 1000).toISOString()).run();
+  return `${id}.${secret}`;
+}
+/**
+ * submitRedemption for the tests: a Public-link submit with no `ticket` key gets a fresh verified ticket for the typed address;
+ * pass `ticket: null` (or a string) to test the refusal. Personal-link calls are untouched.
+ */
+export async function submitRedemption(db, env, params) {
+  if (params?.open && params.ticket === undefined) {
+    const ticket = await issueTicket(db, env, params.open, String(params?.contact?.email || '').trim().toLowerCase());
+    return submitRedemptionLib(db, env, { ...params, ticket });
+  }
+  return submitRedemptionLib(db, env, params);
+}

@@ -10,8 +10,8 @@ import { onRequestGet as adminRedemptionsGet, onRequestPost as adminRedemptionsP
 import { onRequestGet as adminOrdersGet, onRequestPost as adminOrdersPost } from '../functions/api/admin/orders.js';
 import { onRequestPost as shipPost } from '../functions/api/admin/orders/[orderNo]/ship.js';
 import { onRequestPost as shipmentsPost } from '../functions/api/admin/shipments.js';
-import { submitRedemption, reviewRedemptionOrder } from '../functions/_lib/redemption.js';
-import { addr, count, fixture, idem, makeChannel, stockOf, withTenancy } from './helpers/redemption-fixture.mjs';
+import { reviewRedemptionOrder } from '../functions/_lib/redemption.js';
+import { addr, count, fixture, idem, issueTicket, makeChannel, stockOf, submitRedemption, withTenancy } from './helpers/redemption-fixture.mjs';
 
 const BASE = 'https://app.example.com';
 let ipSeq = 0;
@@ -26,11 +26,18 @@ const pub = (db, env0 = {}) => {
     get: (qs, { ip = freshIp(), headers = {} } = {}) => redeemGet({
       request: new Request(`${BASE}/api/public/redeem?${qs}`, { headers: { ...(ip ? { 'CF-Connecting-IP': ip } : {}), ...headers } }), env,
     }),
-    post: (body, { ip = freshIp(), headers = JSON_H, raw } = {}) => redeemPost({
-      request: new Request(`${BASE}/api/public/redeem`, {
-        method: 'POST', headers: { ...(ip ? { 'CF-Connecting-IP': ip } : {}), ...headers }, body: raw ?? JSON.stringify(body),
-      }), env, waitUntil: (p) => { background.push(p); },
-    }),
+    // A Public-link body without a `ticket` key gets a fresh verified ticket for its address (the e-mail check has its own tests).
+    post: async (body, { ip = freshIp(), headers = JSON_H, raw } = {}) => {
+      let sent = body;
+      if (raw === undefined && body && typeof body.open === 'string' && body.ticket === undefined && typeof body.contact?.email === 'string') {
+        sent = { ...body, ticket: await issueTicket(db, env, body.open, body.contact.email) };
+      }
+      return redeemPost({
+        request: new Request(`${BASE}/api/public/redeem`, {
+          method: 'POST', headers: { ...(ip ? { 'CF-Connecting-IP': ip } : {}), ...headers }, body: raw ?? JSON.stringify(sent),
+        }), env, waitUntil: (p) => { background.push(p); },
+      });
+    },
     settle: () => Promise.all(background.splice(0)),
   };
 };
@@ -93,7 +100,8 @@ test('public GET: page data without prices or stock numbers; failed lookups are 
   const ok = await p.get(`open=${openToken}`);
   assert.equal(ok.status, 200);
   const body = await ok.json();
-  assert.equal(body.captcha, null, 'legacy portal (captcha_required = 0): no widget');
+  assert.deepEqual(body.captcha, { siteKey: '1x00000000000000000000AA' }, 'legacy portal (captcha_required = 0): the captcha is mandatory anyway');
+  assert.equal(body.captchaUnavailable, false);
   assert.equal(body.countries.length, 48);
   assert.doesNotMatch(JSON.stringify(body), /price|tier|"available"|reserved|total/i);
   assert.equal((await p.get('')).status, 400);
@@ -136,32 +144,25 @@ test('public flow: submit 201, replay 200 with the same order, tracking link sho
   assert.notEqual(hashed.ip_hash, '203.0.113.99');
 });
 
-test('public captcha over HTTP: no token 400, failed 400, good token 201 (Turnstile siteverify stubbed)', async () => {
+test('public captcha over HTTP: the page carries the widget; a submit without a ticket is 403, with one 201', async () => {
   const { db, customer } = await fixture();
   const { openToken } = await makeChannel(db, customer, { captcha: true, items: [{ productId: 'p2', maxQty: null }] });
   const keys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
   const p = pub(db, keys);
-  const realFetch = globalThis.fetch;
-  const urls = [];
-  let verdict = false;
-  globalThis.fetch = async (url) => { urls.push(String(url)); return { ok: true, json: async () => ({ success: verdict }) }; };
-  try {
-    const page = await (await p.get(`open=${openToken}`)).json();
-    assert.deepEqual(page.captcha, { siteKey: keys.TURNSTILE_SITE_KEY });
-    let res = await p.post(orderBody(openToken));
-    assert.equal(res.status, 400);
-    assert.equal((await res.json()).code, 'CAPTCHA_REQUIRED');
-    assert.deepEqual(urls, [], 'an empty token never reaches Cloudflare');
-    res = await p.post(orderBody(openToken, 'a@example.com', { captchaToken: 'bad' }));
-    assert.equal((await res.json()).code, 'CAPTCHA_FAILED');
-    verdict = true;
-    res = await p.post(orderBody(openToken, 'a@example.com', { captchaToken: 'good' }));
-    assert.equal(res.status, 201);
-    assert.deepEqual([...new Set(urls)], ['https://challenges.cloudflare.com/turnstile/v0/siteverify']);
-  } finally { globalThis.fetch = realFetch; }
+  const page = await (await p.get(`open=${openToken}`)).json();
+  assert.deepEqual(page.captcha, { siteKey: keys.TURNSTILE_SITE_KEY });
+  const noKeys = await (await pub(db).get(`open=${openToken}`)).json();
+  assert.equal(noKeys.captcha, null);
+  assert.equal(noKeys.captchaUnavailable, true, 'friendly flag instead of a bare 503');
+  let res = await p.post(orderBody(openToken, 'a@example.com', { ticket: 'EC-nothing.nothing' }));
+  assert.equal(res.status, 403);
+  assert.equal((await res.json()).code, 'TICKET_INVALID');
+  assert.equal(await count(db, 'orders'), 0);
+  assert.equal((await p.post(orderBody(openToken, 'a@example.com', { ticket: 5 }))).status, 400);
+  res = await p.post(orderBody(openToken, 'a@example.com'));
+  assert.equal(res.status, 201);
   assert.equal(await count(db, 'orders'), 1);
 });
-
 test('public errors: internal failures are generic (no SQL text), 4xx messages stay readable', async () => {
   const { db, sqlite, customer } = await fixture();
   const { openToken } = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });

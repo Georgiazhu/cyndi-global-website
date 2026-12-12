@@ -5,6 +5,7 @@ import { mailConfigured, mailSend, sendRedemptionInviteEmail } from './mailer.js
 import { sha256Hex, throttleAdd, throttleHit, throttlePeek } from './public-guard.js';
 import { auditClientIdForCustomer, auditWrite } from './audit.js';
 import { rdxBind } from './batch-guard.js';
+import { capsForRole, ROLES } from './capabilities.js';
 
 export const MAIL_DAILY_LIMIT_DEFAULT = 500;
 export const MAIL_PER_ADDRESS_DAILY = 3;
@@ -60,7 +61,9 @@ const WORDING = {
   },
   'redeem.rejected': {
     subject: (p) => `Your request ${p.orderNo} was not approved`,
-    lines: () => ['Your request was not approved, so no gift will be sent for it. Please contact the person who shared the link if you have questions.'],
+    lines: (p) => ['Your request was not approved, so no gift will be sent for it.',
+      ...(p.reason ? [p.reason] : []),
+      'Please contact the person who shared the link if you have questions.'],
   },
   'redeem.shipped': {
     subject: (p) => `Your order ${p.orderNo} is on its way`,
@@ -85,6 +88,41 @@ WORDING['client.pending'] = {
   lines: (p) => [`At least one request in "${p.portalTitle || 'your campaign'}" is waiting for your approval.`,
     'Open the Requisitions tab of your Portal to approve or reject it.'],
 };
+// The reasons a client can give when it does not approve a request. A fixed list: the code is stored in orders.review_note and the
+// requester gets the fixed sentence, never free text.
+export const PRESET_REASONS = Object.freeze({
+  OUT_OF_STOCK: 'The items you asked for are out of stock.',
+  NOT_ELIGIBLE: 'This offer is not available for your request.',
+  OVER_LIMIT: 'Your request was over the limit of this offer.',
+  DUPLICATE: 'We already have a request from you.',
+  OTHER: '',
+});
+export const isPresetReason = (v) => Object.prototype.hasOwnProperty.call(PRESET_REASONS, String(v || ''));
+// Public-link notices. The code mail carries the code only (no name, no order, no address); the others carry no address or phone.
+WORDING['redeem.code'] = {
+  subject: () => 'Your verification code',
+  lines: (p) => [`Your verification code is ${p.code}.`, 'It is valid for 15 minutes. If you did not ask for it, you can ignore this e-mail.'],
+};
+WORDING['redeem.cancelled'] = {
+  subject: (p) => `Your request ${p.orderNo} was cancelled`,
+  lines: () => ['Your request was cancelled as you asked, and nothing will be sent for it.'],
+};
+WORDING['client.request'] = {
+  subject: () => 'A new request is waiting for your approval',
+  lines: (p) => [`A verified request in "${p.portalTitle || 'your campaign'}" is waiting for your approval.`,
+    `If nobody reviews it, it is released automatically after ${Number(p.holdDays) || 7} days.`,
+    'Open the Requisitions tab of your Portal to approve or reject it.'],
+};
+WORDING['client.reminder'] = {
+  subject: () => 'A request has been waiting for 3 days',
+  lines: (p) => [`A request in "${p.portalTitle || 'your campaign'}" has been waiting for your approval for 3 days.`,
+    'Open the Requisitions tab of your Portal to approve or reject it.'],
+};
+WORDING['client.expiring'] = {
+  subject: () => 'A request will expire in 3 days',
+  lines: (p) => [`A request in "${p.portalTitle || 'your campaign'}" will be released in 3 days if nobody reviews it.`,
+    'Open the Requisitions tab of your Portal to approve or reject it.'],
+};
 export const RECIPIENT_MAIL_KINDS = Object.keys(WORDING);
 
 export function renderRecipientMail(kind, p) {
@@ -92,13 +130,15 @@ export function renderRecipientMail(kind, p) {
   if (!w) throw new Error('unknown mail kind');
   const lines = w.lines(p);
   const title = p.portalTitle || 'Cyndi Global gifts';
-  const text = [`Hi ${p.name || 'there'},`, '', ...lines, '', `Order number: ${p.orderNo}`,
-    ...(p.trackUrl ? ['', `Check the status here: ${p.trackUrl}`] : []), '', title, 'Cyndi Global'].join('\n');
+  const privacy = p.privacyEmail ? `Questions about your data: ${p.privacyEmail}` : '';
+  const text = [`Hi ${p.name || 'there'},`, '', ...lines, ...(p.orderNo ? ['', `Order number: ${p.orderNo}`] : []),
+    ...(p.trackUrl ? ['', `Check the status here: ${p.trackUrl}`] : []), ...(privacy ? ['', privacy] : []), '', title, 'Cyndi Global'].join('\n');
   const html = `<div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
     <p>Hi ${escapeHtml(p.name || 'there')},</p>
     ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
-    <p>Order number: <b>${escapeHtml(p.orderNo)}</b></p>
+    ${p.orderNo ? `<p>Order number: <b>${escapeHtml(p.orderNo)}</b></p>` : ''}
     ${p.trackUrl ? `<p><a href="${escapeHtml(p.trackUrl)}" style="color:#C4763B">Check the status of your order</a></p>` : ''}
+    ${privacy ? `<p style="color:#8C7B66;font-size:12px">${escapeHtml(privacy)}</p>` : ''}
     <p style="color:#8C7B66;font-size:12px">${escapeHtml(title)} · Cyndi Global</p></div>`;
   return { subject: w.subject(p), text, html };
 }
@@ -156,7 +196,7 @@ export async function sendRecipientNotice(db, env, {
  */
 export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra = {}, fetchImpl } = {}) {
   try {
-    const o = await db.prepare(`SELECT o.order_no, o.customer_name, o.customer_email, o.is_test, o.invite_id,
+    const o = await db.prepare(`SELECT o.order_no, o.customer_name, o.customer_email, o.is_test, o.invite_id, o.review_note,
         p.type AS portal_type, p.custom_title, p.name AS portal_name, p.customer_id AS portal_customer,
         c.track_token, c.client_id AS claim_client
       FROM orders o JOIN redemption_portals p ON p.id = o.portal_id
@@ -176,6 +216,8 @@ export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra 
       params: {
         orderNo, name, trackUrl, portalTitle: o.custom_title || o.portal_name || '',
         approval: !!extra.approval, carrier: extra.carrier || '', trackingNo: extra.trackingNo || '',
+        reason: kind === 'redeem.rejected' && isPresetReason(o.review_note) ? PRESET_REASONS[o.review_note] : '',
+        privacyEmail: o.portal_type === 'OPEN_PORTAL' ? privacyEmailOf(env) : '',
       },
     });
   } catch (e) {
@@ -253,6 +295,132 @@ export async function notifyShippingCreated(db, env, orderNo, { baseUrl = '', fe
     console.error('shipping created notice failed:', String(e?.message || e).slice(0, 120));
     return { status: 'failed', reason: 'error' };
   }
+}
+
+
+// ---------------- Public link: code mail, request notices, reminders ----------------
+
+const CODE_MAIL_DAILY_DEFAULT = 500;
+const codeMailLimit = (env) => {
+  const n = Number.parseInt(env?.REDEEM_CODE_MAIL_DAILY_LIMIT, 10);
+  return Number.isFinite(n) && n > 0 ? n : CODE_MAIL_DAILY_DEFAULT;
+};
+
+/**
+ * Mail one verification code. No outbox row (the address is not kept), its own daily bucket (a flood of codes cannot use up the
+ * budget of the approval and shipping notices), no name, no order number. Never throws; returns { status: 'sent'|'failed' }.
+ */
+export async function sendCodeMail(db, env, { to, code, fetchImpl }) {
+  try {
+    if (!mailConfigured(env)) return { status: 'failed', reason: 'not_configured' };
+    const dayAll = `mail-code-day:all:${dayKey()}`;
+    if (await throttlePeek(db, dayAll, DAY_SEC) >= codeMailLimit(env)) return { status: 'failed', reason: 'daily_limit' };
+    await throttleAdd(db, dayAll, DAY_SEC, 1);
+    const msg = renderRecipientMail('redeem.code', { code, name: '', orderNo: '', portalTitle: '', privacyEmail: privacyEmailOf(env) });
+    const res = await mailSend(env, { to, ...msg, kind: 'redeem.code', idempotencyKey: `rdm-code-${randHex(12)}` }, fetchImpl || fetch);
+    return { status: res.sent ? 'sent' : 'failed', reason: res.reason };
+  } catch (e) {
+    console.error('code mail failed:', String(e?.message || e).slice(0, 80));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
+/** Addresses of the members of a client who may approve requests (role table, active members), or the campaign owner without tenancy. */
+async function approverAddresses(db, portal) {
+  const roles = ROLES.filter((r) => capsForRole(r).has('redemption.approve'));
+  const out = new Set();
+  try {
+    if (portal.client_id != null) {
+      const res = await db.prepare(`SELECT c.email AS email FROM client_users cu JOIN customers c ON c.id = cu.customer_id
+        WHERE cu.client_id = ?1 AND cu.status = 'active' AND cu.role IN (SELECT value FROM json_each(?2))
+          AND COALESCE(c.status, 'active') = 'active'`).bind(Number(portal.client_id), JSON.stringify(roles)).all();
+      for (const r of res.results || []) if (r.email) out.add(String(r.email).trim().toLowerCase());
+    }
+    if (!out.size) {
+      const owner = await db.prepare('SELECT email FROM customers WHERE id = ?1').bind(Number(portal.customer_id)).first();
+      if (owner?.email) out.add(String(owner.email).trim().toLowerCase());
+    }
+  } catch { /* no tenancy tables: the owner below */ }
+  return [...out];
+}
+
+function holdDaysOf(portal) {
+  const h = Number(portal?.hold_hours);
+  return Number.isFinite(h) && h > 0 ? Math.round(h / 24) : 7;
+}
+
+async function mailApprovers(db, env, portal, kind, orderNo, { baseUrl = '', fetchImpl } = {}) {
+  const to = await approverAddresses(db, portal);
+  const results = [];
+  for (const address of to) {
+    results.push(await sendRecipientNotice(db, env, {
+      kind, ref: orderNo, to: address, clientId: portal.client_id ?? null, fetchImpl, exemptAddressCap: true,
+      params: {
+        orderNo, name: '', portalTitle: portal.custom_title || portal.name || '', holdDays: holdDaysOf(portal),
+        trackUrl: baseUrl ? `${baseUrl}/portal/dashboard/` : '',
+      },
+    }));
+  }
+  return results;
+}
+
+/**
+ * A verified request arrived: tell every member who may approve, once per order and address (the outbox key repeats).
+ * Switched off per campaign by notify_on_request = 0. No name, address, phone or item in the mail. Never throws.
+ */
+export async function notifyClientRequest(db, env, portal, orderNo, opts = {}) {
+  try {
+    if (Number(portal?.notify_on_request ?? 1) === 0) return { status: 'skipped', reason: 'switched_off' };
+    const results = await mailApprovers(db, env, portal, 'client.request', orderNo, opts);
+    return { status: results.some((r) => r.status === 'sent') ? 'sent' : 'skipped', count: results.length };
+  } catch (e) {
+    console.error('client request notice failed:', String(e?.message || e).slice(0, 120));
+    return { status: 'failed', reason: 'error' };
+  }
+}
+
+export const REQUEST_REMIND_AFTER_MS = 3 * 86400000;
+export const REQUEST_EXPIRY_NOTICE_MS = 3 * 86400000;
+const REMINDER_BATCH = 10;
+
+/**
+ * Lazy reminders (no scheduler exists): requests of live Public links that waited 3 days, and requests that will be released
+ * within 3 days. At most 10 requests per run; the outbox key (kind, order, address) makes every notice go out once.
+ * options: { portalId, clientId, limit, baseUrl, fetchImpl, nowMs }. Never throws; returns { reminded, expiring }.
+ */
+export async function sendDueReminders(db, env, options = {}) {
+  const out = { reminded: 0, expiring: 0 };
+  try {
+    if (!mailConfigured(env)) return out;
+    const nowMs = options.nowMs ?? Date.now();
+    const limit = Math.min(REMINDER_BATCH, Math.max(1, Number(options.limit) || REMINDER_BATCH));
+    const scope = [];
+    const binds = [new Date(nowMs - REQUEST_REMIND_AFTER_MS).toISOString(), new Date(nowMs + REQUEST_EXPIRY_NOTICE_MS).toISOString(),
+      new Date(nowMs - 86400000).toISOString(), new Date(nowMs).toISOString()];
+    if (options.portalId) { binds.push(String(options.portalId)); scope.push(`AND o.portal_id = ?${binds.length}`); }
+    if (options.clientId != null) { binds.push(Number(options.clientId)); scope.push(`AND p.client_id = ?${binds.length}`); }
+    binds.push(limit);
+    const rows = (await db.prepare(`SELECT o.order_no, o.created_at, o.pending_expires_at, p.id AS portal_id
+      FROM orders o JOIN redemption_portals p ON p.id = o.portal_id
+      WHERE o.approval_status = 'PENDING' AND o.is_test = 0 AND p.type = 'OPEN_PORTAL' AND COALESCE(p.notify_on_request, 1) = 1
+        AND p.status IN ('ACTIVE', 'PAUSED', 'CLOSED') AND o.pending_expires_at IS NOT NULL AND o.pending_expires_at > ?4
+        AND ((o.pending_expires_at <= ?2 AND o.created_at <= ?3
+              AND NOT EXISTS (SELECT 1 FROM email_outbox x WHERE x.kind = 'client.expiring' AND x.ref = o.order_no))
+          OR (o.pending_expires_at > ?2 AND o.created_at <= ?1
+              AND NOT EXISTS (SELECT 1 FROM email_outbox x WHERE x.kind = 'client.reminder' AND x.ref = o.order_no)))
+        ${scope.join(' ')}
+      ORDER BY o.created_at ASC LIMIT ?${binds.length}`).bind(...binds).all()).results || [];
+    for (const r of rows) {
+      const portal = await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1').bind(r.portal_id).first();
+      if (!portal) continue;
+      const expiring = Date.parse(r.pending_expires_at) <= nowMs + REQUEST_EXPIRY_NOTICE_MS;
+      await mailApprovers(db, env, portal, expiring ? 'client.expiring' : 'client.reminder', r.order_no, options);
+      if (expiring) out.expiring++; else out.reminded++;
+    }
+  } catch (e) {
+    console.error('due reminders failed:', String(e?.message || e).slice(0, 120));
+  }
+  return out;
 }
 
 /** Run mail work after the response when the platform offers waitUntil, else wait for it. */
