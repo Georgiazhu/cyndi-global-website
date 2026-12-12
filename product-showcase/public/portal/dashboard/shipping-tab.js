@@ -103,9 +103,8 @@
     ]);
     root.appendChild(bar);
     if (state.done) {
-      var again = btn('Create another with the same products', 'line small ship-again', function () { state.mode = 'wizard'; state.step = 1; state.done = null; state.key = ''; state.review = null; render(); });
       root.appendChild(h('div', { class: 'info ship-done', role: 'status', 'data-state': 'done' }, [
-        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '. ', again,
+        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '.',
       ]));
     }
     var rows = (d.orders || []).map(function (o) {

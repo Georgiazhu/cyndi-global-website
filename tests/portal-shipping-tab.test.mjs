@@ -117,10 +117,8 @@ test('three steps: products, destination, review; preview and create carry the l
   assert.deepEqual(made.body.lines, pre.body.lines);
   assert.match(text(b.root), /RDM-00008.*created.*pending cyndi/i);
   assert.equal(b.api.filter((c) => c.method === 'GET' && !c.url.includes('orderNo')).length, 2, 'the list was read again');
-  // "Create another with the same products" starts a new key
-  click(buttonsWithText(b.root, /Create another with the same products/)[0]); await flush();
-  assert.match(text(b.root), /Products \(current step\)/);
-  assert.equal(qtyInputs(b.root)[0].value, '5', 'the quantities are kept');
+  assert.equal(buttonsWithText(b.root, /Create another/).length, 0, 'no repeat button');
+  assert.equal(buttonsWithText(b.root, /New shipping order/).length, 1, 'the list is shown');
 });
 
 test('a shortage on Generate lists the variants, nothing is created, and the quantities are kept', async () => {
