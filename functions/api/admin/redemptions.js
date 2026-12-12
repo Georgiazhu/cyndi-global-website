@@ -48,9 +48,10 @@ export async function onRequestGet({ request, env, waitUntil }) {
       inviteCount: Number(r.invite_count) || 0, redeemedCount: Number(r.redeemed_count) || 0,
       pendingCount: Number(r.pending_count) || 0,
     }));
+    const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil };
     const [pending, orders] = await Promise.all([
-      listPendingApprovals(env.DB, undefined, { env, baseUrl: mailBaseUrl(env, request.url), waitUntil }),
-      listRedemptionOrders(env.DB),
+      listPendingApprovals(env.DB, undefined, ctx),
+      listRedemptionOrders(env.DB, undefined, ctx),
     ]);
     return reply({ portals, pending, orders });
   } catch (e) {

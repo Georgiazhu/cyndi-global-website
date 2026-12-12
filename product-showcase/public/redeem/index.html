@@ -95,6 +95,9 @@ button{cursor:pointer}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .testbar{background:#FFF4D6;border-bottom:1px solid #E8C96B;color:#7A5B00;text-align:center;padding:9px 16px;font-weight:700;font-size:14px}
 #captchaBox{margin:16px 0;display:flex;justify-content:center}
+.stepnote{margin:0 0 12px;color:var(--ink2);font-size:15px}
+.codebox{max-width:240px}
+.codebox input{letter-spacing:6px;font-size:20px;text-align:center}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style>
@@ -110,11 +113,25 @@ button{cursor:pointer}
       <h1 id="heroTitle">Your gift</h1>
       <p id="heroDesc"></p>
       <span id="heroDeadline" class="deadline hidden"></span>
+      <p id="heroNote" class="hint hidden"></p>
     </div>
     <ol class="steps" id="steps" aria-label="Steps">
-      <li id="stepTab0" class="on">1 Choose</li><li id="stepTab1">2 Delivery</li><li id="stepTab2">3 Confirm</li>
+      <li id="stepTab0" class="on">1 Choose</li><li id="stepTab1">2 Delivery</li><li id="stepTab2">3 Confirm</li><li id="stepTab3" class="hidden"></li>
     </ol>
     <form id="redeemForm" novalidate>
+      <section id="stepVerify" class="card hidden" aria-labelledby="hVerify">
+        <h2 id="hVerify">Check your e-mail</h2>
+        <div class="body">
+          <p class="stepnote" id="verifyIntro"></p>
+          <div class="grid2">
+            <div class="field" id="row-vName"><label for="vName">Full name *</label><input id="vName" autocomplete="name" maxlength="120" /><span class="ferr" id="err-vName"></span></div>
+            <div class="field" id="row-vEmail"><label for="vEmail">E-mail *</label><input id="vEmail" type="email" autocomplete="email" maxlength="254" /><span class="ferr" id="err-vEmail"></span></div>
+          </div>
+          <div class="field codebox hidden" id="row-vCode" style="margin-top:14px"><label for="vCode" id="codeLabel">6-digit code *</label><input id="vCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /><span class="ferr" id="err-vCode"></span></div>
+          <div id="codeTools" class="hidden"><button type="button" class="link" id="resendBtn"></button> <button type="button" class="link" id="changeEmailBtn"></button></div>
+          <div id="verifyMsg" class="hint" role="status"></div>
+        </div>
+      </section>
       <section id="stepChoose" class="card" aria-labelledby="hChoose">
         <h2 id="hChoose">Choose your items</h2>
         <div class="body">
@@ -175,6 +192,8 @@ button{cursor:pointer}
     <ul id="receiptItems"></ul>
     <div class="hint" id="receiptNote"></div>
     <p style="margin-top:14px"><a id="receiptTrack" href="#" class="hidden">Check the status of your order</a></p>
+    <p><button type="button" class="btn gray small hidden" id="receiptCancel"></button></p>
+    <div class="hint" id="receiptMsg" role="status"></div>
   </div>
   <div id="redeemed" class="done hidden">
     <div class="icon">✓</div>
@@ -188,6 +207,8 @@ button{cursor:pointer}
     <h1 id="trackTitle">Order status</h1>
     <div class="orderno" id="trackOrder"></div>
     <ol class="timeline" id="trackTimeline"></ol>
+    <p><button type="button" class="btn gray small hidden" id="trackCancel"></button></p>
+    <div class="hint" id="trackMsg" role="status"></div>
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
@@ -241,7 +262,25 @@ const T={
   usedTitle:'This link has already been used',
   usedText:n=>'Your order was already submitted'+(n?' by '+n:'')+'.',
   trackTitle:'Order status',
-  tl:{received:'Order received',approval:'Approved',approvalWait:'Waiting for approval',notApproved:'Not approved',cancelled:'Cancelled',preparing:'Being prepared',shipped:'Shipped',delivered:'Delivered'},
+  tl:{received:'Order received',approval:'Approved',approvalWait:'Waiting for approval',notApproved:'Not approved',cancelled:'Cancelled',expired:'Expired',preparing:'Being prepared',shipped:'Shipped',delivered:'Delivered'},
+  // Public link
+  pubSteps:['1 E-mail','2 Choose','3 Delivery','4 Confirm'],
+  verifyTitle:'Check your e-mail',
+  verifyIntro:'Enter your name and e-mail address. We send a 6-digit code to confirm the address before your request counts.',
+  verifySummary:'Check your e-mail',
+  sendCode:'Send code',verifyCode:'Check code',continueBtn:'Continue',
+  codeSent:'If this address can receive mail, a code is on its way. It is valid for 15 minutes.',
+  codeLabel:'6-digit code *',
+  codeFormat:'Enter the 6-digit code.',
+  resend:'Send a new code',resendIn:s=>'New code in '+s+' s',
+  changeEmail:'Use another e-mail',
+  verified:'Your e-mail address is confirmed.',
+  limits:(n,d)=>'Up to '+n+' item'+(n===1?'':'s')+' per request. A request that is not approved within '+d+' days is released.',
+  paused:'This page is paused for maintenance. Please try again later.',
+  ticketLost:'Please check your e-mail address again.',
+  cancelMy:'Cancel my request',cancelSure:'Yes, cancel my request',cancelling:'Cancelling…',
+  cancelledDone:'Your request was cancelled.',
+  cancelledTitle:'Request cancelled',
 };
 const NEEDS_STATE=['US','CA','AU'];
 const NEEDS_POSTAL=['US','CA','GB','AU','DE','FR','NL','ES','IT','JP'];
@@ -249,7 +288,11 @@ const $=id=>document.getElementById(id);
 const qs=new URLSearchParams(location.search);
 const token=qs.get('token')||'',open_=qs.get('open')||'',track=qs.get('track')||'';
 const param=token?{token}:open_?{open:open_}:null;
+const SECTIONS=['stepVerify','stepChoose','stepDelivery','stepReview'];
+const FLOW_PERSONAL=['stepChoose','stepDelivery','stepReview'];
+const FLOW_PUBLIC=['stepVerify','stepChoose','stepDelivery','stepReview'];
 let state=null,tt,captchaToken='',captchaWidget=null,step=0,lines=[],lastItems=[];
+let flow=FLOW_PERSONAL,ticket='',codeSent=false,resendAt=0,resendTimer=null,lastTrack='';
 function h(tag,attrs,kids){
   const el=document.createElement(tag);
   Object.keys(attrs||{}).forEach(k=>{const v=attrs[k];if(v==null||v===false)return;if(k==='text')el.textContent=String(v);else if(k==='class')el.className=v;else el.setAttribute(k,v===true?'':String(v));});
@@ -285,6 +328,7 @@ function drawTimeline(ol,view){
   if(s==='awaiting_approval'){add(T.tl.approvalWait,'now');add(T.tl.shipped,'');}
   else if(s==='rejected')add(T.tl.notApproved,'now');
   else if(s==='cancelled')add(T.tl.cancelled,'now');
+  else if(s==='expired')add(T.tl.expired,'now');
   else{
     add(T.tl.preparing,s==='preparing'?'now':'done');
     const sent=s==='shipped'||s==='in_transit'||s==='delivered';
@@ -313,6 +357,7 @@ async function init(){
       $('loading').classList.add('hidden');
       $('trackOrder').textContent=d.orderNo||'';
       drawTimeline($('trackTimeline'),d);
+      if(d.canCancel)armCancel($('trackCancel'),$('trackMsg'),track,()=>{drawTimeline($('trackTimeline'),{state:'cancelled'});});
       if(d.isTest)$('testBar').classList.remove('hidden');
       $('tracking').classList.remove('hidden');
     }catch(e){fail(e.message||'This tracking link is not valid.');}
@@ -339,20 +384,26 @@ async function init(){
       $('redeemed').classList.remove('hidden');
       return;
     }
+    if(portal.type==='OPEN_PORTAL'&&d.captchaUnavailable){fail(T.paused);return;}
+    flow=portal.type==='OPEN_PORTAL'?FLOW_PUBLIC:FLOW_PERSONAL;
     $('heroTitle').textContent=portal.type==='PERSONAL_LINK'&&portal.clientName?T.gift(portal.clientName):(portal.title||T.defaultTitle);
     $('heroDesc').textContent=(portal.type==='PERSONAL_LINK'&&portal.clientName&&portal.title?portal.title+'. ':'')+(portal.description||T.defaultDesc);
     if(portal.endsAt){$('heroDeadline').textContent=T.deadline(shortDate(portal.endsAt));$('heroDeadline').classList.remove('hidden');}
+    if(portal.type==='OPEN_PORTAL'&&portal.note){$('heroNote').textContent=portal.note;$('heroNote').classList.remove('hidden');}
     setupFormFor(d);
     fillCountries(d.countries||[]);
     buildLines();
     renderProducts();
     drawPrivacy(d,portal);
     setupCaptcha(d.captcha);
+    if(isPublic())setupVerify();
     go(0);
     $('content').classList.remove('hidden');
   }catch(e){fail(e.message||T.notAvailable);}
 }
 function isPersonal(){return !!(state&&state.recipient);}
+function isPublic(){return !!(state&&state.portal&&state.portal.type==='OPEN_PORTAL');}
+function unitCap(){const p=(state&&state.portal)||{};return isPublic()?(p.maxUnitsPerOrder||null):(p.maxUnitsPerPerson||null);}
 // A personal link: the invited e-mail is fixed and the phone is optional. An open link keeps both required.
 function setupFormFor(d){
   if(d.recipient){
@@ -362,6 +413,12 @@ function setupFormFor(d){
     $('fEmail').setAttribute('readonly','');
     $('emailHint').textContent=T.emailRead;
     $('phoneLabel').textContent=T.phoneOptional;
+  }
+  if(d.portal&&d.portal.type==='OPEN_PORTAL'){
+    $('phoneLabel').textContent=T.phoneOptional;
+    const n=d.portal.maxUnitsPerOrder;
+    if(n){$('limitNote').textContent=T.limits(n,d.portal.holdDays||7);$('limitNote').classList.remove('hidden');}
+    return;
   }
   const max=d.portal&&d.portal.maxUnitsPerPerson;
   if(max){$('limitNote').textContent=T.totalLimit(max);$('limitNote').classList.remove('hidden');}
@@ -384,9 +441,12 @@ function drawPrivacy(d,portal){
   }else box.classList.add('hidden');
 }
 // The Turnstile script is only loaded when the server says this link needs it.
+let captchaOn=false;
+function showCaptcha(){$('captchaBox').classList.toggle('hidden',!(captchaOn&&(!isPublic()||(flow[step]==='stepVerify'&&!ticket))));}
 function setupCaptcha(c){
   if(!c||!c.siteKey)return;
-  $('captchaBox').classList.remove('hidden');
+  captchaOn=true;
+  showCaptcha();
   window.__onTurnstileLoad=()=>{
     captchaWidget=window.turnstile.render('#captcha',{sitekey:c.siteKey,callback:t=>{captchaToken=t;},'expired-callback':()=>{captchaToken='';},'error-callback':()=>{captchaToken='';}});
   };
@@ -490,7 +550,7 @@ function selectedItems(){
   });
   const items=[...merged.values()];
   const total=items.reduce((n,i)=>n+i.qty,0);
-  const cap=state.portal&&state.portal.maxUnitsPerPerson;
+  const cap=unitCap();
   if(cap&&total>cap)problems.push({msg:T.totalMax(cap),at:'[data-qty="0-0"]'});
   return {items,problems,total};
 }
@@ -499,18 +559,126 @@ function recalc(){
   $('summaryText').textContent=total?T.summaryCount(total):T.summaryNone;
 }
 // ---------- steps ----------
+function nextLabel(){
+  const n=flow[step];
+  if(n==='stepVerify')return ticket?T.continueBtn:(codeSent?T.verifyCode:T.sendCode);
+  return n==='stepChoose'?T.next[0]:n==='stepDelivery'?T.next[1]:T.next[2];
+}
 function go(n){
   step=n;
-  ['stepChoose','stepDelivery','stepReview'].forEach((id,i)=>{$(id).classList.toggle('hidden',i!==n);const tab=$('stepTab'+i);tab.className=i===n?'on':(i<n?'done':'');});
-  $('submitBtn').textContent=T.next[n];
-  $('backBtn').textContent=T.back[n];
-  $('backBtn').classList.toggle('hidden',n===0);
-  if(n===0)recalc();
+  const name=flow[n];
+  SECTIONS.forEach(id=>$(id).classList.toggle('hidden',id!==name));
+  const labels=isPublic()?T.pubSteps:T.steps;
+  for(let i=0;i<4;i++){
+    const tab=$('stepTab'+i);
+    if(!tab)continue;
+    if(i>=flow.length){tab.className='hidden';continue;}
+    tab.textContent=labels[i];
+    tab.className=i===n?'on':(i<n?'done':'');
+  }
+  $('submitBtn').textContent=nextLabel();
+  $('backBtn').textContent=name==='stepReview'?T.back[2]:T.back[0];
+  $('backBtn').classList.toggle('hidden',n===0||(isPublic()&&n===1));
+  if(name==='stepVerify')$('summaryText').textContent=T.verifySummary;
+  else if(name==='stepChoose')recalc();
   else{const {total}=selectedItems();$('summaryText').textContent=T.summaryCount(total);}
-  if(n===2)drawReview();
+  if(name==='stepReview')drawReview();
+  showCaptcha();
   if(window.scrollTo)window.scrollTo({top:0,behavior:'smooth'});
 }
 $('backBtn').addEventListener('click',()=>{if(step>0)go(step-1);});
+// ---------- Public link: e-mail check ----------
+async function postJson(body){
+  const r=await fetch('/api/public/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){
+    const wait=r.status===429&&r.headers&&r.headers.get&&Number(r.headers.get('Retry-After'));
+    const e=new Error(wait?T.tryAgainIn(Math.max(1,Math.ceil(wait/60))):(d.error||('HTTP '+r.status)));
+    e.code=d.code;e.status=r.status;
+    throw e;
+  }
+  return d;
+}
+function setupVerify(){
+  $('verifyIntro').textContent=T.verifyIntro;
+  $('hVerify').textContent=T.verifyTitle;
+  $('codeLabel').textContent=T.codeLabel;
+  $('resendBtn').textContent=T.resend;
+  $('changeEmailBtn').textContent=T.changeEmail;
+  $('resendBtn').addEventListener('click',()=>{if(!submitting)sendCode();});
+  $('changeEmailBtn').addEventListener('click',resetVerify);
+}
+function resetVerify(){
+  codeSent=false;ticket='';resendAt=0;clearTimeout(resendTimer);
+  $('vEmail').readOnly=false;$('vEmail').removeAttribute('readonly');
+  $('vCode').value='';setErr('vCode','');
+  $('row-vCode').classList.add('hidden');$('codeTools').classList.add('hidden');
+  $('verifyMsg').textContent='';
+  $('submitBtn').textContent=nextLabel();
+  showCaptcha();
+}
+function tickResend(){
+  const left=Math.ceil((resendAt-Date.now())/1000);
+  const b=$('resendBtn');
+  if(left>0){b.disabled=true;b.textContent=T.resendIn(left);resendTimer=setTimeout(tickResend,1000);}
+  else{b.disabled=false;b.textContent=T.resend;}
+}
+async function sendCode(){
+  const email=$('vEmail').value.trim(),name=$('vName').value.trim();
+  setErr('vName',name?'':T.required('Full name'));
+  setErr('vEmail',EMAIL_RE.test(email)?'':(email?T.emailInvalid:T.required('E-mail')));
+  if(!name||!EMAIL_RE.test(email)){const el=$(name?'vEmail':'vName');if(el&&el.focus)el.focus();toast(T.checkForm);return;}
+  if(!captchaToken){toast(T.verify);return;}
+  submitting=true;$('submitBtn').disabled=true;
+  try{
+    const d=await postJson({action:'sendCode',open:open_,email,captchaToken});
+    codeSent=true;
+    $('vEmail').readOnly=true;$('vEmail').setAttribute('readonly','');
+    $('row-vCode').classList.remove('hidden');$('codeTools').classList.remove('hidden');
+    $('verifyMsg').textContent=T.codeSent;
+    resendAt=Date.now()+Math.max(1,Number(d.resendAfter)||60)*1000;
+    clearTimeout(resendTimer);tickResend();
+    if($('vCode').focus)$('vCode').focus();
+  }catch(err){toast(err.message||T.couldNot);}
+  finally{resetCaptcha();submitting=false;$('submitBtn').disabled=false;$('submitBtn').textContent=nextLabel();}
+}
+async function checkCode(){
+  const email=$('vEmail').value.trim(),code=$('vCode').value.trim();
+  if(!/^\d{6}$/.test(code)){setErr('vCode',T.codeFormat);if($('vCode').focus)$('vCode').focus();return;}
+  setErr('vCode','');
+  submitting=true;$('submitBtn').disabled=true;
+  try{
+    const d=await postJson({action:'verifyCode',open:open_,email,code});
+    ticket=String(d.ticket||'');
+    $('fEmail').value=email;$('fEmail').readOnly=true;$('fEmail').setAttribute('readonly','');
+    $('emailHint').textContent=T.emailRead;
+    if(!$('fName').value)$('fName').value=$('vName').value.trim();
+    $('verifyMsg').textContent=T.verified;
+    $('codeTools').classList.add('hidden');
+    go(step+1);
+  }catch(err){setErr('vCode',err.message||T.couldNot);toast(err.message||T.couldNot);}
+  finally{submitting=false;$('submitBtn').disabled=false;$('submitBtn').textContent=nextLabel();}
+}
+// A two-click cancel button: the first click asks, the second sends. Only offered while the request waits for approval.
+function armCancel(btn,msg,trackToken,done){
+  let armed=false;
+  btn.textContent=T.cancelMy;
+  btn.classList.remove('hidden');
+  btn.addEventListener('click',async()=>{
+    if(!armed){armed=true;btn.textContent=T.cancelSure;return;}
+    btn.disabled=true;btn.textContent=T.cancelling;
+    try{
+      await postJson({action:'cancel',track:trackToken});
+      btn.classList.add('hidden');
+      msg.textContent=T.cancelledDone;
+      if(done)done();
+    }catch(err){
+      armed=false;btn.disabled=false;btn.textContent=T.cancelMy;
+      msg.textContent=err.message||T.couldNot;
+      if(err.status===409)btn.classList.add('hidden');
+    }
+  });
+}
 function setErr(id,msg){
   const row=$('row-'+id),el=$('err-'+id);
   if(el)el.textContent=msg||'';
@@ -528,12 +696,12 @@ function validateChoose(){
 const EMAIL_RE=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 function validateDelivery(){
   const v=id=>$(id).value.trim();
-  const personal=isPersonal();
+  const locked=isPersonal()||isPublic();
   const country=$('fCountry').value;
   const rules=[
     ['fName',!v('fName'),T.required('Full name')],
-    ['fEmail',!personal&&!EMAIL_RE.test(v('fEmail')),v('fEmail')?T.emailInvalid:T.required('E-mail')],
-    ['fPhone',!personal&&!v('fPhone'),T.required('Phone')],
+    ['fEmail',!locked&&!EMAIL_RE.test(v('fEmail')),v('fEmail')?T.emailInvalid:T.required('E-mail')],
+    ['fPhone',!locked&&!v('fPhone'),T.required('Phone')],
     ['fCountry',!country,T.required('Country')],
     ['fState',NEEDS_STATE.includes(country)&&!v('fState'),T.required('State / province')],
     ['fAddress1',!v('fAddress1'),T.required('Street address')],
@@ -564,11 +732,18 @@ let submitting=false;
 $('redeemForm').addEventListener('submit',async e=>{
   e.preventDefault();
   if(submitting)return;              // a double click cannot start a second request
-  if(step===0){if(validateChoose())go(1);return;}
-  if(step===1){if(validateDelivery())go(2);return;}
+  const name=flow[step];
+  if(name==='stepVerify'){
+    if(ticket){go(step+1);return;}
+    if(codeSent)await checkCode();else await sendCode();
+    return;
+  }
+  if(name==='stepChoose'){if(validateChoose())go(step+1);return;}
+  if(name==='stepDelivery'){if(validateDelivery())go(step+1);return;}
   const {items,problems}=selectedItems();
-  if(problems.length||!items.length){go(0);validateChoose();return;}
-  if(!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast(T.verify);return;}
+  const chooseAt=flow.indexOf('stepChoose');
+  if(problems.length||!items.length){go(chooseAt);validateChoose();return;}
+  if(!isPublic()&&!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast(T.verify);return;}
   submitting=true;
   const btn=$('submitBtn');btn.disabled=true;btn.textContent=T.submitting;
   try{
@@ -576,7 +751,8 @@ $('redeemForm').addEventListener('submit',async e=>{
     const r=await fetch('/api/public/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       ...param,
       idemKey:idemKey(),
-      captchaToken:captchaToken||undefined,
+      captchaToken:isPublic()?undefined:(captchaToken||undefined),
+      ticket:isPublic()?ticket:undefined,
       contact:{name:v('fName'),email:v('fEmail')},
       shipping:{name:v('fName'),email:v('fEmail'),phone:v('fPhone'),
         countryCode:$('fCountry').value,state:v('fState'),address1:v('fAddress1'),
@@ -586,7 +762,7 @@ $('redeemForm').addEventListener('submit',async e=>{
     const d=await r.json().catch(()=>({}));
     // 2xx and 409 are final answers: the key is spent. Network errors, 429 and 5xx keep it, so a retry replays.
     if(r.ok||r.status===409)clearIdemKey();
-    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.code=d.code;throw e;}
     lastItems=items;
     $('content').classList.add('hidden');
     const waiting=d.approvalStatus==='PENDING';
@@ -597,10 +773,14 @@ $('redeemForm').addEventListener('submit',async e=>{
     lastItems.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
     $('receiptNote').textContent=T.receiptNote;
     if(d.trackToken){const a=$('receiptTrack');a.href='/redeem/?track='+encodeURIComponent(d.trackToken);a.classList.remove('hidden');}
+    if(isPublic()&&waiting&&d.trackToken)armCancel($('receiptCancel'),$('receiptMsg'),d.trackToken,()=>{$('receiptTitle').textContent=T.cancelledTitle;$('receiptText').textContent=T.cancelledDone;$('receiptNote').textContent='';});
     $('receipt').classList.remove('hidden');
     window.scrollTo({top:0,behavior:'smooth'});
-  }catch(err){toast(err.message||T.couldNot);resetCaptcha();}
-  finally{submitting=false;btn.disabled=false;btn.textContent=T.next[step];}
+  }catch(err){
+    toast(err.message||T.couldNot);resetCaptcha();
+    if(err.code==='TICKET_INVALID'){resetVerify();go(0);toast(T.ticketLost);}
+  }
+  finally{submitting=false;btn.disabled=false;btn.textContent=nextLabel();}
 });
 init();
 </script>

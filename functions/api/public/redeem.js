@@ -4,10 +4,13 @@
 //   page loads, per portal), Turnstile for open portals, idempotency key, no prices, no stock numbers.
 //  GET  ?token=<64 hex> | ?open=<48 hex> | ?track=<32 hex>
 //  POST { token | open, contact:{name,email}, shipping:{...}, items:[{productId,colorId,size,qty}],
-//         idemKey, captchaToken }
+//         idemKey, ticket? }                      submit (a Public link needs the ticket from verifyCode)
+//  POST { action:'sendCode', open, email, captchaToken }     e-mail a 6-digit code (same reply for any address)
+//  POST { action:'verifyCode', open, email, code }           -> { ticket } (single use, tied to the address and campaign)
+//  POST { action:'cancel', track }                           the requester withdraws a request that is still waiting
 import { json } from '../../_lib/auth.js';
 import {
-  ensureRedemptionSchema, getPublicRedemption, submitRedemption, trackRedemption,
+  cancelByRequester, confirmEmailCode, ensureRedemptionSchema, getPublicRedemption, requestEmailCode, submitRedemption, trackRedemption,
 } from '../../_lib/redemption.js';
 import {
   INVITE_TOKEN_RE, OPEN_TOKEN_RE, TRACK_TOKEN_RE, THROTTLE_LIMITS,
@@ -39,7 +42,7 @@ function errorReply(e, label) {
   }, status, extra);
 }
 
-export async function onRequestGet({ request, env }) {
+export async function onRequestGet({ request, env, waitUntil }) {
   if (!env.DB) return reply({ error: 'Service unavailable' }, 503);
   const ip = clientIp(request);
   if (!ip) return reply({ error: 'Service unavailable' }, 503);
@@ -67,7 +70,7 @@ export async function onRequestGet({ request, env }) {
       }
       if (token && !INVITE_TOKEN_RE.test(token)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
       if (!token && !OPEN_TOKEN_RE.test(open)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
-      return reply(await getPublicRedemption(env.DB, { token, open }, env));
+      return reply(await getPublicRedemption(env.DB, { token, open }, env, { waitUntil, baseUrl: mailBaseUrl(env, request.url) }));
     } catch (e) {
       if (e?.lookupFailed) await throttleHit(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup).catch(() => {});
       throw e;
@@ -100,6 +103,30 @@ export async function onRequestPost({ request, env, waitUntil }) {
     const parsed = await readCappedJson(request);
     if (parsed.error) return reply({ error: parsed.error }, parsed.status);
     const body = parsed.body;
+    const action = body.action == null ? '' : body.action;
+    if (typeof action !== 'string') return reply({ error: 'Invalid request' }, 400);
+    if (action) {
+      const str = (v) => v == null || typeof v === 'string';
+      if (!['sendCode', 'verifyCode', 'cancel'].includes(action) || ![body.open, body.email, body.code, body.captchaToken, body.track].every(str)) {
+        return reply({ error: 'Invalid request' }, 400);
+      }
+      try {
+        let result;
+        if (action === 'cancel') {
+          result = await cancelByRequester(env.DB, env, { trackToken: body.track, waitUntil, baseUrl: mailBaseUrl(env, request.url) });
+        } else {
+          const open = body.open || '';
+          if (!OPEN_TOKEN_RE.test(open)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
+          result = action === 'sendCode'
+            ? await requestEmailCode(env.DB, env, { open, email: body.email, captchaToken: body.captchaToken, ip })
+            : await confirmEmailCode(env.DB, env, { open, email: body.email, code: body.code, ip });
+        }
+        return reply(result);
+      } catch (e) {
+        if (e?.lookupFailed) await throttleHit(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup).catch(() => {});
+        throw e;
+      }
+    }
     const token = typeof body.token === 'string' ? body.token : '';
     const open = typeof body.open === 'string' ? body.open : '';
     if (!token && !open) return reply({ error: 'A link is required' }, 400);

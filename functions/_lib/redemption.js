@@ -1974,3 +1974,35 @@ export async function campaignCounters(db, customer, portalId) {
     daysLeft: Number.isFinite(ends) ? Math.max(0, Math.ceil((ends - Date.now()) / 86400000)) : null,
   };
 }
+/**
+ * One page of the requests of one Public link for the client's approval list, newest first.
+ * filters: { status: 'Action needed' | 'Pending Cyndi' | 'Completed' | 'Closed', olderThanDays, q }. Street, phone and postal code
+ * are returned only for requests that still wait for a decision (the approver needs them), never for decided ones.
+ */
+export const REQUEST_PAGE_MAX = 100;
+export async function listRequestsPage(db, customer, portalId, { status = '', olderThanDays = 0, q = '', offset = 0, limit = 50 } = {}) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const res = await approvalRows(db, (sel) => `${sel} WHERE o.portal_id = ?1 AND o.is_test = 0 ORDER BY o.created_at DESC LIMIT 1000`, [portal.id]);
+  const want = String(status || '');
+  const cutoff = int(olderThanDays, 0) > 0 ? Date.now() - int(olderThanDays, 0) * 86400000 : 0;
+  const needle = String(q || '').trim().toLowerCase().slice(0, 80);
+  const rows = [];
+  for (const r of res.results || []) {
+    const st = requestStatus(r);
+    if (want && st.word !== want) continue;
+    if (cutoff && !(Date.parse(r.created_at) <= cutoff)) continue;
+    if (needle && !`${r.customer_name || ''} ${r.customer_email || ''} ${r.order_no}`.toLowerCase().includes(needle)) continue;
+    const row = shapeApprovalRow(r);
+    row.statusWord = st.word;
+    row.state = st.state;
+    if (st.state !== 'awaiting_approval') {
+      row.phone = '';
+      row.shipping = { ...row.shipping, phone: '', address1: '', address2: '', postalCode: '', state: '' };
+    }
+    rows.push(row);
+  }
+  const lim = Math.min(REQUEST_PAGE_MAX, Math.max(1, int(limit, 50)));
+  const off = Math.max(0, int(offset, 0));
+  return { requests: rows.slice(off, off + lim), total: rows.length, offset: off, limit: lim };
+}
