@@ -85,7 +85,7 @@
   function destBody() { var d = {}; FIELDS.forEach(function (f) { d[f[0]] = String(state.dest[f[0]] == null ? '' : state.dest[f[0]]); }); return d; }
   function lineBody() { return lines().map(function (l) { return { productId: l.productId, colorId: l.colorId, size: l.size, quantity: l.quantity }; }); }
   function pill(statusWord) {
-    var cls = statusWord === 'Completed' ? 'ok' : statusWord === 'Closed' ? 'company' : 'wait';
+    var cls = statusWord === 'Delivered' ? 'ok' : statusWord === 'Shipped' ? 'company' : statusWord === 'Closed' ? 'tb-muted' : 'wait';
     return h('span', { class: 'pill ' + cls, text: statusWord || 'Pending Cyndi' });
   }
   function trackingCell(s) {

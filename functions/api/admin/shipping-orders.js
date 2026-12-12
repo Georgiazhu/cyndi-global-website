@@ -1,9 +1,9 @@
 // /api/admin/shipping-orders: Cyndi's side of the shipping orders that clients create in the Portal.
-//  GET ?status=open|shipped|cancelled|all &client=<id> &q=<order no or contact name>  -> { orders, counts }
+//  GET ?status=open|shipped|delivered|cancelled|all &client=<id> &q=<order no or contact name>  -> { orders, counts }
 //  GET ?orderNo=RDM-00012                                                            -> { order } (full address, lines, shipment)
 //  GET ?orderNos=RDM-00012,RDM-00013 (at most 25)                                    -> { orders } (the print page)
 //  POST { action: 'updateDestination', orderNo, expectedStatus: 'processing', fields }
-// Shipping itself and cancelling use the existing routes (/api/admin/orders/<no>/ship and /api/admin/orders).
+// Shipping, marking delivered and cancelling use the existing routes (/api/admin/orders/<no>/ship and /api/admin/orders).
 // Admin session required, same-origin for POST, no-store. Audit rows carry field names only.
 import { json } from '../../_lib/auth.js';
 import { AuthError, requireCyndiAdmin } from '../../_lib/client-auth.js';

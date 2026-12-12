@@ -11,7 +11,7 @@ const EVIL = '<img src=x onerror=alert(1)>';
 const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
 const URL_API = '/api/portal/shipping-orders';
 const ORDER = { orderNo: 'RDM-00007', created: '2026-12-01', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Rita Example', city: 'Springfield', country: 'US' }, reference: '', shipment: null };
-const SHIPPED = { ...ORDER, orderNo: 'RDM-00006', status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } };
+const SHIPPED = { ...ORDER, orderNo: 'RDM-00006', status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } };
 const BAD = { ...ORDER, orderNo: 'RDM-00005', to: { name: EVIL, city: EVIL, country: 'US' }, shipment: { carrier: EVIL, trackingNo: 'x', trackingUrl: 'javascript:alert(1)' } };
 const SAMPLE = {
   stock: [
@@ -59,7 +59,7 @@ test('the screen reads once when the Requisitions tab is active and lists the or
   const rows = b.root.querySelectorAll('tbody tr');
   assert.equal(rows.length, 3);
   assert.match(text(rows[0]), /RDM-00007.*Rita Example.*Springfield, US.*12.*Pending Cyndi/);
-  assert.match(text(rows[1]), /Completed.*TestCarrier TRK1/);
+  assert.match(text(rows[1]), /Shipped.*TestCarrier TRK1/);
   // hostile name, city and carrier stay text; a javascript: tracking link is not a link
   assert.ok(text(rows[2]).includes(EVIL));
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'no element was created from a server value');
@@ -174,12 +174,19 @@ test('detail: address and lines as text, "edited by Cyndi" note, Cancel only whi
   const noRight = await open({ routes: { get: () => J({ ...SAMPLE, canCancel: false }) } });
   click(buttonsWithText(noRight.root, /^View$/)[0]); await flush();
   assert.equal(buttonsWithText(noRight.root, /Cancel this order/).length, 0);
-  const shipped = await open({ routes: { detail: () => J({ order: { ...DETAIL, status: 'shipped', statusWord: 'Completed', shipment: SHIPPED.shipment } }) } });
+  const shipped = await open({ routes: { detail: () => J({ order: { ...DETAIL, status: 'shipped', statusWord: 'Shipped', shipment: SHIPPED.shipment } }) } });
   click(buttonsWithText(shipped.root, /^View$/)[0]); await flush();
   assert.equal(buttonsWithText(shipped.root, /Cancel this order/).length, 0);
   assert.match(text(shipped.root), /TestCarrier TRK1/);
 });
 
+test('the list shows each client status word with its pill style (Delivered is ok, Shipped is info, Closed is grey)', async () => {
+  const words = [['processing', 'Pending Cyndi', 'wait'], ['shipped', 'Shipped', 'company'], ['in_transit', 'Shipped', 'company'], ['delivered', 'Delivered', 'ok'], ['cancelled', 'Closed', 'tb-muted']];
+  const b = await open({ routes: { get: () => J({ ...SAMPLE, orders: words.map(([status, statusWord], i) => ({ ...ORDER, orderNo: `RDM-0001${i}`, status, statusWord })) }) } });
+  const pills = allNodes(b.root).filter((n) => n.className && /\bpill\b/.test(n.className));
+  assert.deepEqual(pills.map((n) => [text(n), n.className.replace('pill', '').trim()]), words.map(([, w, c]) => [w, c]));
+  assert.ok(!text(b.root).includes('Completed'));
+});
 test('static: no innerHTML, no inline handlers, text only; the page wiring, the card text, the styles and the preview sample', () => {
   const dir = new URL('../product-showcase/public/portal/dashboard/', import.meta.url);
   const code = readFileSync(new URL('shipping-tab.js', dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');

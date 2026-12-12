@@ -5,6 +5,7 @@
  *   POST /api/admin/shipping-orders { action:'updateDestination', orderNo, expectedStatus:'processing', fields }
  *   POST /api/admin/orders/<no>/ship                        carrier and tracking (the existing route)
  *   POST /api/admin/orders { orderNo, status:'cancelled', expectedStatus:'processing' }   (the existing route)
+ *   POST /api/admin/orders { orderNo, status:'delivered', expectedStatus:'shipped'|'in_transit' }   ("Mark delivered", the same route; no stock change)
  * Printing: tick orders and "Print selected" (at most 25, one per page), or "Print" in the order panel; both open shipping-order-print.html.
  * Plain script, no bundler. Every server value is written with textContent / createTextNode / setAttribute; no innerHTML, no inline handlers.
  */
@@ -60,8 +61,8 @@
   }
   function pill(order) {
     var s = order.status;
-    var done = s === 'shipped' || s === 'in_transit' || s === 'delivered';
-    return h('span', { class: 'pill ' + (done ? 'ok' : s === 'cancelled' ? '' : 'wait'), text: order.statusWord === 'Pending Cyndi' ? 'Open' : s === 'cancelled' ? 'Cancelled' : 'Shipped' });
+    var label = s === 'processing' ? 'Open' : s === 'shipped' ? 'Shipped' : s === 'in_transit' ? 'In transit' : s === 'delivered' ? 'Delivered' : s === 'cancelled' ? 'Cancelled' : 'Open';
+    return h('span', { class: 'pill ' + (s === 'cancelled' ? '' : s === 'processing' ? 'wait' : 'ok'), text: label });
   }
   function trackingText(s) { return s ? [s.carrier, s.trackingNo].filter(Boolean).join(' ') || 'Shipped' : '\u2014'; }
   function printUrl(nos) { return '/admin/shipping-order-print.html?no=' + encodeURIComponent(nos.join(',')); }
@@ -98,7 +99,7 @@
       if (!x.ok) { say($('msg'), x.status === 401 ? 'Please sign in.' : 'Could not load the shipping orders.', true); return; }
       say($('msg'), '');
       state.orders = x.data.orders || []; state.counts = x.data.counts || null; state.countries = x.data.countries || state.countries;
-      $('counter').textContent = state.counts ? state.counts.open + ' open, ' + state.counts.shipped + ' shipped' : '';
+      $('counter').textContent = state.counts ? state.counts.open + ' open, ' + state.counts.shipped + ' shipped, ' + (state.counts.delivered || 0) + ' delivered' : '';
       drawRows();
     });
   }
@@ -179,8 +180,18 @@
     } else {
       var s = o.shipment;
       var link = s && httpHref(s.trackingUrl);
+      var onTheWay = o.status === 'shipped' || o.status === 'in_transit';
       body.appendChild(s ? h('div', null, link ? h('a', { href: link, target: '_blank', rel: 'noopener noreferrer', text: trackingText(s) }) : h('span', { text: trackingText(s) }))
         : h('div', { class: 'sub', text: o.status === 'cancelled' ? 'This order was cancelled.' : 'No shipment record.' }));
+      if (onTheWay) {
+        body.appendChild(h('div', { class: 'row' }, on(h('button', { type: 'button', text: 'Mark delivered' }), 'click', function () {
+          if (typeof window.confirm === 'function' && !window.confirm('Mark ' + o.orderNo + ' as delivered? The client will see it as Delivered.')) return;
+          api('POST', '/api/admin/orders', { orderNo: o.orderNo, status: 'delivered', expectedStatus: o.status }).then(function (x) {
+            if (!x.ok) { say($('pMsg'), (x.data && x.data.error) || 'Could not mark the order as delivered.', true); return; }
+            say($('pMsg'), 'Marked as delivered.', false); load(); openOrder(o.orderNo);
+          });
+        })));
+      }
     }
   }
   // ---------- wiring ----------

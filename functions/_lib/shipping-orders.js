@@ -67,11 +67,12 @@ const httpUrl = (v) => { try { const u = new URL(String(v || '')); return u.prot
 const parseArray = (raw) => { try { const v = JSON.parse(raw || '[]'); return Array.isArray(v) ? v : []; } catch { return []; } };
 const cleanText = (v) => String(v).replace(CONTROL_RE, '').trim();
 
-/** The four words the Portal shows (design 2.6). processing = Pending Cyndi; shipped, in transit, delivered = Completed; cancelled = Closed. */
+/** The words the Portal shows (design 2.6). processing = Pending Cyndi; shipped and in transit = Shipped; delivered = Delivered; cancelled = Closed. */
 export function shippingStatusWord(status) {
   const s = String(status || '').toLowerCase();
   if (s === 'processing') return 'Pending Cyndi';
-  if (['shipped', 'in_transit', 'delivered'].includes(s)) return 'Completed';
+  if (s === 'shipped' || s === 'in_transit') return 'Shipped';
+  if (s === 'delivered') return 'Delivered';
   if (s === 'cancelled') return 'Closed';
   return 'Pending Cyndi';
 }
@@ -476,10 +477,10 @@ export async function getShippingOrder(db, clientId, orderNoRaw) {
 // ---------------- Cyndi side ----------------
 
 const STATUS_GROUPS = Object.freeze({
-  open: ['processing'], shipped: ['shipped', 'in_transit', 'delivered'], cancelled: ['cancelled'],
+  open: ['processing'], shipped: ['shipped', 'in_transit'], delivered: ['delivered'], cancelled: ['cancelled'],
 });
 
-/** Newest first, at most 200. opts = { status: open|shipped|cancelled|all, client, q }. q matches the order number or the contact name. */
+/** Newest first, at most 200. opts = { status: open|shipped|delivered|cancelled|all, client, q }. q matches the order number or the contact name. */
 export async function adminListShippingOrders(db, opts = {}) {
   await ensureShippingOrderSchema(db);
   const where = ["o.source_type = 'SHIPPING_ORDER'"];
@@ -502,7 +503,7 @@ export async function adminListShippingOrders(db, opts = {}) {
   const sum = (list) => list.reduce((n, s) => n + (by.get(s) || 0), 0);
   return {
     orders: (res.results || []).map((r) => ({ ...summary(r), clientId: r.client_id ?? null, clientName: r.client_name || '' })),
-    counts: { open: sum(STATUS_GROUPS.open), shipped: sum(STATUS_GROUPS.shipped), cancelled: sum(STATUS_GROUPS.cancelled) },
+    counts: { open: sum(STATUS_GROUPS.open), shipped: sum(STATUS_GROUPS.shipped), delivered: sum(STATUS_GROUPS.delivered), cancelled: sum(STATUS_GROUPS.cancelled) },
   };
 }
 

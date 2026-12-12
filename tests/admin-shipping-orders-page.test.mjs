@@ -19,13 +19,13 @@ const DETAIL = (no, over = {}) => ({
 const COUNTRIES = [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }];
 const IDS = { status: 'select', search: 'input', reload: 'button', printSel: 'button', counter: 'span', rows: 'tbody', msg: 'div', panel: 'div', pTitle: 'h2', pClose: 'button', pMsg: 'div', pBody: 'div', all: 'input' };
 
-async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'javascript:alert(1)' } })], detail, post = {}, search = '' } = {}) {
+async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'javascript:alert(1)' } })], detail, post = {}, search = '' } = {}) {
   const calls = [];
   const opened = [];
   const routes = (url, method, body) => {
     calls.push({ url, method, body });
     if (url.startsWith('/api/admin/shipping-orders?orderNo=')) return J({ order: (detail || DETAIL)(decodeURIComponent(url.split('=')[1])), countries: COUNTRIES });
-    if (url.startsWith('/api/admin/shipping-orders?')) return J({ orders: list, counts: { open: 1, shipped: 1, cancelled: 0 }, countries: COUNTRIES });
+    if (url.startsWith('/api/admin/shipping-orders?')) return J({ orders: list, counts: { open: 1, shipped: 1, delivered: 0, cancelled: 0 }, countries: COUNTRIES });
     if (method === 'POST') return (post[url] || (() => J({ ok: true, changed: ['city'] })))(body);
     return undefined;
   };
@@ -46,7 +46,7 @@ async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: '
 test('the list: counters, rows as text, a javascript: tracking link is plain text, nothing is selected at first', async () => {
   const b = await openPage();
   assert.equal(b.calls[0].url, '/api/admin/shipping-orders?status=open&q=');
-  assert.equal(text(b.byId('counter')), '1 open, 1 shipped');
+  assert.equal(text(b.byId('counter')), '1 open, 1 shipped, 0 delivered');
   const rows = b.byId('rows').querySelectorAll('tr');
   assert.equal(rows.length, 2);
   assert.match(text(rows[0]), /RDM-00002.*Client A.*Rita Example.*Springfield, US.*7.*Open/);
@@ -99,7 +99,7 @@ test('cancel uses the existing status route and asks first; a shipped order cann
   click(buttonsWithText(b.byId('panel'), /Cancel order/)[0]); await flush();
   const cancel = b.calls.find((c) => c.url === '/api/admin/orders' && c.method === 'POST');
   assert.deepEqual(cancel.body, { orderNo: 'RDM-00002', status: 'cancelled', expectedStatus: 'processing' });
-  const done = await openPage({ detail: (no) => DETAIL(no, { status: 'shipped', statusWord: 'Completed', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } }) });
+  const done = await openPage({ detail: (no) => DETAIL(no, { status: 'shipped', statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } }) });
   click(buttonsWithText(done.byId('rows'), /^Open$/)[0]); await flush();
   const panel = done.byId('panel');
   assert.equal(buttonsWithText(panel, /Mark as shipped|Cancel order/).length, 0);
@@ -108,6 +108,33 @@ test('cancel uses the existing status route and asks first; a shipped order cann
   assert.equal(allNodes(panel).filter((n) => n.tag === 'a').map((a) => a.getAttribute('href')).join(), 'https://track.example.test/TRK1');
 });
 
+test('Mark delivered: offered for shipped and in-transit orders only, asks first, uses the existing status route; the pill shows the real status', async () => {
+  for (const status of ['shipped', 'in_transit']) {
+    const b = await openPage({ detail: (no) => DETAIL(no, { status, statusWord: 'Shipped', shipment: { carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: '' } }) });
+    click(buttonsWithText(b.byId('rows'), /^Open$/)[0]); await flush();
+    let asked = '';
+    b.sandbox.window.confirm = (m) => { asked = m; return true; };
+    click(buttonsWithText(b.byId('panel'), /Mark delivered/)[0]); await flush();
+    assert.match(asked, /RDM-00002/);
+    assert.deepEqual(b.calls.find((c) => c.url === '/api/admin/orders' && c.method === 'POST').body, { orderNo: 'RDM-00002', status: 'delivered', expectedStatus: status });
+    assert.ok(b.calls.filter((c) => c.url === '/api/admin/shipping-orders?orderNo=RDM-00002').length >= 2, 'the order is read again');
+  }
+  const declined = await openPage({ detail: (no) => DETAIL(no, { status: 'shipped', statusWord: 'Shipped' }) });
+  click(buttonsWithText(declined.byId('rows'), /^Open$/)[0]); await flush();
+  declined.sandbox.window.confirm = () => false;
+  click(buttonsWithText(declined.byId('panel'), /Mark delivered/)[0]); await flush();
+  assert.equal(declined.calls.filter((c) => c.method === 'POST').length, 0);
+  for (const status of ['processing', 'cancelled', 'delivered']) {
+    const b = await openPage({ detail: (no) => DETAIL(no, { status }) });
+    click(buttonsWithText(b.byId('rows'), /^Open$/)[0]); await flush();
+    assert.equal(buttonsWithText(b.byId('panel'), /Mark delivered/).length, 0, status);
+  }
+  const labels = await openPage({ list: ['processing', 'shipped', 'in_transit', 'delivered', 'cancelled'].map((status, i) => ROW(`RDM-0002${i}`, { status })) });
+  const pills = allNodes(labels.byId('rows')).filter((n) => /\bpill\b/.test(n.className || '')).map((n) => text(n));
+  assert.deepEqual(pills, ['Open', 'Shipped', 'In transit', 'Delivered', 'Cancelled']);
+  const html = file('shipping-orders.html');
+  assert.match(html, /<option value="delivered">Delivered<\/option>/);
+});
 test('an error from the server is shown in the panel and the order stays as it was', async () => {
   const b = await openPage({ post: { '/api/admin/shipping-orders': () => J({ error: 'x', code: 'NOT_EDITABLE', details: undefined }, 409) } });
   click(buttonsWithText(b.byId('rows'), /^Open$/)[0]); await flush();
