@@ -317,6 +317,8 @@ export async function sendCodeMail(db, env, { to, code, fetchImpl }) {
     if (await throttlePeek(db, dayAll, DAY_SEC) >= codeMailLimit(env)) return { status: 'failed', reason: 'daily_limit' };
     await throttleAdd(db, dayAll, DAY_SEC, 1);
     const msg = renderRecipientMail('redeem.code', { code, name: '', orderNo: '', portalTitle: '', privacyEmail: privacyEmailOf(env) });
+    // Local demo only: with REDEEM_MAIL_MODE=log nothing is sent, so the code goes to the console. Never reached when the mode is unset.
+    if (env?.REDEEM_MAIL_MODE === 'log') console.log(`code[log] ${String(code)}`);
     const res = await mailSend(env, { to, ...msg, kind: 'redeem.code', idempotencyKey: `rdm-code-${randHex(12)}` }, fetchImpl || fetch);
     return { status: res.sent ? 'sent' : 'failed', reason: res.reason };
   } catch (e) {
