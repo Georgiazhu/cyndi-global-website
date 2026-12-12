@@ -4,158 +4,263 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <meta name="robots" content="noindex, nofollow" />
-<title>Gift redemption | Cyndi Global</title>
+<title>Your gift | Cyndi Global</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
 <link href="https://fonts.googleapis.com/css2?family=DM+Sans:opsz,wght@9..40,300;9..40,400;9..40,500;9..40,600;9..40,700&display=swap" rel="stylesheet" />
 <style>
-:root{--bg:#FDFBF9;--band:#F5F1EA;--ink:#1C1917;--ink2:#4A443E;--muted:#8C7B66;--line:#E7E3DC;--accent:#C4763B;--accent-d:#A85E2C;--accent-soft:#FBF0E6;--green:#1E7040;--green-soft:#EAF6EE}
+:root{--bg:#FDFBF9;--band:#F5F1EA;--ink:#1C1917;--ink2:#4A443E;--muted:#756650;--line:#E7E3DC;--accent:#C4763B;--accent-d:#A85E2C;--accent-soft:#FBF0E6;--green:#1E7040;--green-soft:#EAF6EE;--red:#B42318}
 *{box-sizing:border-box}
 html,body{margin:0;padding:0}
-body{font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:14px;color:var(--ink);background:var(--bg);line-height:1.55;-webkit-font-smoothing:antialiased}
+body{font-family:"DM Sans",system-ui,-apple-system,"Segoe UI",sans-serif;font-size:16px;color:var(--ink);background:var(--bg);line-height:1.5;-webkit-font-smoothing:antialiased}
 h1,h2,h3{letter-spacing:-.3px;margin:0}
-button,input,select,textarea{font-family:inherit;font-size:14px}
+button,input,select,textarea{font-family:inherit;font-size:16px}
 button{cursor:pointer}
 .hidden{display:none!important}
-.top{height:64px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 32px;background:#fff}
-.top img{height:30px;width:auto}
-.wrap{max-width:980px;margin:0 auto;padding:34px 24px 80px}
-.hero{border-bottom:1px solid var(--line);padding-bottom:22px;margin-bottom:24px}
-.hero h1{font-size:30px;font-weight:700;margin-bottom:8px}
-.hero p{color:var(--muted);margin:0;max-width:680px}
-.card{border:1px solid var(--line);border-radius:14px;background:#fff;margin-bottom:18px;overflow:hidden}
-.card>h2{font-size:15px;font-weight:700;padding:15px 20px;border-bottom:1px solid var(--line)}
-.card .body{padding:20px}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
-.grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:16px}
-@media(max-width:760px){.grid2,.grid3{grid-template-columns:1fr}}
-.field label{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:500}
-.field input,.field select,.field textarea{width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:#fff;outline:none;transition:border-color .15s}
-.field input:focus,.field select:focus{border-color:var(--accent)}
-.btn{background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:999px;padding:10px 22px;font-size:14px;font-weight:600;transition:.16s}
+.top{height:56px;border-bottom:1px solid var(--line);display:flex;align-items:center;padding:0 16px;background:#fff}
+.top img{height:28px;width:auto}
+.wrap{max-width:760px;margin:0 auto;padding:20px 16px 150px}
+.hero{padding-bottom:16px;margin-bottom:16px;border-bottom:1px solid var(--line)}
+.hero h1{font-size:26px;line-height:1.2;font-weight:700;margin-bottom:8px}
+.hero p{color:var(--ink2);margin:0 0 6px}
+.deadline{display:inline-block;background:var(--accent-soft);color:var(--accent-d);border-radius:999px;padding:4px 12px;font-size:14px;font-weight:600}
+.steps{display:flex;gap:6px;list-style:none;margin:0 0 16px;padding:0;font-size:13px;color:var(--muted)}
+.steps li{flex:1;padding:6px 0;border-top:3px solid var(--line);font-weight:500}
+.steps li.on{border-top-color:var(--accent);color:var(--ink);font-weight:700}
+.steps li.done{border-top-color:var(--green);color:var(--green)}
+.card{border:1px solid var(--line);border-radius:14px;background:#fff;margin-bottom:16px;overflow:hidden}
+.card>h2{font-size:16px;font-weight:700;padding:14px 16px;border-bottom:1px solid var(--line)}
+.card .body{padding:16px}
+.grid2{display:grid;grid-template-columns:1fr;gap:14px}
+@media(min-width:640px){.grid2{grid-template-columns:1fr 1fr}}
+.field{margin-bottom:14px}
+.grid2 .field{margin-bottom:0}
+.field label{display:block;font-size:14px;color:var(--ink2);margin-bottom:6px;font-weight:500}
+.field input,.field select{width:100%;min-height:46px;padding:10px 12px;border:1px solid #CFC8BD;border-radius:10px;background:#fff;color:var(--ink)}
+.field input[readonly]{background:var(--band);color:var(--ink2)}
+.field input:focus,.field select:focus,.btn:focus-visible,.link:focus-visible{outline:3px solid #E9C7A8;outline-offset:1px;border-color:var(--accent)}
+.field.bad input,.field.bad select{border-color:var(--red)}
+.ferr{display:block;color:var(--red);font-size:13px;margin-top:4px;min-height:0}
+.hint{font-size:13px;color:var(--muted);margin-top:4px}
+.btn{background:var(--accent);color:#fff;border:1px solid var(--accent);border-radius:999px;padding:12px 24px;min-height:48px;font-weight:600;transition:.16s}
 .btn:hover{background:var(--accent-d);border-color:var(--accent-d)}
-.btn:disabled{background:#EFEAE3;border-color:#EFEAE3;color:#B7AFA5;cursor:not-allowed}
-.btn.gray{background:#fff;color:var(--ink2);border-color:var(--line)}
-.product{display:flex;gap:16px;padding:16px 0;border-bottom:1px solid #F1EEE9}
-.product:last-child{border-bottom:0}
-.product img{width:96px;height:96px;object-fit:cover;border-radius:10px;background:var(--band)}
-.product .info{flex:1;min-width:0}
-.product .info h3{font-size:15px;margin-bottom:4px}
-.product .info .sku{font-size:11.5px;color:var(--muted);margin-bottom:10px}
-.product .opts{display:flex;gap:12px;flex-wrap:wrap;align-items:flex-end}
-.product .opts .field{min-width:130px}
-.limit{display:inline-block;background:var(--accent-soft);color:var(--accent-d);border-radius:999px;padding:3px 10px;font-size:11.5px;font-weight:600;margin-bottom:10px}
-.stock{font-size:11.5px;color:var(--green);margin-top:6px}
-.stock.out{color:#B42318}
-.summary{background:var(--band);border-radius:10px;padding:14px 16px;font-size:14px;display:flex;justify-content:space-between;align-items:center;margin-top:14px}
-.summary b{font-size:18px}
-.note{font-size:12px;color:var(--muted)}
-.err{padding:12px 16px;border:1px solid #F3C6BE;background:#FFF4F1;color:#B42318;border-radius:10px;margin-bottom:16px;font-size:13px}
-.done{text-align:center;padding:60px 20px}
-.done .icon{width:64px;height:64px;border-radius:50%;background:var(--green-soft);color:var(--green);display:grid;place-items:center;font-size:30px;margin:0 auto 18px}
-.done h1{font-size:26px;margin-bottom:10px}
-.done p{color:var(--muted);max-width:540px;margin:0 auto 20px}
-.orderno{display:inline-block;background:var(--band);border-radius:8px;padding:8px 16px;font-family:ui-monospace,Menlo,monospace;font-size:14px;margin:12px 0}
-.toast{position:fixed;bottom:24px;left:50%;transform:translateX(-50%) translateY(12px);background:var(--ink);color:#fff;padding:10px 20px;border-radius:999px;font-size:13px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
+.btn:disabled{background:#EFEAE3;border-color:#EFEAE3;color:#8A8177;cursor:not-allowed}
+.btn.gray{background:#fff;color:var(--ink2);border-color:#CFC8BD}
+.btn.small{min-height:40px;padding:8px 16px;font-size:14px}
+.link{background:none;border:0;color:var(--accent-d);text-decoration:underline;padding:8px 0;min-height:40px}
+.product{padding:16px 0;border-bottom:1px solid #F1EEE9}
+.product:first-child{padding-top:0}
+.product:last-child{border-bottom:0;padding-bottom:0}
+.phead{display:flex;gap:14px;align-items:center;margin-bottom:10px}
+.phead img{width:72px;height:72px;object-fit:cover;border-radius:10px;background:var(--band);flex:none}
+.phead h3{font-size:16px;margin-bottom:2px}
+.phead .sku{font-size:13px;color:var(--muted)}
+.limit{display:inline-block;background:var(--accent-soft);color:var(--accent-d);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;margin-top:4px}
+.line{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:#FEFCFA}
+.line .field{margin:0}
+.line .qty{grid-column:1}
+.line .avail{grid-column:2;align-self:center;font-size:14px;font-weight:600}
+.line .rm{grid-column:1/-1;justify-self:end}
+@media(min-width:640px){.line{grid-template-columns:1.2fr 1fr 90px 120px auto}.line .qty,.line .avail,.line .rm{grid-column:auto}}
+.avail{color:var(--green)}
+.avail.out{color:var(--red)}
+.empty{padding:14px;border-radius:10px;background:var(--band);color:var(--ink2)}
+.msg{font-size:14px;color:var(--red);margin:4px 0 0}
+.err{padding:12px 16px;border:1px solid #F3C6BE;background:#FFF4F1;color:var(--red);border-radius:10px;margin-bottom:16px;font-size:15px}
+.review dl{margin:0;display:grid;grid-template-columns:110px 1fr;gap:6px 12px;font-size:15px}
+.review dt{color:var(--muted)}
+.review dd{margin:0;overflow-wrap:anywhere}
+.review ul{margin:0;padding-left:18px}
+.privacy{font-size:13px;color:var(--ink2);border-top:1px solid var(--line);padding-top:14px;margin-top:8px}
+.privacy a{color:var(--accent-d)}
+.bar{position:fixed;left:0;right:0;bottom:0;background:#fff;border-top:1px solid var(--line);padding:10px 16px calc(10px + env(safe-area-inset-bottom));z-index:20}
+.bar .in{max-width:760px;margin:0 auto;display:flex;align-items:center;gap:10px}
+.bar .sum{flex:1;font-size:15px;font-weight:600}
+.done{text-align:center;padding:40px 8px}
+.done .icon{width:64px;height:64px;border-radius:50%;background:var(--green-soft);color:var(--green);display:grid;place-items:center;font-size:30px;margin:0 auto 16px}
+.done h1{font-size:24px;margin-bottom:10px}
+.done p{color:var(--ink2);max-width:540px;margin:0 auto 16px}
+.orderno{display:inline-block;background:var(--band);border-radius:8px;padding:8px 16px;font-family:ui-monospace,Menlo,monospace;font-size:15px;margin:8px 0}
+.done ul{list-style:none;padding:0;margin:0 auto 16px;max-width:420px;text-align:left}
+.done a{color:var(--accent-d)}
+.timeline{list-style:none;margin:16px auto;padding:0;max-width:360px;text-align:left}
+.timeline li{position:relative;padding:0 0 18px 30px;color:var(--muted)}
+.timeline li:before{content:"";position:absolute;left:5px;top:4px;width:12px;height:12px;border-radius:50%;border:2px solid #CFC8BD;background:#fff}
+.timeline li.done{color:var(--ink)}
+.timeline li.done:before{background:var(--green);border-color:var(--green)}
+.timeline li.now{color:var(--ink);font-weight:700}
+.timeline li.now:before{background:var(--accent);border-color:var(--accent)}
+.timeline .sub{display:block;font-weight:400;font-size:14px;color:var(--ink2)}
+.toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%) translateY(12px);background:var(--ink);color:#fff;padding:10px 20px;border-radius:999px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:99;max-width:92vw;text-align:center}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
+.testbar{background:#FFF4D6;border-bottom:1px solid #E8C96B;color:#7A5B00;text-align:center;padding:9px 16px;font-weight:700;font-size:14px}
+#captchaBox{margin:16px 0;display:flex;justify-content:center}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
-.testbar{background:#FFF4D6;border-bottom:1px solid #E8C96B;color:#7A5B00;text-align:center;padding:9px 16px;font-weight:700;font-size:13px;letter-spacing:.4px}
-#captchaBox{margin-top:16px;display:flex;justify-content:flex-end}
-.track{display:inline-block;background:var(--accent-soft);color:var(--accent-d);border-radius:999px;padding:5px 14px;font-weight:600;font-size:13px}
-.ship{font-size:13px;color:var(--ink2);margin-top:8px}
-.done a{color:var(--accent-d)}
 </style>
 </head>
 <body>
 <div id="testBar" class="testbar hidden">TEST &mdash; this is a practice run. Nothing you submit here will be shipped.</div>
 <div class="top"><img src="/cyndi-logo-full-v5.png" alt="Cyndi Global" /></div>
 <div class="wrap">
-  <div id="error" class="err hidden" role="alert"></div>
-
-  <div id="loading" class="done"><p>Loading your gift page…</p></div>
-
+  <div id="error" class="err hidden" role="alert" tabindex="-1"></div>
+  <div id="loading" class="done"><p id="loadingText">Loading your gift page…</p></div>
   <div id="content" class="hidden">
     <div class="hero">
-      <h1 id="heroTitle">Your gift portal</h1>
+      <h1 id="heroTitle">Your gift</h1>
       <p id="heroDesc"></p>
+      <span id="heroDeadline" class="deadline hidden"></span>
     </div>
-
-    <form id="redeemForm">
-      <div class="card">
-        <h2>1. Choose your items</h2>
-        <div class="body" id="productList"></div>
-      </div>
-
-      <div class="card">
-        <h2>2. Delivery details</h2>
+    <ol class="steps" id="steps" aria-label="Steps">
+      <li id="stepTab0" class="on">1 Choose</li><li id="stepTab1">2 Delivery</li><li id="stepTab2">3 Confirm</li>
+    </ol>
+    <form id="redeemForm" novalidate>
+      <section id="stepChoose" class="card" aria-labelledby="hChoose">
+        <h2 id="hChoose">Choose your items</h2>
         <div class="body">
-          <div class="grid3">
-            <div class="field"><label for="fName">Full name *</label><input id="fName" required maxlength="120" /></div>
-            <div class="field"><label for="fEmail">Email *</label><input id="fEmail" type="email" required maxlength="254" /></div>
-            <div class="field"><label for="fPhone">Phone (with country code) *</label><input id="fPhone" placeholder="+1 212 555 0100" required maxlength="40" /></div>
+          <div id="limitNote" class="hint hidden"></div>
+          <div id="productList"></div>
+          <div id="chooseMsg" class="msg" role="alert"></div>
+        </div>
+      </section>
+      <section id="stepDelivery" class="card hidden" aria-labelledby="hDelivery">
+        <h2 id="hDelivery">Delivery details</h2>
+        <div class="body">
+          <div class="grid2">
+            <div class="field" id="row-fName"><label for="fName">Full name *</label><input id="fName" autocomplete="name" maxlength="120" /><span class="ferr" id="err-fName"></span></div>
+            <div class="field" id="row-fEmail"><label for="fEmail">E-mail *</label><input id="fEmail" type="email" autocomplete="email" maxlength="254" /><span class="hint" id="emailHint"></span><span class="ferr" id="err-fEmail"></span></div>
           </div>
-          <div class="grid2" style="margin-top:16px">
-            <div class="field"><label for="fCountry">Country / region *</label><select id="fCountry" required></select></div>
-            <div class="field"><label for="fState">State / province (optional)</label><input id="fState" maxlength="80" /></div>
+          <div class="field" id="row-fPhone" style="margin-top:14px"><label for="fPhone" id="phoneLabel">Phone (with country code) *</label><input id="fPhone" type="tel" autocomplete="tel" placeholder="+1 212 555 0100" maxlength="40" /><span class="ferr" id="err-fPhone"></span></div>
+          <div class="grid2" style="margin-top:14px">
+            <div class="field" id="row-fCountry"><label for="fCountry">Country / region *</label><select id="fCountry" autocomplete="country"></select><span class="ferr" id="err-fCountry"></span></div>
+            <div class="field" id="row-fState"><label for="fState" id="stateLabel">State / province</label><input id="fState" autocomplete="address-level1" maxlength="80" /><span class="ferr" id="err-fState"></span></div>
           </div>
-          <div class="grid2" style="margin-top:16px">
-            <div class="field"><label for="fAddress1">Street address *</label><input id="fAddress1" required maxlength="200" /></div>
-            <div class="field"><label for="fAddress2">Address line 2 (optional)</label><input id="fAddress2" maxlength="200" /></div>
+          <div class="grid2" style="margin-top:14px">
+            <div class="field" id="row-fAddress1"><label for="fAddress1">Street address *</label><input id="fAddress1" autocomplete="address-line1" maxlength="200" /><span class="ferr" id="err-fAddress1"></span></div>
+            <div class="field" id="row-fAddress2"><label for="fAddress2">Address line 2 (optional)</label><input id="fAddress2" autocomplete="address-line2" maxlength="200" /></div>
           </div>
-          <div class="grid2" style="margin-top:16px">
-            <div class="field"><label for="fCity">City *</label><input id="fCity" required maxlength="120" /></div>
-            <div class="field"><label for="fPostal">Postal code (optional)</label><input id="fPostal" maxlength="40" /></div>
+          <div class="grid2" style="margin-top:14px">
+            <div class="field" id="row-fCity"><label for="fCity">City *</label><input id="fCity" autocomplete="address-level2" maxlength="120" /><span class="ferr" id="err-fCity"></span></div>
+            <div class="field" id="row-fPostal"><label for="fPostal" id="postalLabel">Postal code</label><input id="fPostal" autocomplete="postal-code" maxlength="40" /><span class="ferr" id="err-fPostal"></span></div>
           </div>
         </div>
-      </div>
-
-      <div class="summary"><span id="summaryText">Select items to continue</span></div>
+      </section>
+      <section id="stepReview" class="card review hidden" aria-labelledby="hReview">
+        <h2 id="hReview">Review and confirm</h2>
+        <div class="body">
+          <dl>
+            <dt>Items</dt><dd><ul id="reviewItems"></ul></dd>
+            <dt>Deliver to</dt><dd id="reviewAddress"></dd>
+            <dt>E-mail</dt><dd id="reviewEmail"></dd>
+          </dl>
+          <p class="hint" id="reviewNote"></p>
+        </div>
+      </section>
       <div id="captchaBox" class="hidden"><div id="captcha"></div></div>
-      <div style="margin-top:18px;text-align:right"><button type="submit" class="btn" id="submitBtn">Submit my order</button></div>
+      <div id="privacy" class="privacy"><span id="privacyText"></span> <span id="privacyContact" class="hidden"></span></div>
+      <div class="bar">
+        <div class="in">
+          <button type="button" class="btn gray small hidden" id="backBtn">Back</button>
+          <span class="sum" id="summaryText" aria-live="polite">Choose your items</span>
+          <button type="submit" class="btn" id="submitBtn">Continue</button>
+        </div>
+      </div>
     </form>
   </div>
-
   <div id="receipt" class="done hidden">
     <div class="icon">✓</div>
     <h1 id="receiptTitle">Order submitted</h1>
     <p id="receiptText"></p>
     <div class="orderno" id="receiptOrder"></div>
-    <div class="note" id="receiptNote"></div>
+    <ul id="receiptItems"></ul>
+    <div class="hint" id="receiptNote"></div>
     <p style="margin-top:14px"><a id="receiptTrack" href="#" class="hidden">Check the status of your order</a></p>
   </div>
-
   <div id="redeemed" class="done hidden">
     <div class="icon">✓</div>
-    <h1>This link has already been used</h1>
+    <h1 id="redeemedTitle">This link has already been used</h1>
     <p id="redeemedText">Your order was already submitted.</p>
     <div class="orderno" id="redeemedOrder"></div>
-    <div><span class="track" id="redeemedState"></span></div>
-    <div class="ship" id="redeemedShip"></div>
+    <ol class="timeline" id="redeemedTimeline"></ol>
   </div>
-
   <div id="tracking" class="done hidden">
     <div class="icon">✓</div>
-    <h1>Order status</h1>
+    <h1 id="trackTitle">Order status</h1>
     <div class="orderno" id="trackOrder"></div>
-    <div><span class="track" id="trackState"></span></div>
-    <div class="ship" id="trackShip"></div>
+    <ol class="timeline" id="trackTimeline"></ol>
   </div>
 </div>
-<div class="toast" id="toast"></div>
-
+<div class="toast" id="toast" role="status"></div>
 <script>
+// All wording of this page is in T, so a second language is a text change.
+const T={
+  loading:'Loading your gift page…',
+  invalidLink:'This page needs a valid gift link. Please open the link you received.',
+  notAvailable:'This page is not available.',
+  tryAgainIn:m=>'Too many requests. Please try again in '+m+' minute'+(m===1?'':'s')+'.',
+  gift:c=>c+' sent you a gift',
+  defaultTitle:'Your gift',
+  defaultDesc:'Choose the items you would like, then enter your delivery address.',
+  deadline:d=>'Choose by '+d+' (the link works until the end of that day, UTC)',
+  steps:['1 Choose','2 Delivery','3 Confirm'],
+  next:['Continue','Review order','Place order'],
+  back:['Back','Back','Edit'],
+  summaryNone:'Choose your items',
+  summaryCount:n=>n+' item'+(n===1?'':'s')+' selected',
+  noProducts:'No products are available yet.',
+  allOut:'Everything is out of stock at the moment. Please contact the person who sent you this link.',
+  perPerson:n=>'Max '+n+' per person',
+  totalLimit:n=>'You can choose up to '+n+' item'+(n===1?'':'s')+' in total.',
+  sku:s=>'SKU '+s,
+  colour:'Colour',size:'Size',quantity:'Quantity',
+  available:'Available',out:'Out of stock',
+  addLine:'Add another size or colour',removeLine:'Remove',
+  chooseOne:'Choose at least one item.',
+  lineOut:n=>n+' is out of stock. Choose another size or colour.',
+  lineMax:(n,m)=>n+': you can choose up to '+m+' of this size.',
+  productMax:(n,m)=>n+': you can choose up to '+m+' in total.',
+  totalMax:m=>'You can choose up to '+m+' item'+(m===1?'':'s')+' in total.',
+  required:l=>l+' is required.',
+  checkForm:'Please check the highlighted fields.',
+  emailInvalid:'Enter a valid e-mail address.',
+  emailRead:'Updates about your order go to this address.',
+  phoneRequired:'Phone (with country code) *',phoneOptional:'Phone (optional)',
+  stateRequired:'State / province *',stateOptional:'State / province',
+  postalRequired:'Postal code *',postalOptional:'Postal code',
+  selectCountry:'Select a country…',
+  verify:'Please complete the verification',
+  submitting:'Submitting…',
+  couldNot:'Could not submit your order',
+  reviewNote:'Check everything, then place your order. You can go back to change it.',
+  privacy:c=>'Your name, e-mail and delivery details are used only to send you this gift. They are shared with '+(c||'the company that sent you this link')+', Cyndi Global (packing) and the carrier.',
+  privacyContact:'Questions or requests about your data: ',
+  receiptTitle:'Order submitted',receiptApproval:'Request submitted for approval',
+  receiptThanks:'Thank you. Your order has been received.',
+  receiptNote:'We will e-mail you when it ships. Keep this order number for your records.',
+  receiptWaiting:'Your request is waiting for approval. We will e-mail you when that is decided.',
+  usedTitle:'This link has already been used',
+  usedText:n=>'Your order was already submitted'+(n?' by '+n:'')+'.',
+  trackTitle:'Order status',
+  tl:{received:'Order received',approval:'Approved',approvalWait:'Waiting for approval',notApproved:'Not approved',cancelled:'Cancelled',preparing:'Being prepared',shipped:'Shipped',delivered:'Delivered'},
+};
+const NEEDS_STATE=['US','CA','AU'];
+const NEEDS_POSTAL=['US','CA','GB','AU','DE','FR','NL','ES','IT','JP'];
 const $=id=>document.getElementById(id);
-const esc=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const qs=new URLSearchParams(location.search);
 const token=qs.get('token')||'',open_=qs.get('open')||'',track=qs.get('track')||'';
 const param=token?{token}:open_?{open:open_}:null;
-let state=null,tt,captchaToken='',captchaWidget=null;
-
-function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),3200);}
-function fail(msg){$('loading').classList.add('hidden');$('error').textContent=msg;$('error').classList.remove('hidden');}
+let state=null,tt,captchaToken='',captchaWidget=null,step=0,lines=[],lastItems=[];
+function h(tag,attrs,kids){
+  const el=document.createElement(tag);
+  Object.keys(attrs||{}).forEach(k=>{const v=attrs[k];if(v==null||v===false)return;if(k==='text')el.textContent=String(v);else if(k==='class')el.className=v;else el.setAttribute(k,v===true?'':String(v));});
+  (Array.isArray(kids)?kids:kids===undefined?[]:[kids]).forEach(c=>{if(c!=null&&c!==false)el.appendChild(typeof c==='object'?c:document.createTextNode(String(c)));});
+  return el;
+}
+function clear(el){while(el.firstChild)el.removeChild(el.firstChild);return el;}
+function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),3600);}
+function fail(msg){$('loading').classList.add('hidden');$('error').textContent=msg;$('error').classList.remove('hidden');if($('error').focus)$('error').focus();}
 function safeHttp(u){return /^https?:\/\//i.test(String(u||''))?String(u):'';}
-
+function shortDate(iso){const d=new Date(iso);return isNaN(d.getTime())?'':d.toLocaleDateString('en-GB',{day:'numeric',month:'long',timeZone:'UTC'});}
 // One random request key per link, kept for the tab session so a double click or a lost response replays
 // the same order on the server instead of creating a second one. Cleared once the server has answered.
 function idemKey(){
@@ -169,19 +274,36 @@ function idemKey(){
   return v;
 }
 function clearIdemKey(){sessionStorage.removeItem('rdm-idem:'+(token||open_));}
-
-function showTrack(view,stateEl,shipEl){
-  stateEl.textContent=view&&view.label?view.label:'';
-  shipEl.textContent='';
-  (view&&view.shipments||[]).forEach(s=>{
-    const line=document.createElement('div');
-    line.textContent=[s.carrier,s.trackingNo,s.eta?('ETA '+s.eta):''].filter(Boolean).join(' · ');
-    const url=safeHttp(s.trackingUrl);
-    if(url){const a=document.createElement('a');a.href=url;a.rel='noopener noreferrer';a.target='_blank';a.textContent=' Track parcel';line.appendChild(a);}
-    shipEl.appendChild(line);
+// A timeline from the status the server reports: Received, (Approved), Prepared, Shipped (carrier, tracking), Delivered.
+function drawTimeline(ol,view){
+  clear(ol);
+  const s=view&&view.state;
+  if(!s)return;
+  const steps=[];
+  const add=(text,cls,sub)=>steps.push({text,cls,sub});
+  add(T.tl.received,'done');
+  if(s==='awaiting_approval'){add(T.tl.approvalWait,'now');add(T.tl.shipped,'');}
+  else if(s==='rejected')add(T.tl.notApproved,'now');
+  else if(s==='cancelled')add(T.tl.cancelled,'now');
+  else{
+    add(T.tl.preparing,s==='preparing'?'now':'done');
+    const sent=s==='shipped'||s==='in_transit'||s==='delivered';
+    add(T.tl.shipped,sent?(s==='delivered'?'done':'now'):'');
+    add(T.tl.delivered,s==='delivered'?'now':'');
+  }
+  steps.forEach((st,i)=>{
+    const li=h('li',{class:st.cls,text:st.text});
+    if(st.text===T.tl.shipped&&st.cls){
+      (view.shipments||[]).forEach(sh=>{
+        const sub=h('span',{class:'sub',text:[sh.carrier,sh.trackingNo,sh.eta?('ETA '+sh.eta):''].filter(Boolean).join(' · ')});
+        const url=safeHttp(sh.trackingUrl);
+        if(url)sub.appendChild(h('a',{href:url,rel:'noopener noreferrer',target:'_blank',text:' Track parcel'}));
+        li.appendChild(sub);
+      });
+    }
+    ol.appendChild(li);
   });
 }
-
 async function init(){
   if(track){
     try{
@@ -190,37 +312,77 @@ async function init(){
       if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
       $('loading').classList.add('hidden');
       $('trackOrder').textContent=d.orderNo||'';
-      showTrack(d,$('trackState'),$('trackShip'));
+      drawTimeline($('trackTimeline'),d);
       if(d.isTest)$('testBar').classList.remove('hidden');
       $('tracking').classList.remove('hidden');
     }catch(e){fail(e.message||'This tracking link is not valid.');}
     return;
   }
-  if(!param){fail('This page needs a valid gift link. Please open the link you received.');return;}
+  if(!param){fail(T.invalidLink);return;}
   try{
     const r=await fetch('/api/public/redeem?'+new URLSearchParams(param),{cache:'no-store'});
     const d=await r.json().catch(()=>({}));
-    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    if(!r.ok){
+      const wait=r.status===429&&r.headers&&r.headers.get&&Number(r.headers.get('Retry-After'));
+      throw new Error(wait?T.tryAgainIn(Math.max(1,Math.ceil(wait/60))):(d.error||('HTTP '+r.status)));
+    }
     state=d;
     $('loading').classList.add('hidden');
-    if(d.portal&&d.portal.test)$('testBar').classList.remove('hidden');
+    const portal=d.portal||{};
+    if(portal.test)$('testBar').classList.remove('hidden');
+    if(portal.title)document.title=portal.title+' | Cyndi Global';
     if(d.redeemed){
+      $('redeemedTitle').textContent=T.usedTitle;
       $('redeemedOrder').textContent=d.orderId||'';
-      $('redeemedText').textContent='This personal link has already been redeemed'+(d.recipientName?(' by '+d.recipientName):'')+'.';
-      showTrack(d.track,$('redeemedState'),$('redeemedShip'));
+      $('redeemedText').textContent=T.usedText(d.recipientName);
+      drawTimeline($('redeemedTimeline'),d.track);
       $('redeemed').classList.remove('hidden');
       return;
     }
-    $('heroTitle').textContent=d.portal.title||'Your gift portal';
-    $('heroDesc').textContent=d.portal.description||'Choose the items you would like, then enter your delivery address.';
-    if(d.recipient){$('fName').value=d.recipient.name||'';$('fEmail').value=d.recipient.email||'';}
-    $('fCountry').innerHTML='<option value="">Select a country…</option>'+(d.countries||[]).map(c=>'<option value="'+esc(c.code)+'">'+esc(c.name)+'</option>').join('');
+    $('heroTitle').textContent=portal.type==='PERSONAL_LINK'&&portal.clientName?T.gift(portal.clientName):(portal.title||T.defaultTitle);
+    $('heroDesc').textContent=(portal.type==='PERSONAL_LINK'&&portal.clientName&&portal.title?portal.title+'. ':'')+(portal.description||T.defaultDesc);
+    if(portal.endsAt){$('heroDeadline').textContent=T.deadline(shortDate(portal.endsAt));$('heroDeadline').classList.remove('hidden');}
+    setupFormFor(d);
+    fillCountries(d.countries||[]);
+    buildLines();
     renderProducts();
+    drawPrivacy(d,portal);
     setupCaptcha(d.captcha);
+    go(0);
     $('content').classList.remove('hidden');
-  }catch(e){fail(e.message||'This portal is not available.');}
+  }catch(e){fail(e.message||T.notAvailable);}
 }
-
+function isPersonal(){return !!(state&&state.recipient);}
+// A personal link: the invited e-mail is fixed and the phone is optional. An open link keeps both required.
+function setupFormFor(d){
+  if(d.recipient){
+    $('fName').value=d.recipient.name||'';
+    $('fEmail').value=d.recipient.email||'';
+    $('fEmail').readOnly=true;
+    $('fEmail').setAttribute('readonly','');
+    $('emailHint').textContent=T.emailRead;
+    $('phoneLabel').textContent=T.phoneOptional;
+  }
+  const max=d.portal&&d.portal.maxUnitsPerPerson;
+  if(max){$('limitNote').textContent=T.totalLimit(max);$('limitNote').classList.remove('hidden');}
+}
+function fillCountries(list){
+  const sel=clear($('fCountry'));
+  sel.appendChild(h('option',{value:'',text:T.selectCountry}));
+  list.forEach(c=>sel.appendChild(h('option',{value:String(c.code),text:String(c.name)})));
+  sel.value='';
+}
+function drawPrivacy(d,portal){
+  $('privacyText').textContent=T.privacy(portal.clientName||'');
+  const mail=d.privacy&&d.privacy.contactEmail;
+  const box=$('privacyContact');
+  clear(box);
+  if(mail){
+    box.appendChild(document.createTextNode(T.privacyContact));
+    box.appendChild(h('a',{href:'mailto:'+mail,text:mail}));
+    box.classList.remove('hidden');
+  }else box.classList.add('hidden');
+}
 // The Turnstile script is only loaded when the server says this link needs it.
 function setupCaptcha(c){
   if(!c||!c.siteKey)return;
@@ -234,104 +396,211 @@ function setupCaptcha(c){
   document.head.appendChild(s);
 }
 function resetCaptcha(){captchaToken='';try{if(window.turnstile&&captchaWidget!==null)window.turnstile.reset(captchaWidget);}catch(_){}}
-
+// ---------- step 1: items ----------
+// lines[pi] = [{colorId,size,qty}]: a product can have several lines (two sizes of one shirt).
+function newLine(p){
+  const colors=(p.colors||[]);
+  return {colorId:colors.length?String(colors[0].id||''):'',size:(p.sizes||[]).length?p.sizes[0]:'OS',qty:0};
+}
+function buildLines(){lines=(state.products||[]).map(p=>[newLine(p)]);}
+function variantOf(pi,line){return ((state.products[pi]||{}).variants||[]).find(x=>x.colorId===line.colorId&&x.size===line.size);}
 function renderProducts(){
+  const box=clear($('productList'));
   const products=state.products||[];
-  if(!products.length){$('productList').innerHTML='<div class="note">No products are available in this portal yet.</div>';return;}
-  $('productList').innerHTML=products.map((p,pi)=>{
-    const colors=(p.colors||[]).map(c=>({id:String(c&&c.id||''),name:c&&c.name||''}));
-    const hasColors=colors.length>0;
-    const sizes=(p.sizes||[]).length?p.sizes:['OS'];
-    const limit=p.maxQty==null?'Choose what you need':('Max '+Number(p.maxQty)+' per person');
-    const colorOpts=hasColors?colors.map(c=>'<option value="'+esc(c.id)+'">'+esc(c.name||'Standard')+'</option>').join(''):'';
-    const sizeOpts=sizes.map(s=>'<option value="'+esc(s)+'">'+esc(s)+'</option>').join('');
-    return '<div class="product" data-pi="'+pi+'">'+(p.image?'<img src="'+esc(p.image)+'" alt="" />':'')
-      +'<div class="info"><h3>'+esc(p.name)+'</h3><div class="sku">SKU '+esc(p.sku)+'</div>'
-      +'<span class="limit">'+esc(limit)+'</span>'
-      +'<div class="opts">'
-      +(hasColors?'<div class="field"><label>Colour</label><select data-color="'+pi+'">'+colorOpts+'</select></div>':'')
-      +'<div class="field"><label>Size</label><select data-size="'+pi+'">'+sizeOpts+'</select></div>'
-      +'<div class="field"><label>Quantity</label><input type="number" data-qty="'+pi+'" min="0" max="100" value="0" /></div>'
-      +'</div><div class="stock" id="stock-'+pi+'"></div></div></div>';
-  }).join('');
-  products.forEach((_,i)=>updateStock(i));
+  if(!products.length){box.appendChild(h('div',{class:'empty',text:T.noProducts}));return;}
+  const anyStock=products.some(p=>(p.variants||[]).some(v=>v.inStock));
+  if(!anyStock)box.appendChild(h('div',{class:'empty',text:T.allOut,'data-role':'all-out'}));
+  products.forEach((p,pi)=>{
+    const card=h('div',{class:'product','data-product':pi});
+    const head=h('div',{class:'phead'},[p.image?h('img',{src:p.image,alt:''}):null,
+      h('div',null,[h('h3',{text:p.name||''}),h('div',{class:'sku',text:T.sku(p.sku||'')}),p.maxQty==null?null:h('span',{class:'limit',text:T.perPerson(Number(p.maxQty))})])]);
+    card.appendChild(head);
+    const list=h('div',{'data-lines':pi});
+    card.appendChild(list);
+    card.appendChild(h('button',{type:'button',class:'link','data-add':pi,text:T.addLine}));
+    box.appendChild(card);
+    drawLines(pi);
+    card.querySelector('[data-add="'+pi+'"]').addEventListener('click',()=>{lines[pi].push(newLine(p));drawLines(pi);recalc();});
+  });
   recalc();
 }
-// One delegated listener instead of inline handlers (no server value ever ends up in a JS string).
-$('productList').addEventListener('change',e=>{
-  const t=e.target;
-  const pi=t.dataset.color??t.dataset.size??t.dataset.qty;
-  if(pi===undefined)return;
-  updateStock(Number(pi));
-});
-function variantFor(pi){
+function drawLines(pi){
   const p=state.products[pi];
-  const colorEl=document.querySelector('[data-color="'+pi+'"]');
-  const sizeEl=document.querySelector('[data-size="'+pi+'"]');
-  const colorId=colorEl?colorEl.value:'';
-  const size=sizeEl?sizeEl.value:'OS';
-  const v=(p.variants||[]).find(x=>x.colorId===colorId&&x.size===size);
-  return {colorId,size,v};
+  const list=clear(document.querySelector('[data-lines="'+pi+'"]'));
+  const colors=(p.colors||[]).map(c=>({id:String(c&&c.id||''),name:c&&c.name||''}));
+  const sizes=(p.sizes||[]).length?p.sizes:['OS'];
+  lines[pi].forEach((line,li)=>{
+    const row=h('div',{class:'line','data-line':pi+'-'+li});
+    let colorSel=null;
+    if(colors.length){
+      colorSel=h('select',{'data-color':pi+'-'+li,id:'c-'+pi+'-'+li},colors.map(c=>h('option',{value:c.id,text:c.name||'Standard'})));
+      colorSel.value=line.colorId;
+      row.appendChild(h('div',{class:'field'},[h('label',{for:'c-'+pi+'-'+li,text:T.colour}),colorSel]));
+    }
+    const sizeSel=h('select',{'data-size':pi+'-'+li,id:'s-'+pi+'-'+li},sizes.map(s=>h('option',{value:s,text:s})));
+    sizeSel.value=line.size;
+    row.appendChild(h('div',{class:'field'},[h('label',{for:'s-'+pi+'-'+li,text:T.size}),sizeSel]));
+    const qty=h('input',{type:'number','data-qty':pi+'-'+li,id:'q-'+pi+'-'+li,min:'0',inputmode:'numeric'});
+    qty.value=String(line.qty);
+    row.appendChild(h('div',{class:'field qty'},[h('label',{for:'q-'+pi+'-'+li,text:T.quantity}),qty]));
+    const avail=h('span',{class:'avail','data-avail':pi+'-'+li});
+    row.appendChild(avail);
+    if(lines[pi].length>1){
+      const rm=h('button',{type:'button',class:'link rm','data-remove':pi+'-'+li,text:T.removeLine});
+      rm.addEventListener('click',()=>{lines[pi].splice(li,1);drawLines(pi);recalc();});
+      row.appendChild(rm);
+    }
+    const refresh=()=>{
+      const v=variantOf(pi,line);
+      const ok=!!(v&&v.inStock);
+      avail.textContent=ok?T.available:T.out;
+      avail.className=ok?'avail':'avail out';
+      qty.max=ok?v.maxSelectable:0;
+      qty.setAttribute('max',String(ok?v.maxSelectable:0));
+      if(!ok){line.qty=0;qty.value='0';}
+      else if(line.qty>v.maxSelectable){line.qty=v.maxSelectable;qty.value=String(line.qty);}
+    };
+    if(colorSel)colorSel.addEventListener('change',()=>{line.colorId=colorSel.value;refresh();recalc();});
+    sizeSel.addEventListener('change',()=>{line.size=sizeSel.value;refresh();recalc();});
+    qty.addEventListener('input',()=>{line.qty=Math.max(0,Math.floor(Number(qty.value))||0);recalc();});
+    qty.addEventListener('change',()=>{line.qty=Math.max(0,Math.floor(Number(qty.value))||0);refresh();recalc();});
+    list.appendChild(row);
+    refresh();
+  });
 }
-function updateStock(pi){
-  const {v}=variantFor(pi);
-  const el=$('stock-'+pi);if(!el)return;
-  const qtyEl=document.querySelector('[data-qty="'+pi+'"]');
-  if(!v||!v.inStock){el.textContent='Out of stock';el.className='stock out';if(qtyEl){qtyEl.value=0;qtyEl.max=0;}}
-  else{el.textContent='In stock';el.className='stock';if(qtyEl){qtyEl.max=v.orderableMax;if(Number(qtyEl.value)>v.orderableMax)qtyEl.value=v.orderableMax;}}
-  recalc();
-}
+// The lines the person typed, merged per variant, with the first problem (if any).
 function selectedItems(){
-  return (state.products||[]).map((p,pi)=>{
-    const qty=Number(document.querySelector('[data-qty="'+pi+'"]')?.value)||0;
-    if(qty<1)return null;
-    const {colorId,size,v}=variantFor(pi);
-    if(!v||!v.inStock)return {error:p.name+' is out of stock'};
-    if(qty>v.orderableMax)return {error:p.name+' - you can order up to '+v.orderableMax};
-    return {productId:p.id,colorId,size,qty};
-  }).filter(Boolean);
+  const merged=new Map();
+  const problems=[];
+  (state.products||[]).forEach((p,pi)=>{
+    let productTotal=0;
+    lines[pi].forEach(line=>{
+      const qty=line.qty;
+      if(qty<1)return;
+      const v=variantOf(pi,line);
+      const label=p.name+(line.colorId?' / '+((p.colors||[]).find(c=>String(c.id)===line.colorId)||{}).name:'')+' / '+line.size;
+      if(!v||!v.inStock){problems.push({msg:T.lineOut(label),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
+      if(qty>v.maxSelectable){problems.push({msg:T.lineMax(label,v.maxSelectable),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
+      productTotal+=qty;
+      const key=JSON.stringify([p.id,line.colorId,line.size]);
+      const m=merged.get(key);
+      if(m)m.qty+=qty;else merged.set(key,{productId:p.id,colorId:line.colorId,size:line.size,qty,name:p.name,colorName:((p.colors||[]).find(c=>String(c.id)===line.colorId)||{}).name||''});
+    });
+    if(p.maxQty!=null&&productTotal>Number(p.maxQty))problems.push({msg:T.productMax(p.name,Number(p.maxQty)),at:'[data-qty="'+pi+'-0"]'});
+  });
+  const items=[...merged.values()];
+  const total=items.reduce((n,i)=>n+i.qty,0);
+  const cap=state.portal&&state.portal.maxUnitsPerPerson;
+  if(cap&&total>cap)problems.push({msg:T.totalMax(cap),at:'[data-qty="0-0"]'});
+  return {items,problems,total};
 }
 function recalc(){
-  const items=selectedItems();
-  $('summaryText').textContent=items.length?(items.length+' item'+(items.length===1?'':'s')+' selected'):'Select items to continue';
+  const {total}=selectedItems();
+  $('summaryText').textContent=total?T.summaryCount(total):T.summaryNone;
 }
-
+// ---------- steps ----------
+function go(n){
+  step=n;
+  ['stepChoose','stepDelivery','stepReview'].forEach((id,i)=>{$(id).classList.toggle('hidden',i!==n);const tab=$('stepTab'+i);tab.className=i===n?'on':(i<n?'done':'');});
+  $('submitBtn').textContent=T.next[n];
+  $('backBtn').textContent=T.back[n];
+  $('backBtn').classList.toggle('hidden',n===0);
+  if(n===0)recalc();
+  else{const {total}=selectedItems();$('summaryText').textContent=T.summaryCount(total);}
+  if(n===2)drawReview();
+  if(window.scrollTo)window.scrollTo({top:0,behavior:'smooth'});
+}
+$('backBtn').addEventListener('click',()=>{if(step>0)go(step-1);});
+function setErr(id,msg){
+  const row=$('row-'+id),el=$('err-'+id);
+  if(el)el.textContent=msg||'';
+  if(row)row.classList.toggle('bad',!!msg);
+}
+function validateChoose(){
+  const {items,problems}=selectedItems();
+  let msg='',at=null;
+  if(problems.length){msg=problems[0].msg;at=problems[0].at;}
+  else if(!items.length){msg=T.chooseOne;at='[data-qty="0-0"]';}
+  $('chooseMsg').textContent=msg;
+  if(msg){const el=at&&document.querySelector(at);if(el&&el.focus)el.focus();toast(msg);return false;}
+  return true;
+}
+const EMAIL_RE=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+function validateDelivery(){
+  const v=id=>$(id).value.trim();
+  const personal=isPersonal();
+  const country=$('fCountry').value;
+  const rules=[
+    ['fName',!v('fName'),T.required('Full name')],
+    ['fEmail',!personal&&!EMAIL_RE.test(v('fEmail')),v('fEmail')?T.emailInvalid:T.required('E-mail')],
+    ['fPhone',!personal&&!v('fPhone'),T.required('Phone')],
+    ['fCountry',!country,T.required('Country')],
+    ['fState',NEEDS_STATE.includes(country)&&!v('fState'),T.required('State / province')],
+    ['fAddress1',!v('fAddress1'),T.required('Street address')],
+    ['fCity',!v('fCity'),T.required('City')],
+    ['fPostal',NEEDS_POSTAL.includes(country)&&!v('fPostal'),T.required('Postal code')],
+  ];
+  let first=null;
+  rules.forEach(([id,bad,msg])=>{setErr(id,bad?msg:'');if(bad&&!first)first=id;});
+  if(first){const el=$(first);if(el&&el.focus)el.focus();toast(T.checkForm);return false;}
+  return true;
+}
+$('fCountry').addEventListener('change',()=>{
+  const c=$('fCountry').value;
+  $('stateLabel').textContent=NEEDS_STATE.includes(c)?T.stateRequired:T.stateOptional;
+  $('postalLabel').textContent=NEEDS_POSTAL.includes(c)?T.postalRequired:T.postalOptional;
+});
+function countryName(code){const c=(state.countries||[]).find(x=>x.code===code);return c?c.name:code;}
+function drawReview(){
+  const {items}=selectedItems();
+  const ul=clear($('reviewItems'));
+  items.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
+  const v=id=>$(id).value.trim();
+  $('reviewAddress').textContent=[v('fName'),[v('fAddress1'),v('fAddress2')].filter(Boolean).join(', '),[v('fCity'),v('fState'),v('fPostal')].filter(Boolean).join(', '),countryName($('fCountry').value),v('fPhone')].filter(Boolean).join(' · ');
+  $('reviewEmail').textContent=v('fEmail');
+  $('reviewNote').textContent=T.reviewNote;
+}
 let submitting=false;
 $('redeemForm').addEventListener('submit',async e=>{
   e.preventDefault();
   if(submitting)return;              // a double click cannot start a second request
-  const items=selectedItems();
-  const bad=items.find(i=>i.error);
-  if(bad){toast(bad.error);return;}
-  if(!items.length){toast('Choose at least one item');return;}
-  if(!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast('Please complete the verification');return;}
+  if(step===0){if(validateChoose())go(1);return;}
+  if(step===1){if(validateDelivery())go(2);return;}
+  const {items,problems}=selectedItems();
+  if(problems.length||!items.length){go(0);validateChoose();return;}
+  if(!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast(T.verify);return;}
   submitting=true;
-  const btn=$('submitBtn');btn.disabled=true;btn.innerHTML='<span class="spinner"></span>Submitting…';
+  const btn=$('submitBtn');btn.disabled=true;btn.textContent=T.submitting;
   try{
+    const v=id=>$(id).value.trim();
     const r=await fetch('/api/public/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       ...param,
       idemKey:idemKey(),
       captchaToken:captchaToken||undefined,
-      contact:{name:$('fName').value.trim(),email:$('fEmail').value.trim()},
-      shipping:{name:$('fName').value.trim(),email:$('fEmail').value.trim(),phone:$('fPhone').value.trim(),
-        countryCode:$('fCountry').value,state:$('fState').value.trim(),address1:$('fAddress1').value.trim(),
-        address2:$('fAddress2').value.trim(),city:$('fCity').value.trim(),postalCode:$('fPostal').value.trim()},
-      items,
+      contact:{name:v('fName'),email:v('fEmail')},
+      shipping:{name:v('fName'),email:v('fEmail'),phone:v('fPhone'),
+        countryCode:$('fCountry').value,state:v('fState'),address1:v('fAddress1'),
+        address2:v('fAddress2'),city:v('fCity'),postalCode:v('fPostal')},
+      items:items.map(i=>({productId:i.productId,colorId:i.colorId,size:i.size,qty:i.qty})),
     })});
     const d=await r.json().catch(()=>({}));
     // 2xx and 409 are final answers: the key is spent. Network errors, 429 and 5xx keep it, so a retry replays.
     if(r.ok||r.status===409)clearIdemKey();
     if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    lastItems=items;
     $('content').classList.add('hidden');
-    $('receiptTitle').textContent=d.approvalStatus==='PENDING'?'Request submitted for approval':'Order submitted';
-    $('receiptText').textContent=d.message||'Thank you. Your order has been received.';
+    const waiting=d.approvalStatus==='PENDING';
+    $('receiptTitle').textContent=waiting?T.receiptApproval:T.receiptTitle;
+    $('receiptText').textContent=waiting?T.receiptWaiting:(d.message||T.receiptThanks);
     $('receiptOrder').textContent=d.orderNo||'';
-    $('receiptNote').textContent='Keep this order number for your records.';
+    const ul=clear($('receiptItems'));
+    lastItems.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
+    $('receiptNote').textContent=T.receiptNote;
     if(d.trackToken){const a=$('receiptTrack');a.href='/redeem/?track='+encodeURIComponent(d.trackToken);a.classList.remove('hidden');}
     $('receipt').classList.remove('hidden');
     window.scrollTo({top:0,behavior:'smooth'});
-  }catch(err){toast(err.message||'Could not submit your order');resetCaptcha();}
-  finally{submitting=false;btn.disabled=false;btn.textContent='Submit my order';}
+  }catch(err){toast(err.message||T.couldNot);resetCaptcha();}
+  finally{submitting=false;btn.disabled=false;btn.textContent=T.next[step];}
 });
 init();
 </script>
