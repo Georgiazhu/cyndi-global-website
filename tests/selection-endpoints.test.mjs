@@ -121,11 +121,13 @@ test('authorization matrix: every role against every client endpoint (403 NO_CAP
       if (!allowed) assert.equal((await jsonOf(res)).code, 'NO_CAPABILITY', `${ep.name} as ${name}`);
     }
   }
-  // Per spec: client_admin edits and confirms; the designer edits the draft (selection.edit) but cannot confirm; viewer and the shared
+  // Per spec: client_admin edits and confirms; the designer has none of it (the design team only handles mockups); viewer and the shared
   // account (shortlist.view since the portal-access fix) only read; the buyer sees none of it. Nobody creates projects: Cyndi does.
-  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.edit')), ['admin', 'designer', 'adminB']);
+  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.edit')), ['admin', 'adminB']);
   assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('selection.confirm')), ['admin', 'adminB']);
-  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('shortlist.view')), ['admin', 'designer', 'viewer', 'shared', 'adminB', 'viewerB']);
+  assert.deepEqual(CLIENT_ROLES.filter((n) => capsForRole(ROLE_OF[n]).has('shortlist.view')), ['admin', 'viewer', 'shared', 'adminB', 'viewerB']);
+  // The design team approves mockups and has none of the Shortlist routes above.
+  assert.ok(!capsForRole(ROLE_OF.designer).has('selection.edit') && !capsForRole(ROLE_OF.designer).has('shortlist.view') && !capsForRole(ROLE_OF.designer).has('catalog.view'));
   assert.ok(!ROLE_CAPS.client_shared.includes('selection.edit') && !ROLE_CAPS.client_buyer.includes('shortlist.view') && !ROLE_CAPS.client_buyer.includes('selection.edit'));
 });
 test('public sign-up (no membership) gets 403 NO_MEMBERSHIP, no cookie 401, a Cyndi admin cookie alone 401 on every client endpoint', async () => {
@@ -254,7 +256,10 @@ test('step 2: the client sees only a PUBLISHED Showcase; a draft or an unpublish
   assert.deepEqual(adminView.items[0].sizes, ['S', 'M']);
   assert.ok(Array.isArray(adminView.items[0].priceTiers), 'client_admin has price.view');
   assert.deepEqual(adminView.project, { projectNo: w.projectNo, title: 'Autumn kit', phase: 'SHOWCASE' });
-  for (const who of ['designer', 'viewer']) {
+  const denied = await showcaseOf(w, 'designer');
+  assert.equal(denied.status, 403, 'the design team has no project Showcase');
+  assert.equal((await jsonOf(denied)).code, 'NO_CAPABILITY');
+  for (const who of ['viewer']) {
     const out = await jsonOf(await showcaseOf(w, who));
     assert.equal(out.items.length, 4, who);
     const bad = [...keysOf(out)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k));
@@ -522,11 +527,16 @@ test('reopen is refused with 409 ORDER_EXISTS once the project has an order (D6)
   assert.equal(snapshot(w), before);
   assert.equal((await draftHash(w)).status, 'confirmed');
 });
-test('roles on the data: designer and viewer read the sheet (read only, no price), cannot change it; the shared account reads it (with price.view) and cannot change it; the buyer sees nothing', async () => {
+test('roles on the data: the viewer reads the sheet, the design team gets 403 on every selection route; the viewer reads it (read only, no price), cannot change it; the shared account reads it (with price.view) and cannot change it; the buyer sees nothing', async () => {
   const w = await draftWorld();
   const sheet = await draftHash(w);
   const before = snapshot(w);
-  for (const who of ['designer', 'viewer']) {
+  for (const call of [() => list(w, 'designer'), () => put(w, 'designer', [{ op: 'remove', lineNo: 1 }]), () => confirm(w, 'designer', { revision: sheet.revision, contentHash: sheet.contentHash }), () => reopen(w, 'designer')]) {
+    const res = await call();
+    assert.equal(res.status, 403, 'the design team has no selection route');
+    assert.equal((await jsonOf(res)).code, 'NO_CAPABILITY');
+  }
+  for (const who of ['viewer']) {
     const out = await jsonOf(await list(w, who));
     assert.equal(out.projects[0].sheet.lineCount, 3, who);
     assert.equal(out.projects[0].sheet.lines[0].productId, 'p1');
@@ -781,7 +791,8 @@ test('D30/D29: pool rows change nothing in /api/showcase, price and stock keys f
   const poolBefore = JSON.stringify(rows(w.sqlite, 'SELECT * FROM client_showcase_pools ORDER BY customer_id'));
   const get = async (who) => jsonOf(await w.call(showcaseApi.onRequestGet, '/api/showcase', { cookie: w.cookies[who] }));
   const ids = (out) => out.categories.flatMap((c) => c.products.map((p) => p.id)).sort();
-  for (const who of ['admin', 'viewer', 'designer', 'buyer']) assert.deepEqual(ids(await get(who)), ['p1', 'p2', 'p3', 'p5', 'p6', 'p7'], `${who}: the whole company catalogue, the pool is ignored`);
+  for (const who of ['admin', 'viewer', 'buyer']) assert.deepEqual(ids(await get(who)), ['p1', 'p2', 'p3', 'p5', 'p6', 'p7'], `${who}: the whole company catalogue, the pool is ignored`);
+  assert.equal((await w.call(showcaseApi.onRequestGet, '/api/showcase', { cookie: w.cookies.designer })).status, 403, 'the design team gets no catalogue');
   assert.deepEqual(ids(await get('adminB')), ['q1']);
   const viewer = await get('viewer');
   assert.deepEqual([...keysOf(viewer)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k)), [], 'viewer: no price, no stock');
@@ -852,8 +863,9 @@ test('legacy addShortlist writes the DRAFT sheet (product only), only for the pu
   assert.equal(view.shortlist[0][2], 38, 'price slot for a role with price.view');
   assert.equal(view.stage, 1);
   assert.equal(view.done, false);
-  const designerView = (await getDash('designer')).projects.find((p) => p.id === w.projectNo);
-  assert.deepEqual(designerView.shortlist.map((r) => r[2]), [null, null], 'no price without price.view, same shape');
+  const viewerView = (await getDash('viewer')).projects.find((p) => p.id === w.projectNo);
+  assert.deepEqual(viewerView.shortlist.map((r) => r[2]), [null, null], 'no price without price.view, same shape');
+  assert.deepEqual((await getDash('designer')).projects, [], 'the design team gets no project from the dashboard');
   // removeShortlist: by the old list index (one line per product)
   assert.equal((await post('admin', { action: 'removeShortlist', projectNo: w.projectNo, index: 9 })).status, 400);
   assert.equal((await post('admin', { action: 'removeShortlist', projectNo: w.projectNo, index: 0 })).status, 200);

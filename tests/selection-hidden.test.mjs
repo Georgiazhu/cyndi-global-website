@@ -175,7 +175,7 @@ test('from the old shortlist (Cyndi) keeps a hidden product that is already on t
 test('client project Showcase: a published list that still holds a hidden product shows neither the product nor a trace of it, for every role that may look', async () => {
   const w = await selHttpWorld();
   hide(w, 'p2');
-  for (const who of ['admin', 'designer', 'viewer']) {
+  for (const who of ['admin', 'viewer']) {
     const res = await showcaseOf(w, who);
     assert.equal(res.status, 200, who);
     const body = await jsonOf(res);
@@ -194,7 +194,7 @@ test('client add: a hidden product that is still on the published list cannot be
   assert.equal(res.status, 409);
   assert.equal((await jsonOf(res)).code, 'NOT_IN_SHOWCASE');
   assert.equal(count(w.sqlite, 'selection_sheet_lines'), 0);
-  assert.equal((await put(w, 'designer', [add('p2', 3)])).status, 409, 'the designer edits the draft too, with the same rules');
+  assert.equal((await put(w, 'designer', [add('p2', 3)])).status, 403, 'the design team has no selection route at all');
   const viewer = await put(w, 'viewer', [add('p2', 3)]);
   assert.equal(viewer.status, 403);
   assert.equal((await jsonOf(viewer)).code, 'NO_CAPABILITY');
@@ -259,7 +259,7 @@ test('a CONFIRMED sheet keeps its hidden product: lines, name and mockup are unt
   const mockupsBefore = JSON.stringify(rows(w.sqlite, 'SELECT * FROM mockups ORDER BY id'));
   assert.equal(rows(w.sqlite, 'SELECT id FROM mockups').length, 3);
   hide(w, 'p3', 'p5');
-  for (const who of ['admin', 'designer', 'viewer']) {
+  for (const who of ['admin', 'viewer']) {
     const s = (await listOf(w, who)).sheet;
     assert.equal(s.status, 'confirmed', who);
     assert.equal(s.lines.length, 3, `${who}: every line is still there`);

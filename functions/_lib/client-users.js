@@ -271,7 +271,9 @@ export async function listClientUsers(db, clientId, { full = false } = {}) {
     roleLabel: ROLE_LABELS[r.role] || r.role, status: Date.parse(r.expires_at) <= nowMs ? 'expired' : 'pending',
     expiresAt: r.expires_at, createdAt: r.created_at, sendCount: r.send_count, customerId: r.customer_id ?? null,
   }));
-  return { client: { id: client.id, code: client.code, name: client.name, status: client.status }, members, invites };
+  // No active, unexpired designer: mockups can then only be approved by a client admin (the Team tab says so).
+  const noDesigner = !rows.some((r) => r.role === 'client_designer' && livenessOf({ ...r, client_status: client.status }, nowMs) === 'active');
+  return { client: { id: client.id, code: client.code, name: client.name, status: client.status }, members, invites, noDesigner };
 }
 /**
  * Cyndi admin overview: every client, the members (with e-mail, effective state and capability list) and the pending
@@ -311,7 +313,11 @@ export async function adminOverview(db, clientId = null) {
   for (const cid of new Set(members.filter((m) => m.shared).map((m) => m.clientId))) {
     shared.push({ clientId: cid, ...(await sharedShutdownFacts(db, cid)) });
   }
-  return { clients, members, invites, shared, capabilityCatalog: [...CAPABILITIES], roles: [...ASSIGNABLE_ROLES] };
+  // Active companies with no active, unexpired client_designer (only a client admin can approve their mockups). Only judged for the
+  // companies whose rows were read (all of them, or the one asked for).
+  const withDesigner = new Set(members.filter((m) => m.role === 'client_designer' && m.state === 'active').map((m) => m.clientId));
+  const noDesigner = clients.filter((c) => c.status === 'active' && (clientId == null || Number(c.id) === Number(clientId)) && !withDesigner.has(c.id)).map((c) => c.id);
+  return { clients, members, invites, shared, noDesigner, capabilityCatalog: [...CAPABILITIES], roles: [...ASSIGNABLE_ROLES] };
 }
 /** Recent user-management audit rows of a client. Client admins see names, never e-mail addresses or admin user names. */
 export async function listUserHistory(db, clientId, { forAdmin = false, limit = 50 } = {}) {

@@ -675,7 +675,7 @@ test('capability matrix at domain level: for every client role, every operation 
     }
   }
 });
-test('the named rules: admin approves and returns; designer comments, uploads assets and views but cannot approve or return; viewer and buyer have no mockup access at all', async () => {
+test('the named rules: the design team and the client admin approve and return; viewer, buyer and the shared account cannot decide and have no mockup access at all', async () => {
   const w = await opsWorld();
   await approveMockup(w.db, { ...asAdminA(), mockupId: w.ids.p3, round: w.s3.round, contentHash: w.s3.contentHash });
   await returnMockup(w.db, { ...asAdminA(), mockupId: w.ids.p5, round: w.s5.round, reason: 'again' });
@@ -684,9 +684,16 @@ test('the named rules: admin approves and returns; designer comments, uploads as
   await addComment(x.db, { ...asDesignerA(), mockupId: x.ids.p1, body: 'nice' });
   await uploadAsset(x.db, { ...asDesignerA(), bucket: x.bucket, projectNo: x.projectNo, bytes: jpeg(1) });
   await getMockup(x.db, { ...asDesignerA(), mockupId: x.ids.p1 });
-  await rejects(approveMockup(x.db, { ...asDesignerA(), mockupId: x.ids.p3, round: x.s3.round, contentHash: x.s3.contentHash }), 'NO_CAPABILITY');
-  await rejects(returnMockup(x.db, { ...asDesignerA(), mockupId: x.ids.p3, round: x.s3.round, reason: 'x' }), 'NO_CAPABILITY');
+  const SHARED_A = asClient({ kind: 'client_user', id: '3' }, 'client_shared');
+  for (const who of [asViewerA(), asBuyerA(), SHARED_A]) {
+    await rejects(approveMockup(x.db, { ...who, mockupId: x.ids.p3, round: x.s3.round, contentHash: x.s3.contentHash }), 'NO_CAPABILITY');
+    await rejects(returnMockup(x.db, { ...who, mockupId: x.ids.p3, round: x.s3.round, reason: 'x' }), 'NO_CAPABILITY');
+  }
   assert.equal(mockupRow(x, x.ids.p3).status, 'submitted', 'nothing changed');
+  // the design team decides
+  await approveMockup(x.db, { ...asDesignerA(), mockupId: x.ids.p3, round: x.s3.round, contentHash: x.s3.contentHash });
+  await returnMockup(x.db, { ...asDesignerA(), mockupId: x.ids.p5, round: x.s5.round, reason: 'again, from the design team' });
+  assert.equal(mockupRow(x, x.ids.p3).status, 'approved'); assert.equal(mockupRow(x, x.ids.p5).status, 'returned');
   for (const who of [asViewerA(), asBuyerA()]) {
     await rejects(listMockups(x.db, who), 'NO_CAPABILITY');
     await rejects(getMockup(x.db, { ...who, mockupId: x.ids.p1 }), 'NO_CAPABILITY');
@@ -697,13 +704,13 @@ test('the named rules: admin approves and returns; designer comments, uploads as
   }
   // 403 does not depend on the id: a viewer asking for an id that does not exist gets the same answer as for one that does
   await rejects(getMockup(x.db, { ...asViewerA(), mockupId: 987654 }), 'NO_CAPABILITY');
-  await rejects(approveMockup(x.db, { ...asDesignerA(), mockupId: 987654, round: 1, contentHash: 'a'.repeat(64) }), 'NO_CAPABILITY');
+  await rejects(approveMockup(x.db, { ...asViewerA(), mockupId: 987654, round: 1, contentHash: 'a'.repeat(64) }), 'NO_CAPABILITY');
   // without a capability set at all, the function fails closed (and a plain array of capability names works like a Set)
   await rejects(approveMockup(x.db, { actor: ADMIN_A, clientId: CLIENT_A, mockupId: x.ids.p3, round: 1, contentHash: x.s3.contentHash }), 'NO_CAPABILITY');
   await rejects(listMockups(x.db, { actor: ADMIN_A, clientId: CLIENT_A }), 'NO_CAPABILITY');
   assert.ok((await listMockups(x.db, { ...asAdminA(), caps: ['mockup.view'] })).groups.length >= 1);
   assert.equal((await listMockups(x.db, { ...asAdminA(), caps: ['mockup.view'] })).counts, undefined, 'the review count only for a role that can approve');
-  assert.ok((await listMockups(x.db, asAdminA())).counts.toReview >= 3);
+  assert.ok((await listMockups(x.db, asAdminA())).counts.toReview >= 1);
 });
 test('Cyndi can NEVER approve or return for the client, and a client can never do Cyndi\'s work (upload a design file, submit, delete a file)', async () => {
   const w = await opsWorld();
@@ -968,9 +975,10 @@ test('client list: no todo, no file of a round in preparation, progress {ready,t
   assert.deepEqual(card.files.map((f) => [f.round, f.label]), [[1, 'view 1'], [1, 'view 2']]);
   assert.equal(card.productName, 'Tote'); assert.equal(card.sku, 'TB-03');
   assert.deepEqual(card.lines, [{ note: '' }]);
-  // a designer sees the card but has no review count and no content hash of an approved one
+  // the design team sees the cards and the review count (it approves); a caller who can only view has no count
   const d = await listMockups(w.db, asDesignerA());
-  assert.equal(d.groups[0].mockups.length, 3); assert.equal(d.counts, undefined);
+  assert.equal(d.groups[0].mockups.length, 3); assert.deepEqual(d.counts, { toReview: 1 });
+  assert.equal((await listMockups(w.db, { ...asAdminA(), caps: ['mockup.view'] })).counts, undefined);
   // a todo mockup and a file in preparation are invisible to the client by id as well
   await rejects(getMockup(w.db, { ...asAdminA(), mockupId: ids.p1 }), 'NOT_FOUND');
   const prepFile = rows(w.sqlite, 'SELECT id FROM mockup_files WHERE mockup_id = ?', ids.p1)[0].id;
@@ -1247,7 +1255,7 @@ test('design options (0027): several options per round, labels A, B, C, per-opti
   await rejects(approveIt(), 'OPTION_REQUIRED');
   await rejects(pickIt(undefined), 'INVALID_INPUT');
   await rejects(pickIt(99999), 'NOT_FOUND');
-  await rejects(pickMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
+  await rejects(pickMockup(w.db, { ...asViewerA(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
   await rejects(pickMockup(w.db, { ...asCyndi(), mockupId: m, round: 1, optionId: b.option.id }), 'NO_CAPABILITY');
   // "Pick this" only selects: the status stays submitted, nothing is approved, Gate 2 stays closed
   const picked = await pickIt(b.option.id);
@@ -1268,7 +1276,7 @@ test('design options (0027): several options per round, labels A, B, C, per-opti
   assert.equal((await listMockups(w.db, asAdminA())).groups[0].progress.picked, 1);
   // a stale approve (another option than the stored pick) is refused
   await rejects(approveIt({ optionId: a.option.id }), 'STALE_VERSION');
-  await rejects(approveMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1, contentHash: hash }), 'NO_CAPABILITY');
+  await rejects(approveMockup(w.db, { ...asViewerA(), mockupId: m, round: 1, contentHash: hash }), 'NO_CAPABILITY');
   // approve: status approved with the picked option, who and when recorded
   const done = await approveIt({ optionId: b.option.id });
   assert.equal(done.mockup.status, 'approved');
@@ -1303,7 +1311,7 @@ test('design options (0027): several options per round, labels A, B, C, per-opti
   assert.deepEqual([mockupRow(w, m).status, mockupRow(w, m).picked_option_id, phaseOf(w)], ['submitted', a.option.id, 'SELECTION_CONFIRMED']);
   assert.equal(count(w.sqlite, 'audit_log', "action = 'mockup.unapprove'"), 2);
   await rejects(unapproveMockup(w.db, { ...asAdminA(), mockupId: m, round: 1 }), 'WRONG_STATUS');
-  await rejects(unapproveMockup(w.db, { ...asDesignerA(), mockupId: m, round: 1 }), 'NO_CAPABILITY');
+  await rejects(unapproveMockup(w.db, { ...asViewerA(), mockupId: m, round: 1 }), 'NO_CAPABILITY');
   await approveIt();
   assert.equal(phaseOf(w), 'MOCKUP_APPROVED');
   // once a live purchase order exists, picks, approvals and undo are locked

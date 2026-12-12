@@ -144,10 +144,10 @@ test('picking list with productId keeps only projects whose list holds that visi
   const long = await picking(w, 'admin', `?productId=${'x'.repeat(90)}`);
   assert.equal(long.status, 400);
 });
-test('picking list capability: client_admin and designer (selection.edit); others 403, no cookie 401, company B never sees company A', async () => {
+test('picking list capability: client_admin (selection.edit); the design team and the others 403, no cookie 401, company B never sees company A', async () => {
   const w = await selHttpWorld();
-  for (const who of ['viewer', 'buyer', 'shared', 'viewerB']) assert.equal((await picking(w, who)).status, 403, who);
-  assert.equal((await picking(w, 'designer')).status, 200, 'the designer edits the draft Shortlist');
+  for (const who of ['designer', 'viewer', 'buyer', 'shared', 'viewerB']) assert.equal((await picking(w, who)).status, 403, who);
+  assert.equal((await picking(w, 'admin')).status, 200, 'the client admin edits the draft Shortlist');
   assert.equal((await w.call(cPicking.onRequestGet, '/api/client/picking')).status, 401);
   assert.deepEqual((await jsonOf(await picking(w, 'adminB'))).projects, []);
 });

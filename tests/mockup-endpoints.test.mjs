@@ -218,9 +218,9 @@ test('GET /api/client/mockups: no todo, no file of a round in preparation, progr
   const bad = [...keysOf(body)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k) || /key|r2|sha|bucket|path|url/i.test(k));
   assert.deepEqual(bad, ['total']);
   assert.doesNotMatch(JSON.stringify(body).replace(/"image":"[^"]*"/g, ''), /mockups\/7\/|assets\/7\/|\.png"|cyndi-test|ops-a/); // the product's own image is catalogue data
-  // a designer sees the same mockups but not the review counter; the other client sees nothing of it
+  // the design team sees the same mockups and the review counter (it approves); the other client sees nothing of it
   const designer = await jsonOf(await w.list('designer'));
-  assert.equal(designer.groups[0].mockups.length, 3); assert.equal(designer.counts, undefined);
+  assert.equal(designer.groups[0].mockups.length, 3); assert.deepEqual(designer.counts, { toReview: 1 });
   const other = await jsonOf(await w.list('adminB'));
   assert.deepEqual(other.groups, []);
   // filters
@@ -532,7 +532,7 @@ test('Gate 2 (D34): a returned mockup does not stop the others from being approv
   assert.equal(dup.status, 409); assert.equal((await jsonOf(dup)).code, 'WRONG_STATUS');
   assert.equal((await w.sendBack(ids.p1, 1, 'changed my mind')).status, 409);
 });
-test('approve and return: STALE_VERSION for another round or file set, bad input is 400, return needs a reason, the designer and the other company cannot decide', async () => {
+test('approve and return: STALE_VERSION for another round or file set, bad input is 400, return needs a reason, viewer, buyer, shared and the other company cannot decide', async () => {
   const w = await world();
   const ids = mockupIds(w);
   const d = await w.design(ids.p1, 1);
@@ -550,8 +550,10 @@ test('approve and return: STALE_VERSION for another round or file set, bad input
   }
   const staleReturn = await w.call(cReturn.onRequestPost, `/api/client/mockups/${ids.p1}/return`, { cookie: w.cookies.admin, method: 'POST', params: { id: String(ids.p1) }, body: { round: 1, reason: 'no', contentHash: 'e'.repeat(64) } });
   assert.equal(staleReturn.status, 409);
-  assert.equal((await w.approve(ids.p1, 1, d.contentHash, 'designer')).status, 403, 'a designer cannot approve');
-  assert.equal((await w.sendBack(ids.p1, 1, 'x', 'designer')).status, 403);
+  for (const who of ['viewer', 'buyer', 'shared']) {
+    assert.equal((await w.approve(ids.p1, 1, d.contentHash, who)).status, 403, `${who} cannot approve`);
+    assert.equal((await w.sendBack(ids.p1, 1, 'x', who)).status, 403, `${who} cannot return`);
+  }
   assert.equal((await w.approve(ids.p1, 1, d.contentHash, 'adminB')).status, 404, 'another company cannot see it exists');
   assert.equal((await w.sendBack(ids.p1, 1, 'x', 'adminB')).status, 404);
   // none of it changed anything, and a client-sent client id is not trusted

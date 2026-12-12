@@ -226,7 +226,7 @@ const FETCH_PAGE = 100;
 const MAX_FETCH_PAGES = 50;
 const ROLE_NAMES = { client_admin: 'Admin', client_buyer: 'Buyer', client_designer: 'Designer', client_viewer: 'Viewer', client_shared: 'Shared login' };
 const STATE_TEXT = { active: ['on', 'Active'], member_disabled: ['off', 'Member disabled'], account_disabled: ['off', 'Account disabled'], expired: ['warn', 'Expired'], client_disabled: ['off', 'Company disabled'] };
-const state = { customers: [], clients: [], members: [], invites: [], shared: [], catalog: [], roles: [], openId: null, page: 1, busy: false, seq: 0, lastFocus: null, dialog: null,
+const state = { noDesigner: new Set(), customers: [], clients: [], members: [], invites: [], shared: [], catalog: [], roles: [], openId: null, page: 1, busy: false, seq: 0, lastFocus: null, dialog: null,
   f: { q: '', company: '', role: '', status: '', scope: 'all' }, pendingOpen: null };
 function $(id){return document.getElementById(id)}
 function show(el,text,err){el.textContent=text;el.className='msg'+(err?' err':'');el.classList.remove('hidden')}
@@ -275,7 +275,7 @@ async function loadAll(){
   const [customers,clients,ov]=await Promise.all([loadCustomers(),api(CUSTOMERS_API+'?resource=clients'),api(USERS_API)]);
   if(seq!==state.seq)return;
   state.customers=customers;state.clients=clients.clients||[];
-  state.members=ov.members||[];state.invites=ov.invites||[];state.shared=ov.shared||[];state.catalog=ov.capabilityCatalog||[];state.roles=ov.roles||[];
+  state.members=ov.members||[];state.invites=ov.invites||[];state.shared=ov.shared||[];state.catalog=ov.capabilityCatalog||[];state.roles=ov.roles||[];state.noDesigner=new Set(ov.noDesigner||[]);
   fillFilters();renderAll();
   loadHistory();
 }
@@ -409,7 +409,7 @@ function renderClients(){
   if(!state.clients.length){tb.appendChild(h('tr',null,h('td',{colspan:'5',class:'empty',text:'No companies yet. Add the first one above.'})));return;}
   for(const c of state.clients){
     tb.appendChild(h('tr',null,
-      h('td',null,h('code',{text:c.code})),h('td',{text:c.name}),h('td',{class:'num',text:String(c.customerCount)}),
+      h('td',null,h('code',{text:c.code})),h('td',null,c.name,c.status==='active'&&state.noDesigner&&state.noDesigner.has(c.id)?h('div',{class:'sub',text:'No designer: mockups can only be approved by the client admin'}):null),h('td',{class:'num',text:String(c.customerCount)}),
       h('td',null,h('span',{class:'pill '+(c.status==='active'?'on':'off'),text:c.status==='active'?'Active':'Disabled'})),
       h('td',null,h('div',{class:'acts',style:'justify-content:flex-end'},
         h('button',{type:'button',class:'secondary small',onclick:()=>renameClient(c)},'Rename'),

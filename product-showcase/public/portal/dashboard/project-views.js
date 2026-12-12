@@ -35,6 +35,8 @@
   var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, orders: {}, ordersBusy: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
 
   function can(c) { return !!S.caps && S.caps.has(c); }
+  // The design team (approves mockups, has no Projects): its one screen is Mockups. Every project, step and view address opens it.
+  function mockupsOnly() { return !!S.known && can('mockup.approve') && !can('shortlist.view'); }
   function nodeOf(id) { return doc.getElementById(id); }
   function dateOf(iso) { return iso ? String(iso).slice(0, 10) : ''; }
   function stepUrl(no, step) { return (loc.pathname || '/portal/dashboard/') + '?project=' + enc(no) + (step && step !== 'overview' ? '&step=' + enc(step) : ''); }
@@ -720,6 +722,7 @@
   }
   function showcaseHref(no) { return T.showcaseUrl(no, stepUrl(no, 'overview')); }
   function go(no, step) {
+    if (mockupsOnly()) { setView('mockups'); return; }
     if (step === 'showcase' && PROJECT_NO.test(String(no || '')) && showcaseOpen(no)) { T.navigate(showcaseHref(no)); return; }
     try { if (global.history && global.history.pushState) global.history.pushState(null, '', stepUrl(no, step)); } catch { /* the page still opens */ }
     openProject(no, step);
@@ -738,6 +741,7 @@
     });
   }
   function openProject(no, step) {
+    if (mockupsOnly()) { setView('mockups'); return; }
     // Brief is no longer a client step: an old ?step=brief address opens the project at the step it is at (and the address is rewritten).
     if (step === 'brief') {
       step = 'overview';
@@ -929,6 +933,7 @@
     return Promise.resolve();
   }
   function route() {
+    if (mockupsOnly()) { setView('mockups'); return; } // ?project=, ?step=, ?view=, #shortlist ...: all land on Mockups
     var q = new URLSearchParams(loc.search || '');
     if (/^#(shortlist|mockups)\?project=/.test(loc.hash || '')) return; // the hash route of tabs-common opens it
     var no = q.get('project');
@@ -984,6 +989,7 @@
       }
       global.setInterval(function () { if (!doc.hidden) refreshOpen(); }, 30000);
       var first = new URLSearchParams(loc.search || '');
+      if (mockupsOnly()) { global.CyndiMockupsOnly = true; route(); return; }
       if (first.get('project') === null && (!first.get('view') || first.get('view') === 'projects' || first.get('view') === 'dashboard')) { renderProjects(); refreshList(); }
       route();
     });

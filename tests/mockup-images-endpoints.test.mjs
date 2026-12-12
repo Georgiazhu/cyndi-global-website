@@ -173,7 +173,6 @@ test('comment endpoints: viewer and buyer are 403, another company is 404, a tod
     assert.equal((await w.sendBack(ids.p1, who, { round: 1, reason: 'x' }, [png(1)])).status, 403, `${who} cannot return`);
   }
   assert.equal((await w.comment(ids.p1, 'designer', { body: 'x' }, [png(1)]).then((r) => r.status)), 200);
-  assert.equal((await w.sendBack(ids.p1, 'designer', { round: 1, reason: 'x' }, [png(1)])).status, 403, 'a designer comments but does not return');
   assert.equal((await w.comment(ids.p1, 'adminB', { body: 'x' }, [png(1)])).status, 404);
   assert.equal((await w.sendBack(ids.p1, 'adminB', { round: 1, reason: 'x' }, [png(1)])).status, 404);
   assert.equal((await w.comment(ids.p3, 'admin', { body: 'x' }, [png(1)])).status, 409, 'todo: waiting for Cyndi');

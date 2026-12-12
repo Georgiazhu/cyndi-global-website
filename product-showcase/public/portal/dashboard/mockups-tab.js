@@ -16,7 +16,7 @@
  * Phase 3 layout: ONE workspace per project (one product at a time): on the left ONE product list grouped Action needed / Pending Cyndi / Approved / No longer in your selection,
  * the design preview with its set of images in the centre, the decision panel on the right (Approve, Request changes with a comment and pictures,
  * the thread). After Approve or Request changes the workspace moves on to the next pending product. No version compare; waiting states stay greyed.
- * Roles: client_admin approves or returns; client_designer views and comments; client_viewer has no tab.
+ * Roles: the design team (client_designer) and client_admin approve or return; client_viewer has no tab. The design team sees no price, Shortlist or order wording here.
  * No e-mail is sent by anything here (D31): the page says "Cyndi is preparing your designs (N of M ready)" instead.
  */
 (function (global) {
@@ -47,7 +47,7 @@
     T.add(ctx.section, [h('div', { class: 'band' }, [h('h1', { text: 'Mockups' }), intro]), live.el, bar, pending, content]);
     S.ui = { live: live, bar: bar, content: content, pending: pending, projectSel: projectSel, statusSel: statusSel, intro: intro };
     var t = 'One design per product, grouped by project. Review each design and leave comments.';
-    if (S.caps.known && !can('mockup.approve')) t += ' Your company admin approves or returns designs.';
+    if (S.caps.known && !can('mockup.approve')) t += ' Only the design team can approve mockups.';
     intro.textContent = t;
   }
 
@@ -116,7 +116,7 @@
     var shown = S.status ? groups.filter(function (g) { return objs(g.mockups).length || objs(g.removed).length; }) : groups;
     if (!shown.length) {
       if (S.project || S.status) c.appendChild(T.emptyBox('No matching mockups', 'No mockups match these filters.'));
-      else c.appendChild(T.emptyBox('No mockups yet. Mockups start after you confirm a Shortlist.', '', can('shortlist.view') ? h('a', { class: 'tb-link', href: '#shortlist', text: 'Go to Shortlist' }) : null));
+      else c.appendChild(T.emptyBox(can('shortlist.view') ? 'No mockups yet. Mockups start after you confirm a Shortlist.' : 'No mockups to review yet.', '', can('shortlist.view') ? h('a', { class: 'tb-link', href: '#shortlist', text: 'Go to Shortlist' }) : null));
       return;
     }
     shown.forEach(function (g) { c.appendChild(renderProject(g)); });
@@ -133,7 +133,7 @@
       if (S.status !== 'submitted') box.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Show only these', onclick: function () { S.status = 'submitted'; S.ui.statusSel.value = 'submitted'; load(); } }));
     } else {
       box.appendChild(h('b', { text: 'Waiting for approval: ' + count + (count === 1 ? ' design.' : ' designs.') }));
-      box.appendChild(h('span', { text: ' Your company admin approves or returns mockups.' }));
+      box.appendChild(h('span', { text: ' Only the design team can approve mockups.' }));
     }
     T.show(box, true);
   }
@@ -149,13 +149,15 @@
     var summary = h('summary', null, [
       h('h3', { text: p.name || p.projectNo || 'Project' }),
       h('span', { class: 'tb-sub', text: p.projectNo || '' }),
-      p.phase ? h('span', { class: 'tb-chip tb-chip-muted', text: phaseLabel(p.phase) }) : null,
+      p.phase && can('shortlist.view') ? h('span', { class: 'tb-chip tb-chip-muted', text: phaseLabel(p.phase) }) : null,
       live.length ? h('span', { class: 'tb-sub mw-count', text: live.length + (live.length === 1 ? ' product, ' : ' products, ') + approvedN + ' approved, ' + pickedN + ' picked' }) : null
     ]);
     var body = h('div', { class: 'tb-group-body' });
     var link = function (text) { return can('shortlist.view') && PROJECT_NO.test(String(p.projectNo || '')) ? h('a', { class: 'tb-link', href: '#shortlist?project=' + encodeURIComponent(p.projectNo), text: text }) : null; };
     if (g.selectionOpen) {
-      body.appendChild(h('div', { class: 'tb-banner tb-banner-wait' }, [h('span', { text: 'Shortlist reopened. Changes apply when it is confirmed again. ' }), link('Go to Shortlist')]));
+      body.appendChild(h('div', { class: 'tb-banner tb-banner-wait' }, can('shortlist.view')
+        ? [h('span', { text: 'Shortlist reopened. Changes apply when it is confirmed again. ' }), link('Go to Shortlist')]
+        : [h('span', { text: 'This project is being updated. New designs will appear here.' })]));
     }
     if (confirmed || g.selectionOpen) {
       if (p.phase === 'MOCKUP_APPROVED') body.appendChild(h('div', { class: 'tb-banner tb-banner-confirmed', role: 'status', text: 'All designs of this project are approved.' }));
@@ -316,7 +318,9 @@
     if (onPick && !picked && o.id != null) kids.push(h('button', { type: 'button', class: 'btn small mw-pick', text: 'Pick this', onclick: function () { onPick(o); } }));
     return h('div', { class: 'mw-opt' + (picked ? ' mw-opt-on' : ''), 'data-option': String(o.id == null ? '' : o.id) }, kids);
   }
-  var LOCK_TEXT = 'A purchase order exists, so picks and approvals are locked.';
+  var LOCK_TEXT_FULL = 'A purchase order exists, so picks and approvals are locked.';
+  var LOCK_TEXT_TEAM = 'Approvals are closed for this project.'; // the design team is not told about orders
+  function lockText() { return can('shortlist.view') ? LOCK_TEXT_FULL : LOCK_TEXT_TEAM; }
   // May this person pick / approve / undo right now? (the server checks again; an order locks everything)
   function mayDecide(g) {
     var p = g.project || {};
@@ -341,7 +345,7 @@
           h('button', { type: 'button', class: 'btn line small mw-change-btn', text: 'Change', onclick: function () { ws.change = v.id; S.ws[String(p.projectNo || '')] = ws; load(); } }),
           undoButton(g, v, msg)
         ]));
-      } else if (g.orderLocked === true) sum.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
+      } else if (g.orderLocked === true) sum.appendChild(h('p', { class: 'tb-hint mw-locked', text: lockText() }));
       wrap.appendChild(sum);
       wrap.appendChild(msg);
       return wrap;
@@ -350,7 +354,7 @@
       wrap.appendChild(h('p', { class: 'tb-hint', text: 'Pick another option to replace the approved one. The product then goes back to "picked, not approved".' }));
       wrap.appendChild(h('button', { type: 'button', class: 'btn line small', text: 'Keep the approved option', onclick: function () { ws.change = null; load(); } }));
     }
-    if (!mayPick && g.orderLocked === true) wrap.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
+    if (!mayPick && g.orderLocked === true) wrap.appendChild(h('p', { class: 'tb-hint mw-locked', text: lockText() }));
     var onPick = mayPick ? function (o) { pickOption(g, v, o, msg, wrap); } : null;
     var grid = h('div', { class: 'mw-options' }, opts.map(function (o) { return optionCard(v, o, onPick, false); }));
     frameCards(v, opts, grid);
@@ -393,7 +397,7 @@
     paint();
   }
   function lockedOrMessage(r, what) {
-    return r.code === 'ORDER_EXISTS' ? LOCK_TEXT : T.actionMessage(r, what);
+    return r.code === 'ORDER_EXISTS' ? lockText() : T.actionMessage(r, what);
   }
   // "Pick this": selects the option (no approval, no confirm). The product stays open so the person can pick again or approve.
   function pickOption(g, v, o, msg, wrap) {
@@ -438,17 +442,17 @@
     }
     box.appendChild(h('div', { class: 'mw-status' }, [pill(v.status)]));
     if (waitText) box.appendChild(h('p', { class: 'tb-waiting-label', role: 'status', text: waitText }));
-    if (v.linesChanged) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: 'The Shortlist note of this product changed after the design was submitted.' }));
+    if (v.linesChanged) box.appendChild(h('div', { class: 'tb-banner tb-banner-muted', text: (can('shortlist.view') ? 'The Shortlist note of this product' : 'The note of this product') + ' changed after the design was submitted.' }));
     var dec = I.decision(v, { commentUrl: commentUrl, youRequested: true });
     if (dec) box.appendChild(dec);
     box.appendChild(msg);
     if (v.status === 'submitted') {
       if (can('mockup.approve') && canAct) box.appendChild(decisionControls(g, v, showMsg));
       else if (can('mockup.approve')) box.appendChild(h('p', { class: 'tb-hint', text: 'Approving is paused until you confirm your selection again.' }));
-      else if (S.caps.known) box.appendChild(h('p', { class: 'tb-hint', text: 'Waiting for approval by your company admin.' }));
+      else if (S.caps.known) box.appendChild(h('p', { class: 'tb-hint', text: 'Only the design team can approve mockups.' }));
     } else if (v.status === 'approved') {
       var one = objs(v.options).length <= 1;
-      if (g.orderLocked === true) box.appendChild(h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }));
+      if (g.orderLocked === true) box.appendChild(h('p', { class: 'tb-hint mw-locked', text: lockText() }));
       else if (one && mayDecide(g) && (g.selectionConfirmed === true)) box.appendChild(h('div', { class: 'mw-actions' }, [undoButton(g, v, msg)]));
     } else if (v.status === 'void') {
       box.appendChild(h('p', { class: 'tb-hint', text: 'This product is no longer in your selection. The design is kept for reference.' }));
@@ -506,7 +510,7 @@
       });
     });
     return h('div', { class: 'mw-decide' }, [
-      locked ? h('p', { class: 'tb-hint mw-locked', text: LOCK_TEXT }) : null,
+      locked ? h('p', { class: 'tb-hint mw-locked', text: lockText() }) : null,
       several ? h('p', { class: 'tb-hint mw-pickhint', text: lab ? 'Option ' + lab + ' is picked, not approved yet. Approve it, or pick another option on the left. None of these work? Request changes.' : 'Pick one of the options on the left, then approve it. None of these work? Request changes.' }) : null,
       h('div', { class: 'mw-change' }, [T.field(id + 'r', 'To request changes, say what should be different', ta), count, pick.el]),
       h('div', { class: 'footbar' + ' mw-actions' }, [approve, ret]),
@@ -581,7 +585,7 @@
     T.openModal({
       title: lab ? 'Approve option ' + lab : 'Approve ' + (v.productName || 'mockup'), confirmLabel: 'Approve',
       body: h('div', null, [h('p', { text: lab ? 'Approve option ' + lab + ' for ' + name + '? Cyndi will use this design for production.' : 'Approve the design for ' + name + '? Cyndi will use this design for production.' }),
-        h('p', { class: 'tb-hint', text: 'You can still change it until the first purchase order is placed for ' + (p.name || p.projectNo || 'this project') + '.' })]),
+        h('p', { class: 'tb-hint', text: can('shortlist.view') ? 'You can still change it until the first purchase order is placed for ' + (p.name || p.projectNo || 'this project') + '.' : 'You can still change it while approvals are open for ' + (p.name || p.projectNo || 'this project') + '.' })]),
       onConfirm: function () {
         return T.runAction(btns, function () { return T.request('POST', '/api/client/mockups/' + encodeURIComponent(v.id) + '/approve', payload); }).then(function (r) {
           if (r.kind === 'ok') {

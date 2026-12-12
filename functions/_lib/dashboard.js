@@ -318,8 +318,9 @@ export async function loadDashboard(db, user, scope = null) {
   const id = uid(user);
   const caps = scope?.caps || null;
   // Client tier: each section is built only when its own capability is present (a role without shortlist.view
-  // or mockup.view gets an empty project list, not an error).
-  const withProjects = !scope || caps.has('shortlist.view') || caps.has('mockup.view');
+  // gets an empty project list, not an error). The design team (mockup.view only) reads its projects through
+  // GET /api/client/mockups, so it gets nothing here.
+  const withProjects = !scope || caps.has('shortlist.view');
   // The three independent reads (projects, orders, catalogue) run together: fewer sequential D1 round trips.
   const withCatalogue = !scope || caps.has('catalog.view');
   const cataloguePromise = withCatalogue ? showcaseForDashboard(db, id, scope) : Promise.resolve([]);
@@ -427,12 +428,12 @@ export async function loadDashboard(db, user, scope = null) {
     ...(scope ? { capabilities: [...caps].sort() } : {}),
     showcase: pickable,
     ...(withOrders ? { orders } : {}),
-    showcases: [
+    showcases: scope && !caps.has('shortlist.view') ? [] : [
       ['Cyndi Design | Global Onboarding', '74', '04/08/2026'],
       ['Brand Refresh | Holiday Event', '73', '04/02/2026'],
       ['EMEA Client Gifts | Swag', '143', '03/25/2026'],
     ],
-    portals: [
+    portals: scope && !caps.has('shortlist.view') ? [] : [
       'New Hire Kits (/newhire-welcome)',
       'Employee Swag (/employeeswag)',
       'Client Gifts (/clientgifts)',

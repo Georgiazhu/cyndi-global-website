@@ -1,5 +1,5 @@
 // POST /api/client/mockups/:id/unapprove  { round }  — the client takes an approval back ("Undo approval"): approved -> submitted with the pick
-// kept, Gate 2 no longer met. Capability mockup.approve (client_admin only); 409 ORDER_EXISTS once a purchase order exists.
+// kept, Gate 2 no longer met. Capability mockup.approve (design team: client_designer, and client_admin); 409 ORDER_EXISTS once a purchase order exists.
 // Same origin, JSON only, <= 4 KB, rate limited per member.
 import { json } from '../../../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../../../_lib/client-auth.js';

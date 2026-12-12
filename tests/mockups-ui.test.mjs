@@ -12,6 +12,7 @@ const stripComments = (c) => c.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:'
 const PUBLIC = new URL('../product-showcase/public/', import.meta.url);
 const CAPS = {
   admin: ['catalog.view', 'price.view', 'shortlist.view', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve'],
+  // NOT the real design team (see tests/designer-role.test.mjs): a made-up read-only reviewer with Shortlist and mockup.view/comment, no approval.
   designer: ['catalog.view', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
 };
 
@@ -385,7 +386,8 @@ test('Mockups tab, preview mode: no request, no todo and no file in preparation,
   const fresh = await run('?preview=1&role=admin');
   assert.ok(buttonsWithText(fresh.nodes.secMock, /^Approve$/).length, 'a fresh load starts from the sample again');
   const d = await run('?preview=1&role=designer');
-  assert.ok(!buttonsWithText(d.nodes.secMock, /^Approve$|^Return/).length); assert.match(d.nodes.secMock.textContent, /Waiting for approval/);
+  // the design team approves: the decision buttons are there, no price and no Shortlist wording
+  assert.ok(buttonsWithText(d.nodes.secMock, /^Approve$/).length); assert.ok(!/\$|Shortlist/.test(d.nodes.secMock.textContent));
   for (const [state, re] of [['empty', /No mockups yet\. Mockups start/], ['403', /do not have access/], ['404', /Not available yet/], ['501', /Not available yet/], ['error', /Could not load/]]) {
     const s = await run('?preview=1&role=admin&state=' + state);
     assert.match(s.nodes.secMock.textContent, re, state); assert.equal(s.calls.length, 0);
@@ -617,7 +619,7 @@ test('workspace: a designer sees the queue, the preview and the thread but no de
   const d = await portal({ caps: CAPS.designer, groups: [group([card()])] });
   assert.ok(d.section.querySelector('.mw-queue') && d.section.querySelector('.mw-preview') && d.section.querySelector('.mw-panel'));
   assert.ok(!d.btn(/^Approve$|^Request changes$/) && !d.section.querySelector('.mw-decide'));
-  assert.match(d.section.querySelector('.mw-panel').textContent, /Waiting for approval by your company admin\./);
+  assert.match(d.section.querySelector('.mw-panel').textContent, /Only the design team can approve mockups\./);
   assert.ok(d.section.querySelector('.tb-commentbox'), 'a designer may comment');
 });
 test('workspace: no version compare (earlier rounds only as a collapsed read-only list), no e-mail promise, no innerHTML', () => {

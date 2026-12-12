@@ -57,7 +57,8 @@ test('admin: every ORD- order of the project, oldest first, with lines, the thre
 });
 test('without order.view / price.view: status for everyone with project access, lines only with order.view, amounts only with order.view and price.view', async () => {
   const w = await world();
-  for (const who of ['designer', 'viewer', 'shared']) {
+  assert.equal((await get(w, 'designer', w.projectNo)).status, 403, 'the design team has no project orders at all');
+  for (const who of ['viewer', 'shared']) {
     const body = await jsonOf(await get(w, who, w.projectNo));
     assert.deepEqual(body.orders.map((o) => [o.orderNo, o.status]), [['ORD-26-001-01', 'confirmed'], ['ORD-26-001-02', 'shipped']], who);
     assert.deepEqual(body.access, { lines: false, money: false }, who);
@@ -124,8 +125,8 @@ test('order progress label (project list, header): none, one order per stage, se
 });
 test('project list and detail carry orderProgress (status only, no amounts) for every role with project access; a project without orders has none; same statement count', async () => {
   const w = await world();
-  for (const who of ['admin', 'viewer', 'designer']) {
-    const caps = capsForRole({ admin: 'client_admin', viewer: 'client_viewer', designer: 'client_designer' }[who]);
+  for (const who of ['admin', 'viewer']) {
+    const caps = capsForRole({ admin: 'client_admin', viewer: 'client_viewer' }[who]);
     const out = await listClientProjects(w.db, { clientId: CLIENT_A, caps, companyName: 'A' });
     const p = out.projects.find((x) => x.projectNo === w.projectNo);
     assert.deepEqual(p.orderProgress, { label: 'Price accepted \u00b7 1 of 2 orders', orders: 2, active: 2, delivered: 0 }, who);
@@ -164,7 +165,8 @@ test('shipments of a project order: carrier tracking and photos for order.view, 
   assert.equal(sh.status, 'in_transit'); assert.equal(sh.events[0].title, 'Left the factory');
   assert.equal(sh.photos[0].url, '/api/orders/shipment-photo?orderNo=ORD-26-001-02&id=1');
   assert.ok(!JSON.stringify(body).includes('shipments/x.jpg') && !('internalNote' in sh), 'no storage key, no admin field');
-  for (const who of ['designer', 'viewer', 'shared']) {
+  assert.equal((await get(w, 'designer', w.projectNo)).status, 403, 'designer: no project orders, so no shipments');
+  for (const who of ['viewer', 'shared']) {
     const o = (await jsonOf(await get(w, who, w.projectNo))).orders;
     assert.deepEqual(o[1].shipments, [], who);
     assert.deepEqual(o[1].shipment, { count: 1, carrier: 'DHL', status: 'in_transit', statusLabel: 'In transit' }, who + ': carrier and status only');

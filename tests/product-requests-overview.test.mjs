@@ -15,7 +15,7 @@ const ask = (w, who, body) => w.call(cReq.onRequestPost, '/api/client/product-re
 async function world() {
   const w = await selHttpWorld();
   const projB = await w.projectB();
-  assert.equal((await ask(w, 'designer', { projectNo: w.projectNo, productId: 'p7', note: 'for the new hires' })).status, 200);
+  assert.equal((await ask(w, 'admin', { projectNo: w.projectNo, productId: 'p7', note: 'for the new hires' })).status, 200);
   assert.equal((await ask(w, 'admin', { projectNo: w.projectNo, productId: 'p6' })).status, 200);
   w.sqlite.exec("INSERT INTO showcase_products (id, category_id, sku, name, image, colors_json, sizes_json, pricing_json, sort, updated_at, client_id) VALUES ('q2', 'other-cat', 'QQ-02', 'Bottle', '', '[]', '[]', '[]', 2, '2026-01-01', 8)");
   assert.equal((await ask(w, 'adminB', { projectNo: projB, productId: 'q2' })).status, 200);

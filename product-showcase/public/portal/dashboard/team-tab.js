@@ -165,6 +165,9 @@
     if (!state.data) { view.appendChild(h('div', { class: 'info', role: 'alert', text: 'The team list is not available right now.' })); return; }
     var members = state.data.members || [];
     var invites = state.data.invites || [];
+    if (state.data.noDesigner === true) {
+      view.appendChild(h('div', { class: 'info', role: 'status', 'data-no-designer': '1', text: 'You have no designer yet. Mockups can only be approved by a client admin. Add a designer or change a member\'s role to Designer.' }));
+    }
     view.appendChild(h('div', { class: 'section' }, [h('h2', { text: 'Members' }),
       h('div', { class: 'body tight' }, table(['Name', 'Role', 'Status', ''], members.map(memberRow), 'No members yet.'))]));
     view.appendChild(h('div', { class: 'section' }, [h('h2', { text: 'Invite a person' }), h('div', { class: 'body' }, inviteForm())]));

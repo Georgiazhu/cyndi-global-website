@@ -234,7 +234,7 @@ test('return with images: the reason is stored as the decision AND as a "return"
   for (const id of [ids.p1, ids.p3]) { await up(w, id, png(id)); await submitMockup(w.db, { ...asCyndi(), mockupId: id }); }
   await rejects(returnMockup(w.db, { ...asAdminA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: Array.from({ length: 11 }, (_, i) => png(i + 1)), bucket: w.bucket }), 'FILE_LIMIT');
   await rejects(returnMockup(w.db, { ...asAdminA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1), GIF], bucket: w.bucket }), 'UNSUPPORTED_FILE_TYPE');
-  await rejects(returnMockup(w.db, { ...asDesignerA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1)], bucket: w.bucket }), 'NO_CAPABILITY');
+  await rejects(returnMockup(w.db, { ...asViewerA(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1)], bucket: w.bucket }), 'NO_CAPABILITY');
   await rejects(returnMockup(w.db, { ...asAdminB(), mockupId: ids.p1, round: 1, reason: 'Too big', images: [png(1)], bucket: w.bucket }), 'NOT_FOUND');
   assert.equal(rows(w.sqlite, 'SELECT status FROM mockups WHERE id = ?', ids.p1)[0].status, 'submitted');
   assert.equal(count(w.sqlite, 'mockup_comments'), 0); assert.equal(w.bucket.keys().length, 2, 'nothing was stored by the refused returns');

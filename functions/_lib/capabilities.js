@@ -42,11 +42,10 @@ export const ROLE_CAPS = Object.freeze({
   client_admin: Object.freeze([...CAPABILITIES]),
   // Shopping-cart buyer: price and stock, no steps 1-6, no approvals.
   client_buyer: Object.freeze([...BASE, 'price.view', 'inventory.view', 'order.place']),
-  // Designer: browses the project Showcase and edits the draft Shortlist (selection.edit), mockups, comments, assets. Submitting the
-  // Shortlist (selection.confirm) stays with client_admin. No price, no stock.
-  client_designer: Object.freeze([
-    ...BASE, 'catalog.download', 'shortlist.view', 'selection.edit', 'mockup.view', 'mockup.comment', 'asset.upload',
-  ]),
+  // Design team: reviews and decides mockups (view, comment, approve, upload brand assets) and nothing else. No Catalog, no
+  // Showcase, no Shortlist, no projects pages, no price, no stock. A literal list on purpose: a capability added later is never
+  // granted to the designer by accident. client_admin also keeps mockup.approve.
+  client_designer: Object.freeze(['mockup.view', 'mockup.comment', 'mockup.approve', 'asset.upload']),
   // Viewer: only the shortlist (D23: no mockups). No price, no stock.
   client_viewer: Object.freeze([...BASE, 'shortlist.view']),
   // Transitional shared HRT account: exactly what it can do today (browse, price, stock, cart orders,
@@ -108,6 +107,8 @@ export const PLANNED_ENDPOINT_CAPABILITIES = Object.freeze({
   'POST /api/client/projects/:no/assets': 'asset.upload',
   'POST /api/client/mockups/:id/approve': 'mockup.approve',
   'POST /api/client/mockups/:id/return': 'mockup.approve',
+  'POST /api/client/mockups/:id/pick': 'mockup.approve',
+  'POST /api/client/mockups/:id/unapprove': 'mockup.approve',
   'GET /api/client/users': 'users.manage',
   'POST /api/client/users': 'users.manage',
 });

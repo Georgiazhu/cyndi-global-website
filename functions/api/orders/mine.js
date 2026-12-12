@@ -59,8 +59,9 @@ export async function onRequestGet({ request, env }) {
   }
   const orders = list.map((r) => {
     const type = orderType(r.order_no);
-    // Showcase amounts follow price.view; the retail shop order is the customer's own purchase.
-    const showAmount = type !== 'SC' || (ctx && hasPrice(ctx.caps));
+    // Amounts follow price.view for every company member (the design team never gets one, not even for a shop order of its own);
+    // a signed-in customer who is not a member keeps the amounts of their own retail shop orders.
+    const showAmount = ctx ? hasPrice(ctx.caps) : type !== 'SC';
     return {
       orderNo: r.order_no,
       type,

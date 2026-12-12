@@ -19,7 +19,7 @@ export const priceOnly = (caps, fields) => (hasPrice(caps) ? fields : {});
 export const stockOnly = (caps, fields) => (hasStock(caps) ? fields : {});
 
 // Price keys of an order line snapshot (items_json): left out for a role without price.view.
-export const LINE_PRICE_KEYS = Object.freeze(['unitPrice', 'lineTotal', 'currency']);
+export const LINE_PRICE_KEYS = Object.freeze(['unitPrice', 'lineTotal', 'currency', 'price']); // 'price' is the retail shop line snapshot
 export function withoutLinePrices(item) {
   if (!item || typeof item !== 'object' || Array.isArray(item)) return item;
   const out = { ...item };

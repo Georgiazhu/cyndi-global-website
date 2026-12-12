@@ -17,8 +17,10 @@
 (function () {
   'use strict';
   var NAV_ITEMS = [
-    { key: 'catalog', label: 'Catalog', any: [] },
+    { key: 'catalog', label: 'Catalog', any: ['catalog.view'] },
     { key: 'projects', label: 'Projects', any: ['shortlist.view'] },
+    // The design team's only screen: shown to an approver who has no Projects (the design team); the other roles reach Mockups through a project.
+    { key: 'mockups', label: 'Mockups', any: ['mockup.approve'], without: ['shortlist.view'] },
     { key: 'requisitions', label: 'Requisitions', any: ['redemption.manage', 'delivery.plan'] },
     { key: 'inventory', label: 'Inventory', any: ['inventory.view'] },
     { key: 'team', label: 'Team', any: ['users.manage'] },
@@ -27,6 +29,7 @@
   var MENU_ITEMS = [];
   var TABS = {
     projects: ['shortlist.view'],
+    mockups: ['mockup.approve'],
     requisitions: ['redemption.manage', 'delivery.plan'],
     inventory: ['inventory.view'],
     team: ['users.manage'],
@@ -57,10 +60,15 @@
         document.body.insertBefore(bar, document.body.firstChild);
       }
       var firstVisible = null;
+      // Design team: approves mockups and has no Projects. Its only screen is Mockups (index.html setView, project-views.js route()).
+      var mockupsOnly = has(caps, ['mockup.approve']) && !has(caps, ['shortlist.view']);
+      if (typeof window !== 'undefined') window.CyndiMockupsOnly = mockupsOnly;
+      var cat = document.querySelector('.mainnav [data-nav="catalog"]');
+      if (cat && !has(caps, ['catalog.view'])) { cat.classList.add('hidden'); cat.setAttribute('aria-hidden', 'true'); cat.setAttribute('tabindex', '-1'); }
       Object.keys(TABS).forEach(function (view) {
         var btn = document.querySelector('.mainnav [data-view="' + view + '"]');
         if (!btn) return;
-        if (has(caps, TABS[view])) {
+        if (has(caps, TABS[view]) && !(view === 'mockups' && !mockupsOnly)) {
           btn.classList.remove('hidden');
           btn.removeAttribute('aria-hidden');
           btn.disabled = false;

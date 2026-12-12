@@ -32,7 +32,6 @@ const proj = (no, title, kind, caps, extra = {}) => {
 const KINDS = [['PRJ-26-001', 'Kit one', 'pick'], ['PRJ-26-002', 'Kit two', 'wait'], ['PRJ-26-003', 'Kit three', 'review'], ['PRJ-26-004', 'Kit four', 'done'], ['PRJ-26-005', 'Kit five', 'prep']];
 const ADMIN = capsForRole('client_admin');
 const VIEWER = capsForRole('client_viewer');
-const DESIGNER = capsForRole('client_designer');
 const listOf = (caps) => {
   const projects = KINDS.map(([no, t, k]) => proj(no, t, k, caps));
   return { projects, tasks: projects.flatMap((p) => projectTasks(p)), truncated: false };
@@ -861,7 +860,7 @@ test('New order drawer without price.view: quantities and pieces only, no tier, 
   assert.match(texts(dr), /This order: 30 pieces/);
   assert.doesNotMatch(texts(dr), /\$|Estimate|Quantity prices/);
 });
-test('Mark as completed sits in the project header next to the status pill: client admin with a live order only; hidden for designer/viewer, with no order, when completed', async () => {
+test('Mark as completed sits in the project header next to the status pill: client admin with a live order only; hidden for the viewer, with no order, when completed', async () => {
   const side = (ctx) => allNodes(ctx.header).filter((n) => n.hasClass('ps-head-side'))[0];
   const shown = await orderPage(ADMIN, BATCHES());
   const btn = buttonsWithText(shown.header, /Mark as completed/);
@@ -871,7 +870,6 @@ test('Mark as completed sits in the project header next to the status pill: clie
   assert.ok(allNodes(btn[0]).some((n) => n.hasClass('ps-check')), 'check icon');
   assert.equal(buttonsWithText(shown.project, /Mark (project )?as completed/).length, 0);
   const none = (ctx) => assert.equal(buttonsWithText(ctx.header, /Mark (project )?as completed/).length, 0);
-  none(await orderPage(DESIGNER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } })));
   none(await orderPage(VIEWER, BATCHES({ ordering: { phase: 'ORDER_CONFIRMED', completed: false, canOrder: false, canComplete: false } })));
   none(await orderPage(ADMIN, ORDERS({ orders: [], ordering: { ...BATCHES().ordering, canComplete: false } })));
   none(await orderPage(ADMIN, BATCHES({ ordering: { phase: 'COMPLETED', completed: true, canOrder: false, canComplete: false, products: PRODUCTS } })));
@@ -1062,10 +1060,10 @@ test('price states: a final price ready asks the client admin to accept (dialog 
   assert.equal(area.attrs.maxlength, '600');
   area.value = 'Shipping looks high'; click(send); await flush();
   assert.deepEqual(posts(ctx2).map((c) => c.body), [{ action: 'questionPrice', projectNo: 'PRJ-26-004', orderNo: 'ORD-26-004-02', offerId: 7, reason: 'Shipping looks high' }]);
-  // a designer: state text only, no amounts of the offer, no buttons
+  // a viewer: state text only, no amounts of the offer, no buttons
   const slim = PRICED('offered', { quote: { stateLabel: 'Final price ready', estimate: true, offerId: 7, version: 2 } });
   slim.access = { lines: true, money: false }; for (const o of slim.orders) delete o.totals;
-  const d = await orderPage(DESIGNER, slim);
+  const d = await orderPage(VIEWER, slim);
   await openFirst(d);
   assert.match(texts(cards(d)[0]), /Final price ready, waiting for your company admin\./);
   assert.equal(buttonsWithText(cards(d)[0], /Accept final price|Question the price/).length, 0);
@@ -1199,4 +1197,31 @@ test('order cards: "View in Inventory" shows with a receipt and inventory.view; 
   const ctx2 = await receiptCtx(noInv, ['partly', 'received']);
   assert.equal(tagsOf(ctx2.project).length, 2, 'the tag stays');
   assert.equal(linksOf(ctx2.project).length, 0, 'no inventory.view, no link');
+});
+
+// ---- the design team (approves mockups, no Projects): one screen ------------------------------------------------------------------
+const DESIGN = capsForRole('client_designer');
+test('design team: every address (?project, ?step, ?view, #shortlist, none) lands on the Mockups screen and no project, list, order or stock request is made', async () => {
+  for (const [search, hash] of [['', ''], ['?project=PRJ-26-001&step=showcase', ''], ['?project=PRJ-26-003&step=mockups', ''], ['?view=inventory', ''], ['?view=team', ''], ['?view=requisitions', ''],
+    ['?view=tab-shortlist', ''], ['?step=showcase', ''], ['?view=purchase-orders&order=ORD-26-001-01', ''], ['', '#shortlist?project=PRJ-26-001']]) {
+    const ctx = await page({ caps: DESIGN, search, hash });
+    assert.ok(ctx.views.length > 0, `${search}${hash}: a screen is opened`);
+    assert.ok(ctx.views.every((v) => v[0] === 'mockups' && v[1] === null), `${search}${hash}: ${JSON.stringify(ctx.views)}`);
+    assert.deepEqual(ctx.fetches(), [], `${search}${hash}: nothing is fetched by the project pages`);
+    assert.equal(ctx.sandbox.CyndiMockupsOnly, true);
+  }
+  // opening a project, a step or a legacy order link by script does the same
+  const ctx = await page({ caps: DESIGN });
+  ctx.views.length = 0;
+  ctx.P.openProject('PRJ-26-003', 'order'); ctx.P.go('PRJ-26-001', 'showcase'); ctx.P.legacyOrderLink('ORD-26-003-01');
+  assert.ok(ctx.views.every((v) => v[0] === 'mockups' || v[0] === 'projects'), JSON.stringify(ctx.views));
+  assert.ok(!ctx.views.some((v) => v[0] === 'project'), 'the project page is never mounted');
+  assert.deepEqual(ctx.fetches(), []);
+});
+test('everyone else is unchanged: a client admin and a viewer still open their project pages (the Mockups-only mode is for approvers without Projects)', async () => {
+  for (const caps of [ADMIN, VIEWER]) {
+    const ctx = await page({ caps, search: '?project=PRJ-26-003' });
+    assert.equal(ctx.views[0][0], 'project');
+    assert.notEqual(ctx.sandbox.CyndiMockupsOnly, true);
+  }
 });

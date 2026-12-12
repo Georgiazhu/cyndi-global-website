@@ -1,6 +1,6 @@
 // POST /api/client/mockups/:id/pick  { round, optionId, contentHash? }  — the client SELECTS one design option ("Pick this"). A pick is not an
 // approval: the mockup stays submitted (Action needed) and the pick can be changed any number of times. On an approved mockup it takes the
-// approval back and picks the new option (Gate 2 no longer met). Capability mockup.approve (client_admin only); 409 ORDER_EXISTS once a
+// approval back and picks the new option (Gate 2 no longer met). Capability mockup.approve (design team: client_designer, and client_admin); 409 ORDER_EXISTS once a
 // purchase order exists. Same origin, JSON only, <= 4 KB, rate limited per member.
 import { json } from '../../../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../../../_lib/client-auth.js';

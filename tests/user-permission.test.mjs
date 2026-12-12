@@ -71,17 +71,17 @@ async function status(env, cookie, cap) {
 // ---------------------------------------------------------------------------------------------
 // An independent copy of the matrix in user-permission-design.md §2.2 (client columns only).
 const MATRIX = {
-  'catalog.view': ['client_admin', 'client_buyer', 'client_designer', 'client_viewer', 'client_shared'],
-  'catalog.download': ['client_admin', 'client_designer'],
+  'catalog.view': ['client_admin', 'client_buyer', 'client_viewer', 'client_shared'],
+  'catalog.download': ['client_admin'],
   'price.view': ['client_admin', 'client_buyer', 'client_shared'],
   'inventory.view': ['client_admin', 'client_buyer', 'client_shared'],
-  'shortlist.view': ['client_admin', 'client_designer', 'client_viewer', 'client_shared'],
-  'selection.edit': ['client_admin', 'client_designer'],
+  'shortlist.view': ['client_admin', 'client_viewer', 'client_shared'],
+  'selection.edit': ['client_admin'],
   'selection.confirm': ['client_admin'],
   'mockup.view': ['client_admin', 'client_designer'],
   'mockup.comment': ['client_admin', 'client_designer'],
   'asset.upload': ['client_admin', 'client_designer'],
-  'mockup.approve': ['client_admin'],
+  'mockup.approve': ['client_admin', 'client_designer'],
   'order.view': ['client_admin'],
   'order.place': ['client_admin', 'client_buyer', 'client_shared'],
   'order.confirm': ['client_admin'],
@@ -106,7 +106,10 @@ test('capabilities: exactly 19, five roles, the role table equals the spec matri
 test('capabilities: T21 gating facts (mockup.view only admin + designer, shortlist.view adds viewer and the shared account), price/stock rules', () => {
   const has = (role, cap) => capsForRole(role).has(cap);
   assert.deepEqual(ROLES.filter((r) => has(r, 'mockup.view')).sort(), ['client_admin', 'client_designer']);
-  assert.deepEqual(ROLES.filter((r) => has(r, 'shortlist.view')).sort(), ['client_admin', 'client_designer', 'client_shared', 'client_viewer']);
+  assert.deepEqual(ROLES.filter((r) => has(r, 'shortlist.view')).sort(), ['client_admin', 'client_shared', 'client_viewer']);
+  // The design team: mockups (view, comment, approve) and brand assets, nothing else.
+  assert.deepEqual([...capsForRole('client_designer')].sort(), ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.view']);
+  assert.deepEqual(ROLES.filter((r) => has(r, 'mockup.approve')).sort(), ['client_admin', 'client_designer']);
   for (const role of ['client_viewer', 'client_designer']) {
     assert.equal(has(role, 'price.view'), false, `${role}: no price`);
     assert.equal(has(role, 'inventory.view'), false, `${role}: no stock`);
@@ -140,7 +143,7 @@ test('capabilities: invitations can never grant client_shared; planned endpoints
   // Tabs shown for each role follow the capabilities (spec §6.4): viewer sees Projects + Shortlist only.
   const tabsOf = (role) => Object.entries(TAB_CAPABILITIES).filter(([, caps]) => caps.some((c) => capsForRole(role).has(c))).map(([t]) => t);
   assert.deepEqual(tabsOf('client_viewer'), ['projects', 'shortlist']);
-  assert.deepEqual(tabsOf('client_designer'), ['projects', 'shortlist', 'mockups']);
+  assert.deepEqual(tabsOf('client_designer'), ['mockups']);
   assert.ok(tabsOf('client_admin').includes('team'));
   assert.ok(!tabsOf('client_buyer').includes('shortlist') && tabsOf('client_buyer').includes('inventory'));
   assert.ok(tabsOf('client_shared').includes('shortlist') && !tabsOf('client_shared').includes('mockups'));
@@ -181,7 +184,7 @@ test('requireClientCapability: no cookie, junk cookie, forged signature -> 401; 
   const { env } = await world();
   assert.equal(await status(env, undefined, 'catalog.view'), '401 UNAUTHENTICATED');
   assert.equal(await status(env, 'customer_session=garbage', 'catalog.view'), '401 UNAUTHENTICATED');
-  const good = await customerCookie(env, 7);
+  const good = await customerCookie(env, 6);
   const forged = good.replace(/\.[^.]+$/, '.AAAA');
   assert.equal(await status(env, forged, 'catalog.view'), '401 UNAUTHENTICATED');
   assert.equal(await status(env, good, 'catalog.view'), 200);
@@ -312,14 +315,14 @@ test('GET /api/client/me: role, capability list, company; the list equals the ta
     assert.doesNotMatch(JSON.stringify(body).replace('mustChangePassword', ''), /password|hash|salt|token|secret/i, 'no credential field');
   }
 });
-test('GET /api/client/me: viewer has shortlist but no price/stock/mockup; designer has mockup but cannot approve; shared shows its expiry', async () => {
+test('GET /api/client/me: viewer has shortlist but no price/stock/mockup; designer has exactly the mockup capabilities (view, comment, approve) and asset upload; shared shows its expiry', async () => {
   const { env } = await world();
   const get = async (name) => (await meGet(ctxOf(env, '/api/client/me', await customerCookie(env, MEMBERS[name][0])))).json();
   const viewer = await get('viewer');
   assert.ok(viewer.capabilities.includes('shortlist.view'));
   for (const c of ['price.view', 'inventory.view', 'mockup.view', 'order.place']) assert.ok(!viewer.capabilities.includes(c), c);
   const designer = await get('designer');
-  assert.ok(designer.capabilities.includes('mockup.view') && !designer.capabilities.includes('mockup.approve'));
+  assert.deepEqual([...designer.capabilities].sort(), ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.view']);
   const shared = await get('shared');
   assert.ok(!shared.capabilities.includes('users.manage'));
   assert.equal(shared.shared, true);
@@ -1049,10 +1052,14 @@ test('T4: what a viewer / designer does see: the catalogue without price keys, n
   const d = await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies.designer }));
   assert.equal('orders' in d, false);
   assert.equal('inventory' in d, false);
-  assert.deepEqual(d.projects.find((p) => p.id === 'PRJ-26-001').shortlist, [['Hoodie', 'HD-01', null, '']]);
-  assert.equal('orderCount' in d.projects[0], false);
-  assert.ok(d.projects.find((p) => p.id === 'PRJ-26-001').mockups.length === 1, 'the designer has mockup.view');
+  // The design team gets no project, catalogue, order or demo list from the dashboard: it works in the Mockups screen only.
+  assert.deepEqual(d.projects, []);
+  assert.deepEqual(d.showcase, []);
+  assert.deepEqual(d.showcases, []);
+  assert.deepEqual(d.portals, []);
+  assert.deepEqual(d.capabilities, ['asset.upload', 'mockup.approve', 'mockup.comment', 'mockup.view']);
   const v = await jsonOf(await callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies.viewer }));
+  assert.deepEqual(v.projects.find((p) => p.id === 'PRJ-26-001').shortlist, [['Hoodie', 'HD-01', null, '']], 'a viewer sees the shortlist with the price slot empty');
   assert.deepEqual(v.projects.find((p) => p.id === 'PRJ-26-001').mockups, [], 'D23: the viewer gets no mockups');
   assert.deepEqual(Object.keys(v.showcase[0]).sort(), ['category', 'colors', 'id', 'image', 'name', 'sizes', 'sku']);
   const admin = await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies.admin }));
@@ -1413,7 +1420,8 @@ test('dashboard: every member of the client sees the same projects; actions need
   const w = await p2World();
   const dash = (name) => callOf(dashGet, w.env)('/api/portal/dashboard/', { cookie: w.cookies[name] });
   const post = (name, body) => callOf(dashPost, w.env)('/api/portal/dashboard/', { cookie: w.cookies[name], method: 'POST', body });
-  for (const name of ['admin', 'designer', 'viewer']) assert.deepEqual((await jsonOf(await dash(name))).projects.map((p) => p.id).sort(), ['PRJ-26-001', 'PRJ-26-003'], name);
+  for (const name of ['admin', 'viewer']) assert.deepEqual((await jsonOf(await dash(name))).projects.map((p) => p.id).sort(), ['PRJ-26-001', 'PRJ-26-003'], name);
+  assert.deepEqual((await jsonOf(await dash('designer'))).projects, [], 'the design team gets its projects from the Mockups screen only');
   assert.equal((await dash('buyer')).status, 200, 'no shortlist.view: still signed in, empty project list');
   assert.deepEqual((await jsonOf(await dash('buyer'))).projects, []);
   assert.deepEqual((await jsonOf(await dash('shared'))).projects.map((p) => p.id).sort(), ['PRJ-26-001', 'PRJ-26-003'], 'client_shared sees the company projects');
@@ -2515,7 +2523,8 @@ test('pages (P3): admin Users page (replaces Customers and Client users): nav li
   assert.match(dash, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
   assert.match(dash, /<section class="view" id="view-team"/);
   assert.match(dash, /<script src="\/portal\/dashboard\/team-tab\.js(\?v=\w+)?"><\/script>/);
-  assert.doesNotMatch(dash, /data-view="shortlist"|data-view="mockups"/, 'the Shortlist and Mockups tabs are not part of P3');
+  assert.doesNotMatch(dash, /data-view="shortlist"/, 'the Shortlist tab is not part of P3');
+  assert.match(dash, /<button data-view="mockups" class="hidden">Mockups<\/button>/, 'the Mockups nav item exists for the design team only and is hidden by default');
   const team = src(`${PUBLIC_DIR}/portal/dashboard/team-tab.js`);
   assert.match(team, /caps\.indexOf\('users\.manage'\) === -1\) return;/, 'shown only with users.manage');
   for (const needle of ["'/api/client/users'", "'/api/client/users/history'", "action: 'setRole'", "action: 'setStatus'", "action: 'resetAccess'", "action: 'resendInvite'", "action: 'revokeInvite'", "action: 'invite'", 'Keep at least one administrator', 'LAST_ADMIN']) {

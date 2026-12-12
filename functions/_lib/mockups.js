@@ -562,6 +562,10 @@ export async function listMockups(db, args) {
   const sheets = new Map();
   for (const r of sheetRows) sheets.set(r.project_no, r);
   const views = new Map(viewList.map((v) => [v.id, v]));
+  // The design team (a client caller without shortlist.view) is not told how far the order side is: only the two phases the
+  // Mockups screen works with are returned, every later one is blanked.
+  const designerMode = !who.admin && !capsOf(args?.caps).has('shortlist.view');
+  const phaseFor = (phase) => (!designerMode || phase === 'SELECTION_CONFIRMED' || phase === 'MOCKUP_APPROVED' ? phase : '');
   const groups = shown.map((p) => {
     const mine = rows.filter((r) => r.project_no === p.project_no);
     const live = mine.filter((r) => r.status !== 'void');
@@ -574,13 +578,15 @@ export async function listMockups(db, args) {
       if (filter !== 'void') removed = [];
     }
     return {
-      project: { projectNo: p.project_no, name: p.title, phase: p.phase, ...(who.admin ? { clientId: Number(p.client_id) } : {}) },
+      project: { projectNo: p.project_no, name: p.title, phase: phaseFor(p.phase), ...(who.admin ? { clientId: Number(p.client_id) } : {}) },
       selectionStatus: sheet ? sheet.status : 'none',
       selectionConfirmed: !!sheet && sheet.status === 'confirmed',
       // the client reopened a selection that was confirmed once (a first draft has revision 1): Gate 1 is closed
       selectionOpen: !!sheet && sheet.status === 'draft' && Number(sheet.revision) > 1,
       progress: {
-        ready: live.filter((r) => ['submitted', 'approved', 'returned'].includes(r.status)).length, total: live.length,
+        ready: live.filter((r) => ['submitted', 'approved', 'returned'].includes(r.status)).length,
+        // the design team gets the count under a name that cannot be read as an amount (no key of its payload looks like a price)
+        [designerMode ? 'designs' : 'total']: live.length,
         approved: live.filter((r) => r.status === 'approved').length,
         picked: live.filter((r) => r.status === 'submitted' && r.picked_option_id != null).length,
       },
@@ -1099,7 +1105,7 @@ const gate2BackStatements = (db, { projectNo, clientId, revision, hash, now, act
     before: { phase: 'MOCKUP_APPROVED' }, after: { phase: 'SELECTION_CONFIRMED' },
   }, 'changes() > 0'),
 ];
-/** Shared checks of pick and unapprove: a client_admin, a live mockup that is submitted or approved, bound to the confirmed selection, the round the person saw. */
+/** Shared checks of pick and unapprove: a member holding mockup.approve, a live mockup that is submitted or approved, bound to the confirmed selection, the round the person saw. */
 async function loadForPick(db, args, statuses) {
   actorOf(args?.actor, ['client_user']);
   needCap(args?.caps, 'mockup.approve');
@@ -1127,7 +1133,7 @@ async function pickFailure(db, e, mockupId, clientId, round, before) {
   return fail('CONFLICT', 'The design changed at the same moment, please reload');
 }
 /**
- * client_admin (capability mockup.approve) PICKS one option of one mockup ("Pick this"). A pick is not an approval: the mockup stays
+ * A member with mockup.approve (client_designer or client_admin) PICKS one option of one mockup ("Pick this"). A pick is not an approval: the mockup stays
  * `submitted` (Action needed) with picked_option_id, and the pick can be changed any number of times. Called on an APPROVED mockup it
  * takes the approval back and picks the new option (status back to submitted, Gate 2 no longer met, the project leaves
  * MOCKUP_APPROVED), so a "Change" before an order needs no extra step. Locked (409 ORDER_EXISTS) once a purchase order exists.
@@ -1175,7 +1181,7 @@ export async function pickMockup(db, args) {
   };
 }
 /**
- * client_admin (capability mockup.approve) APPROVES the product's design with the option already picked: submitted -> approved, bound to
+ * A member with mockup.approve (client_designer or client_admin) APPROVES the product's design with the option already picked: submitted -> approved, bound to
  * its round and content_hash and to the CURRENT confirmed selection. Needs a pick (409 OPTION_REQUIRED) unless the round has exactly one
  * option (that one is used) or none (a design made before options existed). `optionId`, when sent, must be the stored pick
  * (409 STALE_VERSION otherwise). In the same batch Gate 2 is recomputed: when this was the last live mockup to approve, the project goes
@@ -1235,7 +1241,7 @@ export async function approveMockup(db, args) {
   };
 }
 /**
- * client_admin (capability mockup.approve) takes an approval back ("Undo approval", or "Change" and then another pick): approved ->
+ * A member with mockup.approve (client_designer or client_admin) takes an approval back ("Undo approval", or "Change" and then another pick): approved ->
  * submitted with the pick kept, so the product is "picked, not approved" again and Gate 2 is no longer met (the project leaves
  * MOCKUP_APPROVED in the same batch). Only while the project has no live purchase order (409 ORDER_EXISTS).
  */
@@ -1265,7 +1271,7 @@ export async function unapproveMockup(db, args) {
     project: { projectNo: m.project_no, phase: project?.phase }, gate2: { ok: false },
   };
 }
-/** client_admin returns ONE mockup with a required reason (<= 600 characters): submitted -> returned; back on Cyndi's to do list. */
+/** A member with mockup.approve returns ONE mockup with a required reason (<= 600 characters): submitted -> returned; back on Cyndi's to do list. */
 export async function returnMockup(db, args) {
   await prep(db);
   const reason = text(args?.reason, 'reason', MOCKUP_LIMITS.REASON, { newline: true, required: true });

@@ -24,21 +24,21 @@ const post = (w, who, body) => w.call(cReq.onRequestPost, '/api/client/product-r
 const adminList = (w, no = w.projectNo, who = 'cyndi') => w.call(aList.onRequestGet, `/api/admin/projects/${no}/product-requests`, { cookie: w.cookies[who], params: { projectNo: no } });
 const resolve = (w, id, action, no = w.projectNo, who = 'cyndi') => w.call(aOne.onRequestPost, `/api/admin/projects/${no}/product-requests/${id}`, {
   cookie: w.cookies[who], method: 'POST', params: { projectNo: no, id: String(id) }, body: { action } });
-test('capability: only selection.edit (client_admin, client_designer) may list or ask; everybody else 403, no session 401', async () => {
+test('capability: only selection.edit (client_admin) may list or ask; the design team is refused too; everybody else 403, no session 401', async () => {
   const w = await selHttpWorld();
-  for (const who of ['admin', 'designer']) assert.equal((await get(w, who)).status, 200, who);
-  for (const who of ['viewer', 'buyer', 'shared', 'signup']) {
+  for (const who of ['admin']) assert.equal((await get(w, who)).status, 200, who);
+  for (const who of ['designer', 'viewer', 'buyer', 'shared', 'signup']) {
     assert.equal((await get(w, who)).status, 403, who);
     assert.equal((await post(w, who, { projectNo: w.projectNo, productId: 'p7' })).status, 403, who);
   }
   assert.equal((await get(w, 'nobody')).status, 401);
   assert.equal(count(w.sqlite, 'project_product_requests'), 0);
-  for (const [who, caps] of Object.entries(ROLE_CAPS)) assert.equal(caps.includes('selection.edit'), ['client_admin', 'client_designer'].includes(who), who);
+  for (const [who, caps] of Object.entries(ROLE_CAPS)) assert.equal(caps.includes('selection.edit'), ['client_admin'].includes(who), who);
   assert.equal(PLANNED_ENDPOINT_CAPABILITIES['POST /api/client/product-requests'], 'selection.edit');
 });
 test('asking: a visible catalogue product for an open project of the own company; the list, the client view and the activity show it; a duplicate is refused', async () => {
   const w = await selHttpWorld();
-  const first = await post(w, 'designer', { projectNo: w.projectNo, productId: 'p7', note: '  for the new hires ' });
+  const first = await post(w, 'admin', { projectNo: w.projectNo, productId: 'p7', note: '  for the new hires ' });
   assert.equal(first.status, 200);
   const row = w.sqlite.prepare('SELECT * FROM project_product_requests').get();
   assert.equal(row.status, 'pending'); assert.equal(row.client_id, 7); assert.equal(row.note, 'for the new hires'); assert.equal(row.product_name, 'Mug');
@@ -85,7 +85,7 @@ test('refusals: another company\'s project or product, an unknown or hidden prod
 test('Cyndi: the list shows the request, "add" puts the product on the project\'s Showcase list and closes it, "dismiss" closes it; handled twice is 409; clients get 401', async () => {
   const w = await selHttpWorld();
   await post(w, 'admin', { projectNo: w.projectNo, productId: 'p7', note: 'mugs please' });
-  await post(w, 'designer', { projectNo: w.projectNo, productId: 'p6' });
+  await post(w, 'admin', { projectNo: w.projectNo, productId: 'p6' });
   assert.equal((await adminList(w, w.projectNo, 'admin')).status, 401, 'a customer cookie is not an admin');
   assert.equal((await resolve(w, 1, 'add', w.projectNo, 'admin')).status, 401);
   const l = await jsonOf(await adminList(w));

@@ -90,6 +90,11 @@ export async function onRequestGet({ request, env }) {
 
   let notes = row.notes;
   let caps = null;
+  if (type === 'SW') {
+    // A company member without price.view (the design team) gets no amounts, also for a retail shop order. Anyone else is unchanged.
+    const member = await clientContextOrNull(request, env);
+    if (member && !hasPrice(member.caps)) caps = member.caps;
+  }
   if (type === 'SC') {
     // Company members only (a public sign-up has no membership and sees a plain 404); the client comes from
     // the membership row. A row without a client_id (not backfilled yet) is visible to nobody here.

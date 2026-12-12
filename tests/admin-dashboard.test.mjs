@@ -59,7 +59,7 @@ async function world() {
   await ensureMockupSchema(w.db); // the 0022 columns (mockup_comments.kind) the fixture does not apply
   w.p = {};
   w.p.requests = w.projectNo; // published list, picking
-  const ask = await w.call(cReq.onRequestPost, '/api/client/product-requests', { cookie: w.cookies.designer, method: 'POST', body: { projectNo: w.projectNo, productId: 'p7', note: 'for the new hires' } });
+  const ask = await w.call(cReq.onRequestPost, '/api/client/product-requests', { cookie: w.cookies.admin, method: 'POST', body: { projectNo: w.projectNo, productId: 'p7', note: 'for the new hires' } });
   assert.equal(ask.status, 200, JSON.stringify(await jsonOf(ask)));
   w.p.noShowcase = await mk(w, 'No list yet', { showcase: false });
   w.p.todo = await confirmed(w, 'Todo kit');

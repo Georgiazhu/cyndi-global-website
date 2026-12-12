@@ -66,16 +66,18 @@ test('list: the caller\'s company only, every project with five steps, waiting o
   assert.ok(p[w.review].badge.text && p[w.review].stage);
   assert.deepEqual(body.tasks.map((t) => [t.type, t.projectNo]).sort(), [['confirm_shortlist', w.draft], ['pick', w.projectNo], ['review_mockups', w.review]].sort());
 });
-test('list: a role sees its own tasks (designer: pick only, no approvals), the viewer none; no price or stock key anywhere', async () => {
+test('list: a role sees its own tasks (the design team has no project list at all: 403), the viewer none; no price or stock key anywhere', async () => {
   const w = await world();
-  const designer = await jsonOf(await list(w, 'designer'));
-  assert.deepEqual(designer.tasks.map((t) => t.type).sort(), ['pick'], 'only the Showcase project, the Shortlist and mockups need the admin');
-  assert.ok(byNo(designer)[w.review].mockups, 'the designer has mockup.view');
+  const designer = await list(w, 'designer');
+  assert.equal(designer.status, 403, 'the design team works in the Mockups screen only');
+  assert.equal((await jsonOf(designer)).code, 'NO_CAPABILITY');
+  const shared = await jsonOf(await list(w, 'shared'));
+  assert.deepEqual(shared.tasks, [], 'the shared account has no selection.edit: no task');
   const viewer = await jsonOf(await list(w, 'viewer'));
   assert.deepEqual(viewer.tasks, []);
   assert.equal(byNo(viewer)[w.review].mockups, undefined, 'no mockup counts without mockup.view');
   assert.equal(byNo(viewer)[w.review].steps[2].state, 'current', 'but the status is visible');
-  for (const who of ['admin', 'designer', 'viewer', 'shared']) {
+  for (const who of ['admin', 'viewer', 'shared']) {
     const body = await jsonOf(await list(w, who));
     assert.deepEqual([...keysOf(body)].filter((k) => PRICE_KEY_RE.test(k) || STOCK_KEY_RE.test(k)), [], `${who}: no price or stock key`);
   }
@@ -150,8 +152,9 @@ test('detail: the activity of priced actions is left out without price.view and 
 });
 test('mockup counts of the detail follow mockup.view', async () => {
   const w = await world();
-  const d = await jsonOf(await one(w, 'designer', w.review));
+  const d = await jsonOf(await one(w, 'admin', w.review));
   assert.deepEqual(d.project.mockups, { submitted: 1, withCyndi: 1, approved: 0, picked: 0 });
+  assert.equal((await one(w, 'designer', w.review)).status, 403, 'the design team has no project page');
   const v = await jsonOf(await one(w, 'viewer', w.review));
   assert.equal(v.project.mockups, undefined);
   assert.equal(v.project.steps[2].state, 'current');

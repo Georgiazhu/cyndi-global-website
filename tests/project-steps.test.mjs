@@ -114,19 +114,21 @@ test('steps: progress counts done steps plus half for the current one', () => {
   assert.equal(projectSteps(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN).progress, 3.5);
   assert.equal(projectSteps(facts({ phase: 'COMPLETED', status: 'completed' }), ADMIN).progress, 4);
 });
-test('steps: roles - the same state, but canAct and the reason follow the capability (designer edits, only the admin submits)', () => {
+test('steps: roles - the same state, but canAct and the reason follow the capability (the design team only decides mockups, only the admin submits)', () => {
   const pick = facts({ showcase: published });
   const shortlist = facts({ phase: 'SHOWCASE', showcase: published, sheet: draft() });
   const mockups = facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 1 } });
   const order = facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } });
   const act = (f, caps) => projectSteps(f, caps).nextAction;
   assert.equal(act(pick, ADMIN).canAct, true);
-  assert.equal(act(pick, DESIGNER).canAct, true, 'designer: selection.edit');
+  assert.equal(act(pick, DESIGNER).canAct, false, 'designer: no selection.edit');
   assert.equal(act(pick, VIEWER).canAct, false);
-  assert.match(act(shortlist, DESIGNER).reason, /Only your company admin can submit the Shortlist/);
-  assert.equal(act(shortlist, DESIGNER).canAct, false);
+  assert.match(act(shortlist, VIEWER).reason, /Only your company admin can submit the Shortlist/);
+  assert.equal(act(shortlist, VIEWER).canAct, false);
   assert.equal(act(shortlist, ADMIN).canAct, true);
-  assert.equal(act(mockups, DESIGNER).canAct, false);
+  assert.equal(act(mockups, VIEWER).canAct, false);
+  assert.match(act(mockups, VIEWER).reason, /Only the design team can approve mockups/);
+  assert.equal(act(mockups, DESIGNER).canAct, true, 'the design team approves mockups');
   assert.equal(act(order, DESIGNER).canAct, false);
   assert.equal(act(order, ADMIN).canAct, true);
   // the state itself does not change with the role
@@ -156,16 +158,17 @@ test('tasks: one task per project from its next action, only when the caller may
   const mk = (f, caps) => ({ projectNo: 'PRJ-26-001', title: 'Kit', ...projectSteps(f, caps) });
   const review = facts({ phase: 'SELECTION_CONFIRMED', showcase: published, sheet: confirmed, mockups: { submitted: 3 } });
   assert.deepEqual(projectTasks(mk(review, ADMIN)), [{ type: 'review_mockups', label: 'Pick and approve 3 designs', step: 'mockups', projectNo: 'PRJ-26-001', title: 'Kit' }]);
-  assert.deepEqual(projectTasks(mk(review, DESIGNER)), [], 'a designer cannot approve');
+  assert.deepEqual(projectTasks(mk(review, VIEWER)), [], 'a viewer cannot approve');
   assert.deepEqual(projectTasks(mk(facts(), ADMIN)), [], 'waiting for Cyndi: no task');
-  assert.equal(projectTasks(mk(facts({ showcase: published }), DESIGNER))[0].type, 'pick');
+  assert.equal(projectTasks(mk(facts({ showcase: published }), ADMIN))[0].type, 'pick');
   assert.equal(projectTasks(mk(facts({ phase: 'SHOWCASE', showcase: published, sheet: draft() }), ADMIN))[0].type, 'confirm_shortlist');
   assert.equal(projectTasks(mk(facts({ phase: 'MOCKUP_APPROVED', showcase: published, sheet: confirmed, mockups: { approved: 3 } }), ADMIN))[0].type, 'confirm_order');
   assert.deepEqual(projectTasks(null), []);
 });
-test('capabilities: nobody has project.create any more and the designer has selection.edit', () => {
+test('capabilities: nobody has project.create any more; the designer has no selection.edit and approves mockups', () => {
   for (const [role, caps] of Object.entries(ROLE_CAPS)) assert.ok(!caps.includes('project.create'), role);
-  assert.ok(ROLE_CAPS.client_designer.includes('selection.edit'));
+  assert.ok(!ROLE_CAPS.client_designer.includes('selection.edit'));
+  assert.ok(ROLE_CAPS.client_designer.includes('mockup.approve'));
   assert.ok(!ROLE_CAPS.client_designer.includes('selection.confirm'));
 });
 test('steps: Gate 2 not met greys the Purchase order step with "Not yet"', () => {

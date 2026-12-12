@@ -123,14 +123,14 @@ test('admin option routes over HTTP: add options, upload per option, reorder opt
   const unapprove = (cookie) => post(cUnapprove, 'unapprove', { round: 1 }, cookie);
   assert.equal((await jsonOf(await approve({}))).code, 'OPTION_REQUIRED', 'approve needs a pick first');
   assert.equal((await pick(null)).status, 400, 'pick names the option');
-  assert.equal((await pick(a.id, w.cookies.designer)).status, 403, 'a designer cannot pick');
+  assert.equal((await pick(a.id, w.cookies.viewer)).status, 403, 'a viewer cannot pick');
   const ok = await pick(a.id);
   assert.equal(ok.status, 200, JSON.stringify(await jsonOf(ok)));
   const okBody = await jsonOf(ok);
   assert.equal(okBody.mockup.pickedOptionId, a.id); assert.equal(okBody.mockup.status, 'submitted', 'a pick is not an approval');
   assert.equal((await pick(b.id)).status, 200, 'the pick can change any number of times');
   assert.equal((await approve({})).status, 200);
-  assert.equal((await unapprove(w.cookies.designer)).status, 403);
+  assert.equal((await unapprove(w.cookies.viewer)).status, 403);
   const un = await unapprove();
   assert.equal(un.status, 200); assert.equal((await jsonOf(un)).mockup.status, 'submitted');
   assert.equal((await approve({ optionId: b.id })).status, 200);

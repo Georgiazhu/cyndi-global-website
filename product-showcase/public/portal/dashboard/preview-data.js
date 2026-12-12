@@ -16,7 +16,7 @@
   var forced = qs.get('state') || '';
   var CAPS = {
     admin: ['catalog.view', 'catalog.download', 'price.view', 'inventory.view', 'shortlist.view', 'project.create', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve', 'order.view', 'users.manage'],
-    designer: ['catalog.view', 'catalog.download', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
+    designer: ['mockup.view', 'mockup.comment', 'mockup.approve', 'asset.upload'],
     viewer: ['catalog.view', 'shortlist.view']
   };
   var caps = CAPS[role] || CAPS.admin;

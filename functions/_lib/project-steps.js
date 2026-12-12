@@ -161,7 +161,7 @@ export function projectSteps(rawFacts, caps = null) {
 
 function noPermission(step) {
   return step === 'shortlist' ? 'Only your company admin can submit the Shortlist'
-    : step === 'mockups' ? 'Only your company admin can approve mockups'
+    : step === 'mockups' ? 'Only the design team can approve mockups'
       : step === 'order' ? 'Only your company admin can confirm the order'
         : 'You can view this step; picking products needs edit access';
 }

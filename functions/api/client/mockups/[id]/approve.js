@@ -1,6 +1,6 @@
 // POST /api/client/mockups/:id/approve  { round, contentHash, optionId? }  — the client APPROVES the product's design with the option picked
 // before (/pick). optionId, when sent, must be the stored pick (409 STALE_VERSION otherwise); without a pick and with several options: 400
-// OPTION_REQUIRED. Capability mockup.approve (client_admin only). The body names the round and the file-set hash the person looked at: a
+// OPTION_REQUIRED. Capability mockup.approve (design team: client_designer, and client_admin). The body names the round and the file-set hash the person looked at: a
 // different round, hash or selection version is 409 STALE_VERSION. In the same batch Gate 2 (D34) is recomputed: when this was the last
 // live mockup to approve, the project moves to MOCKUP_APPROVED (`gate2.ok`). 409 ORDER_EXISTS once a purchase order exists.
 // Same origin, JSON only, <= 4 KB, rate limited per member. The client company comes from the membership row.

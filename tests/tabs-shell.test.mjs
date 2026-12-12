@@ -13,6 +13,7 @@ const NEW_JS = ['portal/dashboard/tabs-common.js', 'portal/dashboard/project-vie
 
 const CAPS = {
   admin: ['catalog.view', 'price.view', 'inventory.view', 'shortlist.view', 'project.create', 'selection.edit', 'selection.confirm', 'mockup.view', 'mockup.comment', 'asset.upload', 'mockup.approve'],
+  // NOT the real design team (see tests/designer-role.test.mjs): a made-up read-only reviewer with Shortlist and mockup.view/comment, no approval.
   designer: ['catalog.view', 'shortlist.view', 'mockup.view', 'mockup.comment', 'asset.upload'],
   viewer: ['catalog.view', 'shortlist.view'],
 };
@@ -109,8 +110,10 @@ test('dashboard markup: nav order, containers and script/link tags are in place'
   const nav = page.match(/<nav[^>]*>([\s\S]*?)<\/nav>/)[1];
   const labels = [...nav.matchAll(/<(?:a|button)[^>]*>([^<]+)<\/(?:a|button)>/g)].map((m) => m[1]);
   // 'Team' (P3) is the last item and starts hidden: access.js shows it only for users.manage. It is not one of the D25 tabs.
-  assert.deepEqual(labels, ['Catalog', 'Projects', 'Requisitions', 'Inventory', 'Team']);
-  assert.doesNotMatch(nav, /Shortlist|Mockups/, 'Shortlist and Mockups are project steps, not top-level tabs');
+  // 'Mockups' is the design team's only screen: hidden by default, shown by access.js to an approver without Projects.
+  assert.deepEqual(labels, ['Catalog', 'Projects', 'Mockups', 'Requisitions', 'Inventory', 'Team']);
+  assert.doesNotMatch(nav, /Shortlist/, 'Shortlist is a project step, not a top-level tab');
+  assert.match(nav, /<button data-view="mockups" class="hidden">Mockups<\/button>/);
   assert.match(nav, /<button data-view="team" id="navTabTeam" class="hidden">Team<\/button>/);
   assert.match(nav, /<a href="\/showcase\/" data-nav="catalog">Catalog<\/a>/);
   assert.match(page, /<section class="view" id="view-tab-shortlist"/);
@@ -444,8 +447,9 @@ test('preview mode: off by default; on with ?preview=1 it makes no network call 
   assert.ok(buttonsWithText(c.nodes.secShort, /Submit to Cyndi/).length);
   assert.match(c.nodes.secMock.textContent, /Summit|Global Sales Summit/); assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
   c = await run('?preview=1&role=designer');
-  assert.ok(!/\$/.test(c.nodes.secShort.textContent)); assert.ok(!buttonsWithText(c.nodes.secShort, /Confirm|Save|Reopen/).length);
-  assert.ok(!buttonsWithText(c.nodes.secMock, /^Approve$|^Request changes$/).length); assert.match(c.nodes.secMock.textContent, /Waiting for approval/);
+  // the design team: Mockups with the decision buttons, no Shortlist panel, no price anywhere
+  assert.ok(c.nodes.navShort.hasClass('hidden'), 'no Shortlist for the design team');
+  assert.ok(!/\$/.test(c.nodes.secMock.textContent)); assert.ok(buttonsWithText(c.nodes.secMock, /^Approve$/).length);
   c = await run('?preview=1&role=viewer');
   assert.ok(c.nodes.navMock.hasClass('hidden')); assert.ok(!c.nodes.navShort.hasClass('hidden'));
   assert.ok(!/\$/.test(c.nodes.secShort.textContent));

@@ -399,7 +399,8 @@
         var n = NAV[hsh.name];
         if (!n) return;
         var s = sections[hsh.name];
-        if (!s || !s.visible) { if (hsh.name) switchView('projects'); return; }
+        // A hidden panel opens Projects; the design team has no Projects and lands on Mockups.
+        if (!s || !s.visible) { if (hsh.name) switchView(me.status === 'ok' && me.caps.has('mockup.approve') && !me.caps.has('shortlist.view') ? 'tab-mockups' : 'projects'); return; }
         // Old links (#shortlist?project=PRJ-..) open the same step inside the project page; the page decides what the step may show.
         if (hsh.project && global.CyndiPortal && typeof global.CyndiPortal.openProject === 'function') { global.CyndiPortal.openProject(hsh.project, hsh.name); return; }
         if (hsh.project && modules[hsh.name] && modules[hsh.name].select) modules[hsh.name].select(hsh.project);

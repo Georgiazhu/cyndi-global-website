@@ -17,10 +17,11 @@ const jsonOf = async (res) => res.clone().json().catch(() => null);
 const idsOf = (sc) => sc.categories.flatMap((c) => c.products.map((p) => p.id)).sort();
 const adminPost = async (w, body) => callOf(adminShowcasePost, w.env)('/api/admin/showcase', { cookie: await adminCookie(), method: 'POST', body });
 
-test('a hidden product is absent from /api/showcase for client_admin, designer and viewer; other products stay', async () => {
+test('a hidden product is absent from /api/showcase for client_admin and viewer (the design team gets no catalogue at all); other products stay', async () => {
   const w = await p2World();
   w.sqlite.exec("UPDATE showcase_products SET hidden = 1 WHERE id = 'pa2'");
-  for (const who of ['admin', 'designer', 'viewer']) {
+  assert.equal((await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies.designer })).status, 403);
+  for (const who of ['admin', 'viewer']) {
     const sc = await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies[who] }));
     assert.deepEqual(idsOf(sc), ['pa1'], who);
   }
@@ -63,7 +64,7 @@ test('a hidden product has no spec download and cannot be ordered; visible ones 
 test('compact flag is in the payload as a boolean for every role', async () => {
   const w = await p2World();
   w.sqlite.exec("UPDATE showcase_products SET compact = 1 WHERE id = 'pa2'");
-  for (const who of ['admin', 'designer', 'viewer']) {
+  for (const who of ['admin', 'viewer']) {
     const sc = await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies[who] }));
     const prods = Object.fromEntries(sc.categories.flatMap((c) => c.products).map((p) => [p.id, p]));
     assert.equal(prods.pa2.compact, true, who);
@@ -105,14 +106,14 @@ test('cross-client isolation is unchanged: hiding a product of client A changes 
   assert.equal(p.status, 400);
 });
 
-test('price and stock keys stay omitted for viewer and designer, present for client_admin, with the flags on', async () => {
+test('price and stock keys stay omitted for the viewer, present for client_admin, with the flags on', async () => {
   const w = await p2World();
   w.sqlite.exec("UPDATE showcase_products SET compact = 1 WHERE id = 'pa1'; UPDATE showcase_products SET hidden = 1 WHERE id = 'pa2'");
   const sc = (who) => callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies[who] }).then(jsonOf);
   const admin = await sc('admin');
   const hoodie = admin.categories[0].products.find((p) => p.id === 'pa1');
   assert.ok(hoodie.pricing && hoodie.stock && hoodie.compact === true);
-  for (const who of ['viewer', 'designer']) {
+  for (const who of ['viewer']) {
     const body = await sc(who);
     const h = body.categories[0].products.find((p) => p.id === 'pa1');
     assert.equal(h.compact, true, who);

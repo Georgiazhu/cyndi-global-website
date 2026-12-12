@@ -61,7 +61,7 @@ test('matrix: dashboard sections follow the role: projects, mockups, orders, sto
     assert.equal(res.status, 200, role);
     const d = await jsonOf(res);
     assert.deepEqual(d.capabilities, [...capsForRole(role)].sort(), `${role}: the page learns its capabilities from the answer`);
-    const canProjects = has(role, 'shortlist.view') || has(role, 'mockup.view');
+    const canProjects = has(role, 'shortlist.view'); // the design team (mockup.view only) gets its projects from the Mockups screen
     assert.equal(d.projects.length > 0, canProjects, `${role}: projects`);
     for (const p of d.projects) {
       if (!has(role, 'shortlist.view')) assert.deepEqual(p.shortlist, [], `${role}: no shortlist`);
@@ -71,7 +71,8 @@ test('matrix: dashboard sections follow the role: projects, mockups, orders, sto
     assert.equal(Object.hasOwn(d, 'inventory'), false, `${role}: stock is no longer netted from orders; it has its own endpoint (/api/client/inventory)`);
     if (!has(role, 'price.view')) assert.deepEqual(badKeys(d, PRICE_KEY_RE), [], `${role}: no price keys`);
     if (!has(role, 'inventory.view')) assert.deepEqual(badKeys(d, STOCK_KEY_RE), [], `${role}: no stock keys`);
-    assert.ok(Array.isArray(d.showcase) && d.showcase.length > 0, `${role}: catalogue picker`);
+    assert.ok(Array.isArray(d.showcase) && (d.showcase.length > 0) === has(role, 'catalog.view'), `${role}: catalogue picker follows catalog.view`);
+    if (role === 'client_designer') for (const k of ['projects', 'showcase', 'showcases', 'portals']) assert.deepEqual(d[k], [], `design team: ${k} is empty`);
     // another company's project never shows
     const own = MEMBERS[name][1] === 7 ? ['PRJ-26-002'] : ['PRJ-26-001', 'PRJ-26-003'];
     assert.ok(!d.projects.some((p) => own.includes(p.id)), `${name}: no other company`);
