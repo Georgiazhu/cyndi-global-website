@@ -294,7 +294,7 @@ function renderPersonal(){
         h('div',null,
           h('code',{text:o.orderNo}),h('span',{class:'pill '+(o.channel==='M4'?'ch-individual':'ch-company'),style:'margin-left:6px',text:o.channel||'M3'}),
           o.isTest?h('span',{class:'pill',style:'margin-left:6px;background:#FFF4D6;color:#7A5B00;border:1px solid #E8C96B',text:'TEST'}):null,
-          h('span',{class:'sub',style:'margin-left:8px',text:(o.channel==='M4'?'Open portal':'Personal link')+' · '+o.created+' · '+fmtDate(o.created)+(o.approvalStatus==='PENDING'&&o.expiresAt?' · expires '+String(o.expiresAt).slice(0,10):'')})),
+          h('span',{class:'sub',style:'margin-left:8px',text:(o.clientName?o.clientName+' · ':'')+(o.channel==='M4'?'Open portal':'Personal link')+' · '+o.created+' · '+fmtDate(o.created)+(o.approvalStatus==='PENDING'&&o.expiresAt?' · expires '+String(o.expiresAt).slice(0,10):'')})),
         approvalBadge(o.approvalStatus)),
       h('div',{class:'addr',text:addr+(sh.phone?' · '+sh.phone:'')}),
       h('div',{class:'sub',text:(o.items||[]).map(i=>(i.name||'Product')+' ('+(i.color||'')+' · '+(i.size||'')+') × '+i.qty).join(' · ')||'—'}),
