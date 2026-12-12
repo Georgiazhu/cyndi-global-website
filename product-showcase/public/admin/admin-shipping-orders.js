@@ -121,8 +121,8 @@
   function drawOrder(o) {
     var d = o.destination, processing = o.status === 'processing';
     var body = clear($('pBody'));
-    var lines = h('table', null, [h('thead', null, h('tr', null, ['Product', 'SKU', 'Colour', 'Size', 'Quantity'].map(function (t) { return h('th', { scope: 'col', text: t }); }))),
-      h('tbody', null, o.lines.map(function (l) { return h('tr', null, [h('td', { text: l.name }), h('td', { text: l.sku }), h('td', { text: l.colorName }), h('td', { text: l.size }), h('td', { class: 'num', text: String(l.quantity) })]); }))]);
+    var lines = h('table', null, [h('thead', null, h('tr', null, ['', 'Product', 'SKU', 'Colour', 'Size', 'Quantity'].map(function (t) { return h('th', { scope: 'col', text: t }); }))),
+      h('tbody', null, o.lines.map(function (l) { return h('tr', null, [h('td', { class: 'thumb-cell' }, window.AdminThumb ? window.AdminThumb.thumb(l.image) : null), h('td', { text: l.name }), h('td', { text: l.sku }), h('td', { text: l.colorName }), h('td', { text: l.size }), h('td', { class: 'num', text: String(l.quantity) })]); }))]);
     body.appendChild(h('div', { class: 'row' }, [pill(o), h('span', { class: 'sub', text: (o.clientName || '') + ' \u00b7 created ' + o.created + (o.editedByCyndi ? ' \u00b7 destination edited by Cyndi' : '') }),
       on(h('button', { type: 'button', class: 'secondary small', text: 'Print' }), 'click', function () { window.open(printUrl([o.orderNo]), '_blank', 'noopener'); })]));
     body.appendChild(h('h3', { text: 'Items' })); body.appendChild(lines);

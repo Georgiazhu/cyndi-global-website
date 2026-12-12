@@ -14,7 +14,7 @@ const ROW = (no, over = {}) => ({ orderNo: no, created: '2026-12-01', status: 'p
 const DETAIL = (no, over = {}) => ({
   ...ROW(no), editedByCyndi: false,
   destination: { name: 'Rita Example', phone: '+1 555 0100', countryCode: 'US', state: '', city: 'Springfield', postalCode: '', address1: `1 ${EVIL}`, address2: '', reference: 'GIFT-7', note: '' },
-  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 7 }], ...over,
+  lines: [{ name: EVIL, sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 7, image: '/img/h.jpg' }, { name: 'Cap', sku: 'CP-02', colorName: '', size: 'OS', quantity: 1, image: 'javascript:alert(1)' }], ...over,
 });
 const COUNTRIES = [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }];
 const IDS = { status: 'select', search: 'input', reload: 'button', printSel: 'button', counter: 'span', rows: 'tbody', msg: 'div', panel: 'div', pTitle: 'h2', pClose: 'button', pMsg: 'div', pBody: 'div', all: 'input' };
@@ -29,7 +29,7 @@ async function openPage({ list = [ROW('RDM-00002'), ROW('RDM-00001', { status: '
     if (method === 'POST') return (post[url] || (() => J({ ok: true, changed: ['city'] })))(body);
     return undefined;
   };
-  const b = boot({ page: 'admin', files: [], routes, search, globals: { AdminAuth: { require: (o) => o.onReady({ username: 'ops' }), requireLogin() {} }, confirm: () => true } });
+  const b = boot({ page: 'admin', files: ['admin/admin-thumb.js'], routes, search, globals: { AdminAuth: { require: (o) => o.onReady({ username: 'ops' }), requireLogin() {} }, confirm: () => true } });
   b.sandbox.open = (...a) => { opened.push(a); return null; };
   b.sandbox.window.open = b.sandbox.open;
   const main = b.doc.createElement('main');
@@ -71,7 +71,11 @@ test('open an order: items and address are text; edit saves only through updateD
   const panel = b.byId('panel');
   assert.ok(!panel.classList.contains('hidden'));
   assert.ok(text(panel).includes(EVIL));
-  assert.equal(allNodes(panel).filter((n) => n.tag === 'img').length, 0);
+  const pimgs = allNodes(panel).filter((n) => n.tag === 'img');
+  assert.deepEqual(pimgs.map((n) => [n.getAttribute('src'), n.getAttribute('alt')]), [['/img/h.jpg', '']], 'one safe thumbnail, empty alt; javascript: is not a picture');
+  assert.equal(panel.querySelectorAll('.line-thumb-empty').length, 1);
+  fire(pimgs[0], 'error');
+  assert.equal(allNodes(panel).filter((n) => n.tag === 'img').length, 0, 'a failing picture leaves the placeholder');
   const city = allNodes(panel).filter((n) => n.tag === 'input' && n.value === 'Springfield')[0];
   city.value = 'Shelbyville'; fire(city, 'input');
   click(buttonsWithText(panel, /Save destination/)[0]); await flush();
@@ -123,6 +127,8 @@ test('static: the pages use text only, the print page is A4 with no prices, the 
   assert.match(print, /@page\{size:A4/);
   assert.match(print, /@media print/);
   assert.match(print, /Print \/ Save as PDF/);
+  assert.match(print, /admin-thumb\.js/);
+  assert.match(print, /\.line-thumb\{[^}]*print-color-adjust:exact/);
   const printJs = file('shipping-order-print.js');
   for (const label of ['Cyndi Global, Shipping order', 'Ship to', 'Items', 'Total units', 'Carrier', 'Tracking number', 'Packed by']) assert.ok(printJs.includes(label), label);
   assert.ok(!/price|lineTotal/i.test(printJs.replace(/\/\*[\s\S]*?\*\//g, '')), 'no prices on the printed order');
@@ -135,7 +141,7 @@ test('static: the pages use text only, the print page is A4 with no prices, the 
 });
 
 test('the print page draws every order with the shared helper, hostile text stays text', async () => {
-  const b = boot({ page: 'admin', files: [], search: '?no=RDM-00002,RDM-00001,bad', routes: (url) => {
+  const b = boot({ page: 'admin', files: ['admin/admin-thumb.js'], search: '?no=RDM-00002,RDM-00001,bad', routes: (url) => {
     if (!url.startsWith('/api/admin/shipping-orders?orderNos=')) return undefined;
     assert.equal(url, '/api/admin/shipping-orders?orderNos=RDM-00002%2CRDM-00001');
     return J({ orders: [DETAIL('RDM-00002'), DETAIL('RDM-00001')], countries: COUNTRIES });
@@ -145,8 +151,12 @@ test('the print page draws every order with the shared helper, hostile text stay
   await flush();
   const sheets = b.doc.getElementById('sheets').querySelectorAll('section');
   assert.equal(sheets.length, 2);
-  assert.match(text(sheets[0]), /Cyndi Global, Shipping order.*RDM-00002.*Ship to.*Rita Example.*United States.*Items.*Total units7/);
+  assert.match(text(sheets[0]), /Cyndi Global, Shipping order.*RDM-00002.*Ship to.*Rita Example.*United States.*Items.*Total units8/);
   assert.ok(text(sheets[0]).includes(EVIL));
+  const simgs = allNodes(sheets[0]).filter((n) => n.tag === 'img');
+  assert.deepEqual(simgs.map((n) => [n.getAttribute('src'), n.getAttribute('alt')]), [['/img/h.jpg', '']]);
+  assert.equal(sheets[0].querySelectorAll('.line-thumb').length, 2, 'every line has a thumbnail box, a placeholder when there is no picture');
+  fire(simgs[0], 'error');
   assert.equal(allNodes(sheets[0]).filter((n) => n.tag === 'img').length, 0);
   assert.match(text(b.doc.getElementById('count')), /2 shipping order/);
 });

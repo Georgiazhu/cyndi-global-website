@@ -19,7 +19,7 @@
     var d = o.destination || {};
     var total = (o.lines || []).reduce(function (a, l) { return a + (Number(l.quantity) || 0); }, 0);
     var lines = (o.lines || []).map(function (l) {
-      return h('tr', null, [h('td', { text: l.name || '' }), h('td', { text: l.sku || '' }), h('td', { text: l.colorName || '' }), h('td', { text: l.size || '' }), h('td', { class: 'num', text: String(l.quantity) })]);
+      return h('tr', null, [h('td', { class: 'thumb-cell' }, window.AdminThumb ? window.AdminThumb.thumb(l.image) : null), h('td', { text: l.name || '' }), h('td', { text: l.sku || '' }), h('td', { text: l.colorName || '' }), h('td', { text: l.size || '' }), h('td', { class: 'num', text: String(l.quantity) })]);
     });
     return h('section', { class: 'sheet', 'data-order': o.orderNo }, [
       h('h1', { text: 'Cyndi Global, Shipping order' }),
@@ -28,8 +28,8 @@
       h('div', { class: 'shipto' }, [d.name, d.phone, [d.address1, d.address2].filter(Boolean).join(', '), [d.city, d.state, d.postalCode].filter(Boolean).join(', '), countryName(countries, d.countryCode)]
         .filter(Boolean).map(function (t) { return h('div', { text: t }); })),
       h('h2', { text: 'Items' }),
-      h('table', null, [h('thead', null, h('tr', null, [h('th', { text: 'Product' }), h('th', { text: 'SKU' }), h('th', { text: 'Colour' }), h('th', { text: 'Size' }), h('th', { class: 'num', text: 'Quantity' })])),
-        h('tbody', null, lines), h('tfoot', null, h('tr', null, [h('th', { colspan: 4, text: 'Total units' }), h('th', { class: 'num', text: String(total) })]))]),
+      h('table', null, [h('thead', null, h('tr', null, [h('th', { class: 'thumb-cell', text: '' }), h('th', { text: 'Product' }), h('th', { text: 'SKU' }), h('th', { text: 'Colour' }), h('th', { text: 'Size' }), h('th', { class: 'num', text: 'Quantity' })])),
+        h('tbody', null, lines), h('tfoot', null, h('tr', null, [h('th', { colspan: 5, text: 'Total units' }), h('th', { class: 'num', text: String(total) })]))]),
       d.reference ? h('p', null, 'Reference: ' + d.reference) : null,
       d.note ? h('p', null, 'Note: ' + d.note) : null,
       h('h2', { text: 'Packing and carrier' }),

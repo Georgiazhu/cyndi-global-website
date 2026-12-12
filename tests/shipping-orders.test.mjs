@@ -430,7 +430,8 @@ test('Cyndi list and detail: filters, full address, lines', async () => {
   assert.equal(d.destination.address1, '12 Example Street');
   assert.equal(d.destination.phone, '+1 555 0100');
   assert.equal(d.lines.length, 2);
-  assert.deepEqual(d.lines[0], { name: 'Hoodie', sku: 'HD-01', colorName: 'Black', size: 'S', quantity: 5 });
+  assert.deepEqual(d.lines[0], { name: 'Hoodie', sku: 'HD-01', colorName: 'Black', colorHex: '#000', size: 'S', quantity: 5, image: '/img/h.jpg' });
+  assert.ok(!('productId' in d.lines[0]) && !('colorIndex' in d.lines[0]), 'only the picture is added, no ids');
   const print = await jsonOf(await w.adminList(`?orderNos=${a},${b},RDM-77777`));
   assert.deepEqual(print.orders.map((o) => o.orderNo), [a, b]);
   assert.equal((await w.adminList('?orderNo=RDM-77777')).status, 404);
