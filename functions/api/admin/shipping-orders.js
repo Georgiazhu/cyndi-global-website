@@ -1,6 +1,8 @@
 // /api/admin/shipping-orders: Cyndi's side of the shipping orders that clients create in the Portal.
-//  GET ?status=open|shipped|cancelled|all &client=<id> &q=<order no or contact name>  -> { orders, counts }
-//  GET ?orderNo=RDM-00012                                                            -> { order } (full address, lines, shipment)
+//  GET ?status=open|shipped|cancelled|all &type=shipping|personal|open|all &client=<id> &q=<order no or contact name>  -> { orders, counts, openCount, openByType }
+//      type: Shipping order, Personal link, Open link or all (omitted = shipping orders only). Test orders and requests still waiting
+//      for the client's approval are never listed. openCount is the number of open orders of every type (the page header).
+//  GET ?orderNo=RDM-00012                                                            -> { order } (full address, lines, shipment; any of the three kinds)
 //  GET ?orderNos=RDM-00012,RDM-00013 (at most 25)                                    -> { orders } (the print page)
 //  POST { action: 'updateDestination', orderNo, expectedStatus: 'processing', fields }
 // Shipping itself and cancelling use the existing routes (/api/admin/orders/<no>/ship and /api/admin/orders).
@@ -46,7 +48,7 @@ export async function onRequestGet({ request, env }) {
       const order = await adminGetShippingOrder(env.DB, q.get('orderNo'));
       return order ? reply({ order, countries: shippingCountries() }) : reply({ error: 'Shipping order not found', code: 'NOT_FOUND' }, 404);
     }
-    return reply({ ...(await adminListShippingOrders(env.DB, { status: q.get('status') || 'open', client: q.get('client'), q: q.get('q') })), countries: shippingCountries() });
+    return reply({ ...(await adminListShippingOrders(env.DB, { status: q.get('status') || 'open', type: q.get('type') || undefined, client: q.get('client'), q: q.get('q') })), countries: shippingCountries() });
   } catch (e) {
     return failure(e, 'GET');
   }

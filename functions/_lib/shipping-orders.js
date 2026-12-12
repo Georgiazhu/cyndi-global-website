@@ -397,9 +397,17 @@ async function withShipments(db, build) {
 const shipmentOf = (r) => (r.carrier || r.tracking_no || r.tracking_url
   ? { carrier: r.carrier || '', trackingNo: r.tracking_no || '', trackingUrl: httpUrl(r.tracking_url) } : null);
 
+// What kind of RDM- order a row is. Cyndi's list holds all three kinds that she has to ship.
+export const ADMIN_ORDER_TYPES = Object.freeze({
+  shipping: { source: 'SHIPPING_ORDER', label: 'Shipping order' },
+  personal: { source: 'PERSONAL_LINK', label: 'Personal link' },
+  open: { source: 'OPEN_PORTAL', label: 'Open link' },
+});
+const TYPE_BY_SOURCE = Object.freeze(Object.fromEntries(Object.entries(ADMIN_ORDER_TYPES).map(([k, v]) => [v.source, { key: k, label: v.label }])));
 function summary(r) {
+  const kind = TYPE_BY_SOURCE[r.source_type] || TYPE_BY_SOURCE.SHIPPING_ORDER;
   return {
-    orderNo: r.order_no, created: day(r.created_at), status: r.status, statusWord: shippingStatusWord(r.status), units: num(r.item_count),
+    orderNo: r.order_no, type: kind.key, typeLabel: kind.label, created: day(r.created_at), status: r.status, statusWord: shippingStatusWord(r.status), units: num(r.item_count),
     to: { name: r.shipping_name || '', city: r.shipping_city || '', country: r.shipping_country_code || '' },
     reference: r.client_ref || '', shipment: shipmentOf(r),
   };
@@ -452,10 +460,18 @@ const STATUS_GROUPS = Object.freeze({
   open: ['processing'], shipped: ['shipped', 'in_transit', 'delivered'], cancelled: ['cancelled'],
 });
 
-/** Newest first, at most 200. opts = { status: open|shipped|cancelled|all, client, q }. q matches the order number or the contact name. */
+/**
+ * Newest first, at most 200. opts = { status: open|shipped|cancelled|all, type: shipping|personal|open|all, client, q }.
+ * q matches the order number or the contact name. An omitted type means shipping orders only (the original behaviour); the page asks for
+ * "all". Test orders and orders still waiting for the client's approval are never listed: Cyndi cannot ship them.
+ * counts cover the chosen type (all clients), openCount covers every type: the number in the page header.
+ */
 export async function adminListShippingOrders(db, opts = {}) {
   await ensureShippingOrderSchema(db);
-  const where = ["o.source_type = 'SHIPPING_ORDER'"];
+  const type = opts.type === 'all' || Object.prototype.hasOwnProperty.call(ADMIN_ORDER_TYPES, opts.type) ? opts.type : 'shipping';
+  const sources = type === 'all' ? Object.values(ADMIN_ORDER_TYPES).map((t) => t.source) : [ADMIN_ORDER_TYPES[type].source];
+  const where = [`o.source_type IN (${sources.map((x) => `'${x}'`).join(',')})`, 'COALESCE(o.is_test, 0) = 0',
+    "o.status IN ('processing','shipped','in_transit','delivered','cancelled')"];
   const binds = [];
   const status = Object.prototype.hasOwnProperty.call(STATUS_GROUPS, opts.status) ? opts.status : opts.status === 'all' ? 'all' : 'open';
   if (status !== 'all') { where.push(`o.status IN (${marks(STATUS_GROUPS[status].length, binds.length + 1)})`); binds.push(...STATUS_GROUPS[status]); }
@@ -467,26 +483,35 @@ export async function adminListShippingOrders(db, opts = {}) {
     where.push(`(instr(upper(o.order_no), upper(?${binds.length})) > 0 OR instr(upper(o.shipping_name), upper(?${binds.length})) > 0)`);
   }
   const res = await withShipments(db, (withShip) => db.prepare(`SELECT o.order_no, o.created_at, o.status, o.item_count, o.client_id, o.shipping_name, o.shipping_city,
-      o.shipping_country_code, o.client_ref, c.name AS client_name${withShip ? `, ${SHIPMENT_SUB}` : ''}
+      o.shipping_country_code, o.client_ref, o.source_type, c.name AS client_name${withShip ? `, ${SHIPMENT_SUB}` : ''}
     FROM orders o LEFT JOIN clients c ON c.id = o.client_id WHERE ${where.join(' AND ')}
     ORDER BY o.created_at DESC, o.order_no DESC LIMIT ${SHIPPING_LIMITS.maxOrders}`).bind(...binds).all());
-  const counts = await db.prepare(`SELECT status, COUNT(*) AS n FROM orders WHERE source_type = 'SHIPPING_ORDER' GROUP BY status`).all();
-  const by = new Map((counts.results || []).map((r) => [r.status, num(r.n)]));
-  const sum = (list) => list.reduce((n, s) => n + (by.get(s) || 0), 0);
+  const counted = await db.prepare(`SELECT source_type, status, COUNT(*) AS n FROM orders
+    WHERE source_type IN ('SHIPPING_ORDER','PERSONAL_LINK','OPEN_PORTAL') AND COALESCE(is_test, 0) = 0 GROUP BY source_type, status`).all();
+  const rows = counted.results || [];
+  const sumOf = (list, inScope) => rows.filter((r) => inScope.includes(r.source_type) && list.includes(r.status)).reduce((n, r) => n + num(r.n), 0);
+  const all = Object.values(ADMIN_ORDER_TYPES).map((t) => t.source);
+  const perType = Object.fromEntries(Object.entries(ADMIN_ORDER_TYPES).map(([k, v]) => [k, sumOf(STATUS_GROUPS.open, [v.source])]));
   return {
     orders: (res.results || []).map((r) => ({ ...summary(r), clientId: r.client_id ?? null, clientName: r.client_name || '' })),
-    counts: { open: sum(STATUS_GROUPS.open), shipped: sum(STATUS_GROUPS.shipped), cancelled: sum(STATUS_GROUPS.cancelled) },
+    counts: { open: sumOf(STATUS_GROUPS.open, sources), shipped: sumOf(STATUS_GROUPS.shipped, sources), cancelled: sumOf(STATUS_GROUPS.cancelled, sources) },
+    openCount: sumOf(STATUS_GROUPS.open, all),
+    openByType: perType,
+    type,
   };
 }
-
 export async function adminGetShippingOrder(db, orderNoRaw) {
   await ensureShippingOrderSchema(db);
   const orderNo = String(orderNoRaw || '').trim().toUpperCase();
   if (!/^RDM-\d{4,}$/.test(orderNo)) return null;
-  const row = await withShipments(db, (withShip) => db.prepare(`SELECT ${DETAIL_COLS}, c.name AS client_name${withShip ? `, ${SHIPMENT_SUB}` : ''}
-    FROM orders o LEFT JOIN clients c ON c.id = o.client_id WHERE o.order_no = ?1 AND o.source_type = 'SHIPPING_ORDER'`).bind(orderNo).first());
+  const row = await withShipments(db, (withShip) => db.prepare(`SELECT ${DETAIL_COLS}, o.source_type, c.name AS client_name${withShip ? `, ${SHIPMENT_SUB}` : ''}
+    FROM orders o LEFT JOIN clients c ON c.id = o.client_id
+    WHERE o.order_no = ?1 AND o.source_type IN ('SHIPPING_ORDER','PERSONAL_LINK','OPEN_PORTAL') AND COALESCE(o.is_test, 0) = 0`).bind(orderNo).first());
   if (!row) return null;
-  return { ...detailOf(row, await wasEdited(db, orderNo)), clientId: row.client_id ?? null, clientName: row.client_name || '' };
+  const detail = detailOf(row, await wasEdited(db, orderNo));
+  // A personal or open link order has no client reference, and its notes hold an internal marker, not a note for Cyndi.
+  if (row.source_type !== 'SHIPPING_ORDER') { detail.destination.note = ''; detail.destination.reference = ''; }
+  return { ...detail, editable: row.source_type === 'SHIPPING_ORDER', clientId: row.client_id ?? null, clientName: row.client_name || '' };
 }
 
 const EDIT_PROCESSING = `EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?1 AND o.source_type = 'SHIPPING_ORDER' AND o.status = 'processing')`;
@@ -503,7 +528,12 @@ export async function adminUpdateDestination(db, admin, orderNoRaw, fields) {
         shipping_postal_code, shipping_address_line1, shipping_address_line2, client_ref, notes FROM orders WHERE order_no = ?1 AND source_type = 'SHIPPING_ORDER'`)
       .bind(orderNo).first()
     : null;
-  if (!row) throw fail(404, 'NOT_FOUND', 'Shipping order not found');
+  if (!row) {
+    const other = /^RDM-\d{4,}$/.test(orderNo)
+      ? await db.prepare(`SELECT 1 AS n FROM orders WHERE order_no = ?1 AND source_type IN ('PERSONAL_LINK','OPEN_PORTAL')`).bind(orderNo).first() : null;
+    if (other) throw fail(409, 'NOT_EDITABLE', 'The person entered this address themselves, so it cannot be edited here.');
+    throw fail(404, 'NOT_FOUND', 'Shipping order not found');
+  }
   const v = validateDestination(fields);
   if (row.status !== 'processing') throw fail(409, 'NOT_EDITABLE', 'This order is no longer editable.');
   const before = {

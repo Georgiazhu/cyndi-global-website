@@ -27,12 +27,13 @@ export async function onRequestGet({ request, env, waitUntil }) {
   try {
     await ensureRedemptionSchema(env.DB);
     const portalsRes = await env.DB.prepare(`
-      SELECT p.*, c.email AS customer_email, c.display_name AS customer_name,
+      SELECT p.*, c.email AS customer_email, c.display_name AS customer_name, cl.name AS client_name,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id) AS invite_count,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id AND i.is_redeemed=1) AS redeemed_count,
         (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.approval_status='PENDING') AS pending_count,
         (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.is_test=1) AS test_order_count
       FROM redemption_portals p LEFT JOIN customers c ON CAST(c.id AS TEXT)=p.customer_id
+      LEFT JOIN clients cl ON cl.id = p.client_id
       ORDER BY p.created_at DESC LIMIT 500`).all();
     const portals = (portalsRes.results || []).map((r) => ({
       id: r.id, name: r.name, type: r.type, status: String(r.status || '').toUpperCase() === 'ARCHIVED' ? 'CLOSED' : r.status,
@@ -40,7 +41,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
       captchaRequired: Number(r.captcha_required) === 1,
       maxTotalOrders: r.max_total_orders == null ? null : Number(r.max_total_orders),
       testOrderCount: Number(r.test_order_count) || 0,
-      customerEmail: r.customer_email || '', customerName: r.customer_name || '',
+      customerEmail: r.customer_email || '', customerName: r.customer_name || '', clientName: r.client_name || '',
+      endsAt: r.ends_at || null, maxUnitsPerPerson: r.max_units_per_person == null ? null : Number(r.max_units_per_person),
       customTitle: r.custom_title || '', customDescription: r.custom_description || '',
       created: String(r.created_at || '').slice(0, 10),
       inviteCount: Number(r.invite_count) || 0, redeemedCount: Number(r.redeemed_count) || 0,

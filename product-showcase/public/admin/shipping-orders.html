@@ -41,9 +41,12 @@
 <body class="as-page" data-as-page>
 <header></header>
 <main class="as-main so-scope">
-  <h1 class="as-h1">Shipping orders</h1>
-  <p class="as-lead">Orders that clients create from their own stock. Print, edit the destination if needed, then ship with carrier and tracking.</p>
+  <h1 class="as-h1">Shipping orders <span id="headCount" class="pill wait hidden" aria-live="polite"></span></h1>
+  <p class="as-lead">Everything Cyndi has to ship: shipping orders that clients create from their own stock, and orders from personal links and open links. Print, then ship with carrier and tracking. Only a shipping order's destination can be edited here.</p>
   <div class="toolbar">
+    <select id="type" aria-label="Type">
+      <option value="all">All types</option><option value="shipping">Shipping order</option><option value="personal">Personal link</option><option value="open">Open link</option>
+    </select>
     <select id="status" aria-label="Show">
       <option value="open">Open (Pending Cyndi)</option><option value="shipped">Shipped</option><option value="cancelled">Cancelled</option><option value="all">All</option>
     </select>
@@ -55,7 +58,7 @@
   <div id="msg" class="msg hidden" role="status"></div>
   <div class="card">
     <table>
-      <thead><tr><th scope="col"><input type="checkbox" id="all" aria-label="Select all"></th><th scope="col">Number</th><th scope="col">Client</th><th scope="col">Created</th><th scope="col">To</th><th scope="col" class="num">Units</th><th scope="col">Status</th><th scope="col">Tracking</th><th scope="col"></th></tr></thead>
+      <thead><tr><th scope="col"><input type="checkbox" id="all" aria-label="Select all"></th><th scope="col">Number</th><th scope="col">Type</th><th scope="col">Client</th><th scope="col">Created</th><th scope="col">To</th><th scope="col" class="num">Units</th><th scope="col">Status</th><th scope="col">Tracking</th><th scope="col"></th></tr></thead>
       <tbody id="rows"></tbody>
     </table>
   </div>

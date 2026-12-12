@@ -1440,7 +1440,7 @@ function shapeApprovalRow(r) {
     orderNo: r.order_no,
     created: day(r.created_at),
     name: r.customer_name, email: r.customer_email, phone: r.customer_phone || '',
-    portalId: r.portal_id, portalName: r.portal_name || r.portal_title || '',
+    portalId: r.portal_id, portalName: r.portal_name || r.portal_title || '', clientName: r.client_name || '',
     portalType: r.portal_type || '',
     channel: String(r.order_channel || (r.source_type === 'PERSONAL_LINK' ? 'M3' : 'M4')).toUpperCase(),
     sourceType: r.source_type || '',
@@ -1469,6 +1469,17 @@ const APPROVAL_SELECT = `
     SELECT o.*, p.name AS portal_name, p.customer_id AS portal_customer,
            p.custom_title AS portal_title, p.type AS portal_type
     FROM orders o JOIN redemption_portals p ON p.id = o.portal_id`;
+// The same rows with the client's name (G16). A database without the tenancy columns has no clients to join: the plain query is used.
+const APPROVAL_SELECT_CLIENT = `
+    SELECT o.*, p.name AS portal_name, p.customer_id AS portal_customer,
+           p.custom_title AS portal_title, p.type AS portal_type, cl.name AS client_name
+    FROM orders o JOIN redemption_portals p ON p.id = o.portal_id LEFT JOIN clients cl ON cl.id = p.client_id`;
+async function approvalRows(db, build, binds) {
+  try { return await db.prepare(build(APPROVAL_SELECT_CLIENT)).bind(...binds).all(); } catch (e) {
+    if (!/no such (column|table)/i.test(e?.message || '')) throw e;
+    return db.prepare(build(APPROVAL_SELECT)).bind(...binds).all();
+  }
+}
 
 export async function listPendingApprovals(db, customerId, ctx = {}) {
   await ensureRedemptionSchema(db);
@@ -1478,9 +1489,9 @@ export async function listPendingApprovals(db, customerId, ctx = {}) {
   const byClient = ctx.clientId != null;
   const where = byClient ? 'AND p.client_id = ?1' : (customerId ? 'AND p.customer_id = ?1' : '');
   const binds = byClient ? [Number(ctx.clientId)] : (customerId ? [String(customerId)] : []);
-  const res = await db.prepare(`${APPROVAL_SELECT}
+  const res = await approvalRows(db, (sel) => `${sel}
     WHERE o.approval_status = 'PENDING' ${where}
-    ORDER BY o.created_at ASC LIMIT 500`).bind(...binds).all();
+    ORDER BY o.created_at ASC LIMIT 500`, binds);
   return (res.results || []).map(shapeApprovalRow);
 }
 
@@ -1489,9 +1500,9 @@ export async function listRedemptionOrders(db, customerId) {
   await ensureRedemptionSchema(db);
   const where = customerId ? 'AND p.customer_id = ?1' : '';
   const binds = customerId ? [String(customerId)] : [];
-  const res = await db.prepare(`${APPROVAL_SELECT}
+  const res = await approvalRows(db, (sel) => `${sel}
     WHERE o.source_type IN ('PERSONAL_LINK','OPEN_PORTAL') ${where}
-    ORDER BY o.created_at DESC LIMIT 500`).bind(...binds).all();
+    ORDER BY o.created_at DESC LIMIT 500`, binds);
   return (res.results || []).map(shapeApprovalRow);
 }
 

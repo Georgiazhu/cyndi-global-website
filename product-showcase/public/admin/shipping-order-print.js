@@ -22,7 +22,7 @@
       return h('tr', null, [h('td', { text: l.name || '' }), h('td', { text: l.sku || '' }), h('td', { text: l.colorName || '' }), h('td', { text: l.size || '' }), h('td', { class: 'num', text: String(l.quantity) })]);
     });
     return h('section', { class: 'sheet', 'data-order': o.orderNo }, [
-      h('h1', { text: 'Cyndi Global, Shipping order' }),
+      h('h1', { text: o.typeLabel ? 'Cyndi Global, ' + o.typeLabel : 'Cyndi Global, Shipping order' }),
       h('p', { class: 'sub', text: o.orderNo + ' \u00b7 ' + (o.created || '') + (o.clientName ? ' \u00b7 ' + o.clientName : '') }),
       h('h2', { text: 'Ship to' }),
       h('div', { class: 'shipto' }, [d.name, d.phone, [d.address1, d.address2].filter(Boolean).join(', '), [d.city, d.state, d.postalCode].filter(Boolean).join(', '), countryName(countries, d.countryCode)]

@@ -1,6 +1,6 @@
 /*
- * Admin "Shipping orders" page: the shipping orders that clients create in the Portal.
- *   GET  /api/admin/shipping-orders?status=&q=            list and counters
+ * Admin "Shipping orders" page: every RDM- order Cyndi has to ship: shipping orders, personal link orders and open link orders.
+ *   GET  /api/admin/shipping-orders?status=&type=&q=       list and counters (type: all, shipping, personal, open); openCount goes in the page header
  *   GET  /api/admin/shipping-orders?orderNo=RDM-n          one order (full address, lines)
  *   POST /api/admin/shipping-orders { action:'updateDestination', orderNo, expectedStatus:'processing', fields }
  *   POST /api/admin/orders/<no>/ship                        carrier and tracking (the existing route)
@@ -17,7 +17,7 @@
     ['postalCode', 'Postal code', 40], ['address1', 'Address line 1', 200], ['address2', 'Address line 2', 200], ['reference', 'Reference', 60], ['note', 'Note for Cyndi', 300],
   ];
   var MAX_PRINT = 25;
-  var state = { orders: [], counts: null, countries: [], picked: {}, open: '', seq: 0 };
+  var state = { orders: [], counts: null, openCount: null, countries: [], picked: {}, open: '', seq: 0 };
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
     if (attrs) Object.keys(attrs).forEach(function (k) {
@@ -74,7 +74,7 @@
   }
   function drawRows() {
     var body = clear($('rows'));
-    if (!state.orders.length) { body.appendChild(h('tr', null, h('td', { colspan: 9, class: 'empty', text: 'No shipping orders here.' }))); syncPrint(); return; }
+    if (!state.orders.length) { body.appendChild(h('tr', null, h('td', { colspan: 10, class: 'empty', text: 'No orders here.' }))); syncPrint(); return; }
     state.orders.forEach(function (o) {
       var box = h('input', { type: 'checkbox', 'aria-label': 'Select ' + o.orderNo, 'data-order': o.orderNo });
       box.checked = !!state.picked[o.orderNo];
@@ -82,7 +82,7 @@
       var open = h('button', { type: 'button', class: 'secondary small', text: 'Open', 'data-order': o.orderNo });
       on(open, 'click', function () { openOrder(o.orderNo); });
       body.appendChild(h('tr', { 'data-order': o.orderNo }, [
-        h('td', null, box), h('td', null, h('b', { text: o.orderNo })), h('td', { text: o.clientName || '' }), h('td', { text: o.created }),
+        h('td', null, box), h('td', null, h('b', { text: o.orderNo })), h('td', { text: o.typeLabel || '' }), h('td', { text: o.clientName || '' }), h('td', { text: o.created }),
         h('td', { text: [o.to.name, [o.to.city, o.to.country].filter(Boolean).join(', ')].filter(Boolean).join(' \u00b7 ') }),
         h('td', { class: 'num', text: String(o.units) }), h('td', null, pill(o)), h('td', { text: trackingText(o.shipment) }), h('td', null, open),
       ]));
@@ -91,14 +91,19 @@
   }
   function load() {
     var seq = ++state.seq;
-    var qs = '?status=' + encodeURIComponent($('status').value) + '&q=' + encodeURIComponent($('search').value.trim());
+    var qs = '?status=' + encodeURIComponent($('status').value) + '&type=' + encodeURIComponent($('type') ? $('type').value : 'all') + '&q=' + encodeURIComponent($('search').value.trim());
     say($('msg'), 'Loading...', false);
     return api('GET', '/api/admin/shipping-orders' + qs).then(function (x) {
       if (seq !== state.seq) return;
       if (!x.ok) { say($('msg'), x.status === 401 ? 'Please sign in.' : 'Could not load the shipping orders.', true); return; }
       say($('msg'), '');
       state.orders = x.data.orders || []; state.counts = x.data.counts || null; state.countries = x.data.countries || state.countries;
+      state.openCount = typeof x.data.openCount === 'number' ? x.data.openCount : null;
       $('counter').textContent = state.counts ? state.counts.open + ' open, ' + state.counts.shipped + ' shipped' : '';
+      if ($('headCount')) {
+        $('headCount').textContent = state.openCount == null ? '' : state.openCount + ' open';
+        if (state.openCount == null) $('headCount').classList.add('hidden'); else $('headCount').classList.remove('hidden');
+      }
       drawRows();
     });
   }
@@ -120,10 +125,12 @@
   }
   function drawOrder(o) {
     var d = o.destination, processing = o.status === 'processing';
+    // Only a shipping order's address may be edited here: a person who used a link typed their own address.
+    var editable = processing && o.editable !== false;
     var body = clear($('pBody'));
     var lines = h('table', null, [h('thead', null, h('tr', null, ['Product', 'SKU', 'Colour', 'Size', 'Quantity'].map(function (t) { return h('th', { scope: 'col', text: t }); }))),
       h('tbody', null, o.lines.map(function (l) { return h('tr', null, [h('td', { text: l.name }), h('td', { text: l.sku }), h('td', { text: l.colorName }), h('td', { text: l.size }), h('td', { class: 'num', text: String(l.quantity) })]); }))]);
-    body.appendChild(h('div', { class: 'row' }, [pill(o), h('span', { class: 'sub', text: (o.clientName || '') + ' \u00b7 created ' + o.created + (o.editedByCyndi ? ' \u00b7 destination edited by Cyndi' : '') }),
+    body.appendChild(h('div', { class: 'row' }, [pill(o), h('span', { class: 'sub', text: [o.typeLabel, o.clientName].filter(Boolean).join(' \u00b7 ') + ' \u00b7 created ' + o.created + (o.editedByCyndi ? ' \u00b7 destination edited by Cyndi' : '') }),
       on(h('button', { type: 'button', class: 'secondary small', text: 'Print' }), 'click', function () { window.open(printUrl([o.orderNo]), '_blank', 'noopener'); })]));
     body.appendChild(h('h3', { text: 'Items' })); body.appendChild(lines);
     // destination form
@@ -136,12 +143,12 @@
         c.value = d.countryCode;
       } else if (f[0] === 'note') c = h('textarea', { maxlength: String(f[2]), value: d[f[0]] || '' });
       else c = h('input', { type: 'text', maxlength: String(f[2]), value: d[f[0]] || '' });
-      if (!processing) c.disabled = true;
+      if (!editable) c.disabled = true;
       inputs[f[0]] = c;
       return field(f[1], c);
     }));
     body.appendChild(grid);
-    var save = on(h('button', { type: 'button', class: 'secondary small', text: 'Save destination', disabled: !processing }), 'click', function () {
+    var save = on(h('button', { type: 'button', class: 'secondary small', text: 'Save destination', disabled: !editable }), 'click', function () {
       var fields = {};
       FIELDS.forEach(function (f) { fields[f[0]] = inputs[f[0]].value; });
       say($('pMsg'), '');
@@ -151,7 +158,8 @@
         load();
       });
     });
-    body.appendChild(h('div', { class: 'row' }, [save, processing ? null : h('span', { class: 'sub', text: 'Only open orders can be edited.' })]));
+    body.appendChild(h('div', { class: 'row' }, [save, editable ? null : h('span', { class: 'sub',
+      text: processing ? 'The person entered this address themselves, so it is not edited here.' : 'Only open orders can be edited.' })]));
     // ship form
     body.appendChild(h('h3', { text: 'Ship' }));
     if (processing) {
@@ -186,6 +194,7 @@
   // ---------- wiring ----------
   function start() {
     on($('status'), 'change', load);
+    if ($('type')) on($('type'), 'change', load);
     var timer = null;
     on($('search'), 'input', function () { if (timer) clearTimeout(timer); timer = setTimeout(load, 300); });
     on($('reload'), 'click', load);
