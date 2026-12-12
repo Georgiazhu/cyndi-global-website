@@ -120,6 +120,15 @@ POST /api/admin/upload
 | `RESEND_API_KEY` + `EMAIL_FROM` | 发邮件必需 | 同上一节。缺少时：发货单照常创建和发货，邮件记为失败。发货后给创建人的通知邮件（订单号、承运商、单号、链接、件数，不含地址）也靠它。 |
 迁移 0029（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**；没有新表，所以没有 A 部分）：
 `0029_shipping_orders_columns.sql`（B，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0029_shipping_orders_finish.sql`（C，整文件，可重复执行）。不粘也能用：代码首次访问时会自动补两列和一个唯一索引（只加不删，不改旧数据）。
+## 个人链接活动（Personal links，Option B）与迁移 0030
+客户在 Portal 的 Requisitions 页建"活动"：选商品、设截止日期和每人上限、粘贴或上传名单（每个活动最多 2000 人，每次粘贴或文件最多 1000 人）、发邀请邮件、手动提醒、撤销链接、换邮箱、导出 CSV、关闭活动。Cyndi 在后台 Logistics → Shipping orders 用 Type 筛选（Shipping order / Personal link / Open link / All）看到所有要发的 `RDM-` 订单，页头显示待发数量。
+| 变量 | 必需 | 作用 |
+|---|---|---|
+| `PRIVACY_CONTACT_EMAIL` | 可选 | 收件人页面隐私说明和邀请邮件页脚里的联系邮箱（一个普通邮箱地址）。在 Pages 控制台 Settings → Environment variables 里新增（Production 和 Preview 各自设置）。**不设或格式不对时，隐私说明里不显示联系方式这一行**，其余内容照常显示。地址不写进代码。 |
+| `RESEND_API_KEY` + `EMAIL_FROM` | 发邮件必需 | 同上一节。邀请、重发、提醒都计入 `REDEEM_MAIL_DAILY_LIMIT`。 |
+说明：提醒只能由客户手动点按钮发送（没有定时任务）：只发给最后一封邮件超过 3 天、提醒不足 2 次、没有撤销、没有过期、没有下单的人。收件人的姓名、邮箱和地址目前**没有自动清除功能**，会一直保存（清除功能未做）。
+迁移 0030（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**；没有新表，所以没有 A 部分）：
+`0030_personal_links_columns.sql`（B，六条 `ALTER`，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0030_personal_links_finish.sql`（C，只读检查，可重复执行）。不粘也能用：代码首次访问时会自动补六列（只加不删，不改旧数据）。
 ## 客户用户邀请（P3：`/api/client/users`、`/api/admin/client-users`、`/api/public/invite`）
 
 邀请和重置访问的链接由服务器发邮件，令牌只存哈希，页面和接口都不会显示链接。上线前在 Cloudflare Pages 的环境变量里确认：
