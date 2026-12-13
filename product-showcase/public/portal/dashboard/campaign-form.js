@@ -32,7 +32,9 @@
       hold: v.hold ? String(v.hold) : '7', perOrder: v.perOrder ? String(v.perOrder) : '5', totalUnits: s(v.totalUnits), totalOrders: s(v.totalOrders), notify: v.notify !== false,
       maxUnits: s(v.maxUnits), cap: s(v.cap), approval: !!v.approval, items: Object.assign({}, v.items || {}), countries: (v.countries || []).slice(),
     };
-    var st = { step: 0, busy: false, error: '', fieldErr: null, stock: null, showCountries: false };
+    var st = { step: 0, busy: false, error: '', stock: null, showCountries: false };
+    var marked = {};    // field key -> true once the field was left (or Next was pressed): from then on it re-checks on every input
+    var serverErr = {}; // field key -> message the server gave for that field
     var cards = {}; // product id -> { sync, paintStock }
     var els = {};   // live nodes: summary values, counters, footer buttons
     function s(x) { return x == null ? '' : String(x); }
@@ -87,24 +89,68 @@
     var initial = JSON.stringify(body());
     function dirty() { return JSON.stringify(body()) !== initial; }
 
-    // ---------- checks: same messages as before; the first problem of a step ----------
-    function overLimit() {
-      var keys = ['name', 'title', 'desc', 'note', 'signoff'];
-      for (var i = 0; i < keys.length; i++) {
-        var k = keys[i], len = String(f[k]).length;
-        if (len > LIMITS[k]) return (L[k] || (k === 'note' ? 'Message in the e-mails' : 'E-mail sign-off')) + ': at most ' + LIMITS[k] + ' characters (you entered ' + len + ').';
-      }
+    // ---------- checks: one message per field, shown under the field ----------
+    var STEP0 = ['name', 'title', 'desc', 'endsOn', 'signoff', 'note'];
+    function tooLong(k) { var len = String(f[k]).length; return len > LIMITS[k] ? 'At most ' + LIMITS[k] + ' characters (you entered ' + len + ').' : ''; }
+    function optWhole(x, max, none) { return String(x).trim() === '' || whole(x, 1, max) ? '' : 'Enter a whole number from 1 to ' + fmt(max) + ', or leave empty for ' + none + '.'; }
+    function msgFor(k) {
+      if (k === 'name') return !f.name.trim() ? L.needName : tooLong('name');
+      if (k === 'title' || k === 'desc' || k === 'note' || k === 'signoff') return tooLong(k);
+      if (k === 'endsOn') return f.endsOn.trim() === '' || /^\d{4}-\d{2}-\d{2}$/.test(f.endsOn.trim()) ? '' : 'Enter a valid date.';
+      if (k === 'products') return pub && !Object.keys(f.items).length ? 'Choose at least one product.' : '';
+      if (k === 'perOrder') return pub && !whole(f.perOrder, 1, 100) ? 'Enter a whole number from 1 to 100.' : '';
+      if (k === 'totalUnits') return optWhole(f.totalUnits, 1000000, 'no cap');
+      if (k === 'totalOrders') return optWhole(f.totalOrders, 100000, 'no cap');
+      if (k === 'maxUnits') return optWhole(f.maxUnits, 1000, 'no cap');
+      if (k === 'cap') return optWhole(f.cap, 100000, 'no cap');
+      if (k.indexOf('max-') === 0) { var pid = k.slice(4); return Object.prototype.hasOwnProperty.call(f.items, pid) ? optWhole(f.items[pid], 10000, 'no limit') : ''; }
       return '';
     }
-    function problem(step) {
-      if (step === 0) return !f.name.trim() ? L.needName : overLimit();
-      if (step === 1 && pub) {
-        if (!Object.keys(f.items).length) return 'Choose at least one product.';
-        if (!whole(f.perOrder, 1, 100)) return 'Items per order must be a whole number from 1 to 100.';
-        if (String(f.totalUnits).trim() !== '' && !whole(f.totalUnits, 1, 1000000)) return 'Total units must be a whole number, or empty for no cap.';
-        if (String(f.totalOrders).trim() !== '' && !whole(f.totalOrders, 1, 100000)) return 'Total orders must be a whole number, or empty for no cap.';
+    function keysOf(step) {
+      if (step === 0) return STEP0.slice();
+      if (step !== 1) return [];
+      var maxes = pickedIds().map(function (pid) { return 'max-' + pid; });
+      return pub ? ['products'].concat(maxes, ['perOrder', 'totalUnits', 'totalOrders']) : maxes.concat(['maxUnits', 'cap']);
+    }
+    function stepOfKey(k) { return STEP0.indexOf(k) >= 0 ? 0 : (k === 'products' || k === 'perOrder' || k === 'totalUnits' || k === 'totalOrders' || k === 'maxUnits' || k === 'cap' || k.indexOf('max-') === 0) ? 1 : -1; }
+    function paintField(k) {
+      var r = els.fields && els.fields[k];
+      if (!r) return;
+      var msg = serverErr[k] || (marked[k] ? msgFor(k) : '');
+      if (msg) {
+        if (!r.msg) {
+          r.msg = h('small', { class: 'field-err', role: 'alert', id: id(k) + '-err' });
+          var anchor = r.anchor || r.ctl, par = anchor.parentNode;
+          if (par) par.insertBefore(r.msg, par.children[Array.prototype.indexOf.call(par.children, anchor) + 1] || null);
+        }
+        if (r.msg.textContent !== msg) r.msg.textContent = msg;
+        r.ctl.setAttribute('aria-describedby', r.msg.id);
+        if (!r.group) r.ctl.setAttribute('aria-invalid', 'true');
+      } else if (r.msg) {
+        if (r.msg.parentNode) r.msg.parentNode.removeChild(r.msg);
+        r.msg = null;
+        r.ctl.removeAttribute('aria-describedby'); r.ctl.removeAttribute('aria-invalid');
       }
-      return '';
+    }
+    function paintFields() { Object.keys(els.fields || {}).forEach(paintField); }
+    function reg(k, ctl, anchor, group) { els.fields[k] = { ctl: ctl, anchor: anchor || null, group: !!group, msg: null }; }
+    // Typing: a marked field re-checks at once (the red goes as soon as the value is valid). Leaving or changing a field marks it.
+    function typed(k) { delete serverErr[k]; if (marked[k]) paintField(k); }
+    function touched(k) { marked[k] = true; paintField(k); }
+    function focusField(k) {
+      var r = els.fields && els.fields[k];
+      var t = r && (r.group ? r.ctl.querySelector('.cf-add') || r.ctl : r.ctl);
+      if (!t) return;
+      if (typeof t.scrollIntoView === 'function') t.scrollIntoView({ block: 'center' });
+      if (t.focus) t.focus({ preventScroll: true });
+    }
+    // Marks every field of the step; returns true when all are fine, else focuses the first bad one.
+    function checkStep(step) {
+      var bad = '';
+      keysOf(step).forEach(function (k) { marked[k] = true; if (!bad && (serverErr[k] || msgFor(k))) bad = k; });
+      if (step === st.step) paintFields();
+      if (bad && step === st.step) focusField(bad);
+      return !bad;
     }
 
     // ---------- small texts ----------
@@ -157,18 +203,13 @@
         var len = String(f[k]).length, c = els.counters[k], over = len > LIMITS[k];
         c.textContent = len + ' / ' + LIMITS[k];
         c.className = 'cf-count' + (over ? ' over' : '');
-        var input = els.inputs[k];
-        if (input) { if (over) input.setAttribute('aria-invalid', 'true'); else if (!(st.fieldErr && st.fieldErr.k === k)) input.removeAttribute('aria-invalid'); }
       });
     }
     function paintFoot() {
-      var bad = problem(st.step);
-      var last = st.step === STEPS.length - 1;
-      if (els.next) els.next.disabled = !!(bad || st.busy);
-      if (els.save) { els.save.disabled = !!(bad || st.busy); els.save.textContent = st.busy ? 'Saving\u2026' : cfg.edit ? 'Save changes' : 'Save campaign'; }
+      if (els.next) els.next.disabled = !!st.busy;
+      if (els.save) { els.save.disabled = !!st.busy; els.save.textContent = st.busy ? 'Saving\u2026' : cfg.edit ? 'Save changes' : 'Save campaign'; }
       if (els.back) els.back.disabled = !!st.busy;
       if (els.cancel) els.cancel.disabled = !!st.busy;
-      if (els.hint) els.hint.textContent = bad && !last ? bad : '';
       if (els.err) { els.err.textContent = st.error; if (st.error) els.err.removeAttribute('hidden'); else els.err.setAttribute('hidden', ''); }
     }
     function refresh() { paintSummary(); paintCounters(); paintFoot(); }
@@ -192,25 +233,27 @@
     }
 
     // ---------- fields ----------
-    function fieldErrFor(k) { return st.fieldErr && st.fieldErr.k === k ? st.fieldErr.msg : ''; }
     function field(k, label, control, o) {
       o = o || {};
-      var bad = fieldErrFor(k);
-      if (bad) control.setAttribute('aria-invalid', 'true');
       var head = [h('label', { for: id(k), text: label })];
       if (o.counter) { var c = h('span', { class: 'cf-count', 'data-count': k }); els.counters[k] = c; head.push(c); }
+      reg(k, control);
       return h('div', { class: 'field cf-field' + (o.full ? ' full' : '') }, [
-        h('div', { class: 'cf-fhead' }, head), control, bad ? h('small', { class: 'field-err', role: 'alert', text: bad }) : null, o.help ? h('small', { class: 'cf-help', text: o.help }) : null,
+        h('div', { class: 'cf-fhead' }, head), control, o.help ? h('small', { class: 'cf-help', text: o.help }) : null,
       ]);
     }
     function textInput(k, max, type) {
       var c = h('input', { id: id(k), 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: f[k] });
       els.inputs[k] = c;
-      return on(c, 'input', function () { f[k] = c.value; if (st.fieldErr && st.fieldErr.k === k) st.fieldErr = null; refresh(); });
+      on(c, 'blur', function () { touched(k); });
+      if (type === 'date') on(c, 'change', function () { f[k] = c.value; touched(k); refresh(); });
+      return on(c, 'input', function () { f[k] = c.value; typed(k); refresh(); });
     }
     function numInput(k, ph, min, max) {
       var c = h('input', { id: id(k), 'data-k': k, type: 'number', min: String(min == null ? 1 : min), max: max ? String(max) : null, placeholder: ph || '', value: f[k] });
-      return on(c, 'input', function () { f[k] = c.value; refresh(); });
+      on(c, 'blur', function () { touched(k); });
+      on(c, 'change', function () { f[k] = c.value; touched(k); refresh(); });
+      return on(c, 'input', function () { f[k] = c.value; typed(k); refresh(); });
     }
     function check(k, label, help) {
       var c = h('input', { type: 'checkbox', id: id(k), 'data-k': k });
@@ -228,7 +271,8 @@
     function stepBasics() {
       var note = h('textarea', { id: id('note'), 'data-k': 'note', maxlength: '300', value: f.note });
       els.inputs.note = note;
-      on(note, 'input', function () { f.note = note.value; refresh(); });
+      on(note, 'input', function () { f.note = note.value; typed('note'); refresh(); });
+      on(note, 'blur', function () { touched('note'); });
       var kids = [
         field('name', 'Campaign name', textInput('name', 120), { counter: true, help: 'Only you see this.' }),
         field('title', 'Title on the request page', textInput('title', 200), { counter: true }),
@@ -353,13 +397,18 @@
         clear(slot);
         if (added) {
           var max = h('input', { type: 'number', min: '1', class: 'cf-max', 'data-max': pid, id: id('max-' + pid), 'aria-label': 'Max per person of ' + (p.name || pid), placeholder: 'No limit', value: f.items[pid] || '' });
-          on(max, 'input', function () { f.items[pid] = String(max.value || ''); refresh(); });
-          slot.appendChild(h('label', { class: 'cf-maxrow', for: id('max-' + pid) }, [h('span', { text: 'Max per person' }), max]));
+          var mk = 'max-' + pid;
+          on(max, 'input', function () { f.items[pid] = String(max.value || ''); typed(mk); refresh(); });
+          on(max, 'blur', function () { touched(mk); });
+          on(max, 'change', function () { f.items[pid] = String(max.value || ''); touched(mk); refresh(); });
+          var row = h('label', { class: 'cf-maxrow', for: id('max-' + pid) }, [h('span', { text: 'Max per person' }), max]);
+          slot.appendChild(row);
+          if (els.fields) { reg(mk, max, row); paintField(mk); }
         }
       }
       on(add, 'click', function () {
-        if (Object.prototype.hasOwnProperty.call(f.items, pid)) delete f.items[pid]; else f.items[pid] = '';
-        sync(); refresh();
+        if (Object.prototype.hasOwnProperty.call(f.items, pid)) { delete f.items[pid]; delete els.fields['max-' + pid]; delete marked['max-' + pid]; delete serverErr['max-' + pid]; } else f.items[pid] = '';
+        sync(); typed('products'); refresh();
       });
       cards[pid] = { paintStock: paintStock };
       sync(); paintStock();
@@ -417,6 +466,7 @@
       cards = {};
       var grid = h('div', { class: 'cf-products' }, products.map(productCard));
       if (!products.length) grid.appendChild(h('div', { class: 'cf-empty', text: 'No products in your showcase yet.' }));
+      if (pub) reg('products', grid, null, true);
       var rules;
       if (pub) {
         rules = h('div', { class: 'cfg-grid' }, [
@@ -449,12 +499,11 @@
     var stepHost = h('div', { class: 'cf-stephost' });
     var cardsHost = h('div', { class: 'cf-cards' });
     var errBox = h('div', { class: 'np-error', role: 'alert', 'data-state': 'form-error', hidden: true });
-    var hint = h('div', { class: 'cf-hint', 'data-state': 'hint', role: 'status' });
     var foot = h('div', { class: 'cf-foot' });
     var summaryHost = h('aside', { class: 'section cf-summary', 'aria-label': 'Summary' });
     el.appendChild(stepHost);
     el.appendChild(h('div', { class: 'cf-layout' }, [h('div', { class: 'cf-main' }, [cardsHost, errBox, foot]), summaryHost]));
-    els.err = errBox; els.hint = hint;
+    els.err = errBox;
 
     function buildSummary() {
       clear(summaryHost);
@@ -479,25 +528,28 @@
       if (st.step > 0) { els.back = btn('Back', 'line cf-back ' + px + '-prev', function () { if (!st.busy) goStep(st.step - 1, true); }); right.push(els.back); }
       if (last) {
         els.save = btn(cfg.edit ? 'Save changes' : 'Save campaign', 'cf-save ' + px + '-save', function () {
-          if (st.busy || problem(0) || problem(1)) return;
-          st.error = ''; st.fieldErr = null; paintFoot();
+          if (st.busy) return;
+          for (var i = 0; i < 2; i++) {
+            if (keysOf(i).some(function (k) { return msgFor(k); })) { if (st.step !== i) goStep(i, false); checkStep(i); return; }
+          }
+          st.error = ''; serverErr = {}; paintFoot();
           if (typeof cfg.onSave === 'function') cfg.onSave(body());
         });
         right.push(els.save);
       } else {
-        els.next = btn('Next', 'cf-next ' + px + '-next', function () { if (!st.busy && !problem(st.step)) goStep(st.step + 1, true); });
+        els.next = btn('Next', 'cf-next ' + px + '-next', function () { if (!st.busy && checkStep(st.step)) goStep(st.step + 1, true); });
         right.push(els.next);
       }
       foot.appendChild(els.cancel);
-      foot.appendChild(hint);
       foot.appendChild(h('div', { class: 'cf-foot-right' }, right));
     }
     function drawStep(scrollTop) {
       clear(stepHost); stepHost.appendChild(stepper());
       clear(cardsHost);
-      els.counters = {}; els.inputs = {};
+      els.counters = {}; els.inputs = {}; els.fields = {};
       (st.step === 0 ? stepBasics() : st.step === 1 ? stepProducts() : stepReview()).forEach(function (c) { cardsHost.appendChild(c); });
       buildFoot();
+      paintFields();
       refresh();
       if (scrollTop) {
         var head = cardsHost.querySelector('.cf-cardtitle');
@@ -543,7 +595,13 @@
       el: el, body: body, dirty: dirty, cancel: cancel, setStock: setStock, step: function () { return st.step; },
       setBusy: function (b) { st.busy = !!b; paintFoot(); },
       setError: function (text) { st.error = String(text || ''); paintFoot(); },
-      fieldError: function (k, text) { st.fieldErr = { k: k, msg: String(text || '') }; st.error = ''; st.step = 0; drawStep(true); },
+      fieldError: function (k, text) {
+        var at = stepOfKey(k);
+        if (at < 0) { st.error = String(text || ''); paintFoot(); return; }
+        serverErr[k] = String(text || ''); marked[k] = true; st.error = '';
+        st.step = at; drawStep(false);
+        focusField(k);
+      },
     };
   }
   global.CyndiCampaignForm = { create: create, limits: LIMITS };

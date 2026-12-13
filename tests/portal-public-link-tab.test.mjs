@@ -136,20 +136,24 @@ test('the form is a three-step bar like the project page: Basics, Products and r
   assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]') && find(b.root, '.ps-step.ps-locked[data-step="1"]') && find(b.root, '.ps-step.ps-locked[data-step="2"]'));
   assert.equal(find(b.root, '.ps-step[data-step="0"]').getAttribute('aria-current'), 'step');
   assert.equal(step(b, 1).querySelectorAll('button').length, 0, 'an upcoming step is not clickable');
-  assert.equal(next(b).disabled, true, 'Next is disabled until the name is filled in');
-  assert.match(text(find(b.root, '.cf-hint')), /Enter a name for this public link/);
+  assert.equal(next(b).disabled, false, 'Next is always enabled');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'a fresh form shows no red');
+  assert.equal(find(b.root, '.cf-hint'), null, 'there is no footer hint line');
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'Next does not advance with a bad field');
+  assert.match(text(find(b.root, '.field-err')), /^Enter a name for this public link\.$/);
   fillBasics(b);
-  assert.equal(next(b).disabled, false);
-  assert.equal(text(find(b.root, '.cf-hint')), '');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'the red goes as soon as the value is valid');
   click(next(b)); await flush();
   assert.ok(find(b.root, '.ps-step.ps-done[data-step="0"]'), 'step 1 is done');
   assert.equal(text(find(b.root, '.ps-step.ps-done .ps-dot')), '\u2713', 'a done step shows a check');
   assert.equal(find(b.root, '.ps-step.ps-done').tag, 'button', 'a done step is a button');
   assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'));
-  assert.equal(next(b).disabled, true, 'no product yet');
-  assert.match(text(find(b.root, '.cf-hint')), /Choose at least one product/);
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'), 'no product yet: stays');
+  assert.match(text(find(b.root, '.field-err')), /^Choose at least one product\.$/);
   addProduct(b);
-  assert.equal(next(b).disabled, false);
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
   click(next(b)); await flush();
   assert.ok(find(b.root, '.ps-step.ps-current[data-step="2"]'));
   click(find(b.root, '.ps-step.ps-done[data-step="0"]')); await flush();
@@ -169,9 +173,10 @@ test('the choices go out in one createPortal with the same payload as before; no
   addProduct(b);
   setValue(find(b.root, '[data-max="p1"]'), '2');
   setValue(find(b.root, '#pu-f-perOrder'), '101');
-  assert.equal(next(b).disabled, true);
-  assert.match(text(find(b.root, '.cf-hint')), /1 to 100/);
+  assert.match(text(find(b.root, '.field-err')), /^Enter a whole number from 1 to 100\.$/);
+  assert.equal(find(b.root, '#pu-f-perOrder').getAttribute('aria-invalid'), 'true');
   setValue(find(b.root, '#pu-f-perOrder'), '3');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
   click(find(b.root, '[data-hold="14"]'));
   setValue(find(b.root, '#pu-f-totalUnits'), '120');
   setValue(find(b.root, '#pu-f-totalOrders'), '40');
@@ -241,7 +246,7 @@ test('breadcrumb: ‹ Public link › New public link campaign, no extra back bu
   assert.equal(b.confirms.length, 0, 'an untouched form leaves without asking');
   assert.ok(newShown(b));
 });
-test('text counters show N / limit, turn red over the limit and block Next', async () => {
+test('text counters show N / limit, turn red over the limit and Next marks the field', async () => {
   const b = await open();
   click(b.newBtn); await flush();
   const counter = (k) => find(b.root, `[data-count="${k}"]`);
@@ -250,15 +255,19 @@ test('text counters show N / limit, turn red over the limit and block Next', asy
   assert.equal(text(counter('name')), '12 / 120');
   for (const [k, max] of Object.entries({ title: 200, desc: 1000, note: 300, signoff: 80 })) {
     setValue(find(b.root, `#pu-f-${k}`), 'x'.repeat(max));
-    assert.ok(!counter(k).hasClass('over') && next(b).disabled === false, `${k} at the limit is fine`);
+    fire(find(b.root, `#pu-f-${k}`), 'blur');
+    assert.ok(!counter(k).hasClass('over') && !find(b.root, '.field-err'), `${k} at the limit is fine`);
     setValue(find(b.root, `#pu-f-${k}`), 'x'.repeat(max + 1));
     assert.ok(counter(k).hasClass('over'), `${k} over the limit is red`);
     assert.equal(text(counter(k)), `${max + 1} / ${max}`);
-    assert.equal(next(b).disabled, true, `${k} over the limit blocks Next`);
-    assert.match(text(find(b.root, '.cf-hint')), new RegExp(`at most ${max} characters \\(you entered ${max + 1}\\)`));
+    click(next(b)); await flush();
+    assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), `${k} over the limit blocks Next`);
+    assert.match(text(find(b.root, '.field-err')), new RegExp(`^At most ${max} characters \\(you entered ${max + 1}\\)\\.$`));
+    assert.equal(find(b.root, `#pu-f-${k}`).getAttribute('aria-describedby'), find(b.root, '.field-err').id);
+    assert.ok(b.doc.activeElement === find(b.root, `#pu-f-${k}`), 'focus moves to the field');
     setValue(find(b.root, `#pu-f-${k}`), '');
+    assert.equal(b.root.querySelectorAll('.field-err').length, 0);
   }
-  assert.equal(next(b).disabled, false);
 });
 test('text limits: the Basics fields carry the server limit as maxlength; a 400 TOO_LONG returns to step 1 with the message next to the field', async () => {
   const b = await open({ routes: { createPortal: () => J({ error: 'Page title: at most 200 characters (you entered 201).', code: 'TOO_LONG', field: 'customTitle' }, 400) } });
@@ -271,6 +280,8 @@ test('text limits: the Basics fields carry the server limit as maxlength; a 400 
   click(buttonsWithText(b.root, /^Save campaign$/)[0]); await flush();
   assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'the form goes back to the step that holds the field');
   assert.match(text(find(b.root, '.field-err')), /^Page title: at most 200 characters \(you entered 201\)\.$/);
+  assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-describedby'), find(b.root, '.field-err').id);
+  assert.ok(b.doc.activeElement === find(b.root, '#pu-f-title'), 'focus is on the field');
   assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-invalid'), 'true');
   assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event');
   assert.equal(find(b.root, '.cf-next').disabled, false, 'the buttons work again after the error');
@@ -764,4 +775,56 @@ test('status colours: every status word used in the Portal maps to exactly one o
   }
   const page = rf(new URL('index.html', dir), 'utf8');
   assert.ok(page.indexOf('status-colours.js') > 0 && page.indexOf('status-colours.js') < page.indexOf('tabs-common.js'));
+});
+
+test('inline errors: blur marks a field, Next marks every bad field of the step and focuses the first, fixing clears', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const name = find(b.root, '#pu-f-name');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'fresh form: no red');
+  assert.equal(b.root.querySelectorAll('[aria-invalid="true"]').length, 0);
+  fire(name, 'blur');
+  assert.match(text(find(b.root, '.field-err')), /^Enter a name for this public link\.$/, 'leaving an empty name marks it');
+  assert.equal(name.getAttribute('aria-invalid'), 'true');
+  assert.equal(find(b.root, '.field-err').getAttribute('role'), 'alert');
+  name.value = 'A'; fire(name, 'input');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'typing a valid value clears it at once');
+  fillBasics(b); click(next(b)); await flush();
+  addProduct(b);
+  setValue(find(b.root, '[data-max="p1"]'), '0');
+  setValue(find(b.root, '#pu-f-totalUnits'), '1.5');
+  setValue(find(b.root, '#pu-f-perOrder'), '101');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 3, 'each changed number control is marked');
+  setValue(find(b.root, '#pu-f-perOrder'), '');
+  setValue(find(b.root, '#pu-f-perOrder'), '5');
+  setValue(find(b.root, '[data-max="p1"]'), '');
+  setValue(find(b.root, '#pu-f-totalUnits'), '');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  setValue(find(b.root, '#pu-f-totalOrders'), 'x1');
+  setValue(find(b.root, '#pu-f-perOrder'), '0');
+  setValue(find(b.root, '[data-max="p1"]'), '20000');
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'), 'does not advance');
+  assert.ok(b.doc.activeElement === find(b.root, '[data-max="p1"]'), 'focus on the first bad field');
+  assert.match(text(find(b.root, '.cf-maxslot .field-err')), /^Enter a whole number from 1 to 10,000, or leave empty for no limit\.$/);
+  assert.match(text(find(b.root, '#pu-f-perOrder').parentNode), /Enter a whole number from 1 to 100\./);
+  setValue(find(b.root, '[data-max="p1"]'), '3'); setValue(find(b.root, '#pu-f-perOrder'), '4'); setValue(find(b.root, '#pu-f-totalOrders'), '');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="2"]'));
+});
+test('inline errors: Save on the review step is enabled; a server error naming a field on another step goes there and marks it', async () => {
+  const b = await open({ routes: { createPortal: () => J({ error: 'Short text: at most 1000 characters (you entered 1001).', code: 'TOO_LONG', field: 'customDescription' }, 400) } });
+  click(b.newBtn); await flush();
+  fillBasics(b); click(next(b)); await flush(); addProduct(b); click(next(b)); await flush();
+  assert.equal(find(b.root, '.cf-save').disabled, false);
+  click(find(b.root, '.cf-save')); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'));
+  const e = find(b.root, '#pu-f-desc').parentNode.querySelector('.field-err');
+  assert.match(text(e), /^Short text: at most 1000/);
+  assert.equal(find(b.root, '#pu-f-desc').getAttribute('aria-invalid'), 'true');
+  assert.ok(b.doc.activeElement === find(b.root, '#pu-f-desc'));
+  const d = find(b.root, '#pu-f-desc'); d.value = 'short'; fire(d, 'input');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'editing the field clears the server message');
+  assert.equal(find(b.root, '.np-error').hasAttribute('hidden'), true, 'the general error area stays empty');
 });

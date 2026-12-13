@@ -401,7 +401,7 @@ test('create: the three-step form posts the campaign settings with the same payl
   click(b.newBtn); await flush();
   assert.match(text(find(b.root, '.req-crumb')), /^\u2039 Personal links \u203a New personal links campaign$/);
   assert.deepEqual(find(b.root, '.ps-stepper').querySelectorAll('li').map((li) => text(li)), ['1BasicsName, text, deadline (current step)', '2Products and rulesWhat people can choose (not yet)', '3ReviewCheck and save (not yet)']);
-  assert.equal(nextBtn(b).disabled, true);
+  assert.equal(nextBtn(b).disabled, false);
   setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
   setValue(find(b.root, '#pl-f-title'), 'Pick a gift');
   setValue(find(b.root, '#pl-f-endsOn'), '2099-03-31');
@@ -446,8 +446,11 @@ test('personal products need no choice to move on (as before); a server error st
   assert.equal(find(bad.root, '#pl-f-name').value, 'X', 'the form keeps what was typed');
   const noName = await open();
   click(noName.newBtn); await flush();
-  assert.equal(nextBtn(noName).disabled, true);
-  assert.match(text(find(noName.root, '.cf-hint')), /Enter a campaign name/);
+  assert.equal(nextBtn(noName).disabled, false);
+  assert.equal(noName.root.querySelectorAll('.field-err').length, 0, 'a fresh form shows no red');
+  click(nextBtn(noName)); await flush();
+  assert.match(text(find(noName.root, '.field-err')), /^Enter a campaign name\.$/);
+  assert.ok(noName.doc.activeElement === find(noName.root, '#pl-f-name'));
   assert.equal(stepOf(noName, 1).querySelectorAll('button').length, 0, 'later steps are not clickable');
   assert.equal(posts(noName).length, 0);
 });
@@ -519,7 +522,9 @@ test('the form: type=button everywhere, counters and limits block Next, no jump 
   const bad = () => allNodes(b.root).filter((n) => n.tag === 'button' && n.getAttribute('type') !== 'button').length;
   setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
   setValue(find(b.root, '#pl-f-note'), 'n'.repeat(301));
-  assert.ok(find(b.root, '[data-count="note"]').hasClass('over')); assert.equal(text(find(b.root, '[data-count="note"]')), '301 / 300'); assert.equal(nextBtn(b).disabled, true);
+  assert.ok(find(b.root, '[data-count="note"]').hasClass('over')); assert.equal(text(find(b.root, '[data-count="note"]')), '301 / 300'); assert.equal(nextBtn(b).disabled, false);
+  click(nextBtn(b)); await flush();
+  assert.match(text(find(b.root, '[data-count="note"]').parentNode.parentNode), /At most 300 characters \(you entered 301\)\./);
   setValue(find(b.root, '#pl-f-note'), 'ok');
   assert.equal(bad(), 0); click(nextBtn(b)); await flush(); assert.equal(bad(), 0); click(nextBtn(b)); await flush(); assert.equal(bad(), 0);
   assert.ok(!calls.some(([x, y]) => x === 0 && y === 0), JSON.stringify(calls));
@@ -688,10 +693,11 @@ test('text limits: every text field carries the server limit as maxlength; a 400
   // a value over the limit that got past maxlength (script, autofill) is stopped before any request
   const n = posts(b, 'createPortal').length;
   setValue(find(b.root, '#pl-f-desc'), 'd'.repeat(1001));
-  assert.equal(nextBtn(b).disabled, true, 'Next is blocked');
   assert.ok(find(b.root, '[data-count="desc"]').hasClass('over'));
+  click(nextBtn(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'Next does not advance');
   assert.equal(posts(b, 'createPortal').length, n, 'no request');
-  assert.match(text(find(b.root, '.cf-hint')), /^Campaign description: at most 1000 characters \(you entered 1001\)\.$/);
+  assert.match(text(find(b.root, '#pl-f-desc').parentNode.querySelector('.field-err')), /^At most 1000 characters \(you entered 1001\)\.$/);
 });
 test('status pill renders as one text node and the e-mail cell carries the full address as a tooltip', async () => {
   const b = await openCampaign();
@@ -720,4 +726,29 @@ test('campaign page: no back or Refresh button; the breadcrumb goes back; the re
   assert.match(find(b.root, '[data-reload]').textContent, /^\u21bb Updated \d\d:\d\d$/);
   click(find(b.root, '.req-crumb-link')); await flush();
   assert.ok(buttonsWithText(b.root, /^Open$/).length > 0, 'the breadcrumb returns to the list');
+});
+
+test('inline errors: personal rules (most items per person, order cap, per-product max) are checked under their fields; Next marks all and focuses the first', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'fresh form: no red');
+  setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
+  click(nextBtn(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'));
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'fresh step: no red');
+  addP(b);
+  setValue(find(b.root, '#pl-f-maxUnits'), '1001');
+  assert.match(text(find(b.root, '#pl-f-maxUnits').parentNode.querySelector('.field-err')), /^Enter a whole number from 1 to 1,000, or leave empty for no cap\.$/);
+  setValue(find(b.root, '#pl-f-maxUnits'), '2');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'fixing clears');
+  find(b.root, '#pl-f-cap').value = '0'; find(b.root, '[data-max="p1"]').value = '-1';
+  fire(find(b.root, '[data-max="p1"]'), 'input'); fire(find(b.root, '#pl-f-cap'), 'input');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'unmarked fields stay quiet while typing');
+  find(b.root, '#pl-f-maxUnits').value = '5000'; fire(find(b.root, '#pl-f-maxUnits'), 'input');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 1, 'a marked field re-checks on every input');
+  click(nextBtn(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'), 'does not advance');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 3, 'all bad fields are marked together');
+  assert.ok(b.doc.activeElement === find(b.root, '[data-max="p1"]'), 'focus on the first bad field');
+  assert.equal(posts(b, 'createPortal').length, 0);
 });
