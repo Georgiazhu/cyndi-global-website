@@ -303,6 +303,95 @@
       var url = location.origin + p.openLink;
       return h('div', { class: 'pu-linkbox' }, [h('code', { class: 'pu-link', text: url }), btn('Copy link', 'line small pu-copy', function () { copyLink(url); })]);
     }
+    // ---------- QR code of the link ----------
+    // Built in the browser from the exact link shown (vendor/qrcode.js, MIT). The link is never sent to any other service.
+    var QR_QUIET = 4;
+    var QR_NOTES = { DRAFT: 'Draft: the link is not live yet', TEST: 'Test: scanning opens the test page', PAUSED: 'Paused: scanning shows a paused page' };
+    function qrMatrix(url) {
+      var Q = window.qrcode;
+      if (typeof Q !== 'function') return null;
+      try {
+        var q = Q(0, 'M');
+        q.addData(url); q.make();
+        var size = q.getModuleCount(), rows = [];
+        for (var r = 0; r < size; r++) { var row = []; for (var c = 0; c < size; c++) row.push(!!q.isDark(r, c)); rows.push(row); }
+        return { size: size, rows: rows };
+      } catch { return null; }
+    }
+    // One path with a horizontal run per line of dark modules, shifted by the quiet zone.
+    function qrPath(m) {
+      var d = [];
+      for (var r = 0; r < m.size; r++) {
+        var c = 0;
+        while (c < m.size) {
+          if (!m.rows[r][c]) { c++; continue; }
+          var s = c;
+          while (c < m.size && m.rows[r][c]) c++;
+          d.push('M' + (s + QR_QUIET) + ' ' + (r + QR_QUIET) + 'h' + (c - s) + 'v1h-' + (c - s) + 'z');
+        }
+      }
+      return d.join('');
+    }
+    var SVG_NS = 'http://www.w3.org/2000/svg';
+    function svgEl(tag, attrs) {
+      var el = doc.createElementNS ? doc.createElementNS(SVG_NS, tag) : doc.createElement(tag);
+      Object.keys(attrs).forEach(function (k) { el.setAttribute(k, String(attrs[k])); });
+      return el;
+    }
+    function qrSvgNode(m, px) {
+      var t = m.size + 2 * QR_QUIET;
+      var svg = svgEl('svg', { xmlns: SVG_NS, viewBox: '0 0 ' + t + ' ' + t, width: px, height: px, role: 'img', 'aria-label': 'QR code of the public link', 'shape-rendering': 'crispEdges', class: 'pu-qr-svg' });
+      svg.appendChild(svgEl('rect', { width: t, height: t, fill: '#fff' }));
+      svg.appendChild(svgEl('path', { d: qrPath(m), fill: '#000' }));
+      return svg;
+    }
+    function qrSvgText(m) {
+      var t = m.size + 2 * QR_QUIET;
+      return '<svg xmlns="' + SVG_NS + '" viewBox="0 0 ' + t + ' ' + t + '" width="' + t * 8 + '" height="' + t * 8 + '" shape-rendering="crispEdges"><rect width="' + t + '" height="' + t + '" fill="#fff"/><path d="' + qrPath(m) + '" fill="#000"/></svg>';
+    }
+    function qrSlug(name) { return String(name || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'campaign'; }
+    function saveBlob(blob, name) {
+      var U = window.URL;
+      if (!blob || !U || typeof U.createObjectURL !== 'function') { say('Download is not available in this browser.', true); render(); return; }
+      var href = U.createObjectURL(blob);
+      var a = doc.createElement('a');
+      a.setAttribute('href', href); a.setAttribute('download', name);
+      (doc.body || root).appendChild(a);
+      if (typeof a.click === 'function') a.click();
+      if (a.parentNode) a.parentNode.removeChild(a);
+      setTimeout(function () { if (typeof U.revokeObjectURL === 'function') U.revokeObjectURL(href); }, 1000);
+    }
+    function qrDownloadSvg(m, name) { saveBlob(new window.Blob([qrSvgText(m)], { type: 'image/svg+xml' }), name + '.svg'); }
+    // PNG: the modules are drawn straight on a canvas (about 1024 px), so nothing is loaded from anywhere.
+    function qrDownloadPng(m, name) {
+      var t = m.size + 2 * QR_QUIET, cell = Math.max(1, Math.floor(1024 / t));
+      var cv = doc.createElement('canvas');
+      cv.width = cell * t; cv.height = cell * t;
+      var g = typeof cv.getContext === 'function' ? cv.getContext('2d') : null;
+      if (!g || typeof cv.toBlob !== 'function') { say('PNG download is not available in this browser.', true); render(); return; }
+      g.fillStyle = '#fff'; g.fillRect(0, 0, cv.width, cv.height);
+      g.fillStyle = '#000';
+      for (var r = 0; r < m.size; r++) for (var c = 0; c < m.size; c++) if (m.rows[r][c]) g.fillRect((c + QR_QUIET) * cell, (r + QR_QUIET) * cell, cell, cell);
+      cv.toBlob(function (blob) { saveBlob(blob, name + '.png'); }, 'image/png');
+    }
+    // Shown for a link that exists. Draft, test and paused links are greyed with what scanning does; a closed link has no QR code.
+    function qrBlock(p) {
+      if (p.status === 'CLOSED' || !p.openLink) return null;
+      var url = location.origin + p.openLink;
+      var m = qrMatrix(url);
+      if (!m) return null;
+      var name = 'public-link-' + qrSlug(p.name);
+      var note = QR_NOTES[p.status];
+      return h('div', { class: 'pu-qr' + (p.status === 'ACTIVE' ? '' : ' pu-qr-off'), 'data-qr': p.status, 'data-qr-link': url }, [
+        qrSvgNode(m, 132),
+        h('div', { class: 'pu-sub pu-qr-hint', text: 'Scan to open the request page.' }),
+        note ? h('div', { class: 'pu-sub pu-qr-note', 'data-qr-note': '1', text: note }) : null,
+        h('div', { class: 'pu-qr-dl' }, [
+          btn('Download PNG', 'pu-qr-btn pu-qr-png', function () { qrDownloadPng(m, name); }),
+          btn('Download SVG', 'pu-qr-btn pu-qr-svg-dl', function () { qrDownloadSvg(m, name); }),
+        ]),
+      ]);
+    }
     function counters(c) {
       if (!c) return null;
       var items = [['Received', fmt(c.received)], ['Action needed', fmt(c.actionNeeded)], ['Pending Cyndi', fmt(c.pendingCyndi)], ['Shipped', fmt(c.shipped)], ['Delivered', fmt(c.delivered)], ['Closed', fmt(c.closed)],
@@ -397,12 +486,15 @@
       if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
       var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'TEST' || p.status === 'PAUSED');
       root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
-        h('div', { class: 'pu-sub pu-limits', text: limitsText(p) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
-        linkBox(p),
-        captchaOff ? h('div', { class: 'pu-sub', 'data-state': 'captcha', text: 'The bot check (Turnstile) is not set up yet, so this link cannot go live. Ask Cyndi to finish the setup.' }) : null,
-        h('div', { class: 'footbar' }, stateButtons(p)),
-        state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
-        closePanel(p), notice(), counters(state.detail.counters),
+        h('div', { class: 'pu-top' }, [h('div', { class: 'pu-top-main' }, [
+          h('div', { class: 'pu-sub pu-limits', text: limitsText(p) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
+          linkBox(p),
+          captchaOff ? h('div', { class: 'pu-sub', 'data-state': 'captcha', text: 'The bot check (Turnstile) is not set up yet, so this link cannot go live. Ask Cyndi to finish the setup.' }) : null,
+          h('div', { class: 'footbar' }, stateButtons(p)),
+          p.status !== 'CLOSED' && p.openLink ? h('div', { class: 'pu-sub pu-rotate-note', text: 'Old QR codes stop working after Rotate link.' }) : null,
+          state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
+          closePanel(p)]), qrBlock(p)]),
+        notice(), counters(state.detail.counters),
       ])]));
       root.appendChild(h('div', { class: 'section' }, h('div', { class: 'body' }, requestsBlock(p))));
       if (state.detail.orderedItems && window.CyndiOrderedItems) root.appendChild(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items', { csvHref: API + '?portalId=' + encodeURIComponent(p.id) + '&export=shipped', load: function () { return call('GET', API + '?portalId=' + encodeURIComponent(p.id) + '&shipped=1'); } }));
@@ -430,10 +522,10 @@
       });
     }
     function rotate() {
-      if (typeof window.confirm === 'function' && !window.confirm('Create a new link? The current link stops working at once and must be shared again.')) return Promise.resolve();
+      if (typeof window.confirm === 'function' && !window.confirm('Create a new link? The current link and its QR code stop working at once and must be shared again.')) return Promise.resolve();
       state.busy = 'status'; render();
       return post({ action: 'rotateOpenToken', portalId: state.id }).then(function (x) {
-        state.busy = ''; say(x.ok ? 'New link created. The old link no longer works.' : errText(x, 'Could not create a new link.'), !x.ok);
+        state.busy = ''; say(x.ok ? 'New link created. The old link and old QR codes no longer work.' : errText(x, 'Could not create a new link.'), !x.ok);
         return refreshCampaign();
       });
     }

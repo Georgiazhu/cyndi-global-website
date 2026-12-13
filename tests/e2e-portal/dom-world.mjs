@@ -27,7 +27,7 @@ export function portalFiles(exts = ['.html', '.js']) {
 const TABS = {
   shipping: { root: 'shipRoot', head: 'shipHead', btn: 'shipNewBtn', file: 'shipping-tab.js', api: '/api/portal/shipping-orders', pre: [] },
   personal: { root: 'plRoot', head: 'plHead', btn: 'plNewBtn', file: 'personal-links-tab.js', api: '/api/portal/portals', pre: ['ordered-items.js'] },
-  public: { root: 'puRoot', head: 'puHead', btn: 'puNewBtn', file: 'public-link-tab.js', api: '/api/portal/portals', pre: ['ordered-items.js'] },
+  public: { root: 'puRoot', head: 'puHead', btn: 'puNewBtn', file: 'public-link-tab.js', api: '/api/portal/portals', pre: ['ordered-items.js', 'vendor/qrcode.js'] },
 };
 // Mounts one tab. routes(url, method, body) -> {status,json,headers}|{network:true}|undefined. Returns the boot context plus recorders.
 // scroll: the simulated page scroll (pageYOffset starts at 700; scrollTo and scrollIntoView are recorded; the page "shrinks" to 0 when

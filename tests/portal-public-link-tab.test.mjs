@@ -44,6 +44,7 @@ async function open({ routes = {}, active = true, listBody, detailBody, clipboar
   b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
+  vm.runInContext(src('portal/dashboard/vendor/qrcode.js'), b.sandbox, { filename: 'qrcode.js' });
   vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
   Object.assign(b, { root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
@@ -426,4 +427,89 @@ test('campaign page: no back or Refresh button; the breadcrumb goes back; the re
   assert.ok(b.api.length > before);
   click(find(b.root, '.req-crumb-link')); await flush();
   assert.ok(buttonsWithText(b.root, /^Open$/).length > 0);
+});
+
+// ---------- QR code of the public link ----------
+const qrOf = (b) => find(b.root, '.pu-qr');
+const pathOf = (b) => find(qrOf(b), 'path').getAttribute('d');
+function spyDownloads(b) {
+  const made = [], blobs = [], draws = { rects: 0 };
+  class FakeBlob { constructor(parts, opts) { this.parts = parts; this.type = opts && opts.type; } }
+  b.sandbox.Blob = FakeBlob;
+  b.sandbox.URL = { createObjectURL: (x) => { blobs.push(x); return 'blob:test/' + blobs.length; }, revokeObjectURL() {} };
+  const orig = b.doc.createElement.bind(b.doc);
+  b.doc.createElement = (t) => {
+    const n = orig(t);
+    if (t === 'a') made.push(n);
+    if (t === 'canvas') { n.getContext = () => ({ fillRect() { draws.rects += 1; }, set fillStyle(v) { void v; } }); n.toBlob = (cb, type) => cb(new FakeBlob([], { type })); }
+    return n;
+  };
+  return { made, blobs, draws };
+}
+test('QR code: drawn from the exact link shown, 132 px inline SVG, hint, download buttons, no network request for it', async () => {
+  const b = await open();
+  const urls = [];
+  const f = b.sandbox.fetch;
+  b.sandbox.fetch = (u, i) => { urls.push(String(u)); return f(u, i); };
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  const qr = qrOf(b);
+  assert.ok(qr, 'QR block present for a live link');
+  assert.equal(qr.getAttribute('data-qr-link'), 'https://app.example.com/redeem/?open=tok123');
+  assert.equal(text(find(b.root, '.pu-link')), 'https://app.example.com/redeem/?open=tok123');
+  const svg = find(qr, 'svg');
+  assert.equal(svg.getAttribute('width'), '132'); assert.equal(svg.getAttribute('height'), '132');
+  assert.match(svg.getAttribute('viewBox'), /^0 0 (\d+) \1$/);
+  const modules = Number(svg.getAttribute('viewBox').split(' ')[2]) - 8;
+  assert.ok(modules >= 25 && (modules - 17) % 4 === 0, 'a real QR size: ' + modules);
+  assert.equal(find(svg, 'rect').getAttribute('fill'), '#fff'); assert.equal(find(svg, 'path').getAttribute('fill'), '#000');
+  assert.match(text(qr), /Scan to open the request page\./);
+  assert.deepEqual(buttonsWithText(qr, /./).map((x) => text(x)), ['Download PNG', 'Download SVG']);
+  assert.ok(buttonsWithText(qr, /./).every((x) => x.getAttribute('type') === 'button'));
+  assert.ok(!qr.querySelector('.pu-qr-note'), 'a live link has no status note');
+  assert.ok(urls.length > 0 && urls.every((u) => u.startsWith('/api/portal/portals') && !u.includes('tok123')), 'no request carries the link: ' + urls.join(' '));
+  assert.ok(allNodes(qr).every((n) => n.tag !== 'img' && n.tag !== 'iframe'));
+  assert.match(text(find(b.root, '.pu-rotate-note')), /^Old QR codes stop working after Rotate link\.$/);
+});
+test('QR code: Download SVG and Download PNG save public-link-<campaign-slug> files', async () => {
+  const b = await openCampaign();
+  const spy = spyDownloads(b);
+  click(buttonsWithText(qrOf(b), /^Download SVG$/)[0]);
+  assert.equal(spy.made.at(-1).getAttribute('download'), 'public-link-open-day-swag.svg');
+  assert.equal(spy.blobs.at(-1).type, 'image/svg+xml');
+  assert.match(spy.blobs.at(-1).parts[0], /^<svg xmlns="http:\/\/www\.w3\.org\/2000\/svg" viewBox="0 0 \d+ \d+"/);
+  click(buttonsWithText(qrOf(b), /^Download PNG$/)[0]);
+  assert.equal(spy.made.at(-1).getAttribute('download'), 'public-link-open-day-swag.png');
+  assert.equal(spy.blobs.at(-1).type, 'image/png');
+  assert.ok(spy.draws.rects > 100, 'modules drawn on the canvas');
+});
+test('QR code: Rotate link replaces the QR code at once', async () => {
+  let link = '/redeem/?open=tok123';
+  const b = await openCampaign({ routes: { detail: () => J(DETAIL_BODY({ portal: { ...CAMP, openLink: link } })), rotateOpenToken: () => { link = '/redeem/?open=brandnewtoken987654'; return J({ ok: true }); } } });
+  const before = pathOf(b);
+  click(buttonsWithText(b.root, /Rotate link/)[0]); await flush();
+  assert.equal(qrOf(b).getAttribute('data-qr-link'), 'https://app.example.com/redeem/?open=brandnewtoken987654');
+  assert.notEqual(pathOf(b), before);
+  assert.match(text(find(b.root, '[data-state="message"]')), /old QR codes no longer work/);
+});
+test('QR code: draft, test and paused links are greyed with what scanning does; a closed link has none', async () => {
+  const want = { DRAFT: /Draft: the link is not live yet/, TEST: /Test: scanning opens the test page/, PAUSED: /Paused: scanning shows a paused page/ };
+  for (const st of Object.keys(want)) {
+    const b = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: st } }) });
+    assert.ok(qrOf(b).hasClass('pu-qr-off'), st);
+    assert.match(text(find(qrOf(b), '.pu-qr-note')), want[st]);
+  }
+  const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
+  assert.equal(qrOf(closed), null);
+  const none = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, openLink: undefined } }) });
+  assert.equal(qrOf(none), null);
+});
+test('QR code sits to the right of the link row and buttons, above the counters; the stylesheet stacks it under the buttons on phones', async () => {
+  const b = await openCampaign();
+  const top = find(b.root, '.pu-top');
+  assert.deepEqual(top.children.map((c) => c.className.split(' ')[0]), ['pu-top-main', 'pu-qr']);
+  assert.ok(find(top.children[0], '.pu-link') && find(top.children[0], '.footbar'));
+  const body = top.parentNode.children;
+  assert.ok(body.indexOf(top) < body.indexOf(find(b.root, '.pu-counters').parentNode));
+  const css = readFileSync(new URL('../product-showcase/public/portal/dashboard/tabs.css', import.meta.url), 'utf8');
+  assert.match(css, /@media\(max-width:700px\)\{#puRoot \.pu-top\{flex-direction:column/);
 });
