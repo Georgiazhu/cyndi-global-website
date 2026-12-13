@@ -20,7 +20,7 @@
   // All wording in one place (a second language is a text change).
   var T = {
     signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
-    title: 'Public link', newCampaign: 'New public link', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to public links',
+    title: 'Public link', newCampaign: 'New public link campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to public links',
     none: 'No public links yet.', noRight: 'Your role cannot manage public links.', loadFail: 'Public links could not be loaded right now.',
     sub: 'One shared link. Anyone with it can ask; you approve each request before Cyndi ships.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },

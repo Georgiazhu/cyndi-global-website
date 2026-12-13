@@ -28,8 +28,8 @@
   var T = {
     remindTip: 'Reminders go to recipients invited 3 or more days ago who have not ordered yet. At most 2 per recipient.',
     signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
-    title: 'Personal links', newCampaign: 'New personal-links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
-    none: 'No personal-links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
+    title: 'Personal links', newCampaign: 'New personal links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
+    none: 'No personal links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
     sub: 'One unique link per person. Each person chooses their items and address.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
     words: ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
@@ -119,7 +119,7 @@
   }
   function campaignCard(p) {
     var closed = p.status === 'CLOSED';
-    var open = btn('Open', 'pl-open pl-blue', function () { openCampaign(p.id); });
+    var open = btn('Open', 'pl-open', function () { openCampaign(p.id); });
     open.setAttribute('data-campaign', p.id);
     var chips = [];
     if (n(p.pendingCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-wait', text: fmt(p.pendingCount) + ' waiting' }));

@@ -67,7 +67,7 @@ test('the list reads once when the tab is active; only public links are listed w
   assert.ok(text(rows[0]).includes(EVIL));
   assert.match(text(rows[0]), /Live.*Ends 2099-01-31 \u00b7 4 per order \u00b7 7-day hold \u00b7 500 unit cap/);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
-  assert.equal(buttonsWithText(b.root, /New public link|Refresh/).length, 0, 'the page header owns the New button');
+  assert.equal(buttonsWithText(b.root, /New public link campaign|Refresh/).length, 0, 'the page header owns the New button');
 });
 test('campaign cards: progress line, waiting chip, Copy link only on live campaigns, newest first, closed last and greyed', async () => {
   const mk = (id, over) => ({ ...CAMP, id, name: `C ${id}`, ...over });
@@ -115,7 +115,7 @@ test('not read until the Requisitions tab opens; the card button opens the form'
 test('a role without redemption.manage gets a message and no controls', async () => {
   const b = await open({ routes: { list: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
   assert.match(text(b.root), /Your role cannot manage public links/);
-  assert.equal(buttonsWithText(b.root, /New public link|Open/).length, 0);
+  assert.equal(buttonsWithText(b.root, /New public link campaign|Open/).length, 0);
 });
 test('the form is a three-step stepper: Basics, Products and rules, Review; the choices go out in one createPortal', async () => {
   const b = await open();

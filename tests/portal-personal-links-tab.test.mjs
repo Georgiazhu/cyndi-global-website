@@ -77,6 +77,7 @@ test('the list reads once when the tab is active; only personal-links campaigns 
   assert.ok(text(rows[0]).includes(EVIL));
   assert.match(text(rows[0]), /Live/);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.ok(!allNodes(b.root).some((n) => n.hasClass && n.hasClass('pl-blue') && n.hasClass('pl-open')), 'the Open button is the standard button, not blue');
   assert.equal(buttonsWithText(b.root, /New personal/).length, 0, 'the page header owns the New button');
   assert.equal(buttonsWithText(b.root, /Refresh/).length, 0);
 });
@@ -121,7 +122,7 @@ test('not read until the Requisitions tab opens', async () => {
 test('a role without redemption.manage gets a message and no controls', async () => {
   const b = await open({ routes: { list: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
   assert.match(text(b.root), /Your role cannot manage personal links/);
-  assert.equal(buttonsWithText(b.root, /New personal-links campaign|Open/).length, 0);
+  assert.equal(buttonsWithText(b.root, /New personal links campaign|Open/).length, 0);
 });
 test('a campaign page: counters, stock check, recipients with the status words, tracking only for http links', async () => {
   const b = await openCampaign();

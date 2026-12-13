@@ -120,7 +120,7 @@ test('re-entering the page (the view turns active again) restores the remembered
   assert.deepEqual(t.visible(), ['public']);
 });
 test('each tab has exactly one New button, in the page header; the tab scripts draw none', () => {
-  for (const [id, label] of [['shipNewBtn', 'New shipping order'], ['plNewBtn', 'New personal links campaign'], ['puNewBtn', 'New public link']]) {
+  for (const [id, label] of [['shipNewBtn', 'New shipping order'], ['plNewBtn', 'New personal links campaign'], ['puNewBtn', 'New public link campaign']]) {
     assert.equal(PAGE.split(`id="${id}"`).length - 1, 1, id);
     assert.ok(PAGE.includes(`>+ ${label}</button>`), label);
   }
