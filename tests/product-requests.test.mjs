@@ -153,3 +153,13 @@ test('admin project page: the Showcase step lists the requests with Add to proje
   assert.doesNotMatch(src, /paintCounts|refreshCounts|#projList|data-req-tab/, 'the old project-list badges are gone');
   assert.doesNotMatch(src.slice(src.indexOf('function loadRequests'), src.indexOf('function render(d)')), /innerHTML/);
 });
+test('note limit: 300 characters accepted, 301 refused with the field message, nothing written', async () => {
+  const w = await selHttpWorld();
+  const over = await post(w, 'admin', { projectNo: w.projectNo, productId: 'p7', note: 'n'.repeat(301) });
+  assert.equal(over.status, 400);
+  assert.equal((await jsonOf(over)).error, 'Note: at most 300 characters (you entered 301).');
+  assert.equal(count(w.sqlite, 'project_product_requests'), 0);
+  const ok = await post(w, 'admin', { projectNo: w.projectNo, productId: 'p7', note: 'n'.repeat(300) });
+  assert.equal(ok.status, 200);
+  assert.equal(w.sqlite.prepare('SELECT note FROM project_product_requests').get().note.length, 300);
+});

@@ -49,7 +49,7 @@ export async function ensureProductRequestSchema(db) {
   });
 }
 const fail = (code, message, details) => new SelectionError(code, message, { status: REQUEST_ERRORS[code], details });
-const invalid = (field, reason) => new SelectionError('INVALID_INPUT', `Invalid ${field}`, { details: { field, reason } });
+const invalid = (field, reason, message) => new SelectionError('INVALID_INPUT', message || `Invalid ${field}`, { details: { field, reason } });
 const CTRL = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
 export function cleanNote(v) {
   if (v === undefined || v === null) return '';
