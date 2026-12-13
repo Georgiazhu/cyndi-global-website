@@ -181,9 +181,9 @@ test('Projects page: rows are keyboard reachable; Status shows Action needed (ac
   const you = status(rows.find((r) => r.textContent.includes('Kit one')));
   const cyndi = status(rows.find((r) => r.textContent.includes('Kit two')));
   const done = status(rows.find((r) => r.textContent.includes('Kit four')));
-  assert.ok(you.hasClass('orange') && you.textContent === 'Action needed');
-  assert.ok(cyndi.hasClass('ps-pill-cyndi') && cyndi.textContent === 'Pending Cyndi');
-  assert.ok(done.hasClass('green') && done.textContent === 'Completed');
+  assert.ok(you.hasClass('st-action') && you.textContent === 'Action needed');
+  assert.ok(cyndi.hasClass('st-cyndi') && cyndi.textContent === 'Pending Cyndi');
+  assert.ok(done.hasClass('st-done') && done.textContent === 'Completed');
   fire(rows[0], 'keydown', { key: 'Enter' });
   assert.ok(c.pushed.at(-1).startsWith('/portal/dashboard/?project='));
 });
@@ -504,7 +504,7 @@ test('Pending Cyndi has its own look: dashed blue ring, blue label and tooltip i
   assert.match(showcase.attrs.title, /^Cyndi is working on this\. Waiting for Cyndi/);
   assert.ok(step(ctx, 'Shortlist').hasClass('ps-locked') && step(ctx, 'Invoice').hasClass('ps-unavailable'), 'future and unavailable stay grey');
   assert.ok(!/Cyndi is working/.test(step(ctx, 'Shortlist').attrs.title || ''));
-  const badge = allNodes(ctx.header).find((n) => n.hasClass('ps-pill-cyndi'));
+  const badge = allNodes(ctx.header).find((n) => n.hasClass('st-cyndi'));
   assert.equal(badge.textContent, 'Pending Cyndi');
   const legend = allNodes(ctx.header).find((n) => n.hasClass('ps-legend'));
   assert.deepEqual(allNodes(legend).filter((n) => n.hasClass('ps-leg')).map((n) => n.textContent), ['Done', 'Action needed', 'Pending Cyndi', 'Not yet']);
@@ -514,11 +514,11 @@ test('Pending Cyndi has its own look: dashed blue ring, blue label and tooltip i
   assert.match(css, /\.ps-topbar\{display:flex;flex-direction:column;align-items:flex-start/);
   assert.match(css, /\.ps-waiting \.ps-dot\{[^}]*dashed #1D4ED8/);
   assert.match(css, /\.ps-mdot-waiting\{[^}]*solid #1D4ED8/);
-  assert.match(css, /\.ps-pill-cyndi\{color:#1D4ED8/);
+  assert.match(css, /\.st-cyndi{color:var\(--st-cyndi-tx\)/);
   const list = await page();
   const rows = allNodes(list.projects).filter((n) => n.hasClass('ps-tr'));
   const two = rows.find((r) => r.textContent.includes('Kit two'));
-  assert.ok(allNodes(two).some((n) => n.hasClass('ps-pill-cyndi')), 'the Status badge matches');
+  assert.ok(allNodes(two).some((n) => n.hasClass('st-cyndi')), 'the Status badge matches');
   const wd = allNodes(two).filter((n) => n.hasClass('ps-mdot'))[0];
   assert.equal(wd.attrs.title, 'Showcase: Cyndi is working on this');
   assert.equal(allNodes(two).filter((n) => n.hasClass('ps-mdot'))[1].attrs.title, 'Shortlist: not open yet');
@@ -577,7 +577,7 @@ test('Board: Closed projects are listed under Completed with their grey Closed p
   assert.deepEqual(allNodes(done).filter((n) => n.hasClass('ps-card-title')).map((n) => n.textContent).sort(), ['Kit four', 'Kit six']);
   const pill = allNodes(allNodes(done).find((n) => n.hasClass('ps-card') && n.textContent.includes('Kit six'))).find((n) => n.hasClass('pill'));
   assert.equal(pill.textContent, 'Closed');
-  assert.ok(pill.hasClass('tb-muted'));
+  assert.ok(pill.hasClass('st-idle'));
 });
 test('attention cards keep the PRJ number unbroken (project name is the part that is cut) and use a small amber dot', async () => {
   const c = await page();
@@ -593,7 +593,7 @@ test('round-7 colours: cool base, ink buttons, meaning colours as soft pills; no
   const css = read('portal/dashboard/tabs.css') + read('portal/dashboard/index.html');
   assert.match(read('portal/dashboard/index.html'), /--bg:#F6F7F9;/);
   assert.match(css, /\.btn,\.btn:hover\{background:#111418/);
-  assert.match(css, /\.pill\.orange\{color:var\(--amber-tx\)/);
+  assert.match(css, /\.st-action\{color:var\(--st-action-tx\)/);
   assert.match(css, /--blue:#3B82F6/);
   assert.match(css, /--ok:#22C55E/);
   for (const warm of ['#8C7B66', '#E7E3DC', '#F5F1EA', '#C4763B', '#4A443E', '#FDFBF9']) assert.ok(!css.toLowerCase().includes(warm.toLowerCase()), warm + ' is gone');

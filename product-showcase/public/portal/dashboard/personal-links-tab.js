@@ -69,9 +69,10 @@
     return fn ? on(b, 'click', fn) : b;
   }
   function httpHref(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : ''; }
+  function sc(word) { return window.CyndiStatus ? window.CyndiStatus.statusClass(word) : 'st-idle'; }
+  function tile(label) { return window.CyndiStatus ? window.CyndiStatus.tileClass(label) : ''; }
   function chip(word) {
-    var cls = word === 'Delivered' ? 'ok' : word === 'Shipped' ? 'company' : word === 'Closed' ? 'tb-muted' : word === 'Not sent' ? 'orange' : word === 'Action needed' ? 'wait pl-act' : 'wait';
-    return h('span', { class: 'pill ' + cls, text: word });
+    return h('span', { class: 'pill ' + (window.CyndiStatus ? window.CyndiStatus.statusClass(word) : 'st-idle') + (word === 'Action needed' ? ' pl-act' : ''), text: word });
   }
   // One read or write. CyndiTabs.request also serves the ?preview=1 sample data; without it a plain fetch does the same.
   function call(method, url, body) {
@@ -129,11 +130,11 @@
     var open = btn('Open', 'pl-open', function () { openCampaign(p.id); });
     open.setAttribute('data-campaign', p.id);
     var chips = [];
-    if (n(p.pendingCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-wait', text: fmt(p.pendingCount) + ' waiting' }));
-    if (n(p.failedCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-failed', text: fmt(p.failedCount) + ' not delivered' }));
+    if (n(p.pendingCount) > 0) chips.push(h('span', { class: 'pill st-action pl-chip pl-chip-wait', text: fmt(p.pendingCount) + ' waiting' }));
+    if (n(p.failedCount) > 0) chips.push(h('span', { class: 'pill st-error pl-chip pl-chip-failed', text: fmt(p.failedCount) + ' not delivered' }));
     return h('div', { class: 'pl-card' + (closed ? ' pl-closed' : ''), 'data-campaign': p.id }, [
       h('div', { class: 'pl-card-main' }, [
-        h('div', { class: 'pl-card-head' }, [h('b', { class: 'pl-card-name', text: p.name || p.id }), h('span', { class: 'pl-st pl-st-' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })]),
+        h('div', { class: 'pl-card-head' }, [h('b', { class: 'pl-card-name', text: p.name || p.id }), h('span', { class: 'pl-st pl-st-' + String(p.status || '').toLowerCase() + ' ' + sc(T.status[p.status] || p.status), text: T.status[p.status] || p.status })]),
         h('div', { class: 'pl-sub pl-card-set', text: settingsLine(p) }),
         h('div', { class: 'pl-card-prog', text: progressLine(p) }),
         chips.length ? h('div', { class: 'pl-card-chips' }, chips) : null,
@@ -250,7 +251,7 @@
   }
   function counters(s) {
     var items = [['Recipients', s.people], ['Not sent', s.notSent], ['Waiting for recipient', s.waiting], ['Action needed', s.actionNeeded], ['Pending Cyndi', s.pendingCyndi], ['Shipped', s.shipped], ['Delivered', s.delivered], ['Closed', s.closed]];
-    return h('div', { class: 'pl-counters' }, items.map(function (c) { return h('div', { class: 'pl-counter', 'data-counter': c[0] }, [h('b', { text: fmt(c[1]) }), h('span', { text: c[0] })]); }));
+    return h('div', { class: 'pl-counters' }, items.map(function (c) { return h('div', { class: 'pl-counter' + (tile(c[0]) ? ' st-tile ' + tile(c[0]) : ''), 'data-counter': c[0] }, [h('b', { text: fmt(c[1]) }), h('span', { text: c[0] })]); }));
   }
   function closePanel(p) {
     if (!state.closing) return null;
@@ -390,8 +391,8 @@
   function inviteCell(i) {
     var sent = i.emailSentAt ? 'Sent ' + shortDate(i.emailSentAt) : '';
     var rem = i.remindCount ? ' \u00b7 reminded ' + i.remindCount + 'x' : '';
-    if (i.linkState === 'not_sent') return h('span', { class: 'pill orange', text: 'Not sent' });
-    if (i.linkState === 'failed') return h('span', { class: 'pill orange', text: 'Send failed' });
+    if (i.linkState === 'not_sent') return h('span', { class: 'pill ' + sc('Not sent'), text: 'Not sent' });
+    if (i.linkState === 'failed') return h('span', { class: 'pill ' + sc('Send failed'), text: 'Send failed' });
     if (i.linkState === 'revoked') return h('span', { class: 'pl-sub', text: 'Link revoked' });
     if (i.linkState === 'expired') return h('span', { class: 'pl-sub', text: 'Link expired' });
     return h('span', { class: 'pl-sub', text: (sent || (i.redeemed ? 'Sent' : 'Sending\u2026')) + rem });
@@ -467,7 +468,7 @@
     root.appendChild(crumb(T.title, p ? p.name : state.id, toList, { at: state.updatedAt, busy: state.loading, fn: function () { openCampaign(state.id, true); } }));
     if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
     var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, shipped: 0, delivered: 0, closed: 0, ordered: 0, notOrdered: 0, canRemind: 0 };
-    root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
+    root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase() + ' pill ' + sc(T.status[p.status] || p.status), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
       h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step', p.signoff ? 'E-mail sign-off: ' + p.signoff : ''].filter(Boolean).join(' \u00b7 ') }),
       h('div', { class: 'footbar' }, stateButtons(p)),
       state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,

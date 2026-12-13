@@ -39,6 +39,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true } = {}) {
   b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
   b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/shipping-tab.js'), b.sandbox, { filename: 'shipping-tab.js' });
   Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
@@ -184,8 +185,8 @@ test('detail: address and lines as text, "edited by Cyndi" note, Cancel only whi
   assert.match(text(shipped.root), /TestCarrier TRK1/);
 });
 
-test('the list shows each client status word with its pill style (Delivered is ok, Shipped is info, Closed is grey)', async () => {
-  const words = [['processing', 'Pending Cyndi', 'wait'], ['shipped', 'Shipped', 'company'], ['in_transit', 'Shipped', 'company'], ['delivered', 'Delivered', 'ok'], ['cancelled', 'Closed', 'tb-muted']];
+test('the list shows each client status word with its pill style (Delivered green, Shipped blue, Closed grey)', async () => {
+  const words = [['processing', 'Pending Cyndi', 'st-cyndi'], ['shipped', 'Shipped', 'st-cyndi'], ['in_transit', 'Shipped', 'st-cyndi'], ['delivered', 'Delivered', 'st-done'], ['cancelled', 'Closed', 'st-idle']];
   const b = await open({ routes: { get: () => J({ ...SAMPLE, orders: words.map(([status, statusWord], i) => ({ ...ORDER, orderNo: `RDM-0001${i}`, status, statusWord })) }) } });
   const pills = allNodes(b.root).filter((n) => n.className && /\bpill\b/.test(n.className));
   assert.deepEqual(pills.map((n) => [text(n), n.className.replace('pill', '').trim()]), words.map(([, w, c]) => [w, c]));

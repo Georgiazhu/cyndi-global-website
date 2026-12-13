@@ -81,7 +81,7 @@ test('Mockups tab: the workspace shows ONE product at a time (list left, design 
   assert.equal(c.section.querySelectorAll('.mw-preview').length, 1, 'one product at a time');
   assert.equal(c.section.querySelectorAll('.mw-item').length, 2, 'ONE list with every product');
   const pv = c.section.querySelector('.mw-preview');
-  assert.match(pv.textContent, /Hoodie/); assert.match(pv.textContent, /SKU CW-HOOD-01/); assert.match(pv.textContent, /Round 2/); assert.ok(pv.querySelector('.pill.wait'));
+  assert.match(pv.textContent, /Hoodie/); assert.match(pv.textContent, /SKU CW-HOOD-01/); assert.match(pv.textContent, /Round 2/); assert.ok(pv.querySelector('.pill.st-action'));
   assert.match(pv.textContent, /Your note: Left chest logo/);
   assert.ok(!/Round one/.test(c.text()), 'a file of an earlier round is not listed');
   assert.equal(pv.querySelector('.tb-latestimg').attrs.src, '/api/client/mockup-files/102', 'the large latest design is the first file of the newest round');
@@ -89,7 +89,7 @@ test('Mockups tab: the workspace shows ONE product at a time (list left, design 
   assert.ok(!html(c.section).includes('/api/media'));
   click(c.section.querySelectorAll('.mw-item')[1]);
   const pv2 = c.section.querySelector('.mw-preview');
-  assert.match(pv2.textContent, /Cap/); assert.ok(pv2.querySelector('.pill.ok'));
+  assert.match(pv2.textContent, /Cap/); assert.ok(pv2.querySelector('.pill.st-done'));
   assert.match(c.section.querySelector('.mw-panel').textContent, /Approved by Fei/);
   assert.ok(!c.btn(/^Approve$/), 'an approved product is read-only');
   assert.equal(c.section.querySelectorAll('.mw-preview').length, 1);

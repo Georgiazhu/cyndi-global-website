@@ -112,7 +112,7 @@
     return h('tr', null, [
       h('td', { text: m.displayName || '—' }),
       h('td', null, roleCell),
-      h('td', null, h('span', { class: 'pill ' + (m.status === 'active' ? 'ok' : 'wait'), text: m.status === 'active' ? 'Active' : 'Deactivated' })),
+      h('td', null, h('span', { class: 'pill ' + (window.CyndiStatus ? window.CyndiStatus.statusClass(m.status === 'active' ? 'Active' : 'Deactivated') : 'st-idle'), text: m.status === 'active' ? 'Active' : 'Deactivated' })),
       h('td', null, acts),
     ]);
   }
@@ -121,7 +121,7 @@
       h('td', { text: i.email }),
       h('td', { text: i.kind === 'reset' ? 'Reset access' : 'Invitation' }),
       h('td', { text: roleName(i.role) }),
-      h('td', null, h('span', { class: 'pill ' + (i.status === 'expired' ? 'wait' : 'company'), text: i.status === 'expired' ? 'Expired' : 'Pending' })),
+      h('td', null, h('span', { class: 'pill ' + (window.CyndiStatus ? window.CyndiStatus.statusClass(i.status === 'expired' ? 'Expired' : 'Pending') : 'st-idle'), text: i.status === 'expired' ? 'Expired' : 'Pending' })),
       h('td', { text: when(i.expiresAt) }),
       h('td', null, h('div', { style: 'display:flex;gap:6px' }, [
         h('button', { type: 'button', class: 'btn gray small', disabled: state.busy, text: 'Resend',

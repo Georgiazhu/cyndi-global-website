@@ -172,15 +172,15 @@
   // Status pill: the Portal's own .pill classes (index.html approvalPill / project cards: .pill.ok .pill.wait .pill.company);
   // on the admin page the admin page's own .pill variants (.done .s1 .s2). .tb-warn / .tb-muted are two small additions in tabs.css.
   var CHIPS = {
-    draft: ['Draft', 'company', 's2'], confirmed: ['Confirmed', 'ok', 'done'], superseded: ['Superseded', 'tb-muted', ''],
-    submitted: ['Needs review', 'wait', 's1'], approved: ['Approved', 'ok', 'done'], returned: ['Returned', 'tb-warn', 'tb-warn'],
-    published: ['Published', 'ok', 'done'], todo: ['New', 'company', 's2'], void: ['Removed', 'tb-muted', '']
+    draft: ['Draft', '', 's2'], confirmed: ['Confirmed', '', 'done'], superseded: ['Superseded', '', ''],
+    submitted: ['Needs review', '', 's1'], approved: ['Approved', '', 'done'], returned: ['Returned', '', 'tb-warn'],
+    published: ['Published', '', 'done'], todo: ['New', '', 's2'], void: ['Removed', '', '']
   };
   function isAdmin() { return !!(doc && doc.body && doc.body.classList && doc.body.classList.contains('tb-admin-page')); }
   function chip(status) {
     var key = String(status || '').toLowerCase();
-    var c = CHIPS[key] || [key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Unknown', 'tb-muted', ''];
-    var cls = isAdmin() ? c[2] : c[1];
+    var c = CHIPS[key] || [key ? key.charAt(0).toUpperCase() + key.slice(1) : 'Unknown', '', ''];
+    var cls = isAdmin() ? c[2] : (global.CyndiStatus ? global.CyndiStatus.statusClass(c[0]) : 'st-idle');
     return h('span', { class: 'pill' + (cls ? ' ' + cls : ''), text: c[0] });
   }
 

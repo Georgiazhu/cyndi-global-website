@@ -564,7 +564,7 @@ test('item views: every class the shared helpers use for one item is defined by 
   const views = src('portal/dashboard/item-views.js') + src('portal/dashboard/tabs-common.js');
   // Portal: classes taken from the existing Shortlist / Mockup / order-form rows and pills in index.html.
   const portalCss = PAGE.match(/<style>([\s\S]*?)<\/style>/)[1];
-  for (const sel of ['.thumb{', '.link-btn{', '.btn{', '.btn.line{', '.btn.gray{', '.btn.small{', '.pill{', '.pill.ok{', '.pill.wait{', '.pill.company{', '.section{', '.section .body.tight{', '.info{', '.footbar{', '.field select', '.upload{', '.of-actions{']) {
+  for (const sel of ['.thumb{', '.link-btn{', '.btn{', '.btn.line{', '.btn.gray{', '.btn.small{', '.pill{', '.pill.company{', '.section{', '.section .body.tight{', '.info{', '.footbar{', '.field select', '.upload{', '.of-actions{']) {
     assert.ok(portalCss.includes(sel), `index.html must define ${sel}`);
   }
   const used = views + src('portal/dashboard/mockups-tab.js');
@@ -612,9 +612,9 @@ test('item view: one shortlist product (client_admin, draft) is the Portal row: 
   assert.equal(sec.querySelectorAll('tbody tr').length, 1);
   assert.equal(c.btn(/^Save draft$/).disabled, false);
   // Status pill is the page's pill class.
-  assert.ok(c.section.querySelector('.tb-sheet-head .pill.company'), 'draft = pill company');
+  assert.ok(c.section.querySelector('.tb-sheet-head .pill.st-idle'), 'draft = grey pill');
   const conf = await portal({ shortlist: J({ projects: [project([sheet({ status: 'confirmed' })])] }) });
-  assert.ok(conf.section.querySelector('.tb-sheet-head .pill.ok'), 'confirmed = pill ok');
+  assert.ok(conf.section.querySelector('.tb-sheet-head .pill.st-done'), 'confirmed = green pill');
 });
 test('item view: read-only roles see the same row without field, input or link-btn; the note is text', async () => {
   const data = J({ projects: [project([sheet()])] });
@@ -645,12 +645,12 @@ test('item view: one mockup design is the Portal mockup row; the product card us
   assert.ok(!c.section.querySelectorAll('.tb-vcard .section').length, 'the set of images is the gallery now, not a table');
   assert.ok(!c.section.querySelector('.tb-assets'), 'no brand-asset table');
   // status pills, decision box, action bar (the workspace opens the pending product first)
-  assert.ok(c.section.querySelector('.mw-phead .pill.wait'), 'submitted = pill wait');
+  assert.ok(c.section.querySelector('.mw-phead .pill.st-action'), 'submitted = orange pill');
   const bar = c.section.querySelector('.mw-decide');
   assert.ok(has(c.btn(/^Approve$/, bar), 'btn', 'small') && !c.btn(/^Approve$/, bar).hasClass('gray'));
   assert.ok(has(c.btn(/^Request changes$/, bar), 'btn', 'gray', 'small'));
   click(c.section.querySelectorAll('.mw-item')[1]);
-  assert.ok(c.section.querySelector('.mw-phead .pill.company'), 'Pending Cyndi pill');
+  assert.ok(c.section.querySelector('.mw-phead .pill.st-cyndi'), 'Pending Cyndi pill');
   const info = c.section.querySelector('.info.tb-returned');
   assert.equal(info.textContent, 'You requested changes on 2026-11-24 12:00. Reason: Logo too small');
   assert.ok(!c.section.querySelector('.tb-assets') && !c.btn(/^Upload$/), 'no brand assets in the preview either');

@@ -76,7 +76,6 @@
 .tb-table td .field{min-width:70px}
 .tb-subline{font-size:10.5px;color:var(--muted,#6B7280)}
 .tb-thumb-btn{display:inline-block;padding:0;border:0;background:none;cursor:zoom-in;border-radius:8px}
-.pill.tb-muted{color:var(--muted,#6B7280);border-color:var(--line,#E7E9EE);background:var(--band,#F1F3F6)}
 .pill.tb-warn{color:#9a3d22;border-color:#E7BDB0;background:#FFF1EB}
 .info.tb-returned{background:#FFF1EB;color:#7a2c14}
 .tb-uploadname{margin-top:6px;color:var(--ink,#111418)}
@@ -290,7 +289,6 @@ body.in-project #view-tab-shortlist .tb-field:has(#tbSlStatus),body.in-project #
 @media(max-width:520px){.ps-dot{width:26px;height:26px;font-size:11px}.ps-stepper li+li::before{top:12px}.ps-label{font-size:9.5px}}
 
 /* "Pending Cyndi" has its own colour (the portal's existing blue), so it never looks like a future grey step. */
-.ps-pill-cyndi{color:#1D4ED8;border-color:#BFDBFE;background:#EFF6FF}
 .ps-waiting .ps-dot{background:#EFF6FF;border:2px dashed #1D4ED8;color:#1D4ED8;font-size:16px;line-height:1}
 .ps-waiting .ps-label{color:#1D4ED8;font-weight:600}
 .ps-mdot-waiting{background:#BFDBFE;border:2px solid #1D4ED8}
@@ -366,10 +364,6 @@ body{font-size:13px;background:#F6F7F9}
 /* status: soft tinted pill with a leading dot (state also stays in the text) */
 .ps-st{display:inline-flex;align-items:center;gap:6px;font-size:11.5px;font-weight:600;padding:3px 10px 3px 9px;border-radius:999px;border-width:1px}
 .ps-st::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
-.pill.orange.ps-st{border-color:#FCE7B2}
-.pill.green.ps-st{border-color:#C7E3D1}
-.ps-pill-cyndi.ps-st{border-color:#CFE0F5}
-.pill.tb-muted.ps-st{border-color:#E7E9EE}
 /* Project page */
 #projectHeader{padding-top:24px}
 .ps-topbar{gap:12px;margin-bottom:18px}
@@ -417,14 +411,6 @@ body{background:#F6F7F9}
 .mainnav nav button:hover,.mainnav nav button.active,.mainnav nav a:hover,.mainnav nav a.active{border-bottom-color:#111418}
 .mainnav nav [data-view].active::before,.mainnav nav [data-view]:hover::before{opacity:1}
 /* meaning colours */
-.pill.orange{color:var(--amber-tx);border-color:var(--amber-bd);background:var(--amber-bg)}
-.pill.green{color:var(--ok-tx);border-color:var(--ok-bd);background:var(--ok-bg)}
-.ps-pill-cyndi,.pill.ps-pill-cyndi{color:var(--blue-tx);border-color:var(--blue-bd);background:var(--blue-bg)}
-.pill.tb-muted{color:#4B5563;border-color:#E7E9EE;background:#F3F4F6}
-.pill.orange.ps-st::before{background:var(--amber)}
-.pill.green.ps-st::before{background:var(--ok)}
-.ps-pill-cyndi.ps-st::before{background:var(--blue)}
-.pill.tb-muted.ps-st::before{background:var(--grey)}
 /* project stepper: done green, current amber, with Cyndi blue dashed ring, not yet grey */
 .ps-stepper li.ps-on::before{background:var(--ok-tx)}
 .ps-done .ps-dot{background:var(--ok-tx);border-color:var(--ok-tx);color:#fff}
@@ -687,10 +673,6 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .ps-complete .ps-check{font-size:12px;line-height:1}
 @media(max-width:640px){.ps-head-side{flex:1 1 100%;margin-left:0}}
 /* new ordering flow: estimate / final price, order grid, mockup options */
-.pill.ps-pill-estimate,.ps-pill-estimate{color:var(--amber-tx);border-color:var(--amber-bd);background:var(--amber-bg)}
-.pill.ps-pill-estimate.ps-st::before{background:var(--amber)}
-.pill.ps-pill-action,.ps-pill-action{color:#fff;border-color:#111418;background:#111418}
-.pill.ps-pill-action.ps-st::before{background:#fff}
 .ps-ocard-no{font-size:14px}
 .ps-ocard-pricing{font-weight:600;color:var(--amber-tx)}
 .ps-prod-block{border:1px solid var(--line,#E7E9EE);border-radius:10px;padding:10px 12px;background:#fff}
@@ -909,9 +891,7 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #plRoot .pl-card-prog{margin-top:4px;font-size:11.6px;font-variant-numeric:tabular-nums}
 #plRoot .pl-card-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 #plRoot .pl-card-acts{display:flex;gap:8px;flex:none}
-#plRoot .pl-st{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:2px 10px;border-radius:999px;border:1px solid #E7E9EE;background:#F3F4F6;color:#4B5563}
-#plRoot .pl-st-active{color:var(--ok-tx);border-color:var(--ok-bd);background:var(--ok-bg)}
-#plRoot .pl-st-test{color:var(--amber-tx);border-color:var(--amber-bd);background:var(--amber-bg)}
+#plRoot .pl-st{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:2px 10px;border-radius:999px;border-width:1px;border-style:solid}
 #plRoot .pl-chip{font-size:11px}
 #plRoot .pl-closed{background:#F8F9FB;opacity:.7}
 @media(max-width:700px){#plRoot .pl-card{flex-direction:column;align-items:stretch}#plRoot .pl-card-acts{justify-content:flex-end}}
@@ -926,9 +906,7 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #puRoot .pu-card-prog{margin-top:4px;font-size:11.6px;font-variant-numeric:tabular-nums}
 #puRoot .pu-card-chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 #puRoot .pu-card-acts{display:flex;gap:8px;flex:none}
-#puRoot .pu-st{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:2px 10px;border-radius:999px;border:1px solid #E7E9EE;background:#F3F4F6;color:#4B5563}
-#puRoot .pu-st-active{color:var(--ok-tx);border-color:var(--ok-bd);background:var(--ok-bg)}
-#puRoot .pu-st-test{color:var(--amber-tx);border-color:var(--amber-bd);background:var(--amber-bg)}
+#puRoot .pu-st{display:inline-flex;align-items:center;font-size:11px;font-weight:600;padding:2px 10px;border-radius:999px;border-width:1px;border-style:solid}
 #puRoot .pu-chip{font-size:11px}
 #puRoot .pu-closed{background:#F8F9FB;opacity:.7}
 @media(max-width:700px){#puRoot .pu-card{flex-direction:column;align-items:stretch}#puRoot .pu-card-acts{justify-content:flex-end}}
@@ -1011,3 +989,19 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #puRoot .pu-qr .pu-qr-btn:focus-visible{outline:2px solid var(--ink,#111418);outline-offset:2px;border-radius:4px}
 @media(max-width:700px){#puRoot .pu-top{flex-direction:column;align-items:stretch;gap:12px}#puRoot .pu-qr{max-width:none}}
 #puRoot .pu-counters{grid-template-columns:repeat(auto-fit,minmax(112px,1fr));margin-top:16px}
+
+/* One set of status colours for the whole client Portal (status-colours.js maps each status word to one class) */
+:root{--st-action-tx:#A15C00;--st-action-bg:#FFF4DE;--st-action-bd:#F5D8A8;--st-action-dot:#E09A1A;
+--st-cyndi-tx:#2F5BEA;--st-cyndi-bg:#E8EEFF;--st-cyndi-bd:#C7D4FB;--st-cyndi-dot:#2F5BEA;
+--st-done-tx:#1E7B34;--st-done-bg:#E6F4EA;--st-done-bd:#B7DFC3;--st-done-dot:#2E9D4A;
+--st-idle-tx:#4B5563;--st-idle-bg:#F1F2F4;--st-idle-bd:#E2E5EA;--st-idle-dot:#9CA3AF;
+--st-error-tx:#B42318;--st-error-bg:#FDECEC;--st-error-bd:#F4C7C3;--st-error-dot:#D92D20}
+.st-action{color:var(--st-action-tx);background:var(--st-action-bg);border-color:var(--st-action-bd)}
+.st-cyndi{color:var(--st-cyndi-tx);background:var(--st-cyndi-bg);border-color:var(--st-cyndi-bd)}
+.st-done{color:var(--st-done-tx);background:var(--st-done-bg);border-color:var(--st-done-bd)}
+.st-idle{color:var(--st-idle-tx);background:var(--st-idle-bg);border-color:var(--st-idle-bd)}
+.st-error{color:var(--st-error-tx);background:var(--st-error-bg);border-color:var(--st-error-bd)}
+.ps-st.st-action::before{background:var(--st-action-dot)}.ps-st.st-cyndi::before{background:var(--st-cyndi-dot)}.ps-st.st-done::before{background:var(--st-done-dot)}
+.ps-st.st-idle::before{background:var(--st-idle-dot)}.ps-st.st-error::before{background:var(--st-error-dot)}
+/* counter tiles follow the same colours; the count badge on the Requisitions tabs is orange (things the client must act on) */
+.st-tile.st-action b{color:var(--st-action-tx)}.st-tile.st-cyndi b{color:var(--st-cyndi-tx)}.st-tile.st-done b{color:var(--st-done-tx)}.st-tile.st-idle b{color:var(--st-idle-tx)}.st-tile.st-error b{color:var(--st-error-tx)}

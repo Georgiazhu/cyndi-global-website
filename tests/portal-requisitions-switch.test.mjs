@@ -175,7 +175,7 @@ test('static: no innerHTML or inline handlers; the script reads server numbers a
   assert.match(PAGE, /class="ps-tab" role="tab" id="reqTab-shipping"/);
   const css = readFileSync(new URL('../product-showcase/public/portal/dashboard/tabs.css', import.meta.url), 'utf8');
   assert.ok(css.includes('.ps-tabs{') && css.includes('.ps-tab.on{'));
-  assert.match(PAGE, /\.req-badge\{?[^}]*amber/, 'the badge is amber');
+  assert.match(PAGE, /\.req-badge\{?[^}]*--st-action-bg/, 'the badge is orange');
   // leaving the screen drops ?sub from the address
   assert.match(PAGE, /if\(v!=='portals'\)u\.searchParams\.delete\('sub'\)/);
 });

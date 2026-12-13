@@ -55,6 +55,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true, listBody
   b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
+  vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/personal-links-tab.js'), b.sandbox, { filename: 'personal-links-tab.js' });
   Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
@@ -297,8 +298,8 @@ test('table columns, the Invitation texts, Send or Resend, and four inline row a
   const b = await openCampaign({ clipboard: copied, detailBody: DETAIL_BODY({ invites: people, invitesTotal: 4 }), routes: { getInviteTokens: () => J({ ok: true, invites: [{ id: 'IN-1', token: 'e'.repeat(64) }] }) } });
   assert.deepEqual(b.root.querySelector('.pl-people').querySelectorAll('th').map((t) => text(t)), ['Name', 'E-mail', 'Invitation', 'Order', '']);
   assert.match(text(rowOf(b, 'IN-1')), /Sent 2 Dec · reminded 1x/);
-  assert.ok(allNodes(rowOf(b, 'IN-2')).some((n) => n.className === 'pill orange' && text(n) === 'Not sent'));
-  assert.ok(allNodes(rowOf(b, 'IN-3')).some((n) => n.className === 'pill orange' && text(n) === 'Send failed'));
+  assert.ok(allNodes(rowOf(b, 'IN-2')).some((n) => n.className === 'pill st-action' && text(n) === 'Not sent'));
+  assert.ok(allNodes(rowOf(b, 'IN-3')).some((n) => n.className === 'pill st-error' && text(n) === 'Send failed'));
   assert.deepEqual(buttonsWithText(rowOf(b, 'IN-1'), /./).map((x) => x.textContent), ['Resend', 'Copy link', 'Replace e-mail', 'Revoke link']);
   assert.deepEqual(buttonsWithText(rowOf(b, 'IN-2'), /./).map((x) => x.textContent), ['Send', 'Copy link', 'Replace e-mail', 'Revoke link']);
   assert.equal(find(b.root, '.pl-menu'), null); assert.equal(buttonsWithText(b.root, /^More$/).length, 0, 'no More menu');
@@ -606,9 +607,9 @@ test('status pill renders as one text node and the e-mail cell carries the full 
   assert.ok(!/[\r\n]/.test(pill.textContent));
   assert.equal(rowOf(b, 'IN-4').querySelector('.pl-email').getAttribute('title'), 'in-4@example.test');
 });
-test('status pills use the shipping styles: Shipped is blue, Delivered is green, Closed is grey, no Completed word', async () => {
+test('status pills use the shipping styles: Shipped is blue, no Completed word', async () => {
   const b = await openCampaign();
-  assert.ok(rowOf(b, 'IN-2').querySelector('.pill').hasClass('company'));
+  assert.ok(rowOf(b, 'IN-2').querySelector('.pill').hasClass('st-cyndi'));
   assert.ok(!/Completed/.test(text(b.root)));
 });
 test('campaign page: no back or Refresh button; the breadcrumb goes back; the reload control shows the time, reloads, and does not scroll', async () => {

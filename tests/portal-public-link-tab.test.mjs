@@ -45,6 +45,7 @@ async function open({ routes = {}, active = true, listBody, detailBody, clipboar
   b.doc.body.appendChild(section);
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
   vm.runInContext(src('portal/dashboard/vendor/qrcode.js'), b.sandbox, { filename: 'qrcode.js' });
+  vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
   Object.assign(b, { root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
@@ -515,4 +516,40 @@ test('QR code sits to the right of the link row and buttons, above the counters;
   assert.match(css, /@media\(max-width:700px\)\{#puRoot \.pu-top\{flex-direction:column/);
   assert.match(css, /#puRoot \.pu-qr\{[^}]*display:flex/);
   assert.deepEqual(find(top.children[1], '.pu-qr-side').children.map((c) => c.className.split(' ').pop()), ['pu-qr-hint', 'pu-qr-dl']);
+});
+
+// ---------- one status colour system for the whole client Portal ----------
+test('status colours: every status word used in the Portal maps to exactly one of the five classes, as specified', async () => {
+  const { readFileSync: rf } = await import('node:fs');
+  const sb = vm.createContext({ window: null });
+  sb.window = sb;
+  vm.runInContext(rf(new URL('../product-showcase/public/portal/dashboard/status-colours.js', import.meta.url), 'utf8'), sb);
+  const S = sb.CyndiStatus;
+  const SPEC = {
+    'st-action': ['Action needed', 'Final price ready', 'Mockups to review', 'Shortlist to submit', 'Not sent', 'Waiting for your approval'],
+    'st-cyndi': ['Pending Cyndi', 'Pricing pending', 'Price questioned', 'In production', 'Shipped', 'In transit'],
+    'st-done': ['Delivered', 'Completed', 'Approved', 'Price accepted', 'Received', 'Live', 'Ordered'],
+    'st-idle': ['Waiting for recipient', 'Not ordered yet', 'Draft', 'Test', 'Paused', 'Closed', 'Cancelled', 'Rejected', 'Expired', 'Revoked'],
+    'st-error': ['Not delivered', 'Send failed', 'Out of stock'],
+  };
+  const seen = {};
+  for (const [cls, words] of Object.entries(SPEC)) for (const w of words) { assert.equal(S.statusClass(w), cls, w); assert.ok(!seen[w.toLowerCase()], 'listed once: ' + w); seen[w.toLowerCase()] = 1; }
+  // no word is registered under two classes
+  const all = Object.values(S.words).flat();
+  assert.equal(new Set(all).size, all.length, 'a word belongs to one class only');
+  assert.deepEqual(['action', 'cyndi', 'wait', 'ok', 'done', 'grey', 'closed', 'error'].map((t) => S.toneClass(t)), ['st-action', 'st-cyndi', 'st-cyndi', 'st-done', 'st-done', 'st-idle', 'st-idle', 'st-error']);
+  assert.equal(S.tileClass('Received'), 'st-cyndi'); assert.equal(S.tileClass('Units used'), '');
+  // the stylesheet defines the five classes with the approved colours; no status pill keeps an old class
+  const css = rf(new URL('../product-showcase/public/portal/dashboard/tabs.css', import.meta.url), 'utf8');
+  for (const [c, tx, bg, bd] of [['action', '#A15C00', '#FFF4DE', '#F5D8A8'], ['cyndi', '#2F5BEA', '#E8EEFF', '#C7D4FB'], ['done', '#1E7B34', '#E6F4EA', '#B7DFC3'], ['idle', '#4B5563', '#F1F2F4', '#E2E5EA'], ['error', '#B42318', '#FDECEC', '#F4C7C3']]) {
+    assert.ok(css.includes(`--st-${c}-tx:${tx}`) && css.includes(`--st-${c}-bg:${bg}`) && css.includes(`--st-${c}-bd:${bd}`), c);
+    assert.match(css, new RegExp('\\.st-' + c + '\\{color:var\\(--st-' + c + '-tx\\)'));
+  }
+  const dir = new URL('../product-showcase/public/portal/dashboard/', import.meta.url);
+  for (const f of ['shipping-tab.js', 'personal-links-tab.js', 'public-link-tab.js', 'project-views.js', 'mockups-tab.js', 'team-tab.js']) {
+    const code = rf(new URL(f, dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+    assert.ok(!/['" ]pill (ok|wait|orange|green|tb-muted|tb-warn|ps-pill-[a-z]+)\b/.test(code) && !/ps-pill-/.test(code), f + ': no status pill with an old class');
+  }
+  const page = rf(new URL('index.html', dir), 'utf8');
+  assert.ok(page.indexOf('status-colours.js') > 0 && page.indexOf('status-colours.js') < page.indexOf('tabs-common.js'));
 });

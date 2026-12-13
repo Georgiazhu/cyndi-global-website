@@ -177,8 +177,8 @@
   ];
   var LIVE_KEYS = ['submitted', 'approved', 'returned', 'todo'];
   var COLOR_OF = { submitted: 'amber', todo: 'blue', returned: 'blue', approved: 'green', void: 'grey' };
-  var PILL_OF = { submitted: ['Action needed', 'pill wait'], todo: ['Pending Cyndi', 'pill company'], returned: ['Pending Cyndi', 'pill company'], approved: ['Approved', 'pill ok'], void: ['Removed', 'pill tb-muted'] };
-  function pill(status) { var b = PILL_OF[status] || [String(status || ''), 'pill tb-muted']; return h('span', { class: b[1], text: b[0] }); }
+  var PILL_OF = { submitted: 'Action needed', todo: 'Pending Cyndi', returned: 'Pending Cyndi', approved: 'Approved', void: 'Removed' };
+  function pill(status) { var w = PILL_OF[status] || String(status || ''); return h('span', { class: 'pill ' + (window.CyndiStatus ? window.CyndiStatus.statusClass(w) : 'st-idle'), text: w }); }
   function sameId(a, b) { return String(a) === String(b); }
   function orderOf(cards) {
     var out = [];
@@ -313,7 +313,7 @@
     var pic = items.length && !T.preview
       ? h('button', { type: 'button', class: 'tb-thumb-btn mw-opt-img', 'aria-label': 'View option ' + o.label + ' larger', onclick: function () { I.openViewer(items, 0); } }, h('img', { src: items[0].url, alt: items[0].label, loading: 'lazy' }))
       : h('div', { class: 'tb-nodesign', role: 'img', 'aria-label': 'Design not uploaded yet', text: 'Design not uploaded yet' });
-    var kids = [pic, h('div', { class: 'mw-opt-head' }, [h('b', { text: 'Option ' + o.label }), picked ? h('span', { class: 'pill ok', text: v.status === 'approved' ? 'Approved' : 'Picked' }) : null, files.length > 1 ? h('span', { class: 'tb-sub', text: files.length + ' images' }) : null]),
+    var kids = [pic, h('div', { class: 'mw-opt-head' }, [h('b', { text: 'Option ' + o.label }), picked ? h('span', { class: 'pill st-done', text: v.status === 'approved' ? 'Approved' : 'Picked' }) : null, files.length > 1 ? h('span', { class: 'tb-sub', text: files.length + ' images' }) : null]),
       o.description ? h('p', { class: 'mw-opt-desc', text: o.description, title: o.description }) : null, o.createdAt ? h('span', { class: 'tb-sub', text: T.when(o.createdAt) }) : null];
     if (onPick && !picked && o.id != null) kids.push(h('button', { type: 'button', class: 'btn small mw-pick', text: 'Pick this', onclick: function () { onPick(o); } }));
     return h('div', { class: 'mw-opt' + (picked ? ' mw-opt-on' : ''), 'data-option': String(o.id == null ? '' : o.id) }, kids);

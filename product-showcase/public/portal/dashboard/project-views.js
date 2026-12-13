@@ -47,12 +47,12 @@
   // ---------- pieces ----------
   function statusPill(p) {
     var w = p.waitingOn;
-    var cls = 'ps-st ' + (w === 'you' ? 'pill orange' : w === 'completed' ? 'pill green' : w === 'cyndi' ? 'pill ps-pill-cyndi' : 'pill tb-muted');
+    var cls = 'ps-st pill ' + SC().toneClass(w === 'you' ? 'action' : w === 'completed' ? 'done' : w === 'cyndi' ? 'cyndi' : 'grey');
     return h('span', { class: cls, text: STATUS_TEXT[w] || 'Closed' });
   }
   function statusBadge(p) {
     var b = p.badge || { text: '', tone: '' };
-    return h('span', { class: 'ps-st pill ' + (b.tone === 'action' ? 'orange' : b.tone === 'done' ? 'green' : b.tone === 'wait' ? 'ps-pill-cyndi' : 'tb-muted'), text: b.text });
+    return h('span', { class: 'ps-st pill ' + SC().toneClass(b.tone === 'action' || b.tone === 'done' || b.tone === 'wait' ? b.tone : 'grey'), text: b.text });
   }
   // Index of the step the line is filled up to: the first step that is not done (not counting Invoice, which is never open yet), else the last done one.
   function reachedIndex(steps) {
@@ -115,7 +115,7 @@
       })())]));
     var meta = [p.projectNo, p.company, p.neededBy ? 'Delivery target ' + p.neededBy : ''].filter(Boolean).join(' \u00b7 ');
     box.appendChild(h('div', { class: 'ps-head' }, [h('span', { class: 'ps-avatar', 'aria-hidden': 'true', text: T.initials(p.title) }), h('div', { class: 'ps-head-main' }, [h('h1', { text: p.title }), h('div', { class: 'meta', text: meta }),
-      p.orderProgress && p.orderProgress.label ? h('div', { class: 'ps-order-progress' }, [h('span', { class: 'ps-vh', text: 'Orders: ' }), h('span', { class: 'pill ps-pill-cyndi', text: p.orderProgress.label })]) : null]), h('div', { class: 'ps-head-side' }, [statusBadge(p), completeButton(p)])]));
+      p.orderProgress && p.orderProgress.label ? h('div', { class: 'ps-order-progress' }, [h('span', { class: 'ps-vh', text: 'Orders: ' }), h('span', { class: 'pill ' + SC().toneClass('cyndi'), text: p.orderProgress.label })]) : null]), h('div', { class: 'ps-head-side' }, [statusBadge(p), completeButton(p)])]));
     var steps = p.steps || [], reach = reachedIndex(steps);
     var list = h('ol', { class: 'ps-stepper' });
     steps.forEach(function (s, i) {
@@ -196,15 +196,15 @@
 
   // ---------- Purchase order step: one progress card, an order card per order (expands to lines and shipments), New order in a drawer ----------
   // One combined status pill per order (the server computes the stage from the order status and the price state; "Confirmed" is never shown).
-  var TONE_CLASS = { cyndi: 'pill ps-pill-cyndi', action: 'pill ps-pill-action', ok: 'pill green', grey: 'pill tb-muted' };
+  function SC() { return global.CyndiStatus || { toneClass: function () { return 'st-idle'; }, statusClass: function () { return 'st-idle'; } }; }
   function stageOf(o) { var g = o.stage; return g && typeof g === 'object' && g.label ? g : { key: '', label: o.statusLabel || o.status || '', tone: 'cyndi' }; }
   function orderPill(o) {
     var g = stageOf(o);
-    var pill = h('span', { class: 'ps-st ' + (TONE_CLASS[g.tone] || TONE_CLASS.cyndi), text: g.label });
+    var pill = h('span', { class: 'ps-st ' + 'pill ' + SC().toneClass(g.tone || 'cyndi'), text: g.label });
     return g.note ? h('span', { class: 'ps-stage' }, [pill, h('span', { class: 'ps-stage-note', text: g.note })]) : pill;
   }
   // Receipt tag from the derived state only ('partly' | 'received'); 'View in Inventory' only for a member who can see Inventory.
-  var RECEIPT_TAG = { partly: ['Partly received', 'pill orange'], received: ['Received', 'pill green'] };
+  var RECEIPT_TAG = { partly: ['Partly received', 'pill st-cyndi'], received: ['Received', 'pill st-done'] };
   function receiptPill(o) {
     var t = RECEIPT_TAG[o.receipt];
     return t ? h('span', { class: 'ps-st ps-receipt ' + t[1], 'data-receipt': o.receipt, text: t[0] }) : null;
@@ -273,7 +273,7 @@
     var stateText = ord.completed ? 'Completed' : g.orders ? 'Orders in progress' : '';
     var text = progressText(g);
     var head = [h('div', { class: 'ps-prog-text', text: text })];
-    if (stateText) head.push(h('span', { class: 'ps-st pill ' + (ord.completed ? 'green' : 'ps-pill-cyndi'), text: stateText }));
+    if (stateText) head.push(h('span', { class: 'ps-st pill ' + SC().toneClass(ord.completed ? 'done' : 'cyndi'), text: stateText }));
     var kids = [h('div', { class: 'ps-prog-head' }, head)];
     var acts = [];
     if (st) {
@@ -545,7 +545,7 @@
       if (!products.length) body.appendChild(h('p', { class: 'hint', text: 'No approved products to order.' }));
       body.appendChild(totals);
       body.appendChild(h('div', { class: 'ps-review' }, [h('h3', { text: 'Review' }), reviewList,
-        showPrice ? h('p', { class: 'hint ps-estimate-note' }, [h('span', { class: 'pill ps-pill-estimate', text: 'Estimate' }), ' ' + ESTIMATE_NOTE]) : null]));
+        showPrice ? h('p', { class: 'hint ps-estimate-note' }, [h('span', { class: 'pill ' + SC().toneClass('cyndi'), text: 'Estimate' }), ' ' + ESTIMATE_NOTE]) : null]));
       body.appendChild(err);
       body.appendChild(h('div', { class: 'ps-drawer-actions' }, [cancelBtn, okBtn]));
       sync();
@@ -601,7 +601,7 @@
     });
   }
   // Shipments of an order (factory to warehouse): status, carrier, tracking number / link, status timeline (newest first), photos. Text only goes in as text; URLs go through h() / safeUrl.
-  var SHIP_PILL = { delivered: 'pill green', exception: 'pill tb-muted' };
+  var SHIP_TONE = { delivered: 'done', exception: 'error' };
   function dayOf(v) { return String(v || '').slice(0, 10); }
   function shipmentCard(sh) {
     var kv = function (k, v) { return h('div', { class: 'ps-kv' }, [h('span', { class: 'ps-k', text: k }), (v && typeof v === 'object') ? v : h('b', { text: v })]); };
@@ -611,7 +611,7 @@
     if (sh.deliveredAt) info.push(kv('Delivered', dayOf(sh.deliveredAt)));
     else if (sh.eta) info.push(kv('Expected', dayOf(sh.eta)));
     if (sh.origin || sh.destination) info.push(kv('Route', [sh.origin, sh.destination].filter(Boolean).join(' \u2192 ')));
-    var kids = [h('div', { class: 'ps-ship-head' }, [h('b', { text: 'Shipment ' + sh.index }), h('span', { class: 'ps-st ' + (SHIP_PILL[sh.status] || 'pill ps-pill-cyndi'), text: sh.statusLabel || sh.status })]),
+    var kids = [h('div', { class: 'ps-ship-head' }, [h('b', { text: 'Shipment ' + sh.index }), h('span', { class: 'ps-st ' + 'pill ' + SC().toneClass(SHIP_TONE[sh.status] || 'cyndi'), text: sh.statusLabel || sh.status })]),
       h('div', { class: 'ps-kvs' }, info)];
     if (sh.note) kids.push(h('p', { class: 'hint', text: sh.note }));
     if (sh.events && sh.events.length) {

@@ -90,9 +90,10 @@
     function notice() {
       return state.message ? h('div', { class: state.messageErr ? 'np-error' : 'info', role: state.messageErr ? 'alert' : 'status', 'data-state': 'message', text: state.message }) : null;
     }
+    function sc(word) { return window.CyndiStatus ? window.CyndiStatus.statusClass(word) : 'st-idle'; }
+    function tile(label) { return window.CyndiStatus ? window.CyndiStatus.tileClass(label) : ''; }
     function chip(word) {
-      var cls = word === 'Delivered' ? 'ok' : word === 'Shipped' ? 'company' : word === 'Closed' ? 'tb-muted' : word === 'Action needed' ? 'wait pu-act' : 'wait';
-      return h('span', { class: 'pill ' + cls, text: word });
+      return h('span', { class: 'pill ' + sc(word) + (word === 'Action needed' ? ' pu-act' : ''), text: word });
     }
     var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     function endsText(p, c) {
@@ -145,10 +146,10 @@
       acts.push(open);
       return h('div', { class: 'pu-card' + (closed ? ' pu-closed' : ''), 'data-campaign': p.id }, [
         h('div', { class: 'pu-card-main' }, [
-          h('div', { class: 'pu-card-head' }, [h('b', { class: 'pu-card-name', text: p.name || p.id }), h('span', { class: 'pu-st pu-st-' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })]),
+          h('div', { class: 'pu-card-head' }, [h('b', { class: 'pu-card-name', text: p.name || p.id }), h('span', { class: 'pu-st pu-st-' + String(p.status || '').toLowerCase() + ' ' + sc(T.status[p.status] || p.status), text: T.status[p.status] || p.status })]),
           h('div', { class: 'pu-sub pu-card-set', text: settingsLine(p) }),
           h('div', { class: 'pu-card-prog', text: progressLine(p) }),
-          n(p.pendingCount) > 0 ? h('div', { class: 'pu-card-chips' }, h('span', { class: 'pill orange pu-chip pu-chip-wait', text: fmt(p.pendingCount) + ' waiting' })) : null,
+          n(p.pendingCount) > 0 ? h('div', { class: 'pu-card-chips' }, h('span', { class: 'pill st-action pu-chip pu-chip-wait', text: fmt(p.pendingCount) + ' waiting' })) : null,
         ]),
         h('div', { class: 'pu-card-acts' }, acts),
       ]);
@@ -408,7 +409,7 @@
       var items = [['Received', fmt(c.received)], ['Action needed', fmt(c.actionNeeded)], ['Pending Cyndi', fmt(c.pendingCyndi)], ['Shipped', fmt(c.shipped)], ['Delivered', fmt(c.delivered)], ['Closed', fmt(c.closed)],
         ['Units used', fmt(c.unitsUsed) + (c.maxTotalUnits ? ' of ' + fmt(c.maxTotalUnits) : '')], ['Orders used', fmt(c.ordersUsed) + (c.maxTotalOrders ? ' of ' + fmt(c.maxTotalOrders) : '')]];
       var split = n(c.closed) ? h('div', { class: 'pu-sub', 'data-closed-split': '1', text: 'Closed: ' + fmt(c.notApproved) + ' not approved, ' + fmt(c.expired) + ' expired, ' + fmt(c.cancelled) + ' cancelled by the requester' }) : null;
-      return h('div', null, [h('div', { class: 'pu-counters' }, items.map(function (i) { return h('div', { class: 'pu-counter', 'data-counter': i[0] }, [h('b', { text: i[1] }), h('span', { text: i[0] })]); })), split]);
+      return h('div', null, [h('div', { class: 'pu-counters' }, items.map(function (i) { return h('div', { class: 'pu-counter' + (tile(i[0]) ? ' st-tile ' + tile(i[0]) : ''), 'data-counter': i[0] }, [h('b', { text: i[1] }), h('span', { text: i[0] })]); })), split]);
     }
     function closePanel(p) {
       if (!state.closing) return null;
@@ -495,7 +496,7 @@
       root.appendChild(crumb(T.title, p ? p.name : state.id, toList, { at: state.updatedAt, busy: state.loading, fn: function () { openCampaign(state.id, true); } }));
       if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
       var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'TEST' || p.status === 'PAUSED');
-      root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
+      root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase() + ' pill ' + sc(T.status[p.status] || p.status), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
         h('div', { class: 'pu-top' }, [h('div', { class: 'pu-top-main' }, [
           h('div', { class: 'pu-sub pu-limits', text: limitsText(p, state.detail.counters) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
           linkBox(p),
