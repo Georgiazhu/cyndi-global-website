@@ -94,11 +94,20 @@
       var cls = word === 'Delivered' ? 'ok' : word === 'Shipped' ? 'company' : word === 'Closed' ? 'tb-muted' : word === 'Action needed' ? 'wait pu-act' : 'wait';
       return h('span', { class: 'pill ' + cls, text: word });
     }
-    function limitsText(p) {
+    var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    function endsText(p, c) {
+      var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(p.endsOn || ''));
+      if (!m) return p.endsOn ? 'until ' + p.endsOn + (p.ended ? ' (ended)' : '') : 'no deadline';
+      var day = (+m[3]) + ' ' + (MONTHS[+m[2] - 1] || m[2]) + (+m[1] === new Date().getUTCFullYear() ? '' : ' ' + m[1]);
+      if (p.ended) return 'ended ' + day;
+      var left = c && c.daysLeft != null ? n(c.daysLeft) : null;
+      return 'ends ' + day + (left == null ? '' : ' (' + fmt(left) + (left === 1 ? ' day' : ' days') + ' left)');
+    }
+    function limitsText(p, c) {
       return [
         (p.maxUnitsPerOrder || 5) + ' per order', (p.holdDays || 7) + '-day hold',
         p.maxTotalUnits ? fmt(p.maxTotalUnits) + ' units in total' : 'no unit cap', p.maxTotalOrders ? fmt(p.maxTotalOrders) + ' orders in total' : 'no order cap',
-        p.endsOn ? 'until ' + p.endsOn + (p.ended ? ' (ended)' : '') : 'no deadline',
+        endsText(p, c),
       ].join(' \u00b7 ');
     }
     // ---------- list ----------
@@ -383,20 +392,21 @@
       var name = 'public-link-' + qrSlug(p.name);
       var note = QR_NOTES[p.status];
       return h('div', { class: 'pu-qr' + (p.status === 'ACTIVE' ? '' : ' pu-qr-off'), 'data-qr': p.status, 'data-qr-link': url }, [
-        qrSvgNode(m, 132),
+        qrSvgNode(m, 100),
+        h('div', { class: 'pu-qr-side' }, [
         h('div', { class: 'pu-sub pu-qr-hint', text: 'Scan to open the request page.' }),
         note ? h('div', { class: 'pu-sub pu-qr-note', 'data-qr-note': '1', text: note }) : null,
         h('div', { class: 'pu-qr-dl' }, [
           btn('Download PNG', 'pu-qr-btn pu-qr-png', function () { qrDownloadPng(m, name); }),
           btn('Download SVG', 'pu-qr-btn pu-qr-svg-dl', function () { qrDownloadSvg(m, name); }),
         ]),
+        ]),
       ]);
     }
     function counters(c) {
       if (!c) return null;
       var items = [['Received', fmt(c.received)], ['Action needed', fmt(c.actionNeeded)], ['Pending Cyndi', fmt(c.pendingCyndi)], ['Shipped', fmt(c.shipped)], ['Delivered', fmt(c.delivered)], ['Closed', fmt(c.closed)],
-        ['Units used', fmt(c.unitsUsed) + (c.maxTotalUnits ? ' of ' + fmt(c.maxTotalUnits) : '')], ['Orders used', fmt(c.ordersUsed) + (c.maxTotalOrders ? ' of ' + fmt(c.maxTotalOrders) : '')],
-        ['Days left', c.daysLeft == null ? '\u2014' : fmt(c.daysLeft)]];
+        ['Units used', fmt(c.unitsUsed) + (c.maxTotalUnits ? ' of ' + fmt(c.maxTotalUnits) : '')], ['Orders used', fmt(c.ordersUsed) + (c.maxTotalOrders ? ' of ' + fmt(c.maxTotalOrders) : '')]];
       var split = n(c.closed) ? h('div', { class: 'pu-sub', 'data-closed-split': '1', text: 'Closed: ' + fmt(c.notApproved) + ' not approved, ' + fmt(c.expired) + ' expired, ' + fmt(c.cancelled) + ' cancelled by the requester' }) : null;
       return h('div', null, [h('div', { class: 'pu-counters' }, items.map(function (i) { return h('div', { class: 'pu-counter', 'data-counter': i[0] }, [h('b', { text: i[1] }), h('span', { text: i[0] })]); })), split]);
     }
@@ -487,7 +497,7 @@
       var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'TEST' || p.status === 'PAUSED');
       root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
         h('div', { class: 'pu-top' }, [h('div', { class: 'pu-top-main' }, [
-          h('div', { class: 'pu-sub pu-limits', text: limitsText(p) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
+          h('div', { class: 'pu-sub pu-limits', text: limitsText(p, state.detail.counters) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
           linkBox(p),
           captchaOff ? h('div', { class: 'pu-sub', 'data-state': 'captcha', text: 'The bot check (Turnstile) is not set up yet, so this link cannot go live. Ask Cyndi to finish the setup.' }) : null,
           h('div', { class: 'footbar' }, stateButtons(p)),

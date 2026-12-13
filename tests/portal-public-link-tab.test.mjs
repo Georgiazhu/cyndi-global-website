@@ -178,9 +178,10 @@ test('a campaign page: link box with copy, limits, counters with the closed spli
   assert.match(text(find(b.root, '.pu-link')), /^https:\/\/app\.example\.com\/redeem\/\?open=tok123$/);
   click(find(b.root, '.pu-copy')); await flush();
   assert.deepEqual(clip, ['https://app.example.com/redeem/?open=tok123']);
-  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['6Received', '2Action needed', '1Pending Cyndi', '1Shipped', '0Delivered', '2Closed', '9 of 500Units used', '4 of 200Orders used', '30Days left']);
+  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['6Received', '2Action needed', '1Pending Cyndi', '1Shipped', '0Delivered', '2Closed', '9 of 500Units used', '4 of 200Orders used']);
   assert.match(text(find(b.root, '[data-closed-split]')), /1 not approved, 1 expired, 0 cancelled by the requester/);
-  assert.match(text(find(b.root, '.pu-limits')), /4 per order.*7-day hold.*e-mail on each request/);
+  assert.match(text(find(b.root, '.pu-limits')), /4 per order.*7-day hold.*ends 31 Jan 2099 \(30 days left\).*e-mail on each request/);
+  assert.ok(!find(b.root, '[data-counter="Days left"]'), 'no Days left tile');
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
 });
 test('state buttons per state; rotate asks first and replaces the link; close keeps waiting requests', async () => {
@@ -268,7 +269,7 @@ test('a role without redemption.approve sees counters and no request list, no de
   assert.equal(posts(b, 'listRequests').length, 0);
   assert.equal(buttonsWithText(b.root, /Approve|Reject/).length, 0);
   assert.equal(b.root.querySelectorAll('[data-order]').length, 0);
-  assert.equal(b.root.querySelectorAll('[data-counter]').length, 9);
+  assert.equal(b.root.querySelectorAll('[data-counter]').length, 8);
   assert.match(text(find(b.root, '[data-state="no-approve"]')), /needs the approve right/);
 });
 test('the script uses no innerHTML, no inline handlers and never posts a cancel after approval', () => {
@@ -446,7 +447,7 @@ function spyDownloads(b) {
   };
   return { made, blobs, draws };
 }
-test('QR code: drawn from the exact link shown, 132 px inline SVG, hint, download buttons, no network request for it', async () => {
+test('QR code: drawn from the exact link shown, 100 px inline SVG, hint, download buttons, no network request for it', async () => {
   const b = await open();
   const urls = [];
   const f = b.sandbox.fetch;
@@ -457,7 +458,7 @@ test('QR code: drawn from the exact link shown, 132 px inline SVG, hint, downloa
   assert.equal(qr.getAttribute('data-qr-link'), 'https://app.example.com/redeem/?open=tok123');
   assert.equal(text(find(b.root, '.pu-link')), 'https://app.example.com/redeem/?open=tok123');
   const svg = find(qr, 'svg');
-  assert.equal(svg.getAttribute('width'), '132'); assert.equal(svg.getAttribute('height'), '132');
+  assert.equal(svg.getAttribute('width'), '100'); assert.equal(svg.getAttribute('height'), '100');
   assert.match(svg.getAttribute('viewBox'), /^0 0 (\d+) \1$/);
   const modules = Number(svg.getAttribute('viewBox').split(' ')[2]) - 8;
   assert.ok(modules >= 25 && (modules - 17) % 4 === 0, 'a real QR size: ' + modules);
@@ -512,4 +513,6 @@ test('QR code sits to the right of the link row and buttons, above the counters;
   assert.ok(body.indexOf(top) < body.indexOf(find(b.root, '.pu-counters').parentNode));
   const css = readFileSync(new URL('../product-showcase/public/portal/dashboard/tabs.css', import.meta.url), 'utf8');
   assert.match(css, /@media\(max-width:700px\)\{#puRoot \.pu-top\{flex-direction:column/);
+  assert.match(css, /#puRoot \.pu-qr\{[^}]*display:flex/);
+  assert.deepEqual(find(top.children[1], '.pu-qr-side').children.map((c) => c.className.split(' ').pop()), ['pu-qr-hint', 'pu-qr-dl']);
 });

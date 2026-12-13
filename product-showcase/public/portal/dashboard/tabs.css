@@ -998,14 +998,16 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .req-crumb .req-crumb-reload:focus-visible{outline:2px solid var(--ink,#111418);outline-offset:2px;border-radius:4px}
 .req-crumb .req-crumb-reload:disabled{cursor:default;text-decoration:none}
 /* Public link campaign page: QR code of the link to the right of the link row and the buttons; under the buttons on phones */
-#puRoot .pu-top{display:flex;gap:24px;align-items:flex-start}
+#puRoot .pu-top{display:flex;gap:24px;align-items:center}
 #puRoot .pu-top-main{flex:1 1 0;min-width:0}
-#puRoot .pu-qr{flex:0 0 auto;width:156px;text-align:center}
-#puRoot .pu-qr-svg{display:block;width:132px;height:132px;margin:10px auto 6px;background:#fff;border:1px solid var(--line)}
+#puRoot .pu-qr{flex:0 0 auto;display:flex;align-items:center;gap:12px;max-width:300px}
+#puRoot .pu-qr-svg{display:block;flex:none;width:100px;height:100px;margin:0;background:#fff;border:1px solid var(--line)}
+#puRoot .pu-qr-side{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-width:0}
 #puRoot .pu-qr-off .pu-qr-svg{opacity:.35;filter:grayscale(1)}
 #puRoot .pu-qr-note{color:#9a3d22}
-#puRoot .pu-qr-dl{display:flex;justify-content:center;gap:10px;margin-top:4px}
+#puRoot .pu-qr-dl{display:flex;flex-direction:column;align-items:flex-start;gap:0;margin-top:2px}
 #puRoot .pu-qr .pu-qr-btn{background:none;border:0;padding:2px 4px;color:var(--muted,#6B7280);font:inherit;font-size:11.2px;text-decoration:underline;cursor:pointer;white-space:nowrap}
 #puRoot .pu-qr .pu-qr-btn:hover{color:var(--ink,#111418)}
 #puRoot .pu-qr .pu-qr-btn:focus-visible{outline:2px solid var(--ink,#111418);outline-offset:2px;border-radius:4px}
-@media(max-width:700px){#puRoot .pu-top{flex-direction:column;gap:0}#puRoot .pu-qr{width:auto;text-align:left}#puRoot .pu-qr-svg{margin-left:0}#puRoot .pu-qr-dl{justify-content:flex-start}}
+@media(max-width:700px){#puRoot .pu-top{flex-direction:column;align-items:stretch;gap:12px}#puRoot .pu-qr{max-width:none}}
+#puRoot .pu-counters{grid-template-columns:repeat(auto-fit,minmax(112px,1fr));margin-top:16px}
