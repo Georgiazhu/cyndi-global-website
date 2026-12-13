@@ -69,7 +69,7 @@ export const PROBLEMS_SHOWN = 50;
 export const PEOPLE_PAGE_DEFAULT = 100;
 export const PEOPLE_PAGE_MAX = 500;
 // The words the client sees for a person (the four order words, plus two for people who have not submitted).
-export const PERSON_WORDS = ['Not sent', 'Waiting for person', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'];
+export const PERSON_WORDS = ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'];
 export const CLIENT_ADMIN_LABEL = 'Cyndi Global (admin)';
 // Public link (owner answers): the creator chooses the hold time (3, 7 or 14 days) and the units one request may hold (1 to 100).
 export const HOLD_DAYS_CHOICES = [3, 7, 14];
@@ -836,7 +836,7 @@ export async function importInvites(db, customer, portalId, invites, actor, dedu
   const list = Array.isArray(invites) ? invites : [];
   if (!list.length) throw err('No recipients provided', 400);
   if (list.length > MAX_PEOPLE_PER_IMPORT) {
-    throw err(`A paste or file can hold at most ${MAX_PEOPLE_PER_IMPORT} people. Split it into smaller parts.`, 400, { code: 'IMPORT_TOO_LARGE' });
+    throw err(`A paste or file can hold at most ${MAX_PEOPLE_PER_IMPORT} recipients. Split it into smaller parts.`, 400, { code: 'IMPORT_TOO_LARGE' });
   }
   const dryRun = options?.dryRun === true;
   const isTest = normStatus(portal.status) === 'TEST' ? 1 : 0;
@@ -844,7 +844,7 @@ export async function importInvites(db, customer, portalId, invites, actor, dedu
   const existing = new Set(rows.map((r) => normEmail(r.recipient_email)));
   const checked = checkPeople(list, existing, dedupe);
   if (rows.length + checked.ready.length > MAX_PEOPLE_PER_CAMPAIGN) {
-    throw err(`A campaign can hold ${MAX_PEOPLE_PER_CAMPAIGN} people. This one has ${rows.length} and you are adding ${checked.ready.length}.`, 409,
+    throw err(`A campaign can hold ${MAX_PEOPLE_PER_CAMPAIGN} recipients. This one has ${rows.length} and you are adding ${checked.ready.length}.`, 409,
       { code: 'PEOPLE_LIMIT' });
   }
   const summary = {
@@ -875,7 +875,7 @@ const PERSON_WORD_SQL = `CASE
     WHEN i.revoked_at IS NOT NULL THEN 'Closed'
     WHEN ?2 = 1 THEN 'Closed'
     WHEN i.email_status IN ('PENDING', 'FAILED') THEN 'Not sent'
-    ELSE 'Waiting for person' END`;
+    ELSE 'Waiting for recipient' END`;
 const SHIP_SELECT_ON = `,
     (SELECT s.carrier FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS carrier,
     (SELECT s.tracking_no FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS tracking_no,
@@ -907,14 +907,22 @@ function shapePerson(r, ended) {
     created: day(r.created_at),
   };
 }
-async function peopleRows(db, portal, { limit, offset, q = '', all = false }) {
+// Filter chips of the Recipients table. Words are fixed literals (never user text).
+const FILTER_SQL = {
+  notsent: ` AND ${PERSON_WORD_SQL} = 'Not sent'`,
+  notordered: ` AND ${PERSON_WORD_SQL} IN ('Not sent', 'Waiting for recipient')`,
+  needs: ` AND ${PERSON_WORD_SQL} = 'Action needed'`,
+  ordered: ' AND i.is_redeemed = 1',
+};
+const filterSql = (f) => FILTER_SQL[String(f || '')] || '';
+async function peopleRows(db, portal, { limit, offset, q = '', all = false, filter = '' }) {
   const ended = portalEnded(portal) ? 1 : 0;
   const needle = text(q, 40).toLowerCase();
   const build = (ship) => `SELECT i.id, i.recipient_name, i.recipient_email, i.email_status, i.email_sent_at, i.email_error, i.send_count,
       i.remind_count, i.reminded_at, i.revoked_at, i.first_opened_at, i.is_test, i.is_redeemed, i.redeemed_at, i.order_id, i.created_at,
       o.status AS o_status, o.approval_status AS o_approval, o.item_count AS o_units, o.shipping_country_code AS o_country, o.shipping_city AS o_city, ${PERSON_WORD_SQL} AS word${ship}
     FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id
-    WHERE i.portal_id = ?1${needle ? " AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)" : ''}
+    WHERE i.portal_id = ?1${needle ? " AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)" : ''}${filterSql(filter)}
     ORDER BY i.rowid ASC${all ? '' : ` LIMIT ${limit} OFFSET ${offset}`}`;
   const binds = needle ? [portal.id, ended, needle] : [portal.id, ended];
   let res;
@@ -926,16 +934,17 @@ async function peopleRows(db, portal, { limit, offset, q = '', all = false }) {
 }
 
 /** One page of people (default 100, at most 500) with the total, so nobody is cut off silently. */
-export async function listInvitesPage(db, customer, portalId, { limit = PEOPLE_PAGE_DEFAULT, offset = 0, q = '' } = {}) {
+export async function listInvitesPage(db, customer, portalId, { limit = PEOPLE_PAGE_DEFAULT, offset = 0, q = '', filter = '' } = {}) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   const lim = Math.min(PEOPLE_PAGE_MAX, Math.max(1, int(limit, PEOPLE_PAGE_DEFAULT)));
   const off = Math.max(0, int(offset, 0));
   const needle = text(q, 40).toLowerCase();
-  const total = int((await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1${needle
-    ? ' AND (instr(lower(i.recipient_name), ?2) > 0 OR instr(i.email_norm, ?2) > 0)' : ''}`)
-    .bind(...(needle ? [portal.id, needle] : [portal.id])).first())?.n, 0);
-  return { invites: await peopleRows(db, portal, { limit: lim, offset: off, q }), total, limit: lim, offset: off };
+  const ended = portalEnded(portal) ? 1 : 0;
+  const total = int((await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id WHERE i.portal_id = ?1 AND ?2 IN (0, 1)${needle
+    ? ' AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)' : ''}${filterSql(filter)}`)
+    .bind(...(needle ? [portal.id, ended, needle] : [portal.id, ended])).first())?.n, 0);
+  return { invites: await peopleRows(db, portal, { limit: lim, offset: off, q, filter }), total, limit: lim, offset: off };
 }
 
 /** Every person of the campaign (at most 2000), for the callers that need the whole list. */
@@ -950,15 +959,17 @@ export async function peopleSummary(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   const ended = portalEnded(portal) ? 1 : 0;
-  const res = await db.prepare(`SELECT ${PERSON_WORD_SQL} AS word, COUNT(*) AS n
+  const res = await db.prepare(`SELECT ${PERSON_WORD_SQL} AS word, COUNT(*) AS n, SUM(CASE WHEN i.is_redeemed = 1 THEN 1 ELSE 0 END) AS ord
     FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id WHERE i.portal_id = ?1 GROUP BY word`).bind(portal.id, ended).all();
   const by = Object.fromEntries((res.results || []).map((r) => [r.word, int(r.n, 0)]));
+  const ordered = (res.results || []).reduce((a, r) => a + int(r.ord, 0), 0);
   const remind = await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1 AND ${REMIND_ELIGIBLE_SQL}`)
     .bind(portal.id, new Date(Date.now() - REMIND_AFTER_MS).toISOString(), REMIND_MAX).first().catch(() => null);
   return {
     people: Object.values(by).reduce((a, b) => a + b, 0),
-    notSent: by['Not sent'] || 0, waiting: by['Waiting for person'] || 0, actionNeeded: by['Action needed'] || 0,
+    notSent: by['Not sent'] || 0, waiting: by['Waiting for recipient'] || 0, actionNeeded: by['Action needed'] || 0,
     pendingCyndi: by['Pending Cyndi'] || 0, completed: by.Completed || 0, closed: by.Closed || 0,
+    ordered, notOrdered: (by['Not sent'] || 0) + (by['Waiting for recipient'] || 0),
     canRemind: ended ? 0 : int(remind?.n, 0),
   };
 }
@@ -973,7 +984,7 @@ export async function exportInvitesCsv(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   const people = await peopleRows(db, portal, { all: true });
-  const head = ['Name', 'E-mail', 'Link', 'Sent', 'Redeemed', 'Order', 'Status', 'Units', 'Carrier', 'Tracking number', 'Tracking link'];
+  const head = ['Name', 'E-mail', 'Link', 'Sent', 'Ordered', 'Order', 'Status', 'Units', 'Carrier', 'Tracking number', 'Tracking link'];
   const lines = [head.map(csvCell).join(',')];
   for (const p of people) {
     lines.push([p.name, p.email, p.linkState, p.emailSentAt ? day(p.emailSentAt) : '', p.redeemedAt ? day(p.redeemedAt) : '',

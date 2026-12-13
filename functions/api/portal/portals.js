@@ -12,7 +12,7 @@
 //     rotateOpenToken   { portalId }                                -> new secret open link (M4)
 //     setItems          { portalId, items:[{productId,maxQty}] }
 //     importInvites     { portalId, invites:[{name,email,line?}], dedupe?, dryRun?, confirmed? }   dryRun checks only (up to 1000 per call, 2000 per campaign)
-//     listInvites       { portalId, offset?, limit?, q? }   one page of people + total
+//     listInvites       { portalId, offset?, limit?, q?, filter? }   one page of recipients + total (filter: notsent | notordered | needs | ordered)
 //     getInviteTokens   { portalId }
 //     sendInvites       { portalId, ids? }   (call again while remaining > 0)
 //     resendInvite      { portalId, inviteId }                 one person, at least 5 minutes after the last mail
@@ -120,7 +120,7 @@ export async function onRequestGet(reqCtx) {
       listPortals(env.DB, s.customer, ctx),
       catalog(env.DB, ctx0),
       portalId ? listInvitesPage(env.DB, s.customer, portalId, {
-        offset: url.searchParams.get('offset'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') || '',
+        offset: url.searchParams.get('offset'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') || '', filter: url.searchParams.get('filter') || '',
       }).catch(() => null) : Promise.resolve(null),
       // The approval queue is part of redemption.approve; a member without it gets an empty list, not the orders.
       ctx0.caps.has('redemption.approve') ? listPendingApprovals(env.DB, String(s.customer.id), ctx) : Promise.resolve([]),
@@ -210,7 +210,7 @@ export async function onRequestPost(reqCtx) {
           { dryRun: body.dryRun === true, confirmed: body.confirmed === true });
         break;
       case 'listInvites':
-        result = await listInvitesPage(env.DB, s.customer, body.portalId, { offset: body.offset, limit: body.limit, q: body.q });
+        result = await listInvitesPage(env.DB, s.customer, body.portalId, { offset: body.offset, limit: body.limit, q: body.q, filter: body.filter });
         result.summary = await peopleSummary(env.DB, s.customer, body.portalId);
         break;
       case 'resendInvite':
