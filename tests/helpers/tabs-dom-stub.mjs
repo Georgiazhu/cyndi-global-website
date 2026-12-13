@@ -167,6 +167,8 @@ export function boot(opts = {}) {
     if (c.tag === 'script' && c.src) { vm.runInContext(src(c.src.replace(/^\//, '')), sandbox, { filename: c.src }); if (c.onload) c.onload(); }
     return c;
   };
+  // The shared next-target helper is a separate script on the real pages; the Portal tabs use it for the 401 redirect.
+  if (opts.page !== 'admin') vm.runInContext(src('portal/portal-next.js'), sandbox, { filename: 'portal/portal-next.js' });
   const files = opts.files || ['portal/dashboard/tabs-common.js', 'portal/dashboard/item-views.js', 'portal/dashboard/shortlist-tab.js', 'portal/dashboard/mockups-tab.js'];
   files.forEach((f) => vm.runInContext(src(f), sandbox, { filename: f }));
   return { sandbox, doc, nodes, calls, replaced, T: sandbox.CyndiTabs, fire, click, flush };

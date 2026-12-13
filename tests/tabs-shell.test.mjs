@@ -147,7 +147,9 @@ test('tab visibility follows capabilities; unknown /me shows both tabs; 403 hide
 
 test('401 sends the user to the login page the same way the dashboard does', async () => {
   const c = await portal({ shortlist: J({ error: 'Please sign in', code: 'UNAUTHENTICATED' }, 401) });
-  assert.deepEqual(c.replaced, ['/portal/login/?next=/portal/dashboard/']);
+  assert.deepEqual(c.replaced, ['/portal/login/?next=' + encodeURIComponent('/portal/dashboard/')]);
+  const d = await portal({ search: '?view=requisitions', hash: '#x', shortlist: J({ error: 'Please sign in', code: 'UNAUTHENTICATED' }, 401) });
+  assert.deepEqual(d.replaced, ['/portal/login/?next=' + encodeURIComponent('/portal/dashboard/?view=requisitions#x')], 'the screen the person was on is kept');
 });
 
 test('deep links: #mockups for a viewer is ignored; #shortlist?project= preselects a valid project only', async () => {

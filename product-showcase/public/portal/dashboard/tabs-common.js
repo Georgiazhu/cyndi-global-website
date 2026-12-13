@@ -141,7 +141,7 @@
   }
 
   // 401 handling: the portal goes to its login page (same as the dashboard); the admin page swaps in its handler.
-  var authHandler = function () { try { if (loc.replace) loc.replace('/portal/login/?next=/portal/dashboard/'); else loc.href = '/portal/login/'; } catch { /* ignore */ } };
+  var authHandler = function () { try { var to = typeof PortalNext === 'object' ? PortalNext.loginUrl() : '/portal/login/'; if (loc.replace) loc.replace(to); else loc.href = to; } catch { /* ignore */ } };
   function goLogin() { authHandler(); }
   function setAuthHandler(fn) { if (typeof fn === 'function') authHandler = fn; }
 

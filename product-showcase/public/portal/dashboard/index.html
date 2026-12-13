@@ -166,7 +166,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270106a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270106b" />
 </head>
 <body>
 
@@ -259,6 +259,7 @@ tr:last-child td{border-bottom:0}
 </div>
 <div class="toast" id="toast"></div>
 
+<script src="/portal/portal-next.js?v=20270106b"></script>
 <script>
 // Preview data is only used when the page is opened outside the portal (file:// or API unavailable).
 // Inside the portal every section below comes from GET /api/portal/dashboard/ (real D1 rows).
@@ -326,7 +327,7 @@ async function load(){
   }catch(e){
     if(location.protocol==='file:'){apply(DEMO);return;}
     console.warn('Dashboard API unavailable:',e.message);
-    if(/not signed in|401/i.test(String(e.message||''))){location.replace('/portal/login/?next=/portal/dashboard/');return;}
+    if(/not signed in|401/i.test(String(e.message||''))){location.replace(PortalNext.loginUrl());return;}
     // The project pages load their own data (project-views.js); only the order, requisition and stock screens depend on this payload.
     if(projects.length||live)return;
     toast('Could not load some of your data. Please refresh the page.');
@@ -442,7 +443,9 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 // so nothing flashes.
 (function(){const q=new URLSearchParams(location.search),v=q.get('view');
   if(q.get('project')!==null){document.querySelectorAll('.view').forEach(x=>x.classList.toggle('active',x.id==='view-project'));return;}
-  if(v&&!['showcase','project','orderform'].includes(v)&&!/^tab-/.test(v)&&document.getElementById('view-'+v))setView(v);})();
+  // Public names and old aliases first, so the first paint is already the right screen (requisitions is the element view-portals).
+  const t=v==='requisitions'?'portals':(v==='purchase-orders'||v==='orders'||v==='dashboard')?'projects':v;
+  if(t&&!['showcase','project','orderform'].includes(t)&&!/^tab-/.test(t)&&document.getElementById('view-'+t))setView(t);})();
 </script>
 <script>
 /* Portal session guard: this dashboard is only available after sign-in. */
@@ -450,28 +453,28 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   function esc(s){return String(s==null?'':s).replace(/[&<>"']/g,function(c){return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];});}
   fetch('/api/me',{cache:'no-store'}).then(function(r){return r.json();}).then(function(d){
     var u=d&&d.user;
-    if(!u){location.replace('/portal/login/');return;}
+    if(!u){location.replace(PortalNext.loginUrl());return;}
     var name=u.displayName||u.email||'Client';
     var initials=name.trim().split(/\s+/).slice(0,2).map(function(w){return w.charAt(0).toUpperCase();}).join('');
     document.querySelector('.mainnav .avatar').textContent=initials;
     document.querySelector('.mainnav .user-meta').innerHTML=esc(name)+'<small>'+esc(u.email||'')+'</small>';
-  }).catch(function(){location.replace('/portal/login/');});
+  }).catch(function(){location.replace(PortalNext.loginUrl());});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20270106a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20270106a"></script>
-<script src="/portal/dashboard/thumb-common.js?v=20270106a"></script>
-<script src="/portal/dashboard/project-views.js?v=20270106a"></script>
-<script src="/portal/dashboard/item-views.js?v=20270106a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/shipping-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/ordered-items.js?v=20270106a"></script>
-<script src="/portal/dashboard/personal-links-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/public-link-tab.js?v=20270106a"></script>
-<script src="/portal/dashboard/requisitions-switch.js?v=20270106a"></script>
-<script src="/portal/dashboard/user-menu.js?v=20270106a"></script>
+<script src="/portal/dashboard/access.js?v=20270106b"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20270106b"></script>
+<script src="/portal/dashboard/thumb-common.js?v=20270106b"></script>
+<script src="/portal/dashboard/project-views.js?v=20270106b"></script>
+<script src="/portal/dashboard/item-views.js?v=20270106b"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/team-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/ordered-items.js?v=20270106b"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/public-link-tab.js?v=20270106b"></script>
+<script src="/portal/dashboard/requisitions-switch.js?v=20270106b"></script>
+<script src="/portal/dashboard/user-menu.js?v=20270106b"></script>
 </body>
 </html>

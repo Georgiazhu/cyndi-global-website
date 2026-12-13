@@ -68,6 +68,19 @@ tc('AUTH-07c', 'a sign-in right after logout works at once (the new token is not
   assert.equal(forged.status, 200);
   assert.equal(still.status, 200);
 });
+tc('AUTH-03b', 'the sign-in, create-account and first-password pages load the shared next-target helper, and the helper is served', async (c) => {
+  const cl = new Client('pages');
+  const out = [];
+  for (const p of ['login', 'register', 'setup-password']) {
+    const r = await cl.get(`/portal/${p}/`);
+    out.push(`${p} ${r.status}`);
+    assert.match(r.text, /<script src="\/portal\/portal-next\.js"><\/script>/, p);
+  }
+  const h = await cl.get('/portal/portal-next.js');
+  c.ev(`${out.join(', ')}; helper ${h.status} ${(h.headers.get('content-type') || '').split(';')[0]}, ${h.text.length} bytes`);
+  assert.equal(h.status, 200);
+  assert.match(h.text, /PortalNext/);
+});
 tc('AUTH-09', 'forged or tampered cookie is refused everywhere', async (c) => {
   const good = await as('adminA');
   const tok = good.jar.customer_session;

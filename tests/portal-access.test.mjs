@@ -128,7 +128,8 @@ test('page: the dashboard makes the requisition-channel call only with redemptio
   // the team tab asks for the user list only after /api/client/me listed users.manage
   assert.match(page('dashboard/team-tab.js'), /indexOf\('users\.manage'\) === -1\) return;/);
   // the sign-in page sends everyone to the dashboard by default: that page must work for every role (tests above); a safe `next` still wins
-  assert.match(page('login/index.html'), /: '\/portal\/dashboard\/'/);
+  assert.match(page('login/index.html'), /PortalNext\.safe\(nextRaw\)/);
+  assert.match(page('portal-next.js'), /DEFAULT_NEXT = '\/portal\/dashboard\/'/);
 });
 
 // Speed: a fresh isolate (new binding object, empty ensure caches) must not replay schema DDL when the schema is there.

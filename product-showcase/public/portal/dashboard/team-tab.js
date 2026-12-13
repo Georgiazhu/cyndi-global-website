@@ -9,6 +9,7 @@
  */
 (function () {
   'use strict';
+  function loginUrl() { return typeof PortalNext === 'object' ? PortalNext.loginUrl() : '/portal/login/'; }
   var doc = document;
   var ROLE_NAMES = { client_admin: 'Admin', client_buyer: 'Buyer', client_designer: 'Designer', client_viewer: 'Viewer', client_shared: 'Shared login' };
   var ROLES = ['client_admin', 'client_buyer', 'client_designer', 'client_viewer'];
@@ -62,7 +63,7 @@
     state.busy = true;
     api('/api/client/users', body).then(function (x) {
       state.busy = false;
-      if (x.status === 401) { location.replace('/portal/login/'); return; }
+      if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok) {
         var text = typeof okText === 'function' ? okText(x.data) : okText;
         return reload(function () { say('ok', text); });

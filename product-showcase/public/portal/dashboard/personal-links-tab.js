@@ -15,6 +15,7 @@
  */
 (function () {
   'use strict';
+  function loginUrl() { return typeof PortalNext === 'object' ? PortalNext.loginUrl() : '/portal/login/'; }
   var doc = document;
   var root = doc.getElementById('plRoot');
   var view = doc.getElementById('view-portals');
@@ -192,7 +193,7 @@
       var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'PERSONAL_LINK' }, body);
       post(req).then(function (x) {
         state.busy = '';
-        if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+        if (x.status === 401) { location.replace(loginUrl()); return; }
         if (!x.ok) { state.formError = errText(x, 'Could not save the campaign.'); render(); return; }
         var id = f.id || (x.data && x.data.portalId);
         say('Campaign saved.', false);
@@ -426,8 +427,8 @@
     if (state.focusSearch) { state.focusSearch = false; Promise.resolve().then(function () { if (search.focus) search.focus(); }); }
     var pager = h('div', { class: 'pl-pager' }, [
       h('span', { class: 'pl-sub', text: total ? 'Showing ' + fmt(from) + '-' + fmt(to) + ' of ' + fmt(total) : 'No recipients' }),
-      btn('Previous', 'gray small pl-prev', function () { state.offset = Math.max(0, state.offset - PAGE); state.goTable = true; openCampaign(p.id, true); }, state.offset === 0 ? { disabled: true } : null),
-      btn('Next', 'gray small pl-next', function () { state.offset += PAGE; state.goTable = true; openCampaign(p.id, true); }, to >= total ? { disabled: true } : null),
+      btn('Previous', 'gray small pl-prev', function () { state.offset = Math.max(0, state.offset - PAGE); openCampaign(p.id, true); }, state.offset === 0 ? { disabled: true } : null),
+      btn('Next', 'gray small pl-next', function () { state.offset += PAGE; openCampaign(p.id, true); }, to >= total ? { disabled: true } : null),
     ]);
     return [h('div', { class: 'pl-row pl-filters' }, [chips(s), search]),
       h('table', { class: 'pl-table pl-people' }, [h('thead', null, h('tr', null, ['Name', 'E-mail', 'Invitation', 'Order', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, flat)]), pager];
@@ -570,7 +571,7 @@
   function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.closing = false; state.replacing = ''; say('', false); render(); }
   function render() { keepView(renderNow); }
   // Redraws the whole root but keeps the reader where they were: the page scroll, the focused control and the root height (so the page does not shrink and clamp the scroll).
-  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content; paging sets goTable.
+  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content. Paging (Previous / Next) does not move the page at all.
   function focusSig() {
     var a = doc.activeElement;
     if (!a || !a.tagName || a === doc.body || typeof root.contains !== 'function' || !root.contains(a)) return null;
@@ -585,15 +586,14 @@
     }
   }
   function keepView(fn) {
-    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop, tbl = state.goTable;
-    state.goTop = false; state.goTable = false;
+    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop;
+    state.goTop = false;
     if (hh && root.style) root.style.minHeight = hh + 'px';
     fn();
     focusBack(sig);
     var release = function () {
       if (root.style) root.style.minHeight = '';
       if (top) { if (root.scrollIntoView) root.scrollIntoView(); }
-      else if (tbl) { var t = root.querySelector('table'); if (t && t.scrollIntoView) t.scrollIntoView(); }
       else if ((window.pageYOffset || 0) !== y && typeof window.scrollTo === 'function') window.scrollTo(0, y);
     };
     if (typeof window.requestAnimationFrame === 'function' && hh) window.requestAnimationFrame(release); else release();
@@ -616,7 +616,7 @@
     if (!state.data) render();
     return call('GET', API).then(function (x) {
       state.loading = false;
-      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data && Array.isArray(x.data.portals)) { state.data = x.data; state.loaded = true; state.error = ''; }
       else state.error = x.status === 403 ? T.noRight : T.loadFail;
       render();
@@ -630,7 +630,7 @@
     var qs = '?portalId=' + encodeURIComponent(id) + '&offset=' + state.offset + '&limit=' + PAGE + (state.q ? '&q=' + encodeURIComponent(state.q) : '') + (state.filter ? '&filter=' + encodeURIComponent(state.filter) : '');
     return call('GET', API + qs).then(function (x) {
       state.loading = false;
-      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data && x.data.portal) {
         state.detail = { portal: x.data.portal, invites: x.data.invites || [], total: n(x.data.invitesTotal), summary: x.data.summary, stockCheck: x.data.stockCheck, orderedItems: x.data.orderedItems };
         state.data = Object.assign({}, state.data, { pending: x.data.pending || [], portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, mailConfigured: x.data.mailConfigured });

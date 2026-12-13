@@ -64,12 +64,13 @@
   </div>
 </div>
 <div class="foot">© Cyndi Global Limited</div>
+<script src="/portal/portal-next.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const params = new URLSearchParams(location.search);
-// Only same-origin relative paths are accepted as a post-login destination.
+// Only same-site relative paths are accepted as a post-login destination (see portal-next.js).
 const nextRaw = params.get('next');
-const next = (nextRaw && nextRaw.startsWith('/') && !nextRaw.startsWith('//')) ? nextRaw : '/portal/dashboard/';
+const next = PortalNext.safe(nextRaw);
 $('#createAccount').href = '/portal/register/?next=' + encodeURIComponent(next);
 const notice = params.get('reset');
 if (notice === '1') {

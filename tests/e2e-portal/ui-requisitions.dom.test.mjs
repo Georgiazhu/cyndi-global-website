@@ -113,14 +113,17 @@ test('UI-01: in-page actions (filter chip, Refresh, Copy link, Resend) keep the 
     assert.equal(b.scroll.into, 0, name + ': scrollIntoView not used for an in-page action');
   }
 });
-test('UI-01 (paging): changing the recipients page does not move the page', { todo: 'D-UI01: state.goTable scrolls the recipients table into view on purpose; the plan says the position stays' }, async () => {
+test('UI-01 (paging): changing the recipients page does not move the page', async () => {
   const b = await mountTab('personal', { routes: (u, m) => (m === 'GET' ? J(u.includes('portalId=') ? { ...PL_DETAIL, invitesTotal: 80 } : PL_LIST) : J({ ok: true })) });
   click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
   b.scroll.into = 0;
   const next = buttonsWithText(b.root, /^Next$/)[0];
   assert.ok(next && !next.disabled);
   click(next); await flush();
-  assert.equal(b.scroll.into, 0, 'changing page calls scrollIntoView on the recipients table');
+  assert.equal(b.scroll.into, 0, 'changing page does not scroll the recipients table into view');
+  assert.equal(b.sandbox.pageYOffset, 700, 'changing page keeps the page position');
+  assert.equal(b.scroll.to.length, 0, 'no scrollTo either');
+  for (const f of ['shipping-tab.js', 'personal-links-tab.js', 'public-link-tab.js']) assert.doesNotMatch(read('dashboard/' + f), /goTable/, f + ': no paging scroll flag left');
 });
 test('UI-02: entering a campaign page or a form scrolls to the top of the tab content (scrollIntoView), once', async () => {
   for (const kind of ['personal', 'public']) {

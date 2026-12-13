@@ -12,6 +12,7 @@
  */
 (function () {
   'use strict';
+  function loginUrl() { return typeof PortalNext === 'object' ? PortalNext.loginUrl() : '/portal/login/'; }
   var doc = document;
   var root = doc.getElementById('shipRoot');
   var view = doc.getElementById('view-portals');
@@ -320,7 +321,7 @@
     state.busy = true; state.message = ''; render();
     call('POST', '/api/portal/shipping-orders', { action: 'preview', destination: destBody(), lines: lineBody() }).then(function (x) {
       state.busy = false;
-      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data) {
         state.review = x.data; state.shortages = x.data.ok ? [] : (x.data.shortages || []);
         if (!state.key) state.key = randomKey();
@@ -333,7 +334,7 @@
     state.busy = true; state.message = ''; render();
     call('POST', '/api/portal/shipping-orders', { action: 'create', requestKey: state.key, destination: destBody(), lines: lineBody() }).then(function (x) {
       state.busy = false;
-      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data && x.data.orderNo) {
         state.done = x.data; state.mode = 'list'; state.review = null; state.shortages = [];
         load(true); return;
@@ -373,7 +374,7 @@
   function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.cancelError = ''; render(); }
   function render() { keepView(renderNow); }
   // Redraws the whole root but keeps the reader where they were: the page scroll, the focused control and the root height (so the page does not shrink and clamp the scroll).
-  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content; paging sets goTable.
+  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content. Paging (Previous / Next) does not move the page at all.
   function focusSig() {
     var a = doc.activeElement;
     if (!a || !a.tagName || a === doc.body || typeof root.contains !== 'function' || !root.contains(a)) return null;
@@ -388,15 +389,14 @@
     }
   }
   function keepView(fn) {
-    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop, tbl = state.goTable;
-    state.goTop = false; state.goTable = false;
+    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop;
+    state.goTop = false;
     if (hh && root.style) root.style.minHeight = hh + 'px';
     fn();
     focusBack(sig);
     var release = function () {
       if (root.style) root.style.minHeight = '';
       if (top) { if (root.scrollIntoView) root.scrollIntoView(); }
-      else if (tbl) { var t = root.querySelector('table'); if (t && t.scrollIntoView) t.scrollIntoView(); }
       else if ((window.pageYOffset || 0) !== y && typeof window.scrollTo === 'function') window.scrollTo(0, y);
     };
     if (typeof window.requestAnimationFrame === 'function' && hh) window.requestAnimationFrame(release); else release();
@@ -419,7 +419,7 @@
     render();
     return call('GET', '/api/portal/shipping-orders').then(function (x) {
       state.loading = false;
-      if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
+      if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data && Array.isArray(x.data.stock) && Array.isArray(x.data.orders)) { state.data = x.data; state.loaded = true; state.error = ''; }
       else state.error = x.status === 403 ? 'Your role cannot create shipping orders.' : 'Shipping orders could not be loaded right now.';
       render();

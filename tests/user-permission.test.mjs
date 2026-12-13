@@ -2661,7 +2661,7 @@ test('Team tab: actions post the right body; a LAST_ADMIN refusal shows a clear 
   const p2 = await teamPage({ caps: [...capsForRole('client_admin')], users: USERS(), post: J({ error: 'x' }, 401) });
   domClick(p2.nav); await domFlush();
   domClick(buttonsWithText(p2.view, /^Resend$/)[0]); await domFlush();
-  assert.deepEqual(p2.replaced, ['/portal/login/']);
+  assert.deepEqual(p2.replaced, ['/portal/login/?next=' + encodeURIComponent('/portal/dashboard/')], 'a 401 returns to the same screen after sign-in');
 });
 
 // ---- the invitation page, run against the same DOM stub ------------------------------------------------------------------------

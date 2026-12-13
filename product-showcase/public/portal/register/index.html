@@ -101,6 +101,7 @@
   </div>
 </div>
 <div class="foot">© Cyndi Global Limited</div>
+<script src="/portal/portal-next.js"></script>
 <script>
 const $ = (s) => document.querySelector(s);
 const email = $('#email'), email2 = $('#email2'), code = $('#code');
@@ -109,7 +110,7 @@ let verifyToken = '';
 
 // Safe same-origin next target so "create account" can resume the original page.
 const requestedNext = new URLSearchParams(location.search).get('next') || '';
-const nextUrl = requestedNext.startsWith('/') && !requestedNext.startsWith('//') ? requestedNext : '/portal/dashboard/';
+const nextUrl = PortalNext.safe(requestedNext);
 
 function show(el, text, ok) {
   el.textContent = text;

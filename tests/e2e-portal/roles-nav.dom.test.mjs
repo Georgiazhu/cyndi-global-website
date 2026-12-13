@@ -120,7 +120,7 @@ test('NAV-08: old names (purchase-orders, orders, dashboard) open Projects; requ
   for (const old of ['purchase-orders', 'orders', 'dashboard']) { const b = shell(); setView(b, 'inventory'); setView(b, old); assert.deepEqual(b.activeView(), ['view-projects'], old); assert.deepEqual(b.activeNav(), ['projects']); }
   const b = shell(); setView(b, 'requisitions'); assert.deepEqual(b.activeView(), ['view-portals']);
 });
-test('NAV-06 / NAV-05: ?view=inventory, ?view=team and the old ?view=portals open directly from the page script (no wait for any request); ?view=requisitions does not', () => {
+test('NAV-06 / NAV-05: ?view=inventory, ?view=team, ?view=requisitions and the old ?view=portals open directly from the page script (no wait for any request)', () => {
   for (const [q, view] of [['inventory', 'view-inventory'], ['team', 'view-team'], ['portals', 'view-portals']]) {
     const b = shell({ search: '?view=' + q });
     vm.runInContext(DEEP, b.sandbox);
@@ -128,7 +128,9 @@ test('NAV-06 / NAV-05: ?view=inventory, ?view=team and the old ?view=portals ope
   }
   const r = shell({ search: '?view=requisitions' });
   vm.runInContext(DEEP, r.sandbox);
-  assert.deepEqual(r.activeView(), ['view-projects'], 'D-NAV06: the first paint of ?view=requisitions is the Projects screen until /api/client/me answers (route() in project-views.js then switches)');
+  assert.deepEqual(r.activeView(), ['view-portals'], 'the first paint of ?view=requisitions is already the Requisitions screen');
+  assert.deepEqual(r.activeNav(), ['requisitions']);
+  for (const old of ['purchase-orders', 'orders', 'dashboard']) { const o = shell({ search: '?view=' + old }); vm.runInContext(DEEP, o.sandbox); assert.deepEqual(o.activeView(), ['view-projects'], old); }
 });
 test('NAV-12: unknown ?view= keeps the default screen (Projects)', () => {
   for (const q of ['nonsense', 'tab-nonsense', 'showcase', 'project', 'orderform']) { const b = shell({ search: '?view=' + q }); vm.runInContext(DEEP, b.sandbox); assert.deepEqual(b.activeView(), ['view-projects'], q); }
@@ -154,8 +156,7 @@ test('LNK-01: the address after each screen change reopens the same screen (setV
     const a = shell(); setView(a, v);
     const search = new URL(a.href.v).search;
     const re = shell({ search }); vm.runInContext(DEEP, re.sandbox);
-    if (v === 'requisitions') assert.deepEqual(re.activeView(), ['view-projects'], 'reload of ?view=requisitions depends on route() after /api/client/me (see NAV-06)');
-    else assert.deepEqual(re.activeView(), a.activeView(), v);
+    assert.deepEqual(re.activeView(), a.activeView(), v);
   }
 });
 
