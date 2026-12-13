@@ -241,7 +241,8 @@ span.tb-waiting{display:inline-block;font-size:11px;font-weight:600;background:#
 .ps-done .ps-label{color:var(--ink2,#374151)}
 .ps-current .ps-dot{background:var(--accent,#111418);border-color:var(--accent,#111418);color:#fff}
 .ps-current .ps-label{color:var(--ink,#111418);font-weight:700}
-a.ps-step:hover .ps-dot{box-shadow:0 0 0 4px var(--accent-soft,#F3F4F6)}
+a.ps-step:hover .ps-dot,button.ps-step:hover .ps-dot{box-shadow:0 0 0 4px var(--accent-soft,#F3F4F6)}
+button.ps-step{background:none;border:0;font:inherit;cursor:pointer}
 .ps-viewing .ps-label{text-decoration:underline;text-underline-offset:3px}
 .ps-waiting,.ps-locked,.ps-unavailable{cursor:default}
 .ps-next-title{font-size:13.7px;font-weight:600;margin:0 0 8px}
@@ -953,7 +954,6 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #plRoot .pl-fchip-amber{color:var(--amber-tx);border-color:var(--amber-bd);background:var(--amber-bg)}
 #plRoot .pl-fchip-amber.on{background:var(--amber-tx);border-color:var(--amber-tx);color:#fff}
 #plRoot .pl-fchip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
-#plRoot .pl-more-wrap{position:relative;display:inline-flex}
-#plRoot .pl-menu{position:absolute;right:0;top:30px;z-index:5;display:flex;flex-direction:column;gap:4px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:6px;box-shadow:0 6px 18px rgba(0,0,0,.12);min-width:130px}
-#plRoot .pl-menu .btn{text-align:left}
+#plRoot .pl-acts .btn.small{background:none;border-color:transparent;padding:2px 6px}
+#plRoot .pl-acts .btn.pl-revoke{color:#A15C5C}
 #plRoot .pl-pager{justify-content:space-between}

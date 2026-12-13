@@ -37,11 +37,15 @@ async function open({ routes = {}, active = true, listBody, detailBody, clipboar
   const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'puRoot'); section.appendChild(root);
-  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'puNewBtn'); section.appendChild(newBtn);
+  const head = b.doc.createElement('div'); head.setAttribute('id', 'puHead'); section.appendChild(head);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'puNewBtn'); head.appendChild(newBtn);
+  const pops = [], pushes = [];
+  b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
+  b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
   vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
-  Object.assign(b, { root, section, newBtn, api: calls });
+  Object.assign(b, { root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
   return b;
 }
@@ -311,4 +315,41 @@ test('the campaign page shows the e-mail sign-off in the settings summary only w
   const without = await open();
   click(buttonsWithText(without.root, /^Open$/)[0]); await flush();
   assert.ok(!/sign-off/.test(text(without.root)));
+});
+
+const newShown = (b) => !b.head.classList.contains('hidden') && b.head.querySelectorAll('button').length === 1;
+const crumbOf = (b) => b.root.querySelectorAll('.req-crumb');
+test('the New button is shown only on the list: not on a campaign page nor in the open form; the breadcrumb goes back to the list', async () => {
+  const b = await open();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  assert.ok(!newShown(b), 'hidden on the campaign page');
+  const c = crumbOf(b); assert.equal(c.length, 1);
+  assert.equal(text(c[0]), 'Public link \u203a ' + CAMP.name);
+  click(c[0].querySelector('button')); await flush();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(b.newBtn); await flush();
+  assert.ok(!newShown(b), 'hidden while the form is open');
+});
+test('browser Back from a campaign page returns to the list', async () => {
+  const b = await open();
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  b.pops.forEach((f) => f()); await flush();
+  assert.ok(newShown(b));
+});
+const scrollSpy = (b, y = 600) => { const calls = []; b.sandbox.pageYOffset = y; b.sandbox.scrollTo = (x, yy) => { calls.push([x, yy]); }; return calls; };
+const noJump = (calls) => assert.ok(!calls.some(([x, y]) => x === 0 && y === 0), 'no scrollTo(0,0): ' + JSON.stringify(calls));
+const everyButtonTyped = (root) => { const bad = allNodes(root).filter((n) => n.tag === 'button' && n.getAttribute('type') !== 'button'); assert.equal(bad.length, 0, 'buttons without type=button'); };
+const noHashLinks = (root) => assert.equal(allNodes(root).filter((n) => n.tag === 'a' && /^#?$/.test(n.getAttribute('href') || '#')).length, 0, 'no <a href="#">');
+test('filters, search and a row action do not scroll to the top; focus stays on the control; typed buttons, no <a href="#">', async () => {
+  const b = await openCampaign();
+  const calls = scrollSpy(b);
+  everyButtonTyped(b.root); noHashLinks(b.root);
+  const sel = find(b.root, 'select.pu-filter-status'); sel.focus(); setValue(sel, 'Waiting'); await flush();
+  assert.equal(b.doc.activeElement && b.doc.activeElement.className, 'pu-filter-status');
+  setValue(find(b.root, 'input.pu-search'), 'eve'); await new Promise((r) => setTimeout(r, 350)); await flush();
+  const ap = buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Approve$/)[0];
+  if (ap) { ap.focus(); click(ap); await flush(); }
+  noJump(calls); assert.equal(calls.length, 0);
+  everyButtonTyped(b.root); noHashLinks(b.root);
 });

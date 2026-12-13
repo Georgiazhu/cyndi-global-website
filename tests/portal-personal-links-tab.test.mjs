@@ -48,11 +48,15 @@ async function open({ routes = {}, active = true, confirmAnswer = true, listBody
   const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'plRoot'); section.appendChild(root);
-  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'plNewBtn'); section.appendChild(newBtn);
+  const head = b.doc.createElement('div'); head.setAttribute('id', 'plHead'); section.appendChild(head);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'plNewBtn'); head.appendChild(newBtn);
+  const pops = [], pushes = [];
+  b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
+  b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
   vm.runInContext(src('portal/dashboard/personal-links-tab.js'), b.sandbox, { filename: 'personal-links-tab.js' });
-  Object.assign(b, { state, root, section, newBtn, api: calls });
+  Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
   return b;
 }
@@ -139,7 +143,6 @@ test('there is no cancel and no reopen button anywhere on the page', async () =>
   const labels = allNodes(b.root).filter((n) => n.tag === 'button').map((n) => text(n));
   assert.ok(labels.length > 5);
   assert.deepEqual(labels.filter((l) => /cancel|reopen|choose again|let them/i.test(l)), []);
-  click(buttonsWithText(rowOf(b, 'IN-4'), /^More$/)[0]);
   click(buttonsWithText(b.root, /Replace e-mail/)[0]); await flush();
   assert.deepEqual(allNodes(b.root).filter((n) => n.tag === 'button' && /cancel|reopen/i.test(text(n))), []);
   const pageSource = readFileSync(new URL('../product-showcase/public/portal/dashboard/personal-links-tab.js', import.meta.url), 'utf8');
@@ -282,7 +285,7 @@ test('filter chips and search: each chip asks the server with filter=, shows its
   click(find(b.root, '[data-filter="all"]')); await flush();
   assert.ok(!/filter=/.test(b.api.at(-1).url));
 });
-test('table columns, the Invitation texts, Send or Resend, and the More menu (Replace e-mail, Revoke link)', async () => {
+test('table columns, the Invitation texts, Send or Resend, and four inline row actions (no More menu)', async () => {
   const people = [
     person('IN-1', { emailSentAt: '2026-12-02T09:00:00Z', remindCount: 1 }),
     person('IN-2', { word: 'Not sent', linkState: 'not_sent', emailStatus: 'PENDING', emailSentAt: null }),
@@ -295,29 +298,27 @@ test('table columns, the Invitation texts, Send or Resend, and the More menu (Re
   assert.match(text(rowOf(b, 'IN-1')), /Sent 2 Dec · reminded 1x/);
   assert.ok(allNodes(rowOf(b, 'IN-2')).some((n) => n.className === 'pill orange' && text(n) === 'Not sent'));
   assert.ok(allNodes(rowOf(b, 'IN-3')).some((n) => n.className === 'pill orange' && text(n) === 'Send failed'));
-  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-1'), /./).map((x) => x.textContent), ['Resend', 'Copy link', 'More']);
-  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-2'), /./).map((x) => x.textContent), ['Send', 'Copy link', 'More']);
-  assert.equal(find(rowOf(b, 'IN-1'), '.pl-menu'), null, 'the menu is closed');
+  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-1'), /./).map((x) => x.textContent), ['Resend', 'Copy link', 'Replace e-mail', 'Revoke link']);
+  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-2'), /./).map((x) => x.textContent), ['Send', 'Copy link', 'Replace e-mail', 'Revoke link']);
+  assert.equal(find(b.root, '.pl-menu'), null); assert.equal(buttonsWithText(b.root, /^More$/).length, 0, 'no More menu');
+  assert.ok(buttonsWithText(rowOf(b, 'IN-1'), /^Revoke link$/)[0].className.includes('pl-revoke'));
   click(buttonsWithText(rowOf(b, 'IN-2'), /^Send$/)[0]); await flush();
   assert.deepEqual(posts(b, 'resendInvite')[0].body, { action: 'resendInvite', portalId: 'PT-1', inviteId: 'IN-2' });
-  click(buttonsWithText(rowOf(b, 'IN-1'), /^More$/)[0]);
-  assert.deepEqual(buttonsWithText(find(rowOf(b, 'IN-1'), '.pl-menu'), /./).map((x) => x.textContent), ['Replace e-mail', 'Revoke link']);
-  assert.equal(buttonsWithText(rowOf(b, 'IN-1'), /^More$/)[0].getAttribute('aria-expanded'), 'true');
   click(buttonsWithText(rowOf(b, 'IN-1'), /^Copy link$/)[0]); await flush();
   assert.deepEqual(copied, [`https://app.example.com/redeem/?token=${'e'.repeat(64)}`]);
-  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-4'), /Resend|Send|Revoke|Replace|Copy|More/), [], 'a recipient who ordered has no link actions');
+  assert.deepEqual(buttonsWithText(rowOf(b, 'IN-4'), /Resend|Send|Revoke|Replace|Copy/), [], 'a recipient who ordered has no link actions');
 });
 test('row actions: resend, revoke (asks first), replace e-mail (inline), copy link; a recipient who ordered has none of them', async () => {
   const copied = [];
   const b = await openCampaign({ clipboard: copied, routes: { getInviteTokens: () => J({ ok: true, invites: [{ id: 'IN-4', token: 'f'.repeat(64) }] }) } });
   click(buttonsWithText(rowOf(b, 'IN-4'), /^Resend$/)[0]); await flush();
   assert.deepEqual(posts(b, 'resendInvite')[0].body, { action: 'resendInvite', portalId: 'PT-1', inviteId: 'IN-4' });
-  click(buttonsWithText(rowOf(b, 'IN-4'), /^More$/)[0]); click(buttonsWithText(rowOf(b, 'IN-4'), /^Revoke link$/)[0]); await flush();
+  click(buttonsWithText(rowOf(b, 'IN-4'), /^Revoke link$/)[0]); await flush();
   assert.deepEqual(posts(b, 'revokeInvite')[0].body, { action: 'revokeInvite', portalId: 'PT-1', inviteId: 'IN-4' });
   const declined = await openCampaign({ confirmAnswer: false });
-  click(buttonsWithText(rowOf(declined, 'IN-4'), /^More$/)[0]); click(buttonsWithText(rowOf(declined, 'IN-4'), /^Revoke link$/)[0]); await flush();
+  click(buttonsWithText(rowOf(declined, 'IN-4'), /^Revoke link$/)[0]); await flush();
   assert.equal(posts(declined, 'revokeInvite').length, 0);
-  click(buttonsWithText(rowOf(b, 'IN-4'), /^More$/)[0]); click(buttonsWithText(rowOf(b, 'IN-4'), /Replace e-mail/)[0]); await flush();
+  click(buttonsWithText(rowOf(b, 'IN-4'), /Replace e-mail/)[0]); await flush();
   setValue(find(b.root, '#pl-replace-email'), '  new.address@example.test ');
   click(buttonsWithText(b.root, /Replace and send a new link later/)[0]); await flush();
   assert.deepEqual(posts(b, 'replaceInviteEmail')[0].body, { action: 'replaceInviteEmail', portalId: 'PT-1', inviteId: 'IN-4', email: 'new.address@example.test' });
@@ -328,7 +329,7 @@ test('row actions: resend, revoke (asks first), replace e-mail (inline), copy li
 });
 test('a failed action shows the server text and nothing else changes', async () => {
   const b = await openCampaign({ routes: { revokeInvite: () => J({ error: 'This person already used the link or the link was already revoked' }, 409) } });
-  click(buttonsWithText(rowOf(b, 'IN-4'), /^More$/)[0]); click(buttonsWithText(rowOf(b, 'IN-4'), /^Revoke link$/)[0]); await flush();
+  click(buttonsWithText(rowOf(b, 'IN-4'), /^Revoke link$/)[0]); await flush();
   const m = find(b.root, '[data-state="message"]');
   assert.match(text(m), /already used the link/);
   assert.equal(m.getAttribute('role'), 'alert');
@@ -480,4 +481,50 @@ test('the campaign page shows the e-mail sign-off in the settings summary only w
   assert.match(text(withSo.root), /E-mail sign-off: The HRT People Team/);
   const without = await openCampaign();
   assert.ok(!/sign-off/.test(text(without.root)));
+});
+
+const newShown = (b) => !b.head.classList.contains('hidden') && b.head.querySelectorAll('button').length === 1;
+const crumbOf = (b) => b.root.querySelectorAll('.req-crumb');
+test('the New button is shown only on the list: not on a campaign page nor in the open form; the breadcrumb goes back to the list', async () => {
+  const b = await open();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  assert.ok(!newShown(b), 'hidden on the campaign page');
+  const c = crumbOf(b); assert.equal(c.length, 1);
+  assert.equal(text(c[0]), 'Personal links \u203a ' + CAMP.name);
+  assert.equal(b.pushes.length, 1);
+  click(c[0].querySelector('button')); await flush();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(b.newBtn); await flush();
+  assert.ok(!newShown(b), 'hidden while the form is open');
+});
+test('browser Back from a campaign page returns to the list', async () => {
+  const b = await open();
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  assert.ok(!newShown(b));
+  b.pops.forEach((f) => f()); await flush();
+  assert.ok(newShown(b)); assert.equal(b.root.querySelectorAll('.pl-card').length, 1);
+});
+const scrollSpy = (b, y = 600) => { const calls = []; b.sandbox.pageYOffset = y; b.sandbox.scrollTo = (x, yy) => { calls.push([x, yy]); }; return calls; };
+const noJump = (calls) => assert.ok(!calls.some(([x, y]) => x === 0 && y === 0), 'no scrollTo(0,0): ' + JSON.stringify(calls));
+const everyButtonTyped = (root) => { const bad = allNodes(root).filter((n) => n.tag === 'button' && n.getAttribute('type') !== 'button'); assert.equal(bad.length, 0, 'buttons without type=button'); };
+const noHashLinks = (root) => assert.equal(allNodes(root).filter((n) => n.tag === 'a' && /^#?$/.test(n.getAttribute('href') || '#')).length, 0, 'no <a href="#">');
+test('actions in the campaign page do not scroll to the top; focus stays on the control; buttons are type=button and there is no <a href="#">', async () => {
+  const b = await openCampaign({ routes: { getInviteTokens: () => J({ ok: true, invites: [{ id: 'IN-4', token: 'f'.repeat(64) }] }) } });
+  const calls = scrollSpy(b);
+  everyButtonTyped(b.root); noHashLinks(b.root);
+  const chip = find(b.root, '[data-filter="needs"]'); chip.focus(); click(chip); await flush();
+  assert.equal(b.doc.activeElement && b.doc.activeElement.getAttribute('data-filter'), 'needs', 'focus stays on the filter chip');
+  setValue(find(b.root, '.pl-search'), 'eve'); await new Promise((r) => setTimeout(r, 350)); await flush();
+  const copy = buttonsWithText(rowOf(b, 'IN-4'), /^Copy link$/)[0]; copy.focus(); click(copy); await flush();
+  assert.equal(b.doc.activeElement && b.doc.activeElement.textContent, 'Copy link');
+  noJump(calls); assert.equal(calls.length, 0, 'the scroll position is never touched when it did not change');
+  everyButtonTyped(b.root); noHashLinks(b.root);
+});
+test('the row shows Replace e-mail and Revoke link inline; Revoke keeps its confirm step', async () => {
+  const b = await openCampaign({ confirmAnswer: false });
+  const row = rowOf(b, 'IN-4');
+  assert.equal(buttonsWithText(row, /^Replace e-mail$/).length, 1);
+  click(buttonsWithText(row, /^Revoke link$/)[0]); await flush();
+  assert.equal(posts(b, 'revokeInvite').length, 0, 'declined confirm sends nothing');
 });

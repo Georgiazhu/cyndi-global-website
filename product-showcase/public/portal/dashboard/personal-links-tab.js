@@ -37,7 +37,7 @@
   };
   var state = {
     loaded: false, loading: false, data: null, error: '', mode: 'list', id: '', detail: null, form: null, formError: '', busy: '', message: '', messageErr: false,
-    offset: 0, q: '', filter: '', adding: false, menu: '', check: null, paste: '', confirmed: false, closing: false, closeReject: true, replacing: '', stateError: '', approvals: {},
+    offset: 0, q: '', filter: '', adding: false, check: null, paste: '', confirmed: false, closing: false, closeReject: true, replacing: '', stateError: '', approvals: {},
   };
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
@@ -143,7 +143,7 @@
       maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
       items: items, countries: (p && p.countries) || [],
     };
-    state.formError = ''; state.mode = 'form'; render();
+    state.formError = ''; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
   }
   function renderForm() {
     var f = state.form;
@@ -368,7 +368,7 @@
     return h('div', { class: 'pl-chips', role: 'group', 'aria-label': 'Filter recipients' }, defs.map(function (d) {
       var on_ = state.filter === d[0];
       var b = h('button', { type: 'button', class: 'pl-fchip' + (d[0] === 'needs' ? ' pl-fchip-amber' : '') + (on_ ? ' on' : ''), 'data-filter': d[0] || 'all', 'aria-pressed': on_ ? 'true' : 'false', text: d[1] + ' ' + fmt(d[2]) });
-      return on(b, 'click', function () { state.filter = d[0]; state.offset = 0; state.menu = ''; openCampaign(state.id, true); });
+      return on(b, 'click', function () { state.filter = d[0]; state.offset = 0; openCampaign(state.id, true); });
     }));
   }
   function inviteCell(i) {
@@ -388,14 +388,8 @@
       var again = i.linkState === 'sent' || i.linkState === 'sending';
       if (canMail) acts.push(btn(again ? 'Resend' : 'Send', 'gray small ' + (again ? 'pl-resend' : 'pl-send-one'), function () { resend(p, i); }, busy));
       acts.push(btn('Copy link', 'gray small pl-copy', function () { copyLink(p, i); }, busy));
-      var open_ = state.menu === i.id;
-      var more = btn('More', 'gray small pl-more', function () { state.menu = open_ ? '' : i.id; render(); }, { 'aria-haspopup': 'menu', 'aria-expanded': open_ ? 'true' : 'false' });
-      var wrap = [more];
-      if (open_) wrap.push(h('div', { class: 'pl-menu', role: 'menu' }, [
-        btn('Replace e-mail', 'gray small pl-replace', function () { state.menu = ''; state.replacing = i.id; render(); }, busy),
-        btn('Revoke link', 'gray small pl-revoke', function () { state.menu = ''; revoke(p, i); }, busy),
-      ]));
-      acts.push(h('span', { class: 'pl-more-wrap' }, wrap));
+      acts.push(btn('Replace e-mail', 'gray small pl-replace', function () { state.replacing = i.id; render(); }, busy));
+      acts.push(btn('Revoke link', 'gray small pl-revoke', function () { revoke(p, i); }, busy));
     }
     if (i.word === 'Action needed' && canApprove() && i.order) {
       acts.push(btn('Approve', 'small pl-approve', function () { review(i.order.orderNo, 'approveOrder'); }, busy));
@@ -431,8 +425,8 @@
     if (state.focusSearch) { state.focusSearch = false; Promise.resolve().then(function () { if (search.focus) search.focus(); }); }
     var pager = h('div', { class: 'pl-pager' }, [
       h('span', { class: 'pl-sub', text: total ? 'Showing ' + fmt(from) + '-' + fmt(to) + ' of ' + fmt(total) : 'No recipients' }),
-      btn('Previous', 'gray small pl-prev', function () { state.offset = Math.max(0, state.offset - PAGE); openCampaign(p.id, true); }, state.offset === 0 ? { disabled: true } : null),
-      btn('Next', 'gray small pl-next', function () { state.offset += PAGE; openCampaign(p.id, true); }, to >= total ? { disabled: true } : null),
+      btn('Previous', 'gray small pl-prev', function () { state.offset = Math.max(0, state.offset - PAGE); state.goTable = true; openCampaign(p.id, true); }, state.offset === 0 ? { disabled: true } : null),
+      btn('Next', 'gray small pl-next', function () { state.offset += PAGE; state.goTable = true; openCampaign(p.id, true); }, to >= total ? { disabled: true } : null),
     ]);
     return [h('div', { class: 'pl-row pl-filters' }, [chips(s), search]),
       h('table', { class: 'pl-table pl-people' }, [h('thead', null, h('tr', null, ['Name', 'E-mail', 'Invitation', 'Order', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, flat)]), pager];
@@ -453,7 +447,8 @@
   }
   function renderCampaign() {
     var p = state.detail && state.detail.portal;
-    root.appendChild(h('div', { class: 'pl-bar' }, [btn(T.back, 'gray pl-back', function () { state.mode = 'list'; state.detail = null; state.closing = false; state.replacing = ''; say('', false); render(); }),
+    root.appendChild(crumb(T.title, p ? p.name : state.id, toList));
+    root.appendChild(h('div', { class: 'pl-bar' }, [btn(T.back, 'gray pl-back', toList),
       btn(state.loading ? T.loading : T.refresh, 'gray pl-refresh', function () { openCampaign(state.id, true); }, state.loading ? { disabled: true } : null)]));
     if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
     var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, ordered: 0, notOrdered: 0, canRemind: 0 };
@@ -562,8 +557,48 @@
     });
   }
   // ---------- load and render ----------
-  function render() {
+  // Tab header (heading, one-line explanation, "+ New" button) is only for the list view; other views show a breadcrumb instead.
+  function setHead(on) { var e = doc.getElementById('plHead'); if (e) e.classList[on ? 'remove' : 'add']('hidden'); }
+  function crumb(first, last, back) {
+    return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })]);
+  }
+  // One history entry per step away from the list, so the browser Back button returns to the list.
+  function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch (e) { /* the page still works */ } }
+  if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
+  function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.closing = false; state.replacing = ''; say('', false); render(); }
+  function render() { keepView(renderNow); }
+  // Redraws the whole root but keeps the reader where they were: the page scroll, the focused control and the root height (so the page does not shrink and clamp the scroll).
+  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content; paging sets goTable.
+  function focusSig() {
+    var a = doc.activeElement;
+    if (!a || !a.tagName || a === doc.body || typeof root.contains !== 'function' || !root.contains(a)) return null;
+    return { tag: String(a.tagName).toLowerCase(), id: a.id || '', cls: a.className || '', txt: String(a.tagName).toUpperCase() === 'BUTTON' ? a.textContent : '' };
+  }
+  function focusBack(sig) {
+    if (!sig) return;
+    var all = root.querySelectorAll(sig.tag);
+    for (var i = 0; i < all.length; i++) {
+      var e = all[i];
+      if (sig.id ? e.id === sig.id : (e.className === sig.cls && (!sig.txt || e.textContent === sig.txt))) { if (e.focus) e.focus({ preventScroll: true }); return; }
+    }
+  }
+  function keepView(fn) {
+    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop, tbl = state.goTable;
+    state.goTop = false; state.goTable = false;
+    if (hh && root.style) root.style.minHeight = hh + 'px';
+    fn();
+    focusBack(sig);
+    var release = function () {
+      if (root.style) root.style.minHeight = '';
+      if (top) { if (root.scrollIntoView) root.scrollIntoView(); }
+      else if (tbl) { var t = root.querySelector('table'); if (t && t.scrollIntoView) t.scrollIntoView(); }
+      else if ((window.pageYOffset || 0) !== y && typeof window.scrollTo === 'function') window.scrollTo(0, y);
+    };
+    if (typeof window.requestAnimationFrame === 'function' && hh) window.requestAnimationFrame(release); else release();
+  }
+  function renderNow() {
     clear(root);
+    setHead(state.mode === 'list');
     if (state.error && !state.data) {
       root.appendChild(h('div', { class: 'info', role: 'alert', 'data-state': 'error' }, [state.error + ' ', btn('Try again', 'gray pl-retry', function () { load(true); })]));
       return;
@@ -586,7 +621,9 @@
     });
   }
   function openCampaign(id, keep) {
-    if (!keep) { state.offset = 0; state.q = ''; state.filter = ''; state.adding = false; state.menu = ''; state.check = null; state.closing = false; state.replacing = ''; state.stateError = ''; }
+    if (!keep) state.goTop = true;
+    if (!keep) { state.offset = 0; state.q = ''; state.filter = ''; state.adding = false; state.check = null; state.closing = false; state.replacing = ''; state.stateError = ''; }
+    if (state.mode === 'list') pushStep();
     state.mode = 'campaign'; state.id = id; if (!keep) state.detail = null; state.loading = true; render();
     var qs = '?portalId=' + encodeURIComponent(id) + '&offset=' + state.offset + '&limit=' + PAGE + (state.q ? '&q=' + encodeURIComponent(state.q) : '') + (state.filter ? '&filter=' + encodeURIComponent(state.filter) : '');
     return call('GET', API + qs).then(function (x) {

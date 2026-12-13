@@ -120,7 +120,8 @@
   // ---------- detail ----------
   function renderDetail() {
     var o = state.detail;
-    root.appendChild(h('div', { class: 'ship-bar' }, btn('Back to the list', 'gray ship-back', function () { state.mode = 'list'; state.detail = null; state.cancelError = ''; render(); })));
+    root.appendChild(crumb('Shipping orders', state.detailNo || (o && o.orderNo) || '', toList));
+    root.appendChild(h('div', { class: 'ship-bar' }, btn('Back to the list', 'gray ship-back', toList)));
     if (!o) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || 'Loading\u2026' })); return; }
     var d = o.destination;
     var kv = function (k, v) { return v ? h('div', { class: 'ship-kv' }, [h('span', { class: 'ship-k', text: k }), h('span', { text: v })]) : null; };
@@ -157,8 +158,8 @@
       var cls = 'ps-step ps-' + st + ' ship-step';
       var item;
       if (st === 'done') {
-        item = h('a', { class: cls, href: '#', title: t, 'data-step': no }, kids);
-        on(item, 'click', function (e) { if (e && e.preventDefault) e.preventDefault(); goStep(no); });
+        item = h('button', { type: 'button', class: cls, title: t, 'data-step': no }, kids);
+        on(item, 'click', function () { goStep(no); });
       } else item = h('span', { class: cls, 'aria-disabled': 'true', 'aria-current': st === 'current' ? 'step' : null, 'data-step': no }, kids);
       list.appendChild(h('li', { class: no > 1 && no <= state.step ? 'ps-on' : '' }, item));
     });
@@ -230,7 +231,7 @@
     on(search, 'input', function () { state.q = search.value; draw(); });
     draw(); totals();
     return h('div', { class: 'section' }, [h('h2', { text: 'Choose products' }), h('div', { class: 'body' }, [
-      shortageBox(), h('div', { class: 'ship-tools' }, search), list, total, h('div', { class: 'footbar' }, [btn('Cancel', 'gray', function () { state.mode = 'list'; render(); }), next]),
+      shortageBox(), h('div', { class: 'ship-tools' }, search), list, total, h('div', { class: 'footbar' }, [btn('Cancel', 'gray', toList), next]),
     ])]);
   }
   function stepDestination() {
@@ -294,11 +295,13 @@
   }
   function renderWizard() {
     if (state.step !== 2) destSaver = null;
+    root.appendChild(crumb('Shipping orders', 'New shipping order', toList));
     root.appendChild(steps());
     root.appendChild(state.step === 1 ? stepProducts() : state.step === 2 ? stepDestination() : stepReview());
   }
   // ---------- actions ----------
   function startNew() {
+    if (state.mode === 'list') pushStep();
     state.mode = 'wizard'; state.step = 1; state.qty = {}; state.q = ''; state.shortages = []; state.fieldErrors = {}; state.message = ''; state.done = null; state.review = null; state.key = '';
     if (!state.loaded) { load(true); return; }
     render();
@@ -344,7 +347,8 @@
     });
   }
   function openDetail(no) {
-    state.mode = 'detail'; state.detail = null; state.cancelError = ''; state.error = ''; render();
+    if (state.mode === 'list') pushStep();
+    state.detailNo = no; state.mode = 'detail'; state.detail = null; state.cancelError = ''; state.error = ''; render();
     call('GET', '/api/portal/shipping-orders?orderNo=' + encodeURIComponent(no)).then(function (x) {
       if (x.ok && x.data && x.data.order) state.detail = x.data.order; else state.error = 'This shipping order could not be loaded.';
       render();
@@ -358,8 +362,48 @@
     });
   }
   // ---------- load and render ----------
-  function render() {
+  // Tab header (heading, one-line explanation, "+ New" button) is only for the list view; other views show a breadcrumb instead.
+  function setHead(on) { var e = doc.getElementById('shipHead'); if (e) e.classList[on ? 'remove' : 'add']('hidden'); }
+  function crumb(first, last, back) {
+    return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })]);
+  }
+  // One history entry per step away from the list, so the browser Back button returns to the list.
+  function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch (e) { /* the page still works */ } }
+  if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
+  function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.cancelError = ''; render(); }
+  function render() { keepView(renderNow); }
+  // Redraws the whole root but keeps the reader where they were: the page scroll, the focused control and the root height (so the page does not shrink and clamp the scroll).
+  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content; paging sets goTable.
+  function focusSig() {
+    var a = doc.activeElement;
+    if (!a || !a.tagName || a === doc.body || typeof root.contains !== 'function' || !root.contains(a)) return null;
+    return { tag: String(a.tagName).toLowerCase(), id: a.id || '', cls: a.className || '', txt: String(a.tagName).toUpperCase() === 'BUTTON' ? a.textContent : '' };
+  }
+  function focusBack(sig) {
+    if (!sig) return;
+    var all = root.querySelectorAll(sig.tag);
+    for (var i = 0; i < all.length; i++) {
+      var e = all[i];
+      if (sig.id ? e.id === sig.id : (e.className === sig.cls && (!sig.txt || e.textContent === sig.txt))) { if (e.focus) e.focus({ preventScroll: true }); return; }
+    }
+  }
+  function keepView(fn) {
+    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop, tbl = state.goTable;
+    state.goTop = false; state.goTable = false;
+    if (hh && root.style) root.style.minHeight = hh + 'px';
+    fn();
+    focusBack(sig);
+    var release = function () {
+      if (root.style) root.style.minHeight = '';
+      if (top) { if (root.scrollIntoView) root.scrollIntoView(); }
+      else if (tbl) { var t = root.querySelector('table'); if (t && t.scrollIntoView) t.scrollIntoView(); }
+      else if ((window.pageYOffset || 0) !== y && typeof window.scrollTo === 'function') window.scrollTo(0, y);
+    };
+    if (typeof window.requestAnimationFrame === 'function' && hh) window.requestAnimationFrame(release); else release();
+  }
+  function renderNow() {
     clear(root);
+    setHead(state.mode === 'list');
     if (state.error && !state.data && state.mode !== 'detail') {
       root.appendChild(h('div', { class: 'info', role: 'alert', 'data-state': 'error' }, [state.error + ' ', btn('Try again', 'gray ship-retry', function () { load(true); })]));
       return;

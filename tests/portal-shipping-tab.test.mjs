@@ -33,10 +33,14 @@ async function open({ routes = {}, active = true, confirmAnswer = true } = {}) {
   const b = boot({ page: 'portal', files: ['portal/dashboard/thumb-common.js'], routes: route, globals: { confirm: () => confirmAnswer } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'shipRoot'); section.appendChild(root);
-  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'shipNewBtn'); section.appendChild(newBtn);
+  const head = b.doc.createElement('div'); head.setAttribute('id', 'shipHead'); section.appendChild(head);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'shipNewBtn'); head.appendChild(newBtn);
+  const pops = [], pushes = [];
+  b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
+  b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
   vm.runInContext(src('portal/dashboard/shipping-tab.js'), b.sandbox, { filename: 'shipping-tab.js' });
-  Object.assign(b, { state, root, section, newBtn, api: calls });
+  Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls });
   await flush();
   return b;
 }
@@ -243,7 +247,7 @@ test('the step view is the project stepper: states, check icon, only done steps 
   assert.match(text(items()[0]), /1Products \(current step\)/);
   assert.ok(items()[0].querySelector('.ps-current'));
   assert.ok(items()[1].querySelector('.ps-locked') && items()[2].querySelector('.ps-locked'));
-  assert.equal(b.root.querySelectorAll('ol.ps-stepper a').length, 0, 'nothing to go back to yet');
+  assert.equal(b.root.querySelectorAll('ol.ps-stepper button.ps-step').length, 0, 'nothing to go back to yet');
   assert.equal(text(find(b.root, '.ship-summary')), '');
   const [s, m] = qtyInputs(b.root);
   setValue(s, '5'); setValue(m, '2');
@@ -252,10 +256,10 @@ test('the step view is the project stepper: states, check icon, only done steps 
   assert.ok(items()[0].querySelector('.ps-done'));
   assert.match(text(items()[0]), /^✓Products \(done\)/);
   assert.ok(items()[1].querySelector('.ps-current'));
-  assert.equal(b.root.querySelectorAll('ol.ps-stepper a').length, 1);
+  assert.equal(b.root.querySelectorAll('ol.ps-stepper button.ps-step').length, 1);
   assert.equal(text(find(b.root, '.ship-summary')), '1 product, 7 units');
   fillDestination(b.root, { city: 'Shelbyville' });
-  click(b.root.querySelector('ol.ps-stepper a')); await flush();
+  click(b.root.querySelector('ol.ps-stepper button.ps-step')); await flush();
   assert.ok(items()[0].querySelector('.ps-current'));
   assert.equal(qtyInputs(b.root)[0].value, '5', 'going back keeps the quantities');
   click(buttonsWithText(b.root, /^Next/)[0]); await flush();
@@ -268,4 +272,40 @@ test('the order detail shows a thumbnail per line', async () => {
   assert.equal(imgs.length, 1);
   assert.equal(imgs[0].getAttribute('src'), '/img/h.jpg');
   assert.ok(b.root.querySelector('.ps-swatch'));
+});
+
+const newShown = (b) => !b.head.classList.contains('hidden') && b.head.querySelectorAll('button').length === 1;
+const crumbOf = (b) => b.root.querySelectorAll('.req-crumb');
+test('the New button is shown only on the list: not on an order detail nor in the New shipping order flow; the breadcrumb goes back', async () => {
+  const b = await open();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(buttonsWithText(b.root, /^View$/)[0]); await flush();
+  assert.ok(!newShown(b));
+  let c = crumbOf(b); assert.equal(c.length, 1);
+  assert.equal(text(c[0]), 'Shipping orders \u203a ' + DETAIL.orderNo);
+  click(c[0].querySelector('button')); await flush();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(b.newBtn); await flush();
+  assert.ok(!newShown(b));
+  c = crumbOf(b); assert.equal(c.length, 1);
+  assert.equal(text(c[0]), 'Shipping orders \u203a New shipping order');
+  b.pops.forEach((f) => f()); await flush();
+  assert.ok(newShown(b));
+});
+const scrollSpy = (b, y = 600) => { const calls = []; b.sandbox.pageYOffset = y; b.sandbox.scrollTo = (x, yy) => { calls.push([x, yy]); }; return calls; };
+const noJump = (calls) => assert.ok(!calls.some(([x, y]) => x === 0 && y === 0), 'no scrollTo(0,0): ' + JSON.stringify(calls));
+const everyButtonTyped = (root) => { const bad = allNodes(root).filter((n) => n.tag === 'button' && n.getAttribute('type') !== 'button'); assert.equal(bad.length, 0, 'buttons without type=button'); };
+const noHashLinks = (root) => assert.equal(allNodes(root).filter((n) => n.tag === 'a' && /^#?$/.test(n.getAttribute('href') || '#')).length, 0, 'no <a href="#">');
+test('the list, detail and New order flow have typed buttons, no <a href="#">, and their actions do not scroll to the top', async () => {
+  const b = await open();
+  const calls = scrollSpy(b);
+  everyButtonTyped(b.root); noHashLinks(b.root);
+  click(buttonsWithText(b.root, /^View$/)[0]); await flush();
+  everyButtonTyped(b.root); noHashLinks(b.root);
+  click(buttonsWithText(b.root, /^Back to the list$/)[0]); await flush();
+  click(b.newBtn); await flush();
+  const q = qtyInputs(b.root)[0]; q.focus(); setValue(q, '2');
+  setValue(find(b.root, 'input.ship-search'), 'cp-02');
+  everyButtonTyped(b.root); noHashLinks(b.root);
+  noJump(calls);
 });
