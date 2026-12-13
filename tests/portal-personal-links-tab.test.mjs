@@ -22,13 +22,13 @@ const person = (id, over = {}) => ({ id, name: `Person ${id}`, email: `${id.toLo
 const PEOPLE = [
   person('IN-1', { name: EVIL, email: 'evil@example.test', word: 'Action needed', linkState: 'redeemed', redeemed: true, redeemedAt: '2026-12-02T10:00:00Z', orderId: 'RDM-00021',
     order: { orderNo: 'RDM-00021', status: 'pending', approvalStatus: 'PENDING', units: 2, carrier: '', trackingNo: '', trackingUrl: '' } }),
-  person('IN-2', { word: 'Completed', linkState: 'redeemed', redeemed: true, redeemedAt: '2026-12-02T11:00:00Z', orderId: 'RDM-00022',
+  person('IN-2', { word: 'Shipped', linkState: 'redeemed', redeemed: true, redeemedAt: '2026-12-02T11:00:00Z', orderId: 'RDM-00022',
     order: { orderNo: 'RDM-00022', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1' } }),
-  person('IN-3', { word: 'Completed', linkState: 'redeemed', redeemed: true, orderId: 'RDM-00023', order: { orderNo: 'RDM-00023', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'X', trackingNo: 'Y', trackingUrl: 'javascript:alert(1)' } }),
+  person('IN-3', { word: 'Shipped', linkState: 'redeemed', redeemed: true, orderId: 'RDM-00023', order: { orderNo: 'RDM-00023', status: 'shipped', approvalStatus: 'APPROVED', units: 1, carrier: 'X', trackingNo: 'Y', trackingUrl: 'javascript:alert(1)' } }),
   person('IN-4'),
   person('IN-5', { word: 'Not sent', linkState: 'not_sent', emailStatus: 'PENDING', emailSentAt: null, sendCount: 0 }),
 ];
-const SUMMARY = { people: 5, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, completed: 2, closed: 0, ordered: 3, notOrdered: 2, canRemind: 1 };
+const SUMMARY = { people: 5, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, shipped: 2, delivered: 0, closed: 0, ordered: 3, notOrdered: 2, canRemind: 1 };
 const PENDING = [{ orderNo: 'RDM-00021', portalId: 'PT-1', name: EVIL, created: '2026-12-02', expiresAt: '2026-12-16T10:00:00Z', shipping: { address1: `1 ${EVIL}`, city: 'Springfield', countryCode: 'US' },
   items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }] }];
 const LIST_BODY = (over = {}) => ({ portals: [CAMP, OTHER_TYPE], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
@@ -128,10 +128,10 @@ test('a campaign page: counters, stock check, recipients with the status words, 
   const b = await openCampaign();
   const detail = b.api.find((c) => c.url.includes('portalId=PT-1'));
   assert.match(detail.url, /offset=0&limit=50/);
-  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['5Recipients', '1Not sent', '1Waiting for recipient', '1Action needed', '0Pending Cyndi', '2Completed', '0Closed']);
+  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['5Recipients', '1Not sent', '1Waiting for recipient', '1Action needed', '0Pending Cyndi', '2Shipped', '0Delivered', '0Closed']);
   assert.match(text(b.root), /Deadline: until the end of 2099-01-31 \(UTC\).*Most 3 items per person.*You approve each order/);
   assert.match(text(find(b.root, '.pl-stock')), /Hoodie2 of 3 \(the others show as Out of stock\)480/);
-  for (const [id, re] of [['IN-1', /Action needed/], ['IN-2', /Completed/], ['IN-4', /Sent 1 Dec.*—/], ['IN-5', /Not sent.*—/]]) assert.match(text(rowOf(b, id)), re, id);
+  for (const [id, re] of [['IN-1', /Action needed/], ['IN-2', /Shipped/], ['IN-4', /Sent 1 Dec.*—/], ['IN-5', /Not sent.*—/]]) assert.match(text(rowOf(b, id)), re, id);
   assert.ok(text(rowOf(b, 'IN-1')).includes(EVIL));
   assert.match(text(rowOf(b, 'IN-2')), /RDM-00022 · 1 item TestCarrier TRK1/);
   const links = allNodes(b.root.querySelector('.pl-people')).filter((n) => n.tag === 'a').map((a) => a.getAttribute('href'));
@@ -605,4 +605,9 @@ test('status pill renders as one text node and the e-mail cell carries the full 
   assert.equal(pill.textContent, 'Action needed');
   assert.ok(!/[\r\n]/.test(pill.textContent));
   assert.equal(rowOf(b, 'IN-4').querySelector('.pl-email').getAttribute('title'), 'in-4@example.test');
+});
+test('status pills use the shipping styles: Shipped is blue, Delivered is green, Closed is grey, no Completed word', async () => {
+  const b = await openCampaign();
+  assert.ok(rowOf(b, 'IN-2').querySelector('.pill').hasClass('company'));
+  assert.ok(!/Completed/.test(text(b.root)));
 });

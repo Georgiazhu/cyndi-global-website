@@ -71,7 +71,7 @@ export const PROBLEMS_SHOWN = 50;
 export const PEOPLE_PAGE_DEFAULT = 100;
 export const PEOPLE_PAGE_MAX = 500;
 // The words the client sees for a person (the four order words, plus two for people who have not submitted).
-export const PERSON_WORDS = ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'];
+export const PERSON_WORDS = ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed'];
 export const CLIENT_ADMIN_LABEL = 'Cyndi Global (admin)';
 // Public link (owner answers): the creator chooses the hold time (3, 7 or 14 days) and the units one request may hold (1 to 100).
 export const HOLD_DAYS_CHOICES = [3, 7, 14];
@@ -367,6 +367,7 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     requestCount: int(counts.request_count, 0),
     withCyndiCount: int(counts.with_cyndi_count, 0),
     shippedCount: int(counts.shipped_count, 0),
+    deliveredCount: int(counts.delivered_count, 0),
     unitsUsed: int(counts.units_used, 0),
   };
 }
@@ -383,7 +384,9 @@ const COUNT_COLUMNS = `
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
         AND COALESCE(o.status, '') NOT IN ('cancelled', 'shipped', 'in_transit', 'delivered')) AS with_cyndi_count,
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
-        AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')) AS shipped_count,
+        AND COALESCE(o.status, '') IN ('shipped', 'in_transit')) AS shipped_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+        AND COALESCE(o.status, '') = 'delivered') AS delivered_count,
       (SELECT COALESCE(SUM(o.item_count), 0) FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no WHERE c.portal_id = p.id AND c.counts = 1 AND o.is_test = 0) AS units_used`;
 
 // Client tier (P2): a caller that carries customer.clientId (taken from its client_users row by the endpoint) is
@@ -877,7 +880,8 @@ const PERSON_WORD_SQL = `CASE
     WHEN i.is_redeemed = 1 THEN CASE
       WHEN o.approval_status = 'PENDING' THEN 'Action needed'
       WHEN o.approval_status = 'REJECTED' OR o.status = 'cancelled' THEN 'Closed'
-      WHEN o.status IN ('shipped', 'in_transit', 'delivered') THEN 'Completed'
+      WHEN o.status IN ('shipped', 'in_transit') THEN 'Shipped'
+      WHEN o.status = 'delivered' THEN 'Delivered'
       ELSE 'Pending Cyndi' END
     WHEN i.revoked_at IS NOT NULL THEN 'Closed'
     WHEN ?2 = 1 THEN 'Closed'
@@ -975,7 +979,7 @@ export async function peopleSummary(db, customer, portalId) {
   return {
     people: Object.values(by).reduce((a, b) => a + b, 0),
     notSent: by['Not sent'] || 0, waiting: by['Waiting for recipient'] || 0, actionNeeded: by['Action needed'] || 0,
-    pendingCyndi: by['Pending Cyndi'] || 0, completed: by.Completed || 0, closed: by.Closed || 0,
+    pendingCyndi: by['Pending Cyndi'] || 0, shipped: by.Shipped || 0, delivered: by.Delivered || 0, closed: by.Closed || 0,
     ordered, notOrdered: (by['Not sent'] || 0) + (by['Waiting for recipient'] || 0),
     canRemind: ended ? 0 : int(remind?.n, 0),
   };
@@ -1890,7 +1894,8 @@ export function requestStatus(o) {
     const state = o.reviewed_by === REQUESTER_LABEL ? 'cancelled' : (o.reviewed_by === EXPIRED_LABEL ? 'expired' : (o.status === 'cancelled' && o.approval_status !== 'REJECTED' ? 'cancelled' : 'rejected'));
     return { word: 'Closed', state };
   }
-  if (['shipped', 'in_transit', 'delivered'].includes(o.status)) return { word: 'Completed', state: o.status };
+  if (['shipped', 'in_transit'].includes(o.status)) return { word: 'Shipped', state: o.status };
+  if (o.status === 'delivered') return { word: 'Delivered', state: o.status };
   return { word: 'Pending Cyndi', state: 'preparing' };
 }
 
@@ -1987,7 +1992,7 @@ export async function exportRequestsCsv(db, customer, portalId) {
   for (const r of rows) {
     const items = arrayOf(parseJson(r.items_json, [])).map((it) => `${it?.name || 'Product'}${it?.colorName ? ` ${it.colorName}` : ''} ${it?.size || 'OS'} x${int(it?.quantity, 1)}`).join('; ');
     const st = requestStatus(r);
-    lines.push([r.order_no, day(r.created_at), `${st.word}${st.state === 'awaiting_approval' ? '' : ` (${st.state.replace(/_/g, ' ')})`}`, r.customer_name, r.customer_email,
+    lines.push([r.order_no, day(r.created_at), `${st.word}${st.state === 'awaiting_approval' || st.state === st.word.toLowerCase() ? '' : ` (${st.state.replace(/_/g, ' ')})`}`, r.customer_name, r.customer_email,
       r.shipping_country_code || '', r.shipping_city || '', int(r.item_count, 0), items, r.carrier || '', r.tracking_no || ''].map(csvCell).join(','));
   }
   await portalAudit(db, customer, portal, 'campaign.export', null, { rows: rows.length });
@@ -2101,14 +2106,15 @@ export async function campaignCounters(db, customer, portalId) {
   const portal = await ownedPortal(db, customer, portalId);
   const rows = (await db.prepare(`SELECT approval_status, status, reviewed_by, COUNT(*) AS n FROM orders
     WHERE portal_id = ?1 AND is_test = 0 GROUP BY approval_status, status, reviewed_by`).bind(portal.id).all()).results || [];
-  const out = { received: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, notApproved: 0, expired: 0, cancelled: 0 };
+  const out = { received: 0, actionNeeded: 0, pendingCyndi: 0, shipped: 0, delivered: 0, closed: 0, notApproved: 0, expired: 0, cancelled: 0 };
   for (const r of rows) {
     const n = int(r.n, 0);
     const st = requestStatus(r);
     out.received += n;
     if (st.word === 'Action needed') out.actionNeeded += n;
     else if (st.word === 'Pending Cyndi') out.pendingCyndi += n;
-    else if (st.word === 'Completed') out.completed += n;
+    else if (st.word === 'Shipped') out.shipped += n;
+    else if (st.word === 'Delivered') out.delivered += n;
     else {
       out.closed += n;
       if (st.state === 'rejected') out.notApproved += n; else if (st.state === 'expired') out.expired += n; else out.cancelled += n;
@@ -2126,7 +2132,7 @@ export async function campaignCounters(db, customer, portalId) {
 }
 /**
  * One page of the requests of one Public link for the client's approval list, newest first.
- * filters: { status: 'Action needed' | 'Pending Cyndi' | 'Completed' | 'Closed', olderThanDays, q }. Street, phone and postal code
+ * filters: { status: 'Action needed' | 'Pending Cyndi' | 'Shipped' | 'Delivered' | 'Closed', olderThanDays, q }. Street, phone and postal code
  * are returned only for requests that still wait for a decision (the approver needs them), never for decided ones.
  */
 export const REQUEST_PAGE_MAX = 100;

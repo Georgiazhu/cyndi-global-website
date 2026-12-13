@@ -26,7 +26,7 @@
     sub: 'One shared link. Anyone with it can ask; you approve each request before Cyndi ships.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
     steps: ['Basics', 'Products and rules', 'Review'],
-    words: ['Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
+    words: ['Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed'],
     reasons: { OUT_OF_STOCK: 'Out of stock', NOT_ELIGIBLE: 'Not eligible', OVER_LIMIT: 'Over the limit', DUPLICATE: 'Duplicate request', OTHER: 'Other' },
     failures: { NOT_FOUND: 'not found', FORBIDDEN: 'not allowed', ALREADY_REVIEWED: 'already decided', ERROR: 'error' },
     states: { awaiting_approval: 'Waiting for your approval', preparing: 'Approved, preparing', shipped: 'Shipped', in_transit: 'In transit', delivered: 'Delivered', cancelled: 'Cancelled by requester', rejected: 'Not approved', expired: 'Expired' },
@@ -91,7 +91,7 @@
       return state.message ? h('div', { class: state.messageErr ? 'np-error' : 'info', role: state.messageErr ? 'alert' : 'status', 'data-state': 'message', text: state.message }) : null;
     }
     function chip(word) {
-      var cls = word === 'Completed' ? 'ok' : word === 'Closed' ? 'company' : word === 'Action needed' ? 'wait pu-act' : 'wait';
+      var cls = word === 'Delivered' ? 'ok' : word === 'Shipped' ? 'company' : word === 'Closed' ? 'tb-muted' : word === 'Action needed' ? 'wait pu-act' : 'wait';
       return h('span', { class: 'pill ' + cls, text: word });
     }
     function limitsText(p) {
@@ -124,7 +124,7 @@
       ].join(' \u00b7 ');
     }
     function progressLine(p) {
-      return 'Requests ' + fmt(p.requestCount) + ' \u00b7 Waiting ' + fmt(p.pendingCount) + ' \u00b7 With Cyndi ' + fmt(p.withCyndiCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount)
+      return 'Requests ' + fmt(p.requestCount) + ' \u00b7 Waiting ' + fmt(p.pendingCount) + ' \u00b7 With Cyndi ' + fmt(p.withCyndiCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount) + ' \u00b7 Delivered ' + fmt(p.deliveredCount)
         + (p.maxTotalUnits ? ' \u00b7 Units used ' + fmt(p.unitsUsed) + ' of ' + fmt(p.maxTotalUnits) : '');
     }
     function campaignCard(p) {
@@ -305,7 +305,7 @@
     }
     function counters(c) {
       if (!c) return null;
-      var items = [['Received', fmt(c.received)], ['Action needed', fmt(c.actionNeeded)], ['Pending Cyndi', fmt(c.pendingCyndi)], ['Completed', fmt(c.completed)], ['Closed', fmt(c.closed)],
+      var items = [['Received', fmt(c.received)], ['Action needed', fmt(c.actionNeeded)], ['Pending Cyndi', fmt(c.pendingCyndi)], ['Shipped', fmt(c.shipped)], ['Delivered', fmt(c.delivered)], ['Closed', fmt(c.closed)],
         ['Units used', fmt(c.unitsUsed) + (c.maxTotalUnits ? ' of ' + fmt(c.maxTotalUnits) : '')], ['Orders used', fmt(c.ordersUsed) + (c.maxTotalOrders ? ' of ' + fmt(c.maxTotalOrders) : '')],
         ['Days left', c.daysLeft == null ? '\u2014' : fmt(c.daysLeft)]];
       var split = n(c.closed) ? h('div', { class: 'pu-sub', 'data-closed-split': '1', text: 'Closed: ' + fmt(c.notApproved) + ' not approved, ' + fmt(c.expired) + ' expired, ' + fmt(c.cancelled) + ' cancelled by the requester' }) : null;

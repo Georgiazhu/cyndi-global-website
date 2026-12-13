@@ -5,7 +5,7 @@
  *   GET  /api/portal/portals/?portalId=&export=csv      -> the recipients as a CSV file (no street, phone or postal code)
  *   POST /api/portal/portals/ { action: createPortal | updatePortal | importInvites (dryRun) | sendInvites | resendInvite | remindInvites |
  *                               revokeInvite | replaceInviteEmail | closeCampaign | clearTestData | getInviteTokens | approveOrder | rejectOrder }
- * What the client sees in the table: Not sent, Waiting for recipient, and (after they ordered) the four words Action needed, Pending Cyndi, Completed, Closed.
+ * What the client sees in the table: Not sent, Waiting for recipient, and (after they ordered) the words Action needed, Pending Cyndi, Shipped, Delivered, Closed.
  * There is deliberately no button that cancels or reopens an order after it was submitted: only Cyndi can cancel. The client can reject a request
  * that is still waiting for approval (Action needed) and can close a campaign.
  * The server decides everything (company, rights, limits); hiding a button is a convenience. Needs redemption.manage; approving needs redemption.approve.
@@ -33,7 +33,7 @@
     none: 'No personal links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
     sub: 'One unique link per person. Each person chooses their items and address.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
-    words: ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
+    words: ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed'],
     deadline: 'Deadline', noDeadline: 'No deadline', until: function (d) { return 'until the end of ' + d + ' (UTC)'; },
   };
   var state = {
@@ -70,7 +70,7 @@
   }
   function httpHref(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : ''; }
   function chip(word) {
-    var cls = word === 'Completed' ? 'ok' : word === 'Closed' ? 'company' : word === 'Not sent' ? 'orange' : word === 'Action needed' ? 'wait pl-act' : 'wait';
+    var cls = word === 'Delivered' ? 'ok' : word === 'Shipped' ? 'company' : word === 'Closed' ? 'tb-muted' : word === 'Not sent' ? 'orange' : word === 'Action needed' ? 'wait pl-act' : 'wait';
     return h('span', { class: 'pill ' + cls, text: word });
   }
   // One read or write. CyndiTabs.request also serves the ?preview=1 sample data; without it a plain fetch does the same.
@@ -122,7 +122,7 @@
     return parts.join(' \u00b7 ');
   }
   function progressLine(p) {
-    return 'Recipients ' + fmt(p.inviteCount) + ' \u00b7 Sent ' + fmt(p.sentCount) + ' \u00b7 Ordered ' + fmt(p.redeemedCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount);
+    return 'Recipients ' + fmt(p.inviteCount) + ' \u00b7 Sent ' + fmt(p.sentCount) + ' \u00b7 Ordered ' + fmt(p.redeemedCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount) + ' \u00b7 Delivered ' + fmt(p.deliveredCount);
   }
   function campaignCard(p) {
     var closed = p.status === 'CLOSED';
@@ -249,7 +249,7 @@
     return out;
   }
   function counters(s) {
-    var items = [['Recipients', s.people], ['Not sent', s.notSent], ['Waiting for recipient', s.waiting], ['Action needed', s.actionNeeded], ['Pending Cyndi', s.pendingCyndi], ['Completed', s.completed], ['Closed', s.closed]];
+    var items = [['Recipients', s.people], ['Not sent', s.notSent], ['Waiting for recipient', s.waiting], ['Action needed', s.actionNeeded], ['Pending Cyndi', s.pendingCyndi], ['Shipped', s.shipped], ['Delivered', s.delivered], ['Closed', s.closed]];
     return h('div', { class: 'pl-counters' }, items.map(function (c) { return h('div', { class: 'pl-counter', 'data-counter': c[0] }, [h('b', { text: fmt(c[1]) }), h('span', { text: c[0] })]); }));
   }
   function closePanel(p) {
@@ -468,7 +468,7 @@
     root.appendChild(h('div', { class: 'pl-bar' }, [btn(T.back, 'gray pl-back', toList),
       btn(state.loading ? T.loading : T.refresh, 'gray pl-refresh', function () { openCampaign(state.id, true); }, state.loading ? { disabled: true } : null)]));
     if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
-    var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, ordered: 0, notOrdered: 0, canRemind: 0 };
+    var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, shipped: 0, delivered: 0, closed: 0, ordered: 0, notOrdered: 0, canRemind: 0 };
     root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
       h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step', p.signoff ? 'E-mail sign-off: ' + p.signoff : ''].filter(Boolean).join(' \u00b7 ') }),
       h('div', { class: 'footbar' }, stateButtons(p)),

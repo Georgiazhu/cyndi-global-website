@@ -503,7 +503,7 @@ test('export CSV: every cell quoted, formulas defused, no street, phone or posta
   for (const who of ['viewer', 'buyer', 'designer']) assert.equal((await w.call(null, who, { method: 'GET', qs: `?portalId=${w.portalId}&export=csv` })).status, 403, who);
   assert.equal((await w.call(null, 'adminB', { method: 'GET', qs: `?portalId=${w.portalId}&export=csv` })).status, 404, 'another company gets a 404, never the file');
 });
-test('person status words: Not sent, Waiting for recipient, Action needed, Pending Cyndi, Completed, Closed (tracking only for http links)', async () => {
+test('person status words: Not sent, Waiting for recipient, Action needed, Pending Cyndi, Shipped, Delivered, Closed (tracking only for http links)', async () => {
   const w = await campaignWorld({ people: people(6), approval: true });
   const [a, b, c, d, e] = w.tokens;
   const { fetchImpl } = recorder();
@@ -521,11 +521,11 @@ test('person status words: Not sent, Waiting for recipient, Action needed, Pendi
   w.sqlite.prepare("UPDATE orders SET status = 'shipped' WHERE order_no = ?").run(cNo);
   w.sqlite.prepare("INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, created_at, updated_at) VALUES (?, 'TestCarrier', 'TRK1', 'javascript:alert(1)', 'shipped', ?, ?)").run(cNo, ago(1000), ago(1000));
   rows = await byEmail();
-  assert.equal(rows[c.email].word, 'Completed');
+  assert.equal(rows[c.email].word, 'Shipped');
   assert.deepEqual({ carrier: rows[c.email].order.carrier, no: rows[c.email].order.trackingNo, url: rows[c.email].order.trackingUrl },
     { carrier: 'TestCarrier', no: 'TRK1', url: '' }, 'a script link is dropped');
   const s = await peopleSummary(w.db, ADMIN, w.portalId);
-  assert.deepEqual([s.people, s.notSent, s.waiting, s.actionNeeded, s.pendingCyndi, s.completed, s.closed], [6, 1, 2, 1, 0, 1, 1]);
+  assert.deepEqual([s.people, s.notSent, s.waiting, s.actionNeeded, s.pendingCyndi, s.shipped, s.delivered, s.closed], [6, 1, 2, 1, 0, 1, 0, 1]);
   assert.deepEqual([s.ordered, s.notOrdered], [3, 3], 'ordered = redeemed links; not ordered yet = not sent + waiting');
   // Filter chips: the server filters, counts the total and keeps the search working together with the filter.
   const page = (filter, q = '') => listInvitesPage(w.db, ADMIN, w.portalId, { filter, q });
@@ -686,7 +686,7 @@ test('the campaign page payload: stock check with counts only, canApprove, peopl
   const cap = r.json.stockCheck.find((s) => s.productId === 'pa2');
   assert.equal(cap.units, 10);
   assert.ok(!JSON.stringify(r.json.stockCheck).includes('reserved'));
-  assert.deepEqual(r.json.summary, { people: 2, notSent: 1, waiting: 0, actionNeeded: 1, pendingCyndi: 0, completed: 0, closed: 0, ordered: 1, notOrdered: 1, canRemind: 0 });
+  assert.deepEqual(r.json.summary, { people: 2, notSent: 1, waiting: 0, actionNeeded: 1, pendingCyndi: 0, shipped: 0, delivered: 0, closed: 0, ordered: 1, notOrdered: 1, canRemind: 0 });
   assert.equal(r.json.invites.find((p) => p.order).word, 'Action needed');
   assert.equal(r.json.pending.length, 1);
   assert.equal((await w.call(null, 'viewer', { method: 'GET' })).status, 403);

@@ -17,10 +17,10 @@ const CAMP = {
   openLink: '/redeem/?open=tok123', items: [{ productId: 'p1', maxQty: 2, sortOrder: 0 }],
 };
 const PERSONAL = { ...CAMP, id: 'PT-1', name: 'Personal one', type: 'PERSONAL_LINK' };
-const COUNTERS = { received: 6, actionNeeded: 2, pendingCyndi: 1, completed: 1, closed: 2, notApproved: 1, expired: 1, cancelled: 0, ordersUsed: 4, maxTotalOrders: 200, unitsUsed: 9, maxTotalUnits: 500, daysLeft: 30 };
+const COUNTERS = { received: 6, actionNeeded: 2, pendingCyndi: 1, shipped: 1, delivered: 0, closed: 2, notApproved: 1, expired: 1, cancelled: 0, ordersUsed: 4, maxTotalOrders: 200, unitsUsed: 9, maxTotalUnits: 500, daysLeft: 30 };
 const req = (no, over = {}) => ({ orderNo: no, created: '2026-12-01', name: `Name ${no}`, email: `${no.toLowerCase()}@example.test`, statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T10:00:00Z',
   shipping: { address1: '1 Example Street', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }], ...over });
-const REQS = [req('RDM-1', { name: EVIL }), req('RDM-2'), req('RDM-3', { statusWord: 'Completed', state: 'shipped', shipping: { city: 'Springfield', countryCode: 'US' } })];
+const REQS = [req('RDM-1', { name: EVIL }), req('RDM-2'), req('RDM-3', { statusWord: 'Shipped', state: 'shipped', shipping: { city: 'Springfield', countryCode: 'US' } })];
 const LIST_BODY = (over = {}) => ({ portals: [CAMP, PERSONAL], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
   countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: [], canApprove: true, captchaConfigured: true, portal: null, counters: null, ...over });
 const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, counters: COUNTERS, ...over });
@@ -86,7 +86,7 @@ test('campaign cards: progress line, waiting chip, Copy link only on live campai
   const by = (id) => cards.find((c) => c.getAttribute('data-campaign') === id);
   const live = text(by('PT-LIVE'));
   assert.match(live, /Live/);
-  assert.match(live, /Requests 6 \u00b7 Waiting 2 \u00b7 With Cyndi 1 \u00b7 Shipped 1 \u00b7 Units used 9 of 500/);
+  assert.match(live, /Requests 6 \u00b7 Waiting 2 \u00b7 With Cyndi 1 \u00b7 Shipped 1 \u00b7 Delivered 0 \u00b7 Units used 9 of 500/);
   assert.match(live, /2 waiting/);
   const nocap = text(by('PT-NOCAP'));
   assert.match(nocap, /No end date \u00b7 4 per order \u00b7 7-day hold \u00b7 no unit cap/);
@@ -177,7 +177,7 @@ test('a campaign page: link box with copy, limits, counters with the closed spli
   assert.match(text(find(b.root, '.pu-link')), /^https:\/\/app\.example\.com\/redeem\/\?open=tok123$/);
   click(find(b.root, '.pu-copy')); await flush();
   assert.deepEqual(clip, ['https://app.example.com/redeem/?open=tok123']);
-  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['6Received', '2Action needed', '1Pending Cyndi', '1Completed', '2Closed', '9 of 500Units used', '4 of 200Orders used', '30Days left']);
+  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['6Received', '2Action needed', '1Pending Cyndi', '1Shipped', '0Delivered', '2Closed', '9 of 500Units used', '4 of 200Orders used', '30Days left']);
   assert.match(text(find(b.root, '[data-closed-split]')), /1 not approved, 1 expired, 0 cancelled by the requester/);
   assert.match(text(find(b.root, '.pu-limits')), /4 per order.*7-day hold.*e-mail on each request/);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
@@ -210,7 +210,7 @@ test('requests: status, address only for waiting ones, hostile text stays text, 
   const r1 = find(b.root, 'tr[data-order="RDM-1"]');
   assert.ok(text(r1).includes(EVIL));
   assert.match(text(r1), /Action needed.*Waiting for your approval.*2 × Hoodie · Black \/ M.*1 Example Street, Springfield, 12345, US/);
-  assert.match(text(find(b.root, 'tr[data-order="RDM-3"]')), /Completed.*Shipped.*Springfield, US/);
+  assert.match(text(find(b.root, 'tr[data-order="RDM-3"]')), /Shipped.*Shipped.*Springfield, US/);
   assert.ok(!text(find(b.root, 'tr[data-order="RDM-3"]')).includes('Example Street'));
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
   assert.equal(find(b.root, 'tr[data-order="RDM-3"] .pu-tick'), null, 'decided requests have no tick box');
@@ -219,7 +219,7 @@ test('requests: status, address only for waiting ones, hostile text stays text, 
 test('filters send status, age and search with the request', async () => {
   const b = await openCampaign();
   const status = find(b.root, '.pu-filter-status');
-  assert.deepEqual(status.children.map((o) => o.value), ['', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed']);
+  assert.deepEqual(status.children.map((o) => o.value), ['', 'Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed']);
   setValue(status, 'Action needed'); await flush();
   setValue(find(b.root, '.pu-filter-older'), '3'); await flush();
   const last = posts(b, 'listRequests').pop().body;
@@ -267,7 +267,7 @@ test('a role without redemption.approve sees counters and no request list, no de
   assert.equal(posts(b, 'listRequests').length, 0);
   assert.equal(buttonsWithText(b.root, /Approve|Reject/).length, 0);
   assert.equal(b.root.querySelectorAll('[data-order]').length, 0);
-  assert.equal(b.root.querySelectorAll('[data-counter]').length, 8);
+  assert.equal(b.root.querySelectorAll('[data-counter]').length, 9);
   assert.match(text(find(b.root, '[data-state="no-approve"]')), /needs the approve right/);
 });
 test('the script uses no innerHTML, no inline handlers and never posts a cancel after approval', () => {
@@ -299,11 +299,11 @@ test('public campaign page: Ordered items table with the three columns, totals, 
   assert.equal(text(find(empty.root, '[data-ordered-items] [data-empty]')), 'No orders yet');
 });
 test('request rows show name, city and country, units, status word and tracking; a tracking link is only drawn for http(s)', async () => {
-  const done = req('RDM-7', { name: 'Sam Sample', email: '', statusWord: 'Completed', state: 'shipped', itemCount: 3, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1', shipping: { city: 'Springfield', countryCode: 'US' } });
-  const bad = req('RDM-8', { name: 'Bo Sample', email: '', statusWord: 'Completed', state: 'shipped', itemCount: 1, carrier: 'X', trackingNo: 'T2', trackingUrl: 'javascript:alert(1)', shipping: { city: 'Leeds', countryCode: 'GB' } });
+  const done = req('RDM-7', { name: 'Sam Sample', email: '', statusWord: 'Shipped', state: 'shipped', itemCount: 3, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1', shipping: { city: 'Springfield', countryCode: 'US' } });
+  const bad = req('RDM-8', { name: 'Bo Sample', email: '', statusWord: 'Shipped', state: 'shipped', itemCount: 1, carrier: 'X', trackingNo: 'T2', trackingUrl: 'javascript:alert(1)', shipping: { city: 'Leeds', countryCode: 'GB' } });
   const b = await openCampaign({ routes: { listRequests: () => J({ requests: [done, bad], total: 2, offset: 0, limit: 25 }) } });
   const row = find(b.root, '[data-order="RDM-7"]');
-  assert.match(text(row), /Sam Sample/); assert.match(text(row), /Springfield, US/); assert.match(text(row), /\(3 items\)/); assert.match(text(row), /Completed/); assert.match(text(row), /TestCarrier TRK1/);
+  assert.match(text(row), /Sam Sample/); assert.match(text(row), /Springfield, US/); assert.match(text(row), /\(3 items\)/); assert.match(text(row), /Shipped/); assert.match(text(row), /TestCarrier TRK1/);
   assert.equal(find(row, 'a').getAttribute('href'), 'https://track.example.test/TRK1');
   assert.equal(find(find(b.root, '[data-order="RDM-8"]'), 'a'), null, 'a javascript: tracking address is shown as text only');
 });

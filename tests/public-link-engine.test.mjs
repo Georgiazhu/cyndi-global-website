@@ -331,7 +331,7 @@ test('export: no street, phone or postal code; hostile cells are neutralised; on
   await assert.rejects(() => exportRequestsCsv(w.db, w.other, w.portalId), (e) => e.status === 404);
   await assert.rejects(() => campaignCounters(w.db, w.other, w.portalId), (e) => e.status === 404);
 });
-test('counters: every request is in one of the four words; caps and days left', async () => {
+test('counters: every request is in one of the five words; caps and days left', async () => {
   const w = await world();
   await updatePortal(w.db, w.customer, w.portalId, { maxTotalUnits: 20, maxTotalOrders: 10, endsAt: '2099-01-01' }, 'x');
   const o = [];
@@ -344,9 +344,9 @@ test('counters: every request is in one of the four words; caps and days left', 
   await listPendingApprovals(w.db, '1', { env: ENV, clientId: 7 });
   await cancelByRequester(w.db, ENV, { trackToken: w.track(o[5]) });
   const c = await campaignCounters(w.db, w.customer, w.portalId);
-  assert.deepEqual({ received: c.received, action: c.actionNeeded, cyndi: c.pendingCyndi, done: c.completed, closed: c.closed, notApproved: c.notApproved, expired: c.expired, cancelled: c.cancelled },
-    { received: 6, action: 1, cyndi: 1, done: 1, closed: 3, notApproved: 1, expired: 1, cancelled: 1 });
-  assert.equal(c.actionNeeded + c.pendingCyndi + c.completed + c.closed, c.received);
+  assert.deepEqual({ received: c.received, action: c.actionNeeded, cyndi: c.pendingCyndi, shipped: c.shipped, delivered: c.delivered, closed: c.closed, notApproved: c.notApproved, expired: c.expired, cancelled: c.cancelled },
+    { received: 6, action: 1, cyndi: 1, shipped: 1, delivered: 0, closed: 3, notApproved: 1, expired: 1, cancelled: 1 });
+  assert.equal(c.actionNeeded + c.pendingCyndi + c.shipped + c.delivered + c.closed, c.received);
   assert.deepEqual({ orders: c.ordersUsed, units: c.unitsUsed, maxOrders: c.maxTotalOrders, maxUnits: c.maxTotalUnits }, { orders: 3, units: 6, maxOrders: 10, maxUnits: 20 });
   assert.ok(c.daysLeft > 365);
 });
@@ -479,4 +479,15 @@ test('no personal data in audit rows or in anything logged, over the whole life 
   assert.ok(audit.includes('order.submit') && audit.includes('order.cancel_by_requester') && audit.includes('order.approve') && audit.includes('campaign.export'));
   assert.doesNotMatch(audit, /Zora|Zebra|zora\.|example\.test|@|Zebra Lane|777 000|Person \d/);
   assert.doesNotMatch(logged.join('\n'), /Zora|Zebra|example\.test|Zebra Lane|777 000|Person \d/);
+});
+test('delivered and in-transit requests use the shipping words: Delivered and Shipped, never Completed', async () => {
+  const w = await world();
+  const o = [];
+  for (let i = 1; i <= 2; i++) o.push((await w.submit(i, { items: [{ ...P2, qty: 1 }] })).orderNo);
+  for (const n of o) await reviewRedemptionOrder(w.db, n, 'APPROVE', 'x', '', CLIENT);
+  w.sqlite.prepare("UPDATE orders SET status = 'in_transit' WHERE order_no = ?").run(o[0]);
+  w.sqlite.prepare("UPDATE orders SET status = 'delivered' WHERE order_no = ?").run(o[1]);
+  const c = await campaignCounters(w.db, w.customer, w.portalId);
+  assert.deepEqual([c.shipped, c.delivered], [1, 1]);
+  assert.equal(c.completed, undefined);
 });

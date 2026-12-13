@@ -130,7 +130,7 @@ test('request list rows: country and city, units, status word and tracking; deci
   assert.equal(w.shipping.address1, '1 Example Street', 'the approver needs the address of a waiting request');
   assert.equal(w.email, 'pat@example.test');
   assert.deepEqual({ name: d.name, city: d.shipping.city, country: d.shipping.countryCode, units: d.itemCount, word: d.statusWord, carrier: d.carrier, trackingNo: d.trackingNo, url: d.trackingUrl },
-    { name: 'Pat Person', city: 'Springfield', country: 'US', units: 3, word: 'Completed', carrier: 'TestCarrier', trackingNo: 'TRK123', url: 'https://track.example.test/TRK123' });
+    { name: 'Pat Person', city: 'Springfield', country: 'US', units: 3, word: 'Shipped', carrier: 'TestCarrier', trackingNo: 'TRK123', url: 'https://track.example.test/TRK123' });
   assert.deepEqual({ e: d.email, a: d.shipping.address1, p: d.phone, sp: d.shipping.phone, se: d.shipping.email }, { e: '', a: '', p: '', sp: '', se: '' });
 });
 test('personal link people rows carry the country and city of the order (no street, phone or e-mail of the order)', async () => {

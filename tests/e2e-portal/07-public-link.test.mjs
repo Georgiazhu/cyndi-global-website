@@ -186,7 +186,7 @@ tc('REQ-85/PRV-02', 'requests list: status words, city and country only, filters
   assert.deepEqual(leaks, [], 'DEFECT: listRequests returns street, phone, postal code and e-mail of waiting requests');
   const big = await px(a, { action: 'listRequests', portalId: ctx.pu, limit: 9999 });
   const f = {};
-  for (const st of ['Action needed', 'Pending Cyndi', 'Completed', 'Closed']) f[st] = (await px(a, { action: 'listRequests', portalId: ctx.pu, status: st })).json.total ?? (await px(a, { action: 'listRequests', portalId: ctx.pu, status: st })).json.requests?.length;
+  for (const st of ['Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed']) f[st] = (await px(a, { action: 'listRequests', portalId: ctx.pu, status: st })).json.total ?? (await px(a, { action: 'listRequests', portalId: ctx.pu, status: st })).json.requests?.length;
   c.ev(`limit 9999 -> ${big.json.requests?.length ?? big.json.rows?.length} rows; status filter counts ${JSON.stringify(f)}`);
   const rows = r.json.requests || r.json.rows || [];
   assert.ok(rows.length >= 1);

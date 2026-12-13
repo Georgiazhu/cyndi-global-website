@@ -375,7 +375,7 @@ tc('REQ-62/63/65', 'ordered items summary and shipped tracking expansion carry n
   assert.match(csv.headers.get('content-disposition'), /attachment; filename="shipped-items-/);
   assert.ok(!/12 Example Street|\+1 555 0100|90001/.test(csv.text + csv2.text));
   const person = (await px(a, { action: 'listInvites', portalId: ctx.pl, q: 'ben@' })).json.invites[0];
-  assert.equal(person.word, 'Completed');
+  assert.equal(person.word, 'Shipped');
 });
 
 tc('REQ-64/66/VAL-01/PRV-03', 'people CSV: header, status words, formula-looking names defused, quotes doubled, no street/phone/postal', async (c) => {
