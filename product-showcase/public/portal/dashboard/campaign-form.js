@@ -253,30 +253,96 @@
       var z = Array.isArray(p.sizes) ? p.sizes.filter(Boolean) : [];
       return !z.length ? '' : z.length === 1 ? z[0] : z[0] + '\u2013' + z[z.length - 1];
     }
+    var SIZE_RANK = ['XXS', 'XS', 'S', 'M', 'L', 'XL', '2XL', 'XXL', '3XL', 'XXXL', '4XL', '5XL', '6XL'];
+    function sizeList(p, rec) {
+      var list = (Array.isArray(p.sizes) ? p.sizes : []).map(String).filter(Boolean);
+      if (list.length < 2) return []; // one size is a dimension or capacity, not a size run: shown as colour totals
+      Object.keys(rec.rows).forEach(function (cid) { Object.keys(rec.rows[cid]).forEach(function (z) { if (z && list.indexOf(z) < 0) list.push(z); }); });
+      var rank = function (z) { return SIZE_RANK.indexOf(String(z).toUpperCase()); };
+      if (list.every(function (z) { return rank(z) >= 0; })) list.sort(function (a, b) { return rank(a) - rank(b); });
+      return list;
+    }
+    // Product colours first (matched to the stock rows by colour id, else by name), then any stock colour the product no longer lists.
+    function colourList(p, rec) {
+      var used = {};
+      var list = (Array.isArray(p.colors) ? p.colors : []).map(function (c) {
+        var key = null;
+        if (c.id && rec.rows[c.id]) key = c.id;
+        else Object.keys(rec.rows).forEach(function (cid) { if (key === null && !used[cid] && !(p.colors || []).some(function (o) { return o.id === cid; }) && rec.names[cid] === c.name) key = cid; });
+        if (key !== null) used[key] = true;
+        return { id: key === null ? String(c.id || c.name || '') : key, name: c.name || '', hex: c.hex || '' };
+      });
+      Object.keys(rec.rows).forEach(function (cid) {
+        if (!used[cid] && !list.some(function (c) { return c.id === cid; })) list.push({ id: cid, name: rec.names[cid] || '', hex: '' });
+      });
+      return list;
+    }
     function productCard(p) {
       var T = global.CyndiThumb;
       var pid = p.id;
       var stockLine = h('div', { class: 'cf-stock' });
-      var note = h('div', { class: 'cf-stocknote' });
+      var detail = h('div', { class: 'cf-stockdetail' });
       var slot = h('div', { class: 'cf-maxslot' });
       var add = h('button', { type: 'button', class: 'btn line cf-add', 'data-product': pid });
       var box = h('div', { class: 'cf-pcard', 'data-product-card': pid }, [
         h('div', { class: 'cf-ptop' }, [
           T && T.thumb ? T.thumb([p.image], 'cf-thumb') : null,
-          h('div', { class: 'cf-pinfo' }, [h('b', { class: 'cf-pname', text: p.name || pid }), h('div', { class: 'cf-psku', text: [p.sku, sizeRange(p)].filter(Boolean).join(' \u00b7 ') }), swatches(p), stockLine, note]),
+          h('div', { class: 'cf-pinfo' }, [h('b', { class: 'cf-pname', text: p.name || pid }), h('div', { class: 'cf-psku', text: [p.sku, sizeRange(p)].filter(Boolean).join(' \u00b7 ') }), swatches(p), stockLine]),
           add,
         ]),
+        detail,
         slot,
       ]);
+      // Stock numbers are display only: a product with 0 can still be added. Colours beyond the first three sit behind "Show all".
+      var open = false;
       function paintStock() {
-        stockLine.textContent = ''; note.textContent = '';
+        stockLine.textContent = ''; clear(detail);
         if (!st.stock) return;
-        var rec = st.stock[pid] || { units: 0, colours: {} };
-        stockLine.textContent = fmt(rec.units) + ' in stock';
+        var rec = st.stock[pid] || { units: 0, rows: {}, names: {} };
+        stockLine.textContent = fmt(rec.units) + ' available in total';
         stockLine.className = 'cf-stock' + (rec.units > 0 ? '' : ' none');
-        var total = Array.isArray(p.colors) ? p.colors.length : 0;
-        var have = Array.isArray(p.colors) ? p.colors.filter(function (c) { return (rec.colours[c.name] || 0) > 0; }).length : 0;
-        if (total > 0 && have > 0 && have < total) note.textContent = have + ' of ' + total + ' colours in stock (the rest shows as unavailable)';
+        var cols = colourList(p, rec);
+        if (!cols.length) return;
+        var sizes = sizeList(p, rec);
+        var num = function (n) { return h('span', { class: n > 0 ? 'cf-n' : 'cf-n z', text: fmt(n) }); };
+        var items = cols.map(function (c, i) {
+          var by = rec.rows[c.id] || {};
+          var total = 0; Object.keys(by).forEach(function (k) { total += by[k]; });
+          var extra = i >= 3;
+          var name = c.name || '';
+          var el;
+          if (!sizes.length) {
+            el = h('span', { class: 'cf-cc' + (extra ? ' cf-xtra' : '') + (total > 0 ? '' : ' off'), 'data-colour': c.id }, [name ? h('b', { text: name }) : null, name ? doc.createTextNode(' ') : null, num(total)]);
+          } else {
+            var line;
+            if (total > 0) {
+              line = h('div', { class: 'cf-sizes' }, [].concat.apply([], sizes.map(function (z, k) {
+                return [k ? h('span', { class: 'cf-dot', text: ' \u00b7 ' }) : null, h('span', { class: 'cf-sz' }, [z + ' ', num(by[z] || 0)])];
+              })));
+            } else line = h('div', { class: 'cf-sizes z', text: 'All sizes 0 \u00b7 unavailable' });
+            el = h('div', { class: 'cf-crow' + (extra ? ' cf-xtra' : '') + (total > 0 ? '' : ' off'), 'data-colour': c.id }, [
+              name || c.hex ? h('div', { class: 'cf-cname' }, [T && T.swatch ? h('span', { class: 'cf-sw' }, T.swatch(c.hex, '')) : null, name ? h('b', { text: name + ' ' }) : null, num(total)]) : null, line]);
+          }
+          return { el: el, c: c, total: total, extra: extra };
+        });
+        var wrap = h('div', { class: sizes.length ? 'cf-cols' : 'cf-cols cf-inline' }, items.map(function (x) { return x.el; }));
+        detail.appendChild(wrap);
+        var hidden = items.filter(function (x) { return x.extra; });
+        function apply() {
+          hidden.forEach(function (x) { x.el.className = x.el.className.replace(/ ?cf-hide| ?cf-tint/g, '') + (open ? ' cf-tint' : ' cf-hide'); });
+        }
+        if (hidden.length) {
+          var toggle = h('button', { type: 'button', class: 'cf-more', 'aria-expanded': 'false' });
+          var peek = h('span', { class: 'cf-peek', text: '+ ' + hidden.map(function (x) { return (x.c.name || 'Other') + ' ' + fmt(x.total); }).join(', ') });
+          var paintToggle = function () {
+            toggle.textContent = open ? 'Show fewer \u25b4' : 'Show all ' + items.length + ' colours \u25be';
+            toggle.setAttribute('aria-expanded', open ? 'true' : 'false');
+            peek.className = 'cf-peek' + (open ? ' cf-hide' : '');
+          };
+          on(toggle, 'click', function () { open = !open; apply(); paintToggle(); });
+          detail.appendChild(h('div', { class: 'cf-morerow' }, [toggle, peek]));
+          apply(); paintToggle();
+        }
       }
       function sync() {
         var added = Object.prototype.hasOwnProperty.call(f.items, pid);
@@ -456,20 +522,23 @@
       try { Promise.resolve(cfg.loadStock()).then(function (rows) { if (rows) setStock(rows); }, function () {}); } catch { /* the stock numbers are optional */ }
     }
 
-    // The client's own stock per product (units and colours with stock). Only for members who may see the inventory; without it nothing is shown.
+    // The client's own AVAILABLE stock per product, colour and size (the same number the Shipping order picker shows). Only for members who may see the inventory.
     function setStock(rows) {
       var map = {};
       (Array.isArray(rows) ? rows : []).forEach(function (r) {
         var pid = String(r.productId);
-        var rec = map[pid] || (map[pid] = { units: 0, colours: {} });
-        var q = Number(r.inStock) || 0;
+        var rec = map[pid] || (map[pid] = { units: 0, rows: {}, names: {} });
+        var q = Math.max(0, Number(r.inStock) || 0);
+        var cid = String(r.colorId || (r.colour ? 'name:' + r.colour : ''));
+        var by = rec.rows[cid] || (rec.rows[cid] = {});
+        var z = String(r.size || '');
+        by[z] = (by[z] || 0) + q;
         rec.units += q;
-        rec.colours[r.colour || ''] = (rec.colours[r.colour || ''] || 0) + q;
+        if (r.colour) rec.names[cid] = r.colour;
       });
       st.stock = map;
       Object.keys(cards).forEach(function (pid) { cards[pid].paintStock(); });
     }
-
     return {
       el: el, body: body, dirty: dirty, cancel: cancel, setStock: setStock, step: function () { return st.step; },
       setBusy: function (b) { st.busy = !!b; paintFoot(); },

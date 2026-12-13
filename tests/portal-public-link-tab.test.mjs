@@ -310,21 +310,21 @@ test('products are cards: add and remove, the inline Max per person input, selec
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'no picture without an image url; hostile names stay text');
   assert.ok(text(card('p1')).includes(EVIL));
 });
-test('stock: N in stock and the partial-colours note only when the inventory can be read', async () => {
+test('stock: N available in total with a line per colour only when the inventory can be read', async () => {
   const stock = [{ productId: 'p1', colour: 'Black', inStock: 10 }, { productId: 'p1', colour: 'Sand', inStock: 5 }, { productId: 'p1', colour: 'Red', inStock: 0 }, { productId: 'p2', colour: '', inStock: 0 }];
   const b = await open({ inventory: stock });
   click(b.newBtn); await flush();
   fillBasics(b); click(next(b)); await flush();
   const card = (id) => find(b.root, `[data-product-card="${id}"]`);
-  assert.match(text(find(card('p1'), '.cf-stock')), /^15 in stock$/);
-  assert.match(text(find(card('p1'), '.cf-stocknote')), /^2 of 3 colours in stock \(the rest shows as unavailable\)$/);
-  assert.match(text(find(card('p2'), '.cf-stock')), /^0 in stock$/);
-  assert.equal(text(find(card('p2'), '.cf-stocknote')), '');
+  assert.match(text(find(card('p1'), '.cf-stock')), /^15 available in total$/);
+  assert.match(text(find(card('p1'), '.cf-stockdetail')), /Black 10.*Sand 5.*Red 0/);
+  assert.equal(find(card('p1'), '.cf-more'), null, 'three colours or fewer: no Show all link');
+  assert.match(text(find(card('p2'), '.cf-stock')), /^0 available in total$/);
   const none = await open();
   click(none.newBtn); await flush();
   fillBasics(none); click(next(none)); await flush();
   assert.equal(none.root.querySelectorAll('.cf-stock').filter((x) => text(x) !== '').length, 0, 'no stock numbers without the inventory right');
-  assert.ok(!/in stock/.test(text(none.root)));
+  assert.ok(!/available in total/.test(text(none.root)));
 });
 test('hold time: three segmented buttons 3 d / 7 d / 14 d, default 7 d, keyboard arrows move the choice', async () => {
   const b = await open();

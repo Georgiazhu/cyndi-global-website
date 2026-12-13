@@ -62,7 +62,7 @@ async function catalog(db, ctx) {
       try { const a = JSON.parse(x.pricing_json || '[]'); if (a.length) price = Number(a[0].price) || 0; } catch {}
       // Colours (name and hex) and sizes of the product: only labels for the campaign form's product cards.
       const list = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
-      const colors = list(x.colors_json).filter((c) => c && typeof c === 'object').map((c) => ({ name: String(c.name ?? ''), hex: String(c.hex ?? '') }));
+      const colors = list(x.colors_json).filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id ?? ''), name: String(c.name ?? ''), hex: String(c.hex ?? '') }));
       const sizes = list(x.sizes_json).filter((c) => typeof c === 'string');
       return { id: String(x.id), sku: x.sku || String(x.id), name: x.name, image: x.image || '', category: names.get(x.category_id) || '', colors, sizes,
         ...priceOnly(ctx.caps, { price }) };

@@ -471,14 +471,14 @@ test('edit: starts from the saved values, says Save changes and sends updatePort
   assert.deepEqual(upd.items, [{ productId: 'p1', maxQty: 2 }]);
   assert.deepEqual(Object.keys(upd).sort(), ['action', 'portalId', 'name', 'customTitle', 'customDescription', 'endsAt', 'inviteNote', 'signoff', 'maxUnitsPerPerson', 'maxTotalOrders', 'requiresApproval', 'countries', 'items'].sort());
 });
-test('personal products are sent in showcase order; products cards: add, remove, Max per person, colours, stock note', async () => {
+test('personal products are sent in showcase order; products cards: add, remove, Max per person, colours, stock detail', async () => {
   const stock = [{ productId: 'p1', colour: 'Black', inStock: 4 }, { productId: 'p1', colour: 'Sand', inStock: 0 }];
   const b = await open({ inventory: stock, routes: { createPortal: () => J({ ok: true, portalId: 'PT-9' }) } });
   click(b.newBtn); await flush();
   setValue(find(b.root, '#pl-f-name'), 'Order test'); click(nextBtn(b)); await flush();
-  assert.equal(find(b.root, '[data-product-card="p1"]').querySelectorAll('.cf-sw').length, 2, 'every colour has a swatch');
-  assert.match(text(find(b.root, '[data-product-card="p1"] .cf-stock')), /^4 in stock$/);
-  assert.match(text(find(b.root, '[data-product-card="p1"] .cf-stocknote')), /^1 of 2 colours in stock \(the rest shows as unavailable\)$/);
+  assert.equal(find(b.root, '[data-product-card="p1"]').querySelectorAll('.cf-swatches .cf-sw').length, 2, 'every colour has a swatch');
+  assert.match(text(find(b.root, '[data-product-card="p1"] .cf-stock')), /^4 available in total$/);
+  assert.match(text(find(b.root, '[data-product-card="p1"] .cf-stockdetail')), /Black 4.*Sand 0/);
   addP(b, 'p2'); addP(b, 'p1');
   assert.ok(find(b.root, '[data-product-card="p2"]').hasClass('on'));
   addP(b, 'p2');
@@ -488,7 +488,7 @@ test('personal products are sent in showcase order; products cards: add, remove,
   assert.deepEqual(posts(b, 'createPortal')[0].body.items, [{ productId: 'p1', maxQty: null }, { productId: 'p2', maxQty: 1 }]);
   const none = await open();
   click(none.newBtn); await flush(); setValue(find(none.root, '#pl-f-name'), 'X'); click(nextBtn(none)); await flush();
-  assert.ok(!/in stock/.test(text(none.root)), 'no stock numbers without the inventory right');
+  assert.ok(!/available in total/.test(text(none.root)), 'no stock numbers without the inventory right');
 });
 test('summary rows of personal links, live; Cancel asks only after a change', async () => {
   const b = await open({ confirmAnswer: false });

@@ -11,7 +11,7 @@ const keysOf = (v, out = new Set()) => {
   else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { out.add(k); keysOf(x, out); }
   return out;
 };
-const ALLOWED_KEYS = new Set(['stock', 'productId', 'sku', 'name', 'colour', 'size', 'image', 'inStock', 'reserved', 'onTheWay']);
+const ALLOWED_KEYS = new Set(['stock', 'productId', 'sku', 'name', 'colorId', 'colour', 'size', 'image', 'inStock', 'reserved', 'onTheWay']);
 const get = async (w, who = 'admin') => { const res = await w.portal(who); assert.equal(res.status, 200, who); return jsonOf(res); };
 const otherClientStock = (w) => {
   // client 8 owns q1; a product with no client (p7) also has stock; both must stay invisible to client 7
