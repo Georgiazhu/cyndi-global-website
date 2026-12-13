@@ -46,7 +46,7 @@ import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
-  exportInvitesCsv, exportOrderedItemsCsv, orderedItemsSummary, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
+  exportInvitesCsv, exportOrderedItemsCsv, exportShippedItemsCsv, shippedItemLines, orderedItemsSummary, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
   listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
@@ -102,6 +102,24 @@ export async function onRequestGet(reqCtx) {
         'Content-Disposition': `attachment; filename="ordered-items-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
         'X-Content-Type-Options': 'nosniff',
       } });
+    }
+    if (portalId && url.searchParams.get('export') === 'shipped') {
+      let csv;
+      try { csv = await exportShippedItemsCsv(env.DB, s.customer, portalId); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
+      return new Response(csv, { status: 200, headers: {
+        ...CLIENT_NO_STORE, 'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="shipped-items-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
+        'X-Content-Type-Options': 'nosniff',
+      } });
+    }
+    if (portalId && url.searchParams.get('shipped') === '1') {
+      try { return json({ lines: await shippedItemLines(env.DB, s.customer, portalId) }, 200, s.cors); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
     }
     if (portalId && url.searchParams.get('export') === 'csv') {
       let csv;

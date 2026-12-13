@@ -391,7 +391,7 @@
         closePanel(p), notice(), counters(state.detail.counters),
       ])]));
       root.appendChild(h('div', { class: 'section' }, h('div', { class: 'body' }, requestsBlock(p))));
-      if (state.detail.orderedItems && window.CyndiOrderedItems) root.appendChild(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items'));
+      if (state.detail.orderedItems && window.CyndiOrderedItems) root.appendChild(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items', { csvHref: API + '?portalId=' + encodeURIComponent(p.id) + '&export=shipped', load: function () { return call('GET', API + '?portalId=' + encodeURIComponent(p.id) + '&shipped=1'); } }));
     }
     // ---------- actions ----------
     function refreshCampaign() { return load(true).then(function () { return openCampaign(state.id, true); }); }
@@ -468,7 +468,7 @@
       return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })]);
     }
     // One history entry per step away from the list, so the browser Back button returns to the list.
-    function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch (e) { /* the page still works */ } }
+    function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch { /* the page still works */ } }
     if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
     function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.closing = false; say('', false); state.summary = ''; render(); }
     function render() { keepView(renderNow); }

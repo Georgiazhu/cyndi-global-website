@@ -397,6 +397,7 @@
     }
     return h('div', { class: 'pl-acts' }, acts);
   }
+  function shippedLoader(id) { return { csvHref: API + '?portalId=' + encodeURIComponent(id) + '&export=shipped', load: function () { return call('GET', API + '?portalId=' + encodeURIComponent(id) + '&shipped=1'); } }; }
   function peopleTable(p, s) {
     var d = state.detail;
     var rows = d.invites.map(function (i) {
@@ -459,11 +460,12 @@
       closePanel(p), notice(), counters(s),
     ])]));
     put(approvals(p));
-    put(stockCard(state.detail.stockCheck));
-    if (state.detail.orderedItems && window.CyndiOrderedItems) put(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items'));
+    // Order on the page: header and counters, approvals, Recipients, Stock check, Ordered items.
     var head = h('div', { class: 'pl-rechead' }, [h('h2', { text: 'Recipients' }),
       h('span', { class: 'pl-sub pl-headline', 'data-state': 'headline', text: fmt(s.people) + ' recipients \u00b7 ' + fmt(s.notSent) + ' not sent \u00b7 ' + fmt(s.notOrdered) + ' have not ordered yet' })]);
     root.appendChild(h('div', { class: 'section pl-recipients' }, h('div', { class: 'body' }, [head, toolbar(p, s), state.adding && p.status !== 'CLOSED' ? h('div', { class: 'pl-addpanel' }, peopleBlock(p)) : null].concat(peopleTable(p, s)))));
+    put(stockCard(state.detail.stockCheck));
+    if (state.detail.orderedItems && window.CyndiOrderedItems) put(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items', shippedLoader(p.id)));
   }
   // ---------- actions ----------
   function changeStatus(to) {
@@ -563,7 +565,7 @@
     return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })]);
   }
   // One history entry per step away from the list, so the browser Back button returns to the list.
-  function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch (e) { /* the page still works */ } }
+  function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch { /* the page still works */ } }
   if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
   function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.closing = false; state.replacing = ''; say('', false); render(); }
   function render() { keepView(renderNow); }

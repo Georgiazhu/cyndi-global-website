@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCustomerSession } from '../functions/_lib/customer-auth.js';
 import { onRequestGet as portalsGet } from '../functions/api/portal/portals.js';
-import { exportOrderedItemsCsv, listInvitesPage, listRequestsPage, orderedItemsSummary } from '../functions/_lib/redemption.js';
+import { exportOrderedItemsCsv, exportShippedItemsCsv, shippedItemLines, listInvitesPage, listRequestsPage, orderedItemsSummary } from '../functions/_lib/redemption.js';
 import { fixture, makeChannel, withTenancy } from './helpers/redemption-fixture.mjs';
 const line = (over = {}) => ({ productId: 'p1', sku: 'HD-01', name: 'Hoodie', colorName: 'Black', colorHex: '#000000', size: 'S', quantity: 1, image: '/img/h.jpg', unitPrice: 0, stockSku: 'HD-01-BLK-S', ...over });
 let seq = 0;
@@ -142,4 +142,59 @@ test('personal link people rows carry the country and city of the order (no stre
   const { invites } = await listInvitesPage(fx.db, fx.customer, ch.portalId, {});
   assert.deepEqual({ city: invites[0].order.city, country: invites[0].order.country, units: invites[0].order.units }, { city: 'Springfield', country: 'US', units: 2 });
   assert.doesNotMatch(JSON.stringify(invites), /Example Street/);
+});
+
+async function shippedWorld() {
+  const fx = await withTenancy(await fixture({ shipments: true }));
+  const open = await makeChannel(fx.db, fx.customer, { items: [{ productId: 'p1', maxQty: null }] });
+  const foreign = await makeChannel(fx.db, fx.other, { items: [{ productId: 'p9', maxQty: null }] });
+  return { ...fx, open, foreign };
+}
+const ship = (sqlite, no, { url = 'https://track.example.test/TRK1', carrier = 'TestCarrier', tn = 'TRK1' } = {}) => {
+  sqlite.prepare("UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street', shipping_phone = '+1 555 0100', shipping_email = 'pat@example.test' WHERE order_no = ?").run(no);
+  sqlite.prepare("INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, shipped_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'shipped', '2026-01-02T00:00:00Z', '2026-01-01', '2026-01-01')").run(no, carrier, tn, url);
+};
+test('shipped lines: only shipped, in transit or delivered orders; per order and item; no street, phone or e-mail; test, rejected and waiting orders left out; one query', async () => {
+  const w = await shippedWorld();
+  const id = w.open.portalId;
+  const a = addOrder(w.sqlite, id, { status: 'shipped', items: [line({ quantity: 2 }), line({ productId: 'p2', name: 'Cap', sku: 'CP-1', colorName: 'Navy', size: 'OS', quantity: 1 })] });
+  const b = addOrder(w.sqlite, id, { status: 'delivered', items: [line({ quantity: 3 })] });
+  addOrder(w.sqlite, id, { status: 'processing', items: [line({ quantity: 9 })] });
+  addOrder(w.sqlite, id, { status: 'shipped', isTest: 1, items: [line({ quantity: 9 })] });
+  addOrder(w.sqlite, id, { status: 'shipped', approval: 'PENDING', items: [line({ quantity: 9 })] });
+  addOrder(w.sqlite, id, { status: 'shipped', approval: 'REJECTED', items: [line({ quantity: 9 })] });
+  ship(w.sqlite, a); ship(w.sqlite, b, { url: 'javascript:alert(1)', tn: 'TRK2' });
+  let queries = 0; const real = w.db.prepare.bind(w.db);
+  w.db.prepare = (sql) => { if (/json_each/.test(sql)) queries++; return real(sql); };
+  const lines = await shippedItemLines(w.db, w.customer, id);
+  w.db.prepare = real;
+  assert.equal(queries, 1);
+  assert.equal(lines.length, 3);
+  const hood = lines.filter((l) => l.productId === 'p1');
+  assert.deepEqual(hood.map((l) => [l.orderNo, l.quantity, l.status]).sort(), [[a, 2, 'Shipped'], [b, 3, 'Delivered']].sort());
+  assert.equal(hood.find((l) => l.orderNo === a).trackingUrl, 'https://track.example.test/TRK1');
+  assert.equal(hood.find((l) => l.orderNo === b).trackingUrl, '', 'a non-http tracking URL is never returned');
+  assert.equal(hood[0].city, 'Springfield'); assert.equal(hood[0].country, 'US'); assert.equal(hood[0].recipient, 'Pat Person');
+  const keys = []; (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { keys.push(k); walk(x); } })(lines);
+  assert.deepEqual(keys.filter((k) => /address|street|phone|mail|price|stock/i.test(k)), []);
+  assert.doesNotMatch(JSON.stringify(lines), /Example Street|555 0100|pat@example/);
+});
+test('shipped CSV: BOM, CRLF, every cell quoted, formulas defused, 14 columns; another client gets 404 on both reads', async () => {
+  const w = await shippedWorld();
+  const no = addOrder(w.sqlite, w.open.portalId, { status: 'shipped', items: [line({ name: '=cmd()', colorName: 'Black', quantity: 2 })] });
+  ship(w.sqlite, no, { carrier: '@evil', tn: 'T,"1"' });
+  const csv = await exportShippedItemsCsv(w.db, w.customer, w.open.portalId);
+  assert.ok(csv.startsWith('\uFEFF"order_no","recipient_name","city","country","product","sku","colour","size","quantity","carrier","tracking_no","tracking_url","status","shipped_at"\r\n'));
+  const rows = csv.slice(1).split('\r\n'); assert.equal(rows.at(-1), '');
+  assert.ok(rows.slice(0, -1).every((l) => /^"/.test(l) && /"$/.test(l)));
+  assert.ok(rows[1].includes('"\'=cmd()"') && rows[1].includes('"\'@evil"') && rows[1].includes('"T,""1"""'));
+  assert.doesNotMatch(csv, /Example Street|555 0100|pat@example/);
+  const env = { DB: w.db, CUSTOMER_SESSION_SECRET: 'unit-test-session-secret' };
+  const get = async (qs, who = 1) => portalsGet({ request: new Request(`https://app.example.com/api/portal/portals/${qs}`, { headers: { Cookie: `customer_session=${await createCustomerSession(env, who)}` } }), env, waitUntil() {} });
+  const ok = await get(`?portalId=${w.open.portalId}&shipped=1`);
+  assert.equal(ok.status, 200); assert.equal((await ok.json()).lines.length, 1);
+  const file = await get(`?portalId=${w.open.portalId}&export=shipped`);
+  assert.equal(file.status, 200); assert.match(file.headers.get('Content-Disposition'), /shipped-items-/);
+  assert.equal((await get(`?portalId=${w.foreign.portalId}&shipped=1`)).status, 404);
+  assert.equal((await get(`?portalId=${w.foreign.portalId}&export=shipped`)).status, 404);
 });

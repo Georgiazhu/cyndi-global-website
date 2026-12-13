@@ -179,3 +179,9 @@ test('static: no innerHTML or inline handlers; the script reads server numbers a
   // leaving the screen drops ?sub from the address
   assert.match(PAGE, /if\(v!=='portals'\)u\.searchParams\.delete\('sub'\)/);
 });
+test('Requisitions and Inventory are top-level pages: no Back to Projects bar; the project order form keeps its own', () => {
+  const section = (id) => { const i = PAGE.indexOf(`id="${id}"`); const j = PAGE.indexOf('<section', i + 1); return PAGE.slice(i, j < 0 ? undefined : j); };
+  assert.ok(!/Back to Projects|class="backbar"/.test(section('view-portals')));
+  assert.ok(!/Back to Projects|class="backbar"/.test(section('view-inventory')));
+  assert.ok(/Back to Projects/.test(section('view-orderform')));
+});

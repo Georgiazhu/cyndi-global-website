@@ -2040,6 +2040,46 @@ export async function exportOrderedItemsCsv(db, customer, portalId) {
   return `\uFEFF${lines.join('\r\n')}\r\n`;
 }
 /**
+ * The shipped orders behind the "Shipped" numbers of the Ordered items table: one line per order and item, for the whole campaign in ONE query
+ * (json_each over the order lines, the first shipment per order by a correlated subquery; no per-row reads). Scoped by the owned portal (so by the
+ * client), test orders, rejected and cancelled orders excluded. Only name, city and country of the recipient: no street, phone or e-mail.
+ */
+export async function shippedItemLines(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const build = (ship) => `SELECT o.order_no, o.customer_name, o.shipping_city, o.shipping_country_code, o.status,
+      COALESCE(json_extract(j.value, '$.productId'), '') AS product_id, COALESCE(json_extract(j.value, '$.name'), '') AS name,
+      COALESCE(json_extract(j.value, '$.sku'), '') AS sku, COALESCE(json_extract(j.value, '$.colorName'), '') AS color_name,
+      COALESCE(json_extract(j.value, '$.size'), '') AS size, CAST(json_extract(j.value, '$.quantity') AS INTEGER) AS quantity${ship}
+    FROM orders o, json_each(o.items_json) j
+    WHERE o.portal_id = ?1 AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+      AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')
+    ORDER BY product_id, color_name COLLATE NOCASE, size, o.order_no LIMIT 5000`;
+  const on = `${SHIP_SELECT_ON},
+    (SELECT s.shipped_at FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS shipped_at`;
+  let rows;
+  try { rows = (await db.prepare(build(on)).bind(portal.id).all()).results || []; } catch (e) {
+    if (!/no such table|no such column/i.test(e?.message || '')) throw e;
+    rows = (await db.prepare(build(`${SHIP_SELECT_OFF}, NULL AS shipped_at`)).bind(portal.id).all()).results || [];
+  }
+  return rows.map((r) => ({
+    productId: String(r.product_id), name: r.name || '', sku: r.sku || '', colorName: r.color_name || '', size: r.size || 'OS',
+    orderNo: r.order_no, recipient: r.customer_name || '', city: r.shipping_city || '', country: r.shipping_country_code || '',
+    quantity: int(r.quantity, 0), carrier: r.carrier || '', trackingNo: r.tracking_no || '', trackingUrl: httpUrlOnly(r.tracking_url),
+    status: r.status === 'delivered' ? 'Delivered' : 'Shipped', shippedAt: r.shipped_at || '',
+  }));
+}
+/** The shipped lines as CSV: one row per order and item, with tracking. Every cell quoted, formulas defused, UTF-8 BOM, CRLF. */
+export async function exportShippedItemsCsv(db, customer, portalId) {
+  const lines = await shippedItemLines(db, customer, portalId);
+  const head = ['order_no', 'recipient_name', 'city', 'country', 'product', 'sku', 'colour', 'size', 'quantity', 'carrier', 'tracking_no', 'tracking_url', 'status', 'shipped_at'];
+  const out = [head.map(csvCell).join(',')];
+  for (const l of lines) {
+    out.push([l.orderNo, l.recipient, l.city, l.country, l.name, l.sku, l.colorName, l.size, l.quantity, l.carrier, l.trackingNo, l.trackingUrl, l.status, l.shippedAt].map(csvCell).join(','));
+  }
+  return `\uFEFF${out.join('\r\n')}\r\n`;
+}
+/**
  * Progress counters of one Public link: every request is in exactly one of the four client states, plus what is used of the caps
  * and the days left. Test orders are not counted.
  */

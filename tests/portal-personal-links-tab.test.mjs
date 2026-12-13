@@ -465,7 +465,7 @@ test('personal campaign page: Ordered items table with the three columns, totals
   const card = find(b.root, '[data-ordered-items]');
   assert.ok(card, 'the card is on the campaign page');
   assert.deepEqual(card.querySelectorAll('th').map((t) => text(t)), ['Product / colour', 'Size', 'Waiting for approval', 'Approved / with Cyndi', 'Shipped', 'Total']);
-  assert.deepEqual(card.querySelectorAll('[data-oi-row]').map((r) => r.querySelectorAll('td').map((c) => text(c))), [['Black', 'S', '2', '0', '4', '6'], [EVIL, 'M', '0', '3', '0', '3']]);
+  assert.deepEqual(card.querySelectorAll('[data-oi-row]').map((r) => r.querySelectorAll('td').map((c) => text(c))), [['Black', 'S', '2', '0', '4 \u25b8', '6'], [EVIL, 'M', '0', '3', '0', '3']]);
   assert.deepEqual(find(card, '[data-oi-total]').querySelectorAll('td').map((c) => text(c)), ['All products', '2', '3', '4', '9']);
   assert.equal(allNodes(card).filter((n) => n.tag === 'img').length, 0, 'a picture is only ever an image element, never markup');
   assert.equal(allNodes(card).filter((n) => 'onerror' in n.attrs).length, 0);
@@ -527,4 +527,51 @@ test('the row shows Replace e-mail and Revoke link inline; Revoke keeps its conf
   assert.equal(buttonsWithText(row, /^Replace e-mail$/).length, 1);
   click(buttonsWithText(row, /^Revoke link$/)[0]); await flush();
   assert.equal(posts(b, 'revokeInvite').length, 0, 'declined confirm sends nothing');
+});
+const SHIPPED = [
+  { productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorName: 'Black', size: 'S', orderNo: 'RDM-1', recipient: 'Ann Example', city: 'Springfield', country: 'US', quantity: 2, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1', status: 'Shipped', shippedAt: '2026-01-02' },
+  { productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorName: 'Black', size: 'S', orderNo: 'RDM-2', recipient: EVIL, city: 'Leeds', country: 'GB', quantity: 2, carrier: 'X', trackingNo: 'TRK2', trackingUrl: 'javascript:alert(1)', status: 'Delivered', shippedAt: '' },
+  { productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorName: 'Red', size: 'S', orderNo: 'RDM-3', recipient: 'Other Row', city: 'Rome', country: 'IT', quantity: 1, carrier: '', trackingNo: '', trackingUrl: '', status: 'Shipped', shippedAt: '' },
+];
+const shippedRoutes = (body) => ({ detail: (url) => (url.includes('shipped=1') ? J({ lines: SHIPPED }) : J(body)) });
+test('Ordered items: a Shipped number above zero is a blue button that opens that row\'s shipped orders without touching the scroll position; a zero stays plain text', async () => {
+  const b = await openCampaign({ routes: shippedRoutes(DETAIL_BODY({ orderedItems: OI })), detailBody: DETAIL_BODY({ orderedItems: OI }) });
+  const calls = scrollSpy(b);
+  const card = find(b.root, '[data-ordered-items]');
+  const rows = card.querySelectorAll('[data-oi-row]');
+  assert.equal(rows[1].querySelectorAll('button').length, 0, 'a zero is plain text');
+  const btn = find(rows[0], 'button.oi-ship');
+  assert.equal(btn.getAttribute('type'), 'button'); assert.equal(btn.getAttribute('aria-expanded'), 'false'); assert.equal(text(btn), '4 \u25b8');
+  const reads = b.api.length;
+  btn.focus(); click(btn); await flush();
+  assert.equal(b.api.length, reads + 1, 'one read for the whole campaign');
+  assert.match(b.api.at(-1).url, /shipped=1/);
+  assert.equal(btn.getAttribute('aria-expanded'), 'true'); assert.equal(text(btn), '4 \u25be');
+  const sub = find(card, '[data-oi-sub]');
+  const subRows = sub.querySelectorAll('tbody tr');
+  assert.deepEqual(subRows.map((r) => r.getAttribute('data-oi-order')), ['RDM-1', 'RDM-2'], 'only this product, colour and size');
+  assert.match(text(subRows[0]), /RDM-1\s*Ann Example · Springfield, US\s*2\s*TestCarrier\s*TRK1\s*Shipped/);
+  assert.match(text(subRows[1]), /Delivered/);
+  assert.ok(text(subRows[1]).includes(EVIL), 'hostile text stays text');
+  const links = sub.querySelectorAll('a');
+  assert.equal(links.length, 1, 'only an http(s) tracking URL is a link');
+  assert.equal(links[0].getAttribute('href'), 'https://track.example.test/TRK1');
+  assert.equal(links[0].getAttribute('target'), '_blank'); assert.match(links[0].getAttribute('rel'), /noopener/);
+  assert.doesNotMatch(text(sub), /street|@|\+1 555/i);
+  assert.ok(b.doc.activeElement === btn, 'focus stays on the button');
+  click(btn); await flush();
+  assert.ok(find(card, '[data-oi-sub]') === null, 'collapsed again'); assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(b.api.length, reads + 1, 'the second open uses what was already read');
+  noJump(calls); assert.equal(calls.length, 0);
+  assert.match(find(card, '.oi-export-shipped').getAttribute('href'), /\?portalId=PT-\d&export=shipped$/);
+});
+test('campaign page order: header and counters, Recipients, Stock check, Ordered items', async () => {
+  const b = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: OI }) });
+  const kids = b.root.children;
+  const at = (pred) => kids.findIndex(pred);
+  const iHead = at((k) => k.querySelector && k.querySelector('h2 .badge'));
+  const iRec = at((k) => k.className.includes('pl-recipients'));
+  const iStock = at((k) => k.querySelector && k.querySelector('.pl-stock'));
+  const iOi = at((k) => k.getAttribute && k.getAttribute('data-ordered-items'));
+  assert.ok(iHead >= 0 && iRec > iHead && iStock > iRec && iOi > iStock, JSON.stringify([iHead, iRec, iStock, iOi]));
 });
