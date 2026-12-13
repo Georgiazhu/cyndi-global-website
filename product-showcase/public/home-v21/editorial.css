@@ -23,7 +23,9 @@ nav details[open] summary:after{transform:translateY(1px) rotate(225deg)}
 .tiles p{font-size:clamp(15px,1.12vw,19px);line-height:1.6;letter-spacing:-.008em;color:var(--muted);margin-bottom:24px;max-width:37ch;min-height:3.2em;text-wrap:pretty}
 .tiles .strip{border-color:var(--rule);min-height:100px;padding:22px 0 0;margin:0}
 .tiles .swagMarks{gap:10px 12px;justify-items:center}
-.swagMark{background:transparent;border:0;border-radius:0;width:100%;height:33px;mix-blend-mode:multiply}
+/* Give each logo its own paper backdrop, including inside mobile stacking contexts. */
+.swagMark{background:var(--paper);isolation:isolate;border:0;border-radius:0;width:100%;height:33px}
+.swagMark img{mix-blend-mode:multiply}
 .mark-adidas{--mark-width:135px}.mark-nike{--mark-width:min(85%,69px)}.mark-uniqlo{--mark-width:29px}.mark-on{--mark-width:21px}.mark-patagonia{--mark-width:min(96%,88px)}.mark-stanley{--mark-width:min(86%,53px)}
 .networks span{width:clamp(30px,2.48vw,44px)}
 .network{transition:filter .24s,opacity .24s,transform .24s}
