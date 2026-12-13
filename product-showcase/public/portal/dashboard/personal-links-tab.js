@@ -423,7 +423,7 @@
           : h('span', { text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })) : null]) : null;
       var orderCell = i.redeemed || i.word === 'Closed' && i.order ? h('div', null, [chip(i.word), order ? h('div', null, order) : null]) : h('span', { class: 'pl-sub', text: '\u2014' });
       var main = h('tr', { 'data-person': i.id }, [
-        h('td', null, [h('b', { text: i.name }), i.isTest ? h('span', { class: 'badge test', text: ' test' }) : null]), h('td', { text: i.email }), h('td', null, inviteCell(i)), h('td', null, orderCell), h('td', null, rowActions(p, i)),
+        h('td', null, [h('b', { text: i.name }), i.isTest ? h('span', { class: 'badge test', text: ' test' }) : null]), h('td', { class: 'pl-emailcell' }, h('span', { class: 'pl-email', title: i.email || '', text: i.email })), h('td', null, inviteCell(i)), h('td', { class: 'pl-status' }, orderCell), h('td', null, rowActions(p, i)),
       ]);
       if (state.replacing !== i.id) return [main];
       var input = h('input', { type: 'email', id: 'pl-replace-email', maxlength: '254', 'aria-label': 'New e-mail for ' + i.name, placeholder: 'new@address' });

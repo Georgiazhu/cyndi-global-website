@@ -597,3 +597,12 @@ test('text limits: every text field carries the server limit as maxlength; a 400
   assert.equal(posts(b, 'createPortal').length, n, 'no request');
   assert.match(text(find(b.root, '.field-err')), /^Campaign description: at most 1000 characters \(you entered 1001\)\.$/);
 });
+test('status pill renders as one text node and the e-mail cell carries the full address as a tooltip', async () => {
+  const b = await openCampaign();
+  const pill = rowOf(b, 'IN-1').querySelector('.pill');
+  assert.equal(pill.children.length, 1);
+  assert.equal(pill.children[0].isText, true);
+  assert.equal(pill.textContent, 'Action needed');
+  assert.ok(!/[\r\n]/.test(pill.textContent));
+  assert.equal(rowOf(b, 'IN-4').querySelector('.pl-email').getAttribute('title'), 'in-4@example.test');
+});

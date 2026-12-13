@@ -406,3 +406,12 @@ test('text limits: the Basics fields carry the server limit as maxlength; a 400 
   assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-invalid'), 'true');
   assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event');
 });
+test('request status pill renders as one text node; the e-mail has a tooltip', async () => {
+  const b = await openCampaign();
+  const row = find(b.root, 'tr[data-order="RDM-1"]');
+  const pill = row.querySelector('.pill');
+  assert.equal(pill.children.length, 1);
+  assert.equal(pill.children[0].isText, true);
+  assert.equal(pill.textContent, 'Action needed');
+  assert.ok(row.querySelector('.pu-email').getAttribute('title') !== null);
+});

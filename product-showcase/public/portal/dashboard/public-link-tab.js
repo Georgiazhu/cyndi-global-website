@@ -345,8 +345,8 @@
       }
       return h('tr', { 'data-order': r.orderNo }, [
         h('td', null, pick), h('td', null, [h('b', { text: r.orderNo }), h('div', { class: 'pu-sub', text: ymd(r.created) + (r.expiresAt && waiting ? ' \u00b7 expires ' + ymd(r.expiresAt) : '') })]),
-        h('td', null, [h('b', { text: r.name || '' }), h('div', { class: 'pu-sub', text: r.email || '' })]),
-        h('td', null, [chip(r.statusWord), h('div', { class: 'pu-sub', text: T.states[r.state] || r.state || '' })]),
+        h('td', null, [h('b', { text: r.name || '' }), h('div', { class: 'pu-sub pu-email', title: r.email || '', text: r.email || '' })]),
+        h('td', { class: 'pu-status' }, [chip(r.statusWord), h('div', { class: 'pu-sub', text: T.states[r.state] || r.state || '' })]),
         h('td', { class: 'pu-sub', text: items + (n(r.itemCount) ? ' (' + n(r.itemCount) + ' item' + (n(r.itemCount) === 1 ? '' : 's') + ')' : '') }), h('td', { class: 'pu-sub' }, [h('div', { text: where }), trackingLine(r)]), h('td', null, h('div', { class: 'pu-acts' }, acts)),
       ]);
     }

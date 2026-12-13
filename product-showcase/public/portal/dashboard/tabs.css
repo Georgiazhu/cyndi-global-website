@@ -980,3 +980,15 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #plRoot .pl-table td:last-child,#puRoot .pu-table td:last-child{min-width:150px}
 #plRoot .section .body.tight,#puRoot .section .body.tight,#shipRoot .section .body.tight{overflow-x:auto}
 @media(max-width:700px){#plRoot .pl-table td:last-child,#puRoot .pu-table td:last-child{min-width:0}}
+
+/* Status pills never break onto two lines; the Status column is wide enough for the longest word at 1280 px */
+.pill,.tb-chip,.ps-st{white-space:nowrap}
+#plRoot .pl-table td.pl-status,#puRoot .pu-table td.pu-status,#shipRoot .ship-table td.ship-status{overflow-wrap:normal;word-break:normal}
+#plRoot .pl-table td.pl-status,#puRoot .pu-table td.pu-status{min-width:170px}
+#shipRoot .ship-table td.ship-status{min-width:120px}
+/* E-mail addresses stay whole on desktop (cut with an ellipsis, full address in the tooltip); they wrap only on narrow screens */
+#plRoot .pl-email,#puRoot .pu-email{display:block;max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;overflow-wrap:normal;word-break:normal}
+#plRoot .pl-table td.pl-emailcell{overflow-wrap:normal;word-break:normal}
+#plRoot .pl-counter span,#puRoot .pu-counter span{white-space:nowrap}
+#plRoot .pl-counters,#puRoot .pu-counters{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
+@media(max-width:700px){#plRoot .pl-email,#puRoot .pu-email{max-width:none;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}#plRoot .pl-people td.pl-status,#puRoot .pu-requests td.pu-status{min-width:0}}

@@ -109,7 +109,7 @@
       return h('tr', { 'data-order': o.orderNo }, [
         h('td', null, h('b', { text: o.orderNo })), h('td', { text: o.created }),
         h('td', { text: [o.to.name, [o.to.city, o.to.country].filter(Boolean).join(', ')].filter(Boolean).join(' \u00b7 ') }),
-        h('td', { class: 'ship-num', text: fmt(o.units) }), h('td', null, pill(o.statusWord)), h('td', null, trackingCell(o.shipment)), h('td', null, view),
+        h('td', { class: 'ship-num', text: fmt(o.units) }), h('td', { class: 'ship-status' }, pill(o.statusWord)), h('td', null, trackingCell(o.shipment)), h('td', null, view),
       ]);
     });
     if (!rows.length) rows = [h('tr', null, h('td', { colspan: 7, class: 'ship-empty', text: 'No shipping orders yet.' }))];

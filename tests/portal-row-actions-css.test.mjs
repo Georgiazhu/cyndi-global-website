@@ -39,7 +39,7 @@ test('Approve is rendered for an Action needed row with canApprove', () => {
   assert.match(js, /btn\('Approve', 'small pl-approve'/);
 });
 test('tabs.css cache-buster is bumped', () => {
-  assert.match(html, /tabs\.css\?v=20270109a/);
+  assert.match(html, /tabs\.css\?v=20270110a/);
 });
 test('action containers wrap and cannot escape the table or card', () => {
   for (const sel of ['#plRoot .pl-acts', '#puRoot .pu-acts']) {
@@ -52,4 +52,21 @@ test('action containers wrap and cannot escape the table or card', () => {
   }
   for (const sel of ['#plRoot .pl-table td', '#puRoot .pu-table td', '#shipRoot .ship-table td']) assert.equal(decl(sel, 'min-width'), '0', sel);
   for (const sel of ['#plRoot .section .body.tight', '#puRoot .section .body.tight', '#shipRoot .section .body.tight']) assert.equal(decl(sel, 'overflow-x'), 'auto', sel);
+});
+test('status pills never break onto two lines and the Status column is wide enough', () => {
+  assert.equal(decl('.pill', 'white-space'), 'nowrap');
+  assert.equal(decl('.tb-chip', 'white-space'), 'nowrap');
+  assert.equal(decl('.ps-st', 'white-space'), 'nowrap');
+  assert.match(html, /\.pill\{display:inline-block;white-space:nowrap;/);
+  assert.equal(decl('#plRoot .pl-table td.pl-status', 'min-width'), '170px');
+  assert.equal(decl('#puRoot .pu-table td.pu-status', 'min-width'), '170px');
+  assert.equal(decl('#shipRoot .ship-table td.ship-status', 'min-width'), '120px');
+  for (const sel of ['#plRoot .pl-table td.pl-status', '#puRoot .pu-table td.pu-status', '#shipRoot .ship-table td.ship-status']) assert.equal(decl(sel, 'overflow-wrap'), 'normal', sel);
+});
+test('e-mail addresses are cut with an ellipsis on desktop, not broken in the middle', () => {
+  for (const sel of ['#plRoot .pl-email', '#puRoot .pu-email']) {
+    assert.equal(decl(sel, 'white-space'), 'nowrap', sel);
+    assert.equal(decl(sel, 'text-overflow'), 'ellipsis', sel);
+    assert.equal(decl(sel, 'overflow-wrap'), 'normal', sel);
+  }
 });
