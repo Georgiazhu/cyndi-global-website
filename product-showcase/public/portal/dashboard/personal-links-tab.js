@@ -418,7 +418,7 @@
   function peopleTable(p, s) {
     var d = state.detail;
     var rows = d.invites.map(function (i) {
-      var order = i.order ? h('span', { class: 'pl-sub' }, [i.order.orderNo + (i.order.units ? ' \u00b7 ' + i.order.units + ' item' + (i.order.units === 1 ? '' : 's') : '') + (i.order.city || i.order.country ? ' \u00b7 ' + [i.order.city, i.order.country].filter(Boolean).join(', ') : ''), ' ',
+      var order = i.order ? h('span', { class: 'pl-sub' }, [h('span', { class: 'order-no', text: i.order.orderNo }), (i.order.units ? ' \u00b7 ' + i.order.units + ' item' + (i.order.units === 1 ? '' : 's') : '') + (i.order.city || i.order.country ? ' \u00b7 ' + [i.order.city, i.order.country].filter(Boolean).join(', ') : ''), ' ',
         i.order.trackingNo || i.order.carrier ? (httpHref(i.order.trackingUrl)
           ? h('a', { href: i.order.trackingUrl, target: '_blank', rel: 'noopener noreferrer', text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })
           : h('span', { text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })) : null]) : null;
@@ -455,7 +455,7 @@
     return h('div', { class: 'section' }, [h('h2', { text: 'Waiting for your approval' }), h('div', { class: 'body' }, list.map(function (o) {
       var sh = o.shipping || {};
       return h('div', { class: 'pl-approval', 'data-order': o.orderNo }, [
-        h('div', null, [h('b', { text: o.orderNo }), ' ', h('span', { text: o.name || '' }), o.expiresAt ? h('span', { class: 'pl-sub', text: ' \u00b7 expires ' + ymd(o.expiresAt) }) : null]),
+        h('div', null, [h('b', { class: 'order-no', text: o.orderNo }), ' ', h('span', { text: o.name || '' }), o.expiresAt ? h('span', { class: 'pl-sub', text: ' \u00b7 expires ' + ymd(o.expiresAt) }) : null]),
         h('div', { class: 'pl-sub', text: [sh.address1, sh.address2, sh.city, sh.state, sh.postalCode, sh.countryCode].filter(Boolean).join(', ') }),
         h('ul', null, (o.items || []).map(function (it) { return h('li', { text: n(it.qty) + ' \u00d7 ' + (it.name || 'Product') + [it.color, it.size].filter(Boolean).map(function (x, k) { return (k ? ' / ' : ' \u00b7 ') + x; }).join('') }); })),
         h('div', { class: 'footbar' }, [btn('Approve', 'small pl-approve', function () { review(o.orderNo, 'approveOrder'); }, state.busy ? { disabled: true } : null),

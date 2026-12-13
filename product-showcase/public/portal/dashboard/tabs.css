@@ -839,6 +839,9 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 /* Public link tab (public-link-tab.js): everything is scoped to #puRoot and the pu- prefix */
 #puRoot .pu-bar{display:flex;align-items:center;gap:10px;margin:0 0 14px;flex-wrap:wrap}
 #puRoot .pu-sub{font-size:10.5px;color:var(--muted)}
+.order-no{white-space:nowrap}
+#puRoot .pu-nw{display:inline-block;white-space:nowrap}
+#puRoot .pu-requests th:nth-child(2),#puRoot .pu-requests td.pu-req{min-width:130px}
 #puRoot .pu-pad{padding:10px 16px 0;margin:0}
 #puRoot .pu-table{width:100%;border-collapse:collapse}
 #puRoot .pu-table .pu-num,#puRoot .pu-table td.pu-num{text-align:right;font-variant-numeric:tabular-nums}

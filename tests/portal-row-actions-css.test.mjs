@@ -70,3 +70,13 @@ test('e-mail addresses are cut with an ellipsis on desktop, not broken in the mi
     assert.equal(decl(sel, 'overflow-wrap'), 'normal', sel);
   }
 });
+
+test('order numbers never wrap and the Request column is wide enough', () => {
+  assert.equal(decl('.order-no', 'white-space'), 'nowrap');
+  assert.equal(decl('#puRoot .pu-nw', 'white-space'), 'nowrap');
+  assert.match(decl('#puRoot .pu-requests td.pu-req', 'min-width') || '', /^1[3-9]\d px$|^1[3-9]\dpx$/);
+  const src = (f) => readFileSync(new URL(f, dir), 'utf8');
+  assert.match(src('public-link-tab.js'), /class: 'order-no', text: r\.orderNo/);
+  assert.match(src('shipping-tab.js'), /class: 'order-no', text: o\.orderNo/);
+  assert.match(src('personal-links-tab.js'), /class: 'order-no', text: i\.order\.orderNo/);
+});
