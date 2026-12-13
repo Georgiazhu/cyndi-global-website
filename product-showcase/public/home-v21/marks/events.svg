@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+<symbol id="plan" viewBox="0 0 32 32"><rect x="4" y="6" width="24" height="22" rx="3"/><path d="M4 12h24M10 3v6m12-6v6M11 20l3 3 7-7"/></symbol>
+<symbol id="booth" viewBox="0 0 32 32"><path d="M3 28h26M5 28V11h22v17M3 5h26v6H3zM10 28v-8h12v8M11 11v5m10-5v5M9 16h4m6 0h4"/></symbol>
+<symbol id="chair" viewBox="0 0 32 32"><path d="M7 14V8q0-4 4-4h10q4 0 4 4v6M7 26v3m18-3v3M8 26q-5 0-5-5v-5a3 3 0 0 1 6 0v4h14v-4a3 3 0 0 1 6 0v5q0 5-5 5Z"/></symbol>
+<symbol id="gift" viewBox="0 0 32 32"><path d="M5 15v13h22V15M3 10h26v5H3zM16 10v18M16 10C0 10 8-6 16 10c8-16 16 0 0 0Z"/></symbol></svg>

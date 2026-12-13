@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg">
+<symbol id="shop" viewBox="0 0 32 32"><path d="M4 9h24l-2 19H6zM11 13V8a5 5 0 0 1 10 0v5"/></symbol>
+<symbol id="design" viewBox="0 0 32 32"><path d="M5 21 22 4q2-2 4 0l2 2q2 2 0 4L11 27l-8 2zM19 7l6 6M5 21l6 6M16 28h12"/></symbol>
+<symbol id="store" viewBox="0 0 32 32"><path d="M3 28V10L16 3l13 7v18H3ZM8 28V14h16v14M8 19h16M8 24h16"/></symbol>
+<symbol id="ship" viewBox="0 0 32 32"><path d="M5 24H2V7h17v17h-8m8-12h6l5 6v6h-3m-6 0h-2m0-6h11"/><circle cx="8" cy="24" r="3"/><circle cx="24" cy="24" r="3"/></symbol>
+</svg>
