@@ -90,7 +90,7 @@ nav aside{background:var(--paper)}
 .hero{padding-block:clamp(54px,5.3vw,106px) clamp(60px,6.5vw,114px);text-align:left}
 .intro,.tiles{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:var(--gutter)}
 .intro{align-items:end;margin-bottom:clamp(54px,5.4vw,102px)}
-.hero h1{grid-column:1/3;font:700 min(9.85vw,181px)/.87 DM,Arial,sans-serif;letter-spacing:-.057em;margin-left:-.053em;text-wrap:nowrap}
+.hero h1{grid-column:1/3;font:700 min(7.4vw,136px)/.96 DM,Arial,sans-serif;letter-spacing:-.057em;margin-left:-.053em;text-wrap:nowrap}
 .lede{padding-bottom:.22vw}
 .lede p{color:var(--ink);font:500 clamp(18px,1.55vw,29px)/1.28 DM,sans-serif;letter-spacing:-.036em;max-width:31ch;text-wrap:pretty}
 #motion{margin:clamp(19px,1.8vw,34px) 0 0;padding:5px 0;font-weight:500;letter-spacing:-.015em;color:var(--ink);font-size:clamp(13px,1vw,18px)}
@@ -108,7 +108,7 @@ h2{font:500 clamp(42px,4.6vw,90px)/1 DM,sans-serif;letter-spacing:-.06em}
 @media(max-width:740px){
 :root{--edge:5.6vw}
 header{height:67px}.logo img{width:clamp(115px,36vw,160px)}.login{font-size:13px;gap:4px}
-.intro,.tiles{display:block}.hero{padding-block:46px 64px}.hero h1{font-size:14.7vw;line-height:.94}
+.intro,.tiles{display:block}.hero{padding-block:46px 64px}.hero h1{font-size:11.8vw;line-height:1}
 .lede{margin-top:32px}.lede p{font-size:18px;max-width:34ch}
 .intro{margin-bottom:33px}#motion{margin-top:16px}
 .tiles article+article{margin-top:58px}
@@ -130,9 +130,9 @@ header{height:67px}.logo img{width:clamp(115px,36vw,160px)}.login{font-size:13px
 
 /* Contact */
 #contact,.contact-page,footer{background:#000;color:#faf9f6}
-#contact{padding-block:clamp(80px,9vw,170px);border:0}
-#contact h2,.contact-page h1{font:500 min(8.8vw,162px)/.99 DM,Arial,sans-serif;letter-spacing:-.067em;margin-left:-.045em}
-.reach{display:flex;align-items:center;gap:clamp(26px,3vw,60px);margin-top:clamp(44px,5vw,90px)}
+#contact{padding-block:clamp(76px,7.6vw,146px);border:0}
+#contact h2,.contact-page h1{font:500 min(5vw,92px)/1.06 DM,Arial,sans-serif;letter-spacing:-.052em;margin-left:-.045em}
+.reach{display:flex;align-items:center;gap:clamp(26px,3vw,60px);margin-top:clamp(34px,3.5vw,66px)}
 .contact-link{border-radius:50px;padding:1em 1.6em;display:inline-flex;gap:1.9em;align-items:center;background:#faf9f6;color:black;font:500 clamp(16px,1.35vw,25px)/1 DM,sans-serif;letter-spacing:-.026em}
 .contact-link span{font-size:1.25em;line-height:1}
 .contact-link:hover{background:#ff742e;color:black}
@@ -143,7 +143,7 @@ footer a:hover,footer button:hover,.email:hover,.contact-page a:hover{color:whit
 .contact-page header{background:black;border-bottom:1px solid #333}
 .contact-page .logo img{filter:invert(1)}
 .contact-page main{padding:clamp(65px,9vw,165px) var(--edge);display:grid;grid-template-columns:1fr 1fr;gap:7vw}
-.contact-page h1{font-size:min(8vw,150px);margin-bottom:38px}
+.contact-page h1{letter-spacing:-.067em;line-height:.99;font-size:min(8vw,150px);margin-bottom:38px}
 .contact-page p{color:#c2c1bd;margin:24px 0;line-height:1.5}
 .contact-page form{width:100%;margin:0;padding:0}
 .contact-page label{display:block;font-size:18px}
@@ -151,7 +151,7 @@ footer a:hover,footer button:hover,.email:hover,.contact-page a:hover{color:whit
 .contact-page :focus-visible,#contact :focus-visible,footer :focus-visible{outline:2px solid #ff742e}
 @media(max-width:740px){
  #contact{padding-block:74px}
- #contact h2{font-size:9.15vw;line-height:1.07}
+ #contact h2{font-size:6.8vw;line-height:1.12}
  .reach{flex-direction:column;align-items:flex-start;gap:26px}
  .contact-page main{grid-template-columns:1fr;gap:25px;padding-block:55px}
  .contact-page h1{font-size:15vw;margin-bottom:24px}
