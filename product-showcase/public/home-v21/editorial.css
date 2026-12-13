@@ -122,7 +122,7 @@ header{height:67px}.logo img{width:clamp(115px,36vw,160px)}.login{font-size:13px
 }
 .tiles .pic video{max-height:none;background:var(--paper)}
 
-.tiles .networks{grid-template-columns:repeat(8,minmax(0,1fr));column-gap:0}
+.tiles .networks{grid-template-columns:repeat(6,minmax(0,1fr));column-gap:0}
 .networks span{width:min(10cqi,40px)}
 .networks .facebook{background:#0866ff}
 .networks .youtube{background:#f00}

@@ -1,7 +1,7 @@
 const assets='/home-v21/'
 const $=s=>document.querySelector(s),nav=$('nav'),dlg=$('dialog'),content=$('#content')
 const services=[
-['social','Social & Content','Social media management, brand photography and video production.','Content for every channel.','We plan your editorial calendar, produce campaign visuals and short films, and manage publishing across WeChat, Xiaohongshu, LinkedIn, X, Instagram, TikTok, Facebook and YouTube.','short.mp4','00:12',['box','cube','play'],['Campaign kit','Cube detail','Keychain']],
+['social','Social & Content','Social media management, brand photography and video production.','Content for every channel.','We plan your editorial calendar, produce campaign visuals and short films, and manage publishing across LinkedIn, X, Instagram, TikTok, Facebook and YouTube.','short.mp4','00:12',['box','cube','play'],['Campaign kit','Cube detail','Keychain']],
 ['events','Events & Exhibitions','Event planning, custom exhibits and on-site distribution for your guests.','From floor plan to show day.','We plan your event, build your booth and coordinate the people and products on the ground. Our team can deliver and hand out swag at the venue.','events.mp4','00:04',['live','hall','table'],['Show floor','Exhibition hall','Distribution']],
 ['swag','Custom SWAG','Branded apparel and kits, delivered to over 200 countries and regions.','Your Dedicated SWAG Team','Luxury swag for brands, anywhere in the world. One global warehouse, door-to-door delivery to 200+ countries and regions.','film.mp4','01:06',['kit','quant','play'],['Signal Kit','Quant Kit','Play Kit']]]
 services.unshift(services.pop())
@@ -15,7 +15,7 @@ function show(h){content.innerHTML=h;dlg.showModal()}
 dlg.onclose=()=>content.replaceChildren()
 function play(i){show('<video controls playsinline autoplay src="'+assets+services[i][5]+'"></video>')}
 function brief(n=''){show('<form><small>PROJECT INQUIRY</small><h2>Get a quote</h2><label>Service, product or brand<input required></label><label>Project details<textarea rows=5 required placeholder="Tell us about your audience, dates, locations and budget."></textarea></label><button class=cta>Open email draft ↗</button><p>Review and send your request in your email app.<br>info@cyndiglobal.com</p></form>');$('input').value=n;$('form').onsubmit=e=>{e.preventDefault();location.href='mailto:info@cyndiglobal.com?subject='+encodeURIComponent('Quote — '+$('input').value)+'&body='+encodeURIComponent($('textarea').value)}}
-const networks = [['wechat','WeChat'],['xiaohongshu','小红书'],['linkedin','LinkedIn'],['x','X'],['instagram','Instagram'],['tiktok','TikTok'],['facebook','Facebook'],['youtube','YouTube']].map(([key,name])=>`<a class=network href="${['wechat','xiaohongshu'].includes(key)?'#china':'#global'}" title="${name}"><span class="${key}"><img src="/home-v21/marks/${key}.svg" alt="${key==='xiaohongshu'?'Xiaohongshu':name}"></span></a>`).join('')
+const networks = [['linkedin','LinkedIn'],['x','X'],['instagram','Instagram'],['tiktok','TikTok'],['facebook','Facebook'],['youtube','YouTube']].map(([key,name])=>`<a class=network href="#global" title="${name}"><span class="${key}"><img src="/home-v21/marks/${key}.svg" alt="${name}"></span></a>`).join('')
 const live = [['plan','Event planning'],['booth','Booth builds',2],['chair','Furniture',1],['gift','Distribution']].map(([icon,name,k])=>`<a href="${k?base+solutions[k][2]:icon==='gift'?'#distribution':'#planning'}" title="${k?solutions[k][0]:name}"><svg aria-hidden="true"><use href="/home-v21/marks/events.svg#${icon}"/></svg>${name}</a>`).join('')
 const swagLogos=[['adidas','adidas'],['nike','Nike'],['uniqlo','UNIQLO'],['on','On'],['patagonia','Patagonia'],['stanley','Stanley']].map(([key,name])=>`<span class="swagMark mark-${key}" title="${name}"><img src="/home-v21/brands/${key}.png" alt="${name}"></span>`).join('')
 const strips={swag:`<div class="strip swagMarks" role="group" aria-label="SWAG brands">${swagLogos}</div>`,social:`<div class="strip networks">${networks}</div>`,events:`<div class="strip live">${live}</div>`}
@@ -46,7 +46,6 @@ function topics(id,title,html){
 topics('swag','Swag programs',program('kitting',0,link('Browse kits','/home-v21/studio#kits')+link('Event distribution','#distribution')))
 topics('social','Social & content services',
 topic('channels','Channel management','We plan topics, build a publishing calendar and prepare copy, images and videos for each channel. You review the content before it goes live.')+
-topic('china','WeChat & Xiaohongshu','Turn one campaign into a WeChat article and a series of Xiaohongshu posts with product photography, captions and short videos.')+
 topic('global','LinkedIn, X, Instagram, TikTok, Facebook & YouTube','Share company news on LinkedIn and Facebook, live updates on X and short videos on Instagram, TikTok and YouTube.')+
 topic('photography','Brand photography','Build a reusable set of product photos, close-ups and campaign images for your social channels and online store.',link('View the gallery','#social'))+
 topic('video','Video production','Plan the story, film the product and adapt the edit for short social posts or a full product launch.','<button onclick="play(1)">▶ Social cut</button><button onclick="play(0)">▶ Product film</button>'))
@@ -109,8 +108,8 @@ function installFilms(){
     v.setAttribute('aria-hidden','true')
     v.muted=v.defaultMuted=v.loop=v.playsInline=v.disablePictureInPicture=true
     v.preload='none'
-    v.poster=assets+poster+'.jpg?v=apps8'
-    v.dataset.src=assets+src+'.mp4?v=apps8'
+    v.poster=assets+poster+'.jpg?v=six2026'
+    v.dataset.src=assets+src+'.mp4?v=six2026'
     host.append(v)
     if(observer)observer.observe(v)
     else active.add(v)
