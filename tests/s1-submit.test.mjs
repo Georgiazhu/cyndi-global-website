@@ -3,12 +3,12 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearTestData, createPortal, expirePending, getPortal, getPublicRedemption, importInvites, getInviteTokens,
+  clearTestData, createPortal, requestEmailCode, expirePending, getPortal, getPublicRedemption, importInvites, getInviteTokens,
   listInvites, listPendingApprovals, markInvitesSent, reviewRedemptionOrder, rotateOpenToken, setPortalItems,
-  submitRedemption, trackRedemption, updatePortal, PORTAL_TRANSITIONS, adminSetPortalStatus,
+  trackRedemption, updatePortal, PORTAL_TRANSITIONS, adminSetPortalStatus,
 } from '../functions/_lib/redemption.js';
 import { throttleHit, THROTTLE_LIMITS } from '../functions/_lib/public-guard.js';
-import { addr, count, fixture, idem, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
+import { addr, count, fixture, idem, makeChannel, stockOf, submitRedemption } from './helpers/redemption-fixture.mjs';
 
 const P1S = { productId: 'p1', colorId: 'blk', size: 'S', qty: 1 };
 const P2 = { productId: 'p2', size: 'OS', qty: 1 };
@@ -143,20 +143,23 @@ test('total cap: the order over the cap is refused with no order, no claim, no s
 
 test('stock: untracked lines and short stock refuse the order without moving anything; no stock numbers leak', async () => {
   const { db, customer } = await fixture();
-  const { openToken } = await makeChannel(db, customer, {
+  const { openToken, portalId } = await makeChannel(db, customer, {
     items: [{ productId: 'p1', maxQty: null }, { productId: 'p3', maxQty: null }],
   });
+  // The Public link limits one request to 5 items by default; raise it so the stock check below is what refuses.
+  await updatePortal(db, customer, portalId, { maxUnitsPerOrder: 100 }, 'admin');
   const view = await getPublicRedemption(db, { open: openToken });
   const p3 = view.products.find((p) => p.id === 'p3');
-  assert.equal(p3.variants[0].inStock, false, 'a variant with no stock record cannot be ordered');
-  assert.equal(p3.variants[0].maxSelectable, 0);
+  assert.deepEqual(Object.keys(p3.variants[0]).sort(), ['colorHex', 'colorId', 'colorName', 'size'], 'a variant with no stock record looks like any other');
   const p1 = view.products.find((p) => p.id === 'p1');
-  assert.deepEqual(p1.variants.map((v) => [v.size, v.inStock, v.maxSelectable]), [['S', true, 100], ['M', true, 100]], 'the cap, never the stock (5 and 2)');
+  assert.deepEqual(p1.variants.map((v) => v.size), ['S', 'M']);
+  assert.doesNotMatch(JSON.stringify(view), /"(\w*stock\w*|avail\w*|reserved|maxSelectable|orderableMax|soldOut)"\s*:/i);
 
   await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ productId: 'p3', size: 'OS', qty: 1 }]),
     (e) => e.status === 409 && e.code === 'UNAVAILABLE' && !JSON.stringify(e.shortages).match(/\d/));
   let shortage;
-  await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ ...P1S, qty: 9 }]), (e) => { shortage = e; return e.status === 409 && e.code === 'INSUFFICIENT_STOCK'; });
+  await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ ...P1S, qty: 9 }]), (e) => { shortage = e; return e.status === 409 && e.code === 'UNAVAILABLE'; });
+  assert.equal(shortage.message, 'Some items are not available right now. Please review your choice.');
   assert.deepEqual(Object.keys(shortage.shortages[0]).sort(), ['colorName', 'name', 'size'], 'names only, no numbers');
   assert.doesNotMatch(shortage.message, /\d/);
   assert.equal(await count(db, 'orders'), 0);
@@ -181,6 +184,7 @@ test('no prices anywhere in the public payloads; order total is 0', async () => 
 test('TEST channel: orders are is_test, reserve nothing, free the e-mail rule, then clear-test-data and go live', async () => {
   const { db, sqlite, customer } = await fixture();
   const { portalId, openToken } = await makeChannel(db, customer, { status: 'TEST', items: [{ productId: 'p2', maxQty: null }] });
+  await updatePortal(db, customer, portalId, { maxUnitsPerOrder: 100 }, 'admin');
   const view = await getPublicRedemption(db, { open: openToken });
   assert.equal(view.portal.test, true);
   const before = await stockOf(db, 'CP-02-OS');
@@ -193,7 +197,7 @@ test('TEST channel: orders are is_test, reserve nothing, free the e-mail rule, t
   assert.equal(await count(db, 'orders', 'is_test = 1'), 2);
   assert.equal(await count(db, 'redemption_claims', 'counts = 0'), 2, 'test claims never count against caps or e-mails');
   // Availability is still validated in TEST.
-  await assert.rejects(() => submitOpen(db, {}, openToken, 'x@example.com', [{ ...P2, qty: 11 }]), (e) => e.code === 'INSUFFICIENT_STOCK');
+  await assert.rejects(() => submitOpen(db, {}, openToken, 'x@example.com', [{ ...P2, qty: 11 }]), (e) => e.code === 'UNAVAILABLE');
   // The approval flow can be practised, without any stock effect.
   assert.equal((await listPendingApprovals(db)).filter((p) => p.isTest).length, 2);
   await reviewRedemptionOrder(db, t1.orderNo, 'APPROVE', 'client', '', { role: 'client', customerId: '1' });
@@ -255,7 +259,7 @@ test('expiry: an overdue approval is rejected by the sweep, stock released, e-ma
   const b = await submitOpen(db, {}, openToken, 'b@example.com');
   const c = await submitOpen(db, {}, openToken, 'c@example.com');
   const d14 = await db.prepare('SELECT pending_expires_at FROM orders WHERE order_no=?1').bind(a.orderNo).first();
-  assert.ok(Date.parse(d14.pending_expires_at) > Date.now() + 13 * 86400000, 'default 14 days');
+  assert.ok(Date.parse(d14.pending_expires_at) > Date.now() + 6 * 86400000 && Date.parse(d14.pending_expires_at) < Date.now() + 8 * 86400000, 'default 7 days');
   sqlite.prepare("UPDATE orders SET pending_expires_at = '2020-01-01T00:00:00.000Z' WHERE order_no = ?").run(a.orderNo);
   sqlite.prepare("UPDATE orders SET pending_expires_at = NULL WHERE order_no = ?").run(b.orderNo); // legacy row
   sqlite.prepare("UPDATE orders SET pending_expires_at = '2020-01-01T00:00:00.000Z', approval_status = 'APPROVED' WHERE order_no = ?").run(c.orderNo);
@@ -277,6 +281,8 @@ test('expiry: an overdue approval is rejected by the sweep, stock released, e-ma
 test('expiry also runs when a new submit reaches the portal, and honours REDEEM_PENDING_DAYS', async () => {
   const { db, sqlite, customer } = await fixture();
   const { openToken } = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });
+  // A campaign made before the hold time was chosen by its creator (no hold_hours) keeps REDEEM_PENDING_DAYS.
+  sqlite.prepare('UPDATE redemption_portals SET hold_hours = NULL').run();
   const a = await submitOpen(db, { REDEEM_PENDING_DAYS: '2' }, openToken, 'a@example.com');
   const exp = await db.prepare('SELECT pending_expires_at FROM orders WHERE order_no=?1').bind(a.orderNo).first();
   const days = (Date.parse(exp.pending_expires_at) - Date.now()) / 86400000;
@@ -288,33 +294,38 @@ test('expiry also runs when a new submit reaches the portal, and honours REDEEM_
 
 // ---------------- captcha and throttle ----------------
 
-test('captcha: required token, bad token, good token, missing keys, provider down; replay skips it; legacy portals skip it', async () => {
+test('captcha: mandatory at the code step for every Public link (legacy ones too); a submit needs the ticket; replay skips both', async () => {
   const { db, customer } = await fixture();
   const { openToken, portalId } = await makeChannel(db, customer, { captcha: true, items: [{ productId: 'p2', maxQty: null }] });
   const ok = async () => ({ ok: true, json: async () => ({ success: true }) });
   const fail = async () => ({ ok: true, json: async () => ({ success: false }) });
   const down = async () => { throw new Error('offline'); };
+  const MAIL = { ...KEYS, REDEEM_MAIL_MODE: 'log' };
+  const code = (env, extra) => requestEmailCode(db, env, { open: openToken, email: 'a@example.com', ip: '203.0.113.9', ...extra });
   const view = await getPublicRedemption(db, { open: openToken }, KEYS);
   assert.deepEqual(view.captcha, { siteKey: KEYS.TURNSTILE_SITE_KEY });
-  assert.equal((await getPublicRedemption(db, { open: openToken }, {})).captcha, null, 'no keys -> no widget');
-  await assert.rejects(() => submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { fetchImpl: ok }), (e) => e.status === 400 && e.code === 'CAPTCHA_REQUIRED');
-  await assert.rejects(() => submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { captchaToken: 'bad', fetchImpl: fail }), (e) => e.status === 400 && e.code === 'CAPTCHA_FAILED');
-  await assert.rejects(() => submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { captchaToken: 'x', fetchImpl: down }), (e) => e.status === 503 && e.code === 'CAPTCHA_UNAVAILABLE');
-  await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [P2], { captchaToken: 'x', fetchImpl: ok }), (e) => e.status === 503 && e.code === 'CAPTCHA_UNAVAILABLE');
-  assert.equal(await count(db, 'orders'), 0, 'every refused attempt wrote nothing');
+  assert.equal(view.captchaUnavailable, false);
+  const none = await getPublicRedemption(db, { open: openToken }, {});
+  assert.equal(none.captcha, null, 'no keys -> no widget');
+  assert.equal(none.captchaUnavailable, true, 'the page shows a friendly message instead of a broken form');
+  await assert.rejects(() => code(MAIL, { fetchImpl: ok }), (e) => e.status === 400 && e.code === 'CAPTCHA_REQUIRED');
+  await assert.rejects(() => code(MAIL, { captchaToken: 'bad', fetchImpl: fail }), (e) => e.status === 400 && e.code === 'CAPTCHA_FAILED');
+  await assert.rejects(() => code(MAIL, { captchaToken: 'x', fetchImpl: down }), (e) => e.status === 503 && e.code === 'CAPTCHA_UNAVAILABLE');
+  await assert.rejects(() => code({ REDEEM_MAIL_MODE: 'log' }, { captchaToken: 'x', fetchImpl: ok }), (e) => e.status === 503 && e.code === 'CAPTCHA_UNAVAILABLE');
+  assert.equal(await count(db, 'redemption_email_checks'), 0, 'every refused attempt wrote nothing');
+  assert.equal(await count(db, 'orders'), 0);
+  await assert.rejects(() => submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { ticket: null }), (e) => e.status === 403 && e.code === 'TICKET_INVALID');
   const key = idem();
-  const first = await submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { captchaToken: 'good', fetchImpl: ok, idemKey: key });
+  const first = await submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { idemKey: key });
   assert.equal(first.replayed, undefined);
-  let called = 0;
-  const spy = async () => { called++; return ok(); };
-  const replay = await submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { fetchImpl: spy, idemKey: key });
-  assert.equal(replay.replayed, true);
-  assert.equal(called, 0, 'a replay does not need a fresh captcha');
-  // A live portal with captcha_required = 0 (HRT today) takes submissions without a token.
+  const replay = await submitOpen(db, KEYS, openToken, 'a@example.com', [P2], { ticket: null, idemKey: key });
+  assert.equal(replay.replayed, true, 'a replay needs neither a captcha nor a new ticket');
+  // A legacy campaign with captcha_required = 0 still needs the captcha at the code step.
   await db.prepare('UPDATE redemption_portals SET captcha_required = 0 WHERE id = ?1').bind(portalId).run();
-  await submitOpen(db, {}, openToken, 'z@example.com');
+  assert.equal((await getPortal(db, customer, portalId)).captchaRequired, true, 'forced on read');
+  await assert.rejects(() => code(MAIL, { email: 'z@example.com', fetchImpl: ok }), (e) => e.status === 400 && e.code === 'CAPTCHA_REQUIRED');
+  assert.deepEqual({ ...(await code(MAIL, { email: 'z@example.com', captchaToken: 'good', fetchImpl: ok })) }, { ok: true, resendAfter: 60 });
 });
-
 test('per-portal throttle: the 61st submission in an hour is refused; a broken throttle table fails closed', async () => {
   const { db, sqlite, customer } = await fixture();
   const { portalId, openToken } = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });

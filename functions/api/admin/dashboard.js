@@ -8,7 +8,7 @@ import { authErrorResponse, requireCyndiAdmin } from '../../_lib/client-auth.js'
 import { withDbTiming } from '../../_lib/db-timing.js';
 import { ADMIN_NO_STORE, selectionErrorResponse } from '../../_lib/selection-http.js';
 import { expirePending } from '../../_lib/redemption.js';
-import { mailBaseUrl } from '../../_lib/redemption-mail.js';
+import { mailBaseUrl, sendDueReminders } from '../../_lib/redemption-mail.js';
 
 export async function onRequestGet(ctx) {
   return withDbTiming(ctx, async ({ request, env, waitUntil }) => {
@@ -25,6 +25,9 @@ export async function onRequestGet(ctx) {
         try { await expirePending(env.DB, env, { limit: 25, baseUrl: mailBaseUrl(env, request.url), waitUntil }); } catch (e) {
           console.error('dashboard expiry:', String(e?.message || e).slice(0, 120));
         }
+        // Lazy reminders for the clients of waiting Public-link requests (once per request, at most 10 per poll). Never throws.
+        const reminders = sendDueReminders(env.DB, env, { baseUrl: mailBaseUrl(env, request.url) });
+        if (typeof waitUntil === 'function') waitUntil(reminders); else await reminders;
       }
       const out = await getAdminDashboard(env.DB, { countOnly });
       return json(countOnly ? { counts: out.counts } : out, 200, ADMIN_NO_STORE);

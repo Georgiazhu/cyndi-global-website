@@ -56,14 +56,42 @@ button{cursor:pointer}
 .phead h3{font-size:16px;margin-bottom:2px}
 .phead .sku{font-size:13px;color:var(--muted)}
 .limit{display:inline-block;background:var(--accent-soft);color:var(--accent-d);border-radius:999px;padding:2px 10px;font-size:13px;font-weight:600;margin-top:4px}
+.phead .pbtn{display:flex;gap:14px;align-items:center;background:none;border:0;padding:0;text-align:left;cursor:pointer;color:inherit;font:inherit;border-radius:10px}
+.phead .pbtn:focus-visible{outline:3px solid #E9C7A8;outline-offset:2px}
+.phead .pbtn h3{text-decoration:underline;text-decoration-color:#CFC8BD;text-underline-offset:3px}
+.phead .more{font-size:13px;color:var(--accent-d)}
+.opt{margin:0;padding:0;border:0;min-width:0}
+.opt legend,.opt .olab{font-size:14px;font-weight:600;color:var(--ink2);margin-bottom:6px;padding:0;display:block}
+.opt .cname{font-weight:500;color:var(--muted);margin-left:6px}
+.swatches,.pills{display:flex;flex-wrap:wrap;gap:8px}
+.sw{width:36px;height:36px;border-radius:50%;border:1px solid #CFC8BD;padding:0;cursor:pointer;background:#fff center/cover no-repeat;position:relative;overflow:hidden;flex:none}
+.sw.light{border-color:#8A8177}
+.sw img{width:100%;height:100%;object-fit:cover;display:block}
+.sw[aria-checked="true"]{box-shadow:0 0 0 2px #fff,0 0 0 4px var(--accent)}
+.sw:focus-visible,.pill:focus-visible{outline:3px solid #E9C7A8;outline-offset:2px}
+.pill{min-width:44px;min-height:40px;padding:6px 14px;border-radius:999px;border:1px solid #CFC8BD;background:#fff;color:var(--ink);font-weight:600;cursor:pointer}
+.pill[aria-checked="true"]{background:var(--accent);border-color:var(--accent);color:#fff}
+.dlg-bg{position:fixed;inset:0;background:rgba(30,26,22,.55);display:flex;align-items:flex-end;justify-content:center;z-index:50;padding:0}
+.dlg{background:#fff;width:100%;max-width:760px;max-height:92vh;overflow:auto;border-radius:18px 18px 0 0;padding:18px;position:relative}
+@media(min-width:720px){.dlg-bg{align-items:center;padding:24px}.dlg{border-radius:18px}}
+.dlg .dclose{position:absolute;top:10px;right:10px;min-width:44px;min-height:44px;border-radius:50%;border:1px solid #CFC8BD;background:#fff;font-size:20px;cursor:pointer}
+.dlg h2{font-size:20px;margin:0 52px 4px 0}
+.dgal{display:grid;gap:10px;margin:8px 0 14px}
+.dmain{width:100%;aspect-ratio:1/1;max-height:420px;object-fit:contain;background:var(--band);border-radius:12px;display:block}
+.dthumbs{display:flex;gap:8px;flex-wrap:wrap}
+.dthumbs button{width:56px;height:56px;padding:0;border:2px solid transparent;border-radius:8px;background:var(--band);cursor:pointer;overflow:hidden}
+.dthumbs button[aria-current="true"]{border-color:var(--accent)}
+.dthumbs img{width:100%;height:100%;object-fit:cover;display:block}
+.dsec{margin:12px 0}
+.dsec h4{font-size:14px;margin:0 0 4px;color:var(--ink2)}
+.dsec p{margin:0;white-space:pre-line;overflow-wrap:anywhere}
+.dsec ul{margin:0;padding-left:18px}
 .line{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:#FEFCFA}
 .line .field{margin:0}
 .line .qty{grid-column:1}
-.line .avail{grid-column:2;align-self:center;font-size:14px;font-weight:600}
 .line .rm{grid-column:1/-1;justify-self:end}
-@media(min-width:640px){.line{grid-template-columns:1.2fr 1fr 90px 120px auto}.line .qty,.line .avail,.line .rm{grid-column:auto}}
-.avail{color:var(--green)}
-.avail.out{color:var(--red)}
+@media(min-width:640px){.line{grid-template-columns:1fr 90px auto;align-items:end}.line .opt-c,.line .opt-s{grid-column:1/-1}.line .qty,.line .rm{grid-column:auto}}
+.line .opt-c,.line .opt-s{grid-column:1/-1}
 .empty{padding:14px;border-radius:10px;background:var(--band);color:var(--ink2)}
 .msg{font-size:14px;color:var(--red);margin:4px 0 0}
 .err{padding:12px 16px;border:1px solid #F3C6BE;background:#FFF4F1;color:var(--red);border-radius:10px;margin-bottom:16px;font-size:15px}
@@ -95,8 +123,12 @@ button{cursor:pointer}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 .testbar{background:#FFF4D6;border-bottom:1px solid #E8C96B;color:#7A5B00;text-align:center;padding:9px 16px;font-weight:700;font-size:14px}
 #captchaBox{margin:16px 0;display:flex;justify-content:center}
+.stepnote{margin:0 0 12px;color:var(--ink2);font-size:15px}
+.codebox{max-width:240px}
+.codebox input{letter-spacing:6px;font-size:20px;text-align:center}
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
+.noscroll{overflow:hidden}
 </style>
 </head>
 <body>
@@ -110,11 +142,25 @@ button{cursor:pointer}
       <h1 id="heroTitle">Your gift</h1>
       <p id="heroDesc"></p>
       <span id="heroDeadline" class="deadline hidden"></span>
+      <p id="heroNote" class="hint hidden"></p>
     </div>
     <ol class="steps" id="steps" aria-label="Steps">
-      <li id="stepTab0" class="on">1 Choose</li><li id="stepTab1">2 Delivery</li><li id="stepTab2">3 Confirm</li>
+      <li id="stepTab0" class="on">1 Choose</li><li id="stepTab1">2 Delivery</li><li id="stepTab2">3 Confirm</li><li id="stepTab3" class="hidden"></li>
     </ol>
     <form id="redeemForm" novalidate>
+      <section id="stepVerify" class="card hidden" aria-labelledby="hVerify">
+        <h2 id="hVerify">Check your e-mail</h2>
+        <div class="body">
+          <p class="stepnote" id="verifyIntro"></p>
+          <div class="grid2">
+            <div class="field" id="row-vName"><label for="vName">Full name *</label><input id="vName" autocomplete="name" maxlength="120" /><span class="ferr" id="err-vName"></span></div>
+            <div class="field" id="row-vEmail"><label for="vEmail">E-mail *</label><input id="vEmail" type="email" autocomplete="email" maxlength="254" /><span class="ferr" id="err-vEmail"></span></div>
+          </div>
+          <div class="field codebox hidden" id="row-vCode" style="margin-top:14px"><label for="vCode" id="codeLabel">6-digit code *</label><input id="vCode" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /><span class="ferr" id="err-vCode"></span></div>
+          <div id="codeTools" class="hidden"><button type="button" class="link" id="resendBtn"></button> <button type="button" class="link" id="changeEmailBtn"></button></div>
+          <div id="verifyMsg" class="hint" role="status"></div>
+        </div>
+      </section>
       <section id="stepChoose" class="card" aria-labelledby="hChoose">
         <h2 id="hChoose">Choose your items</h2>
         <div class="body">
@@ -175,6 +221,8 @@ button{cursor:pointer}
     <ul id="receiptItems"></ul>
     <div class="hint" id="receiptNote"></div>
     <p style="margin-top:14px"><a id="receiptTrack" href="#" class="hidden">Check the status of your order</a></p>
+    <p><button type="button" class="btn gray small hidden" id="receiptCancel"></button></p>
+    <div class="hint" id="receiptMsg" role="status"></div>
   </div>
   <div id="redeemed" class="done hidden">
     <div class="icon">✓</div>
@@ -188,6 +236,8 @@ button{cursor:pointer}
     <h1 id="trackTitle">Order status</h1>
     <div class="orderno" id="trackOrder"></div>
     <ol class="timeline" id="trackTimeline"></ol>
+    <p><button type="button" class="btn gray small hidden" id="trackCancel"></button></p>
+    <div class="hint" id="trackMsg" role="status"></div>
   </div>
 </div>
 <div class="toast" id="toast" role="status"></div>
@@ -208,15 +258,13 @@ const T={
   summaryNone:'Choose your items',
   summaryCount:n=>n+' item'+(n===1?'':'s')+' selected',
   noProducts:'No products are available yet.',
-  allOut:'Everything is out of stock at the moment. Please contact the person who sent you this link.',
   perPerson:n=>'Max '+n+' per person',
   totalLimit:n=>'You can choose up to '+n+' item'+(n===1?'':'s')+' in total.',
   sku:s=>'SKU '+s,
   colour:'Colour',size:'Size',quantity:'Quantity',
-  available:'Available',out:'Out of stock',
+  details:n=>'Details for '+n,seeDetails:'View details',close:'Close',done:'Done',description:'Description',features:'Features',materials:'Materials',sizeChart:'Size guide',photo:(n,i,t)=>n+', photo '+i+' of '+t,standard:'Standard',
   addLine:'Add another size or colour',removeLine:'Remove',
   chooseOne:'Choose at least one item.',
-  lineOut:n=>n+' is out of stock. Choose another size or colour.',
   lineMax:(n,m)=>n+': you can choose up to '+m+' of this size.',
   productMax:(n,m)=>n+': you can choose up to '+m+' in total.',
   totalMax:m=>'You can choose up to '+m+' item'+(m===1?'':'s')+' in total.',
@@ -241,7 +289,25 @@ const T={
   usedTitle:'This link has already been used',
   usedText:n=>'Your order was already submitted'+(n?' by '+n:'')+'.',
   trackTitle:'Order status',
-  tl:{received:'Order received',approval:'Approved',approvalWait:'Waiting for approval',notApproved:'Not approved',cancelled:'Cancelled',preparing:'Being prepared',shipped:'Shipped',delivered:'Delivered'},
+  tl:{received:'Order received',approval:'Approved',approvalWait:'Waiting for approval',notApproved:'Not approved',cancelled:'Cancelled',expired:'Expired',preparing:'Being prepared',shipped:'Shipped',delivered:'Delivered'},
+  // Public link
+  pubSteps:['1 E-mail','2 Choose','3 Delivery','4 Confirm'],
+  verifyTitle:'Check your e-mail',
+  verifyIntro:'Enter your name and e-mail address. We send a 6-digit code to confirm the address before your request counts.',
+  verifySummary:'Check your e-mail',
+  sendCode:'Send code',verifyCode:'Check code',continueBtn:'Continue',
+  codeSent:'If this address can receive mail, a code is on its way. It is valid for 15 minutes.',
+  codeLabel:'6-digit code *',
+  codeFormat:'Enter the 6-digit code.',
+  resend:'Send a new code',resendIn:s=>'New code in '+s+' s',
+  changeEmail:'Use another e-mail',
+  verified:'Your e-mail address is confirmed.',
+  limits:(n,d)=>'Up to '+n+' item'+(n===1?'':'s')+' per request. A request that is not approved within '+d+' days is released.',
+  paused:'This page is paused for maintenance. Please try again later.',
+  ticketLost:'Please check your e-mail address again.',
+  cancelMy:'Cancel my request',cancelSure:'Yes, cancel my request',cancelling:'Cancelling…',
+  cancelledDone:'Your request was cancelled.',
+  cancelledTitle:'Request cancelled',
 };
 const NEEDS_STATE=['US','CA','AU'];
 const NEEDS_POSTAL=['US','CA','GB','AU','DE','FR','NL','ES','IT','JP'];
@@ -249,7 +315,11 @@ const $=id=>document.getElementById(id);
 const qs=new URLSearchParams(location.search);
 const token=qs.get('token')||'',open_=qs.get('open')||'',track=qs.get('track')||'';
 const param=token?{token}:open_?{open:open_}:null;
+const SECTIONS=['stepVerify','stepChoose','stepDelivery','stepReview'];
+const FLOW_PERSONAL=['stepChoose','stepDelivery','stepReview'];
+const FLOW_PUBLIC=['stepVerify','stepChoose','stepDelivery','stepReview'];
 let state=null,tt,captchaToken='',captchaWidget=null,step=0,lines=[],lastItems=[];
+let flow=FLOW_PERSONAL,ticket='',codeSent=false,resendAt=0,resendTimer=null,lastTrack='';
 function h(tag,attrs,kids){
   const el=document.createElement(tag);
   Object.keys(attrs||{}).forEach(k=>{const v=attrs[k];if(v==null||v===false)return;if(k==='text')el.textContent=String(v);else if(k==='class')el.className=v;else el.setAttribute(k,v===true?'':String(v));});
@@ -285,6 +355,7 @@ function drawTimeline(ol,view){
   if(s==='awaiting_approval'){add(T.tl.approvalWait,'now');add(T.tl.shipped,'');}
   else if(s==='rejected')add(T.tl.notApproved,'now');
   else if(s==='cancelled')add(T.tl.cancelled,'now');
+  else if(s==='expired')add(T.tl.expired,'now');
   else{
     add(T.tl.preparing,s==='preparing'?'now':'done');
     const sent=s==='shipped'||s==='in_transit'||s==='delivered';
@@ -313,6 +384,7 @@ async function init(){
       $('loading').classList.add('hidden');
       $('trackOrder').textContent=d.orderNo||'';
       drawTimeline($('trackTimeline'),d);
+      if(d.canCancel)armCancel($('trackCancel'),$('trackMsg'),track,()=>{drawTimeline($('trackTimeline'),{state:'cancelled'});});
       if(d.isTest)$('testBar').classList.remove('hidden');
       $('tracking').classList.remove('hidden');
     }catch(e){fail(e.message||'This tracking link is not valid.');}
@@ -339,20 +411,26 @@ async function init(){
       $('redeemed').classList.remove('hidden');
       return;
     }
+    if(portal.type==='OPEN_PORTAL'&&d.captchaUnavailable){fail(T.paused);return;}
+    flow=portal.type==='OPEN_PORTAL'?FLOW_PUBLIC:FLOW_PERSONAL;
     $('heroTitle').textContent=portal.type==='PERSONAL_LINK'&&portal.clientName?T.gift(portal.clientName):(portal.title||T.defaultTitle);
     $('heroDesc').textContent=(portal.type==='PERSONAL_LINK'&&portal.clientName&&portal.title?portal.title+'. ':'')+(portal.description||T.defaultDesc);
     if(portal.endsAt){$('heroDeadline').textContent=T.deadline(shortDate(portal.endsAt));$('heroDeadline').classList.remove('hidden');}
+    if(portal.type==='OPEN_PORTAL'&&portal.note){$('heroNote').textContent=portal.note;$('heroNote').classList.remove('hidden');}
     setupFormFor(d);
     fillCountries(d.countries||[]);
     buildLines();
     renderProducts();
     drawPrivacy(d,portal);
     setupCaptcha(d.captcha);
+    if(isPublic())setupVerify();
     go(0);
     $('content').classList.remove('hidden');
   }catch(e){fail(e.message||T.notAvailable);}
 }
 function isPersonal(){return !!(state&&state.recipient);}
+function isPublic(){return !!(state&&state.portal&&state.portal.type==='OPEN_PORTAL');}
+function unitCap(){const p=(state&&state.portal)||{};return isPublic()?(p.maxUnitsPerOrder||null):(p.maxUnitsPerPerson||null);}
 // A personal link: the invited e-mail is fixed and the phone is optional. An open link keeps both required.
 function setupFormFor(d){
   if(d.recipient){
@@ -362,6 +440,12 @@ function setupFormFor(d){
     $('fEmail').setAttribute('readonly','');
     $('emailHint').textContent=T.emailRead;
     $('phoneLabel').textContent=T.phoneOptional;
+  }
+  if(d.portal&&d.portal.type==='OPEN_PORTAL'){
+    $('phoneLabel').textContent=T.phoneOptional;
+    const n=d.portal.maxUnitsPerOrder;
+    if(n){$('limitNote').textContent=T.limits(n,d.portal.holdDays||7);$('limitNote').classList.remove('hidden');}
+    return;
   }
   const max=d.portal&&d.portal.maxUnitsPerPerson;
   if(max){$('limitNote').textContent=T.totalLimit(max);$('limitNote').classList.remove('hidden');}
@@ -384,9 +468,12 @@ function drawPrivacy(d,portal){
   }else box.classList.add('hidden');
 }
 // The Turnstile script is only loaded when the server says this link needs it.
+let captchaOn=false;
+function showCaptcha(){$('captchaBox').classList.toggle('hidden',!(captchaOn&&(!isPublic()||(flow[step]==='stepVerify'&&!ticket))));}
 function setupCaptcha(c){
   if(!c||!c.siteKey)return;
-  $('captchaBox').classList.remove('hidden');
+  captchaOn=true;
+  showCaptcha();
   window.__onTurnstileLoad=()=>{
     captchaWidget=window.turnstile.render('#captcha',{sitekey:c.siteKey,callback:t=>{captchaToken=t;},'expired-callback':()=>{captchaToken='';},'error-callback':()=>{captchaToken='';}});
   };
@@ -403,17 +490,21 @@ function newLine(p){
   return {colorId:colors.length?String(colors[0].id||''):'',size:(p.sizes||[]).length?p.sizes[0]:'OS',qty:0};
 }
 function buildLines(){lines=(state.products||[]).map(p=>[newLine(p)]);}
+// The only per-line limits are the campaign rules: the per-product maximum and the items per order / per person.
+function maxPerLine(p){const a=p.maxQty==null?null:Number(p.maxQty),b=unitCap();return Math.min(a==null?100:a,b==null?100:b,100);}
 function variantOf(pi,line){return ((state.products[pi]||{}).variants||[]).find(x=>x.colorId===line.colorId&&x.size===line.size);}
 function renderProducts(){
   const box=clear($('productList'));
   const products=state.products||[];
   if(!products.length){box.appendChild(h('div',{class:'empty',text:T.noProducts}));return;}
-  const anyStock=products.some(p=>(p.variants||[]).some(v=>v.inStock));
-  if(!anyStock)box.appendChild(h('div',{class:'empty',text:T.allOut,'data-role':'all-out'}));
   products.forEach((p,pi)=>{
     const card=h('div',{class:'product','data-product':pi});
-    const head=h('div',{class:'phead'},[p.image?h('img',{src:p.image,alt:''}):null,
-      h('div',null,[h('h3',{text:p.name||''}),h('div',{class:'sku',text:T.sku(p.sku||'')}),p.maxQty==null?null:h('span',{class:'limit',text:T.perPerson(Number(p.maxQty))})])]);
+    const img=safeImg(p.image)?h('img',{src:p.image,alt:p.name||'',loading:'lazy',width:'72',height:'72'}):null;
+    heads[pi]=img;
+    const open=h('button',{type:'button',class:'pbtn','data-detail':pi,'aria-haspopup':'dialog','aria-label':T.details(p.name||''),title:T.seeDetails},[img,
+      h('div',null,[h('h3',{text:p.name||''}),h('div',{class:'sku',text:T.sku(p.sku||'')}),h('span',{class:'more',text:T.seeDetails})])]);
+    open.addEventListener('click',()=>openDetail(pi,open));
+    const head=h('div',{class:'phead'},[open,p.maxQty==null?null:h('span',{class:'limit',text:T.perPerson(Number(p.maxQty))})]);
     card.appendChild(head);
     const list=h('div',{'data-lines':pi});
     card.appendChild(list);
@@ -424,49 +515,156 @@ function renderProducts(){
   });
   recalc();
 }
+const heads=[];
+function safeImg(u){return /^https?:\/\//i.test(String(u||''))||/^\/(?!\/)/.test(String(u||''));}
+function isLight(hex){const m=/^#([0-9a-f]{3}|[0-9a-f]{6})/i.exec(String(hex||''));if(!m)return false;let x=m[1];if(x.length===3)x=x.split('').map(c=>c+c).join('');const r=parseInt(x.slice(0,2),16),g=parseInt(x.slice(2,4),16),b=parseInt(x.slice(4,6),16);return (r*299+g*587+b*114)/1000>225;}
+function colorOf(p,id){return (p.colors||[]).find(c=>String(c.id)===String(id))||null;}
+function imageFor(p,colorId){const c=colorOf(p,colorId);return c&&safeImg(c.image)?c.image:p.image;}
+function showHead(pi,colorId){const el=heads[pi],p=state.products[pi];if(el&&p){const u=imageFor(p,colorId);if(safeImg(u))el.setAttribute('src',u);}}
+// Colour choices are always fully shown as round swatches (never a dropdown): colour fill, a ring on the selected one, the name as title and label.
+function swatchGroup(p,value,onPick,idBase,nameEl){
+  const colors=(p.colors||[]);
+  const group=h('div',{class:'swatches',role:'radiogroup','aria-label':T.colour});
+  const btns=colors.map(c=>{
+    const name=c.name||T.standard;
+    const b=h('button',{type:'button',class:'sw'+(isLight(c.hex)?' light':''),role:'radio','data-sw':idBase+':'+c.id,title:name,'aria-label':name,'aria-checked':'false'},
+      safeImg(c.image)?h('img',{src:c.image,alt:'',loading:'lazy',width:'36',height:'36'}):null);
+    if(!safeImg(c.image)&&/^#[0-9a-f]{3,8}$/i.test(String(c.hex||'')))b.style.background=c.hex;
+    b.addEventListener('click',()=>onPick(String(c.id)));
+    group.appendChild(b);
+    return {b,id:String(c.id),name};
+  });
+  const sync=()=>{const cur=value();btns.forEach(x=>{const on=x.id===String(cur);x.b.setAttribute('aria-checked',on?'true':'false');x.b.setAttribute('tabindex',on?'0':'-1');});const sel=btns.find(x=>x.id===String(cur));nameEl.textContent=sel?sel.name:'';};
+  sync();
+  return {el:group,sync};
+}
+function pillGroup(p,value,onPick,idBase){
+  const sizes=(p.sizes||[]).length?p.sizes:['OS'];
+  const group=h('div',{class:'pills',role:'radiogroup','aria-label':T.size});
+  const btns=sizes.map(sz=>{const b=h('button',{type:'button',class:'pill',role:'radio','data-pill':idBase+':'+sz,'aria-checked':'false',text:sz});b.addEventListener('click',()=>onPick(sz));group.appendChild(b);return {b,sz};});
+  const sync=()=>{btns.forEach(x=>{const on=x.sz===value();x.b.setAttribute('aria-checked',on?'true':'false');x.b.setAttribute('tabindex',on?'0':'-1');});};
+  sync();
+  return {el:group,sync};
+}
 function drawLines(pi){
   const p=state.products[pi];
   const list=clear(document.querySelector('[data-lines="'+pi+'"]'));
-  const colors=(p.colors||[]).map(c=>({id:String(c&&c.id||''),name:c&&c.name||''}));
-  const sizes=(p.sizes||[]).length?p.sizes:['OS'];
+  const hasColors=(p.colors||[]).length>0;
   lines[pi].forEach((line,li)=>{
-    const row=h('div',{class:'line','data-line':pi+'-'+li});
-    let colorSel=null;
-    if(colors.length){
-      colorSel=h('select',{'data-color':pi+'-'+li,id:'c-'+pi+'-'+li},colors.map(c=>h('option',{value:c.id,text:c.name||'Standard'})));
-      colorSel.value=line.colorId;
-      row.appendChild(h('div',{class:'field'},[h('label',{for:'c-'+pi+'-'+li,text:T.colour}),colorSel]));
-    }
-    const sizeSel=h('select',{'data-size':pi+'-'+li,id:'s-'+pi+'-'+li},sizes.map(s=>h('option',{value:s,text:s})));
-    sizeSel.value=line.size;
-    row.appendChild(h('div',{class:'field'},[h('label',{for:'s-'+pi+'-'+li,text:T.size}),sizeSel]));
-    const qty=h('input',{type:'number','data-qty':pi+'-'+li,id:'q-'+pi+'-'+li,min:'0',inputmode:'numeric'});
+    const id=pi+'-'+li;
+    const row=h('div',{class:'line','data-line':id});
+    const qty=h('input',{type:'number','data-qty':id,id:'q-'+id,min:'0',inputmode:'numeric'});
     qty.value=String(line.qty);
-    row.appendChild(h('div',{class:'field qty'},[h('label',{for:'q-'+pi+'-'+li,text:T.quantity}),qty]));
-    const avail=h('span',{class:'avail','data-avail':pi+'-'+li});
-    row.appendChild(avail);
+    // The hidden inputs carry the choice (value + change), the swatches and pills are the controls.
+    const colorIn=h('input',{type:'hidden','data-color':id});colorIn.value=line.colorId;
+    const sizeIn=h('input',{type:'hidden','data-size':id});sizeIn.value=line.size;
+    row.appendChild(colorIn);row.appendChild(sizeIn);
+    const refresh=()=>{const cap=maxPerLine(p);qty.max=cap;qty.setAttribute('max',String(cap));if(line.qty>cap){line.qty=cap;qty.value=String(cap);}};
+    let colorGrp=null,sizeGrp;
+    const apply=()=>{line.colorId=colorIn.value;line.size=sizeIn.value;if(colorGrp)colorGrp.sync();sizeGrp.sync();if(hasColors)showHead(pi,line.colorId);refresh();recalc();};
+    if(hasColors){
+      const nameEl=h('span',{class:'cname','data-cname':id});
+      colorGrp=swatchGroup(p,()=>colorIn.value,v=>{colorIn.value=v;apply();},id,nameEl);
+      row.appendChild(h('div',{class:'opt opt-c'},[h('span',{class:'olab',text:T.colour},nameEl),colorGrp.el]));
+    }
+    sizeGrp=pillGroup(p,()=>sizeIn.value,v=>{sizeIn.value=v;apply();},id);
+    row.appendChild(h('div',{class:'opt opt-s'},[h('span',{class:'olab',text:T.size}),sizeGrp.el]));
+    row.appendChild(h('div',{class:'field qty'},[h('label',{for:'q-'+id,text:T.quantity}),qty]));
     if(lines[pi].length>1){
-      const rm=h('button',{type:'button',class:'link rm','data-remove':pi+'-'+li,text:T.removeLine});
+      const rm=h('button',{type:'button',class:'link rm','data-remove':id,text:T.removeLine});
       rm.addEventListener('click',()=>{lines[pi].splice(li,1);drawLines(pi);recalc();});
       row.appendChild(rm);
     }
-    const refresh=()=>{
-      const v=variantOf(pi,line);
-      const ok=!!(v&&v.inStock);
-      avail.textContent=ok?T.available:T.out;
-      avail.className=ok?'avail':'avail out';
-      qty.max=ok?v.maxSelectable:0;
-      qty.setAttribute('max',String(ok?v.maxSelectable:0));
-      if(!ok){line.qty=0;qty.value='0';}
-      else if(line.qty>v.maxSelectable){line.qty=v.maxSelectable;qty.value=String(line.qty);}
-    };
-    if(colorSel)colorSel.addEventListener('change',()=>{line.colorId=colorSel.value;refresh();recalc();});
-    sizeSel.addEventListener('change',()=>{line.size=sizeSel.value;refresh();recalc();});
+    // The page shows no stock or availability. Only the campaign rules limit the quantity; the server decides at submit.
+    colorIn.addEventListener('change',apply);
+    sizeIn.addEventListener('change',apply);
     qty.addEventListener('input',()=>{line.qty=Math.max(0,Math.floor(Number(qty.value))||0);recalc();});
     qty.addEventListener('change',()=>{line.qty=Math.max(0,Math.floor(Number(qty.value))||0);refresh();recalc();});
     list.appendChild(row);
     refresh();
   });
+}
+// ---------- product detail card (modal) ----------
+let dlgBg=null,dlgOpener=null;
+function closeDetail(){
+  if(!dlgBg)return;
+  const bg=dlgBg;dlgBg=null;
+  if(bg.parentNode)bg.parentNode.removeChild(bg);
+  document.body.classList.remove('noscroll');
+  if(dlgOpener&&dlgOpener.focus)dlgOpener.focus();
+  dlgOpener=null;
+}
+function openDetail(pi,opener){
+  closeDetail();
+  const p=state.products[pi],line=lines[pi][0];
+  dlgOpener=opener;
+  const idBase='d'+pi;
+  const close=h('button',{type:'button',class:'dclose','data-dclose':'1','aria-label':T.close,text:'\u00d7'});
+  close.addEventListener('click',closeDetail);
+  const dlg=h('div',{class:'dlg',role:'dialog','aria-modal':'true','aria-labelledby':'dlg-title',tabindex:'-1','data-dialog':pi});
+  const title=h('h2',{id:'dlg-title',text:p.name||''});
+  dlg.appendChild(close);dlg.appendChild(title);
+  dlg.appendChild(h('div',{class:'sku',text:T.sku(p.sku||'')}));
+  // gallery: the main picture follows the selected colour image when there is one
+  const pics=[p.image].concat(p.gallery||[]).filter((u,i,a)=>safeImg(u)&&a.indexOf(u)===i);
+  let current=null;
+  const main=h('img',{class:'dmain','data-dmain':'1',alt:p.name||'',width:'420',height:'420'});
+  const thumbs=h('div',{class:'dthumbs'});
+  const thumbBtns=[];
+  const showPic=(u)=>{current=u;if(u)main.setAttribute('src',u);thumbBtns.forEach(t=>t.b.setAttribute('aria-current',t.u===u?'true':'false'));};
+  const colorPic=(colorId)=>{const c=colorOf(p,colorId);return c&&safeImg(c.image)?c.image:null;};
+  const all=pics.slice();
+  (p.colors||[]).forEach(c=>{if(safeImg(c.image)&&all.indexOf(c.image)<0)all.push(c.image);});
+  if(all.length>1)all.forEach((u,i)=>{
+    const b=h('button',{type:'button','data-thumb':String(i),'aria-label':T.photo(p.name||'',i+1,all.length),'aria-current':'false'},h('img',{src:u,alt:'',loading:'lazy',width:'56',height:'56'}));
+    b.addEventListener('click',()=>showPic(u));thumbs.appendChild(b);thumbBtns.push({b,u});
+  });
+  const gal=h('div',{class:'dgal'});
+  if(all.length){gal.appendChild(main);if(all.length>1)gal.appendChild(thumbs);dlg.appendChild(gal);}
+  const initial=colorPic(line.colorId)||pics[0]||all[0]||null;
+  if(initial)showPic(initial);
+  // text sections: only the fields that exist
+  const sec=(label,child,key)=>{dlg.appendChild(h('div',{class:'dsec','data-sec':key},[h('h4',{text:label}),child]));};
+  if(p.description)sec(T.description,h('p',{text:p.description}),'description');
+  if((p.features||[]).length)sec(T.features,h('ul',null,p.features.map(f=>h('li',{text:f}))),'features');
+  if(p.materials)sec(T.materials,h('p',{text:p.materials}),'materials');
+  if(p.sizeChart&&safeImg(p.sizeChart))sec(T.sizeChart,h('a',{href:p.sizeChart,target:'_blank',rel:'noopener noreferrer',text:T.sizeChart}),'sizeChart');
+  // choices bound to the first line of this product
+  const qty=h('input',{type:'number','data-dqty':pi,id:'dq-'+pi,min:'0',inputmode:'numeric'});
+  qty.value=String(line.qty);
+  const refresh=()=>{const cap=maxPerLine(p);qty.max=cap;qty.setAttribute('max',String(cap));if(line.qty>cap){line.qty=cap;qty.value=String(cap);}};
+  let cg=null,sg;
+  const after=()=>{if(cg)cg.sync();sg.sync();const cp=colorPic(line.colorId);if(cp)showPic(cp);if((p.colors||[]).length)showHead(pi,line.colorId);refresh();drawLines(pi);recalc();};
+  if((p.colors||[]).length){
+    const nameEl=h('span',{class:'cname','data-dcname':pi});
+    cg=swatchGroup(p,()=>line.colorId,v=>{line.colorId=v;after();},idBase,nameEl);
+    dlg.appendChild(h('div',{class:'dsec opt'},[h('span',{class:'olab',text:T.colour},nameEl),cg.el]));
+  }
+  sg=pillGroup(p,()=>line.size,v=>{line.size=v;after();},idBase);
+  dlg.appendChild(h('div',{class:'dsec opt'},[h('span',{class:'olab',text:T.size}),sg.el]));
+  qty.addEventListener('change',()=>{line.qty=Math.max(0,Math.floor(Number(qty.value))||0);refresh();drawLines(pi);recalc();});
+  dlg.appendChild(h('div',{class:'dsec field qty'},[h('label',{for:'dq-'+pi,text:T.quantity}),qty,p.maxQty==null?null:h('div',{class:'hint',text:T.perPerson(Number(p.maxQty))})]));
+  const done=h('button',{type:'button',class:'btn','data-ddone':'1',text:T.done});
+  done.addEventListener('click',closeDetail);
+  dlg.appendChild(done);
+  refresh();
+  // keyboard: Esc closes, Tab stays inside the card
+  dlg.addEventListener('keydown',e=>{
+    if(e.key==='Escape'){if(e.preventDefault)e.preventDefault();closeDetail();return;}
+    if(e.key!=='Tab')return;
+    const f=dlg.querySelectorAll('button,a,input')
+      .filter(n=>n.tag!=='input'||n.getAttribute('type')!=='hidden').filter(n=>!n.disabled&&n.getAttribute('tabindex')!=='-1');
+    if(!f.length)return;
+    const first=f[0],last=f[f.length-1],cur=document.activeElement;
+    if(e.shiftKey&&(cur===first||!dlg.contains(cur))){if(e.preventDefault)e.preventDefault();last.focus();}
+    else if(!e.shiftKey&&(cur===last||!dlg.contains(cur))){if(e.preventDefault)e.preventDefault();first.focus();}
+  });
+  const bg=h('div',{class:'dlg-bg','data-dialog-bg':'1'},dlg);
+  bg.addEventListener('click',e=>{if(e.target===bg)closeDetail();});
+  dlgBg=bg;
+  document.body.appendChild(bg);
+  document.body.classList.add('noscroll');
+  close.focus();
 }
 // The lines the person typed, merged per variant, with the first problem (if any).
 function selectedItems(){
@@ -479,8 +677,8 @@ function selectedItems(){
       if(qty<1)return;
       const v=variantOf(pi,line);
       const label=p.name+(line.colorId?' / '+((p.colors||[]).find(c=>String(c.id)===line.colorId)||{}).name:'')+' / '+line.size;
-      if(!v||!v.inStock){problems.push({msg:T.lineOut(label),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
-      if(qty>v.maxSelectable){problems.push({msg:T.lineMax(label,v.maxSelectable),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
+      const cap=maxPerLine(p);
+      if(!v||qty>cap){problems.push({msg:T.lineMax(label,cap),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
       productTotal+=qty;
       const key=JSON.stringify([p.id,line.colorId,line.size]);
       const m=merged.get(key);
@@ -490,7 +688,7 @@ function selectedItems(){
   });
   const items=[...merged.values()];
   const total=items.reduce((n,i)=>n+i.qty,0);
-  const cap=state.portal&&state.portal.maxUnitsPerPerson;
+  const cap=unitCap();
   if(cap&&total>cap)problems.push({msg:T.totalMax(cap),at:'[data-qty="0-0"]'});
   return {items,problems,total};
 }
@@ -499,18 +697,126 @@ function recalc(){
   $('summaryText').textContent=total?T.summaryCount(total):T.summaryNone;
 }
 // ---------- steps ----------
+function nextLabel(){
+  const n=flow[step];
+  if(n==='stepVerify')return ticket?T.continueBtn:(codeSent?T.verifyCode:T.sendCode);
+  return n==='stepChoose'?T.next[0]:n==='stepDelivery'?T.next[1]:T.next[2];
+}
 function go(n){
   step=n;
-  ['stepChoose','stepDelivery','stepReview'].forEach((id,i)=>{$(id).classList.toggle('hidden',i!==n);const tab=$('stepTab'+i);tab.className=i===n?'on':(i<n?'done':'');});
-  $('submitBtn').textContent=T.next[n];
-  $('backBtn').textContent=T.back[n];
-  $('backBtn').classList.toggle('hidden',n===0);
-  if(n===0)recalc();
+  const name=flow[n];
+  SECTIONS.forEach(id=>$(id).classList.toggle('hidden',id!==name));
+  const labels=isPublic()?T.pubSteps:T.steps;
+  for(let i=0;i<4;i++){
+    const tab=$('stepTab'+i);
+    if(!tab)continue;
+    if(i>=flow.length){tab.className='hidden';continue;}
+    tab.textContent=labels[i];
+    tab.className=i===n?'on':(i<n?'done':'');
+  }
+  $('submitBtn').textContent=nextLabel();
+  $('backBtn').textContent=name==='stepReview'?T.back[2]:T.back[0];
+  $('backBtn').classList.toggle('hidden',n===0||(isPublic()&&n===1));
+  if(name==='stepVerify')$('summaryText').textContent=T.verifySummary;
+  else if(name==='stepChoose')recalc();
   else{const {total}=selectedItems();$('summaryText').textContent=T.summaryCount(total);}
-  if(n===2)drawReview();
+  if(name==='stepReview')drawReview();
+  showCaptcha();
   if(window.scrollTo)window.scrollTo({top:0,behavior:'smooth'});
 }
 $('backBtn').addEventListener('click',()=>{if(step>0)go(step-1);});
+// ---------- Public link: e-mail check ----------
+async function postJson(body){
+  const r=await fetch('/api/public/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok){
+    const wait=r.status===429&&r.headers&&r.headers.get&&Number(r.headers.get('Retry-After'));
+    const e=new Error(wait?T.tryAgainIn(Math.max(1,Math.ceil(wait/60))):(d.error||('HTTP '+r.status)));
+    e.code=d.code;e.status=r.status;
+    throw e;
+  }
+  return d;
+}
+function setupVerify(){
+  $('verifyIntro').textContent=T.verifyIntro;
+  $('hVerify').textContent=T.verifyTitle;
+  $('codeLabel').textContent=T.codeLabel;
+  $('resendBtn').textContent=T.resend;
+  $('changeEmailBtn').textContent=T.changeEmail;
+  $('resendBtn').addEventListener('click',()=>{if(!submitting)sendCode();});
+  $('changeEmailBtn').addEventListener('click',resetVerify);
+}
+function resetVerify(){
+  codeSent=false;ticket='';resendAt=0;clearTimeout(resendTimer);
+  $('vEmail').readOnly=false;$('vEmail').removeAttribute('readonly');
+  $('vCode').value='';setErr('vCode','');
+  $('row-vCode').classList.add('hidden');$('codeTools').classList.add('hidden');
+  $('verifyMsg').textContent='';
+  $('submitBtn').textContent=nextLabel();
+  showCaptcha();
+}
+function tickResend(){
+  const left=Math.ceil((resendAt-Date.now())/1000);
+  const b=$('resendBtn');
+  if(left>0){b.disabled=true;b.textContent=T.resendIn(left);resendTimer=setTimeout(tickResend,1000);}
+  else{b.disabled=false;b.textContent=T.resend;}
+}
+async function sendCode(){
+  const email=$('vEmail').value.trim(),name=$('vName').value.trim();
+  setErr('vName',name?'':T.required('Full name'));
+  setErr('vEmail',EMAIL_RE.test(email)?'':(email?T.emailInvalid:T.required('E-mail')));
+  if(!name||!EMAIL_RE.test(email)){const el=$(name?'vEmail':'vName');if(el&&el.focus)el.focus();toast(T.checkForm);return;}
+  if(!captchaToken){toast(T.verify);return;}
+  submitting=true;$('submitBtn').disabled=true;
+  try{
+    const d=await postJson({action:'sendCode',open:open_,email,captchaToken});
+    codeSent=true;
+    $('vEmail').readOnly=true;$('vEmail').setAttribute('readonly','');
+    $('row-vCode').classList.remove('hidden');$('codeTools').classList.remove('hidden');
+    $('verifyMsg').textContent=T.codeSent;
+    resendAt=Date.now()+Math.max(1,Number(d.resendAfter)||60)*1000;
+    clearTimeout(resendTimer);tickResend();
+    if($('vCode').focus)$('vCode').focus();
+  }catch(err){toast(err.message||T.couldNot);}
+  finally{resetCaptcha();submitting=false;$('submitBtn').disabled=false;$('submitBtn').textContent=nextLabel();}
+}
+async function checkCode(){
+  const email=$('vEmail').value.trim(),code=$('vCode').value.trim();
+  if(!/^\d{6}$/.test(code)){setErr('vCode',T.codeFormat);if($('vCode').focus)$('vCode').focus();return;}
+  setErr('vCode','');
+  submitting=true;$('submitBtn').disabled=true;
+  try{
+    const d=await postJson({action:'verifyCode',open:open_,email,code});
+    ticket=String(d.ticket||'');
+    $('fEmail').value=email;$('fEmail').readOnly=true;$('fEmail').setAttribute('readonly','');
+    $('emailHint').textContent=T.emailRead;
+    if(!$('fName').value)$('fName').value=$('vName').value.trim();
+    $('verifyMsg').textContent=T.verified;
+    $('codeTools').classList.add('hidden');
+    go(step+1);
+  }catch(err){setErr('vCode',err.message||T.couldNot);toast(err.message||T.couldNot);}
+  finally{submitting=false;$('submitBtn').disabled=false;$('submitBtn').textContent=nextLabel();}
+}
+// A two-click cancel button: the first click asks, the second sends. Only offered while the request waits for approval.
+function armCancel(btn,msg,trackToken,done){
+  let armed=false;
+  btn.textContent=T.cancelMy;
+  btn.classList.remove('hidden');
+  btn.addEventListener('click',async()=>{
+    if(!armed){armed=true;btn.textContent=T.cancelSure;return;}
+    btn.disabled=true;btn.textContent=T.cancelling;
+    try{
+      await postJson({action:'cancel',track:trackToken});
+      btn.classList.add('hidden');
+      msg.textContent=T.cancelledDone;
+      if(done)done();
+    }catch(err){
+      armed=false;btn.disabled=false;btn.textContent=T.cancelMy;
+      msg.textContent=err.message||T.couldNot;
+      if(err.status===409)btn.classList.add('hidden');
+    }
+  });
+}
 function setErr(id,msg){
   const row=$('row-'+id),el=$('err-'+id);
   if(el)el.textContent=msg||'';
@@ -528,12 +834,12 @@ function validateChoose(){
 const EMAIL_RE=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
 function validateDelivery(){
   const v=id=>$(id).value.trim();
-  const personal=isPersonal();
+  const locked=isPersonal()||isPublic();
   const country=$('fCountry').value;
   const rules=[
     ['fName',!v('fName'),T.required('Full name')],
-    ['fEmail',!personal&&!EMAIL_RE.test(v('fEmail')),v('fEmail')?T.emailInvalid:T.required('E-mail')],
-    ['fPhone',!personal&&!v('fPhone'),T.required('Phone')],
+    ['fEmail',!locked&&!EMAIL_RE.test(v('fEmail')),v('fEmail')?T.emailInvalid:T.required('E-mail')],
+    ['fPhone',!locked&&!v('fPhone'),T.required('Phone')],
     ['fCountry',!country,T.required('Country')],
     ['fState',NEEDS_STATE.includes(country)&&!v('fState'),T.required('State / province')],
     ['fAddress1',!v('fAddress1'),T.required('Street address')],
@@ -564,11 +870,18 @@ let submitting=false;
 $('redeemForm').addEventListener('submit',async e=>{
   e.preventDefault();
   if(submitting)return;              // a double click cannot start a second request
-  if(step===0){if(validateChoose())go(1);return;}
-  if(step===1){if(validateDelivery())go(2);return;}
+  const name=flow[step];
+  if(name==='stepVerify'){
+    if(ticket){go(step+1);return;}
+    if(codeSent)await checkCode();else await sendCode();
+    return;
+  }
+  if(name==='stepChoose'){if(validateChoose())go(step+1);return;}
+  if(name==='stepDelivery'){if(validateDelivery())go(step+1);return;}
   const {items,problems}=selectedItems();
-  if(problems.length||!items.length){go(0);validateChoose();return;}
-  if(!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast(T.verify);return;}
+  const chooseAt=flow.indexOf('stepChoose');
+  if(problems.length||!items.length){go(chooseAt);validateChoose();return;}
+  if(!isPublic()&&!$('captchaBox').classList.contains('hidden')&&!captchaToken){toast(T.verify);return;}
   submitting=true;
   const btn=$('submitBtn');btn.disabled=true;btn.textContent=T.submitting;
   try{
@@ -576,7 +889,8 @@ $('redeemForm').addEventListener('submit',async e=>{
     const r=await fetch('/api/public/redeem',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({
       ...param,
       idemKey:idemKey(),
-      captchaToken:captchaToken||undefined,
+      captchaToken:isPublic()?undefined:(captchaToken||undefined),
+      ticket:isPublic()?ticket:undefined,
       contact:{name:v('fName'),email:v('fEmail')},
       shipping:{name:v('fName'),email:v('fEmail'),phone:v('fPhone'),
         countryCode:$('fCountry').value,state:v('fState'),address1:v('fAddress1'),
@@ -586,7 +900,7 @@ $('redeemForm').addEventListener('submit',async e=>{
     const d=await r.json().catch(()=>({}));
     // 2xx and 409 are final answers: the key is spent. Network errors, 429 and 5xx keep it, so a retry replays.
     if(r.ok||r.status===409)clearIdemKey();
-    if(!r.ok)throw new Error(d.error||('HTTP '+r.status));
+    if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.code=d.code;throw e;}
     lastItems=items;
     $('content').classList.add('hidden');
     const waiting=d.approvalStatus==='PENDING';
@@ -597,10 +911,14 @@ $('redeemForm').addEventListener('submit',async e=>{
     lastItems.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
     $('receiptNote').textContent=T.receiptNote;
     if(d.trackToken){const a=$('receiptTrack');a.href='/redeem/?track='+encodeURIComponent(d.trackToken);a.classList.remove('hidden');}
+    if(isPublic()&&waiting&&d.trackToken)armCancel($('receiptCancel'),$('receiptMsg'),d.trackToken,()=>{$('receiptTitle').textContent=T.cancelledTitle;$('receiptText').textContent=T.cancelledDone;$('receiptNote').textContent='';});
     $('receipt').classList.remove('hidden');
     window.scrollTo({top:0,behavior:'smooth'});
-  }catch(err){toast(err.message||T.couldNot);resetCaptcha();}
-  finally{submitting=false;btn.disabled=false;btn.textContent=T.next[step];}
+  }catch(err){
+    toast(err.message||T.couldNot);resetCaptcha();
+    if(err.code==='TICKET_INVALID'){resetVerify();go(0);toast(T.ticketLost);}
+  }
+  finally{submitting=false;btn.disabled=false;btn.textContent=nextLabel();}
 });
 init();
 </script>

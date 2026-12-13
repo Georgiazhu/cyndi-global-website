@@ -4,13 +4,13 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   createPortal, listPortals, getPortal, setPortalItems,
-  importInvites, getInviteTokens, getPublicRedemption, submitRedemption,
+  importInvites, getInviteTokens, getPublicRedemption,
   listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, shippingCountries, updatePortal,
 } from '../functions/_lib/redemption.js';
 import { mutateDashboard, loadDashboard } from '../functions/_lib/dashboard.js';
 import { insertLegacyOrder, insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import { allowedNextStatuses } from '../functions/_lib/order-channels.js';
-import { fixture, addr, idem, makeChannel, stockOf } from './helpers/redemption-fixture.mjs';
+import { fixture, addr, idem, makeChannel, stockOf, submitRedemption } from './helpers/redemption-fixture.mjs';
 
 
 test('createPortal: only M3/M4 can be created, they start as DRAFT with a random open_token (no slug)', async () => {
@@ -91,9 +91,7 @@ test('M4 open portal: pending approval, SPU limit, atomic stock rollback on reje
   const view = await getPublicRedemption(db, { open });
   assert.equal(view.portal.title, 'Gift');
   const m = view.products[0].variants.find((v) => v.size === 'M');
-  assert.equal(m.inStock, true);
-  assert.equal(m.maxSelectable, 2, 'the configured limit, not the stock');
-  assert.ok(!('available' in m) && !('orderableMax' in m), 'no stock numbers');
+  assert.deepEqual(Object.keys(m).sort(), ['colorHex', 'colorId', 'colorName', 'size'], 'no stock or availability field');
 
   // SPU limit: three units across two sizes exceed max 2 for the same product.
   await assert.rejects(() => submitRedemption(db, {}, {
@@ -274,4 +272,19 @@ test('the dashboard no longer nets stock from orders (stock has its own endpoint
   assert.equal(po.length, 1);
   assert.equal(req.length, 1);
   assert.equal(Object.hasOwn(dash, 'inventory'), false, 'no stock view is built from the order rows any more');
+});
+
+test('list payload: progress counts for the campaign cards come with the list query', async () => {
+  const { db, customer } = await fixture();
+  const { portalId, invites } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', name: 'Cards', items: [{ productId: 'p1', maxQty: 1 }] });
+  await db.prepare("UPDATE redemption_invites SET email_status = 'SENT' WHERE id = ?1").bind(invites[0].id).run();
+  await db.prepare("UPDATE redemption_invites SET email_status = 'FAILED' WHERE id = ?1").bind(invites[1].id).run();
+  const p = (await listPortals(db, customer)).find((x) => x.id === portalId);
+  assert.equal(p.inviteCount, 2);
+  assert.equal(p.sentCount, 1);
+  assert.equal(p.failedCount, 1);
+  assert.equal(p.requestCount, 0);
+  assert.equal(p.withCyndiCount, 0);
+  assert.equal(p.shippedCount, 0);
+  assert.equal(p.unitsUsed, 0);
 });

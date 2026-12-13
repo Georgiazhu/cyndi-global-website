@@ -31,11 +31,14 @@ import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { auditClientIdForCustomer, auditStatement, auditWrite } from './audit.js';
 import {
   INVITE_TOKEN_RE, OPEN_TOKEN_RE, THROTTLE_LIMITS, TRACK_TOKEN_RE, IDEM_KEY_RE,
-  throttleHit, turnstileConfigured, verifyTurnstile,
+  throttleHit, turnstileConfigured,
 } from './public-guard.js';
 import {
-  REMIND_AFTER_MS, REMIND_ELIGIBLE_SQL, REMIND_MAX, notifyClientPending, notifyOrder, runAfterResponse,
+  PRESET_REASONS, REMIND_AFTER_MS, REMIND_ELIGIBLE_SQL, REMIND_MAX, isPresetReason, notifyClientPending, notifyClientRequest, notifyOrder,
+  runAfterResponse, sendDueReminders,
 } from './redemption-mail.js';
+import { checkTicket, normaliseEmailKey, sendCode, ticketStatements, verifyCode } from './redemption-verify.js';
+export { PRESET_REASONS, normaliseEmailKey };
 
 export const PORTAL_TYPES = ['BULK_SHIPMENT', 'REWARDS_STORE', 'PERSONAL_LINK', 'OPEN_PORTAL'];
 // Only these two can be created for now (M1/M2 shells closed; workflow-redesign §16 S0a).
@@ -66,8 +69,20 @@ export const PROBLEMS_SHOWN = 50;
 export const PEOPLE_PAGE_DEFAULT = 100;
 export const PEOPLE_PAGE_MAX = 500;
 // The words the client sees for a person (the four order words, plus two for people who have not submitted).
-export const PERSON_WORDS = ['Not sent', 'Waiting for person', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'];
+export const PERSON_WORDS = ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'];
 export const CLIENT_ADMIN_LABEL = 'Cyndi Global (admin)';
+// Public link (owner answers): the creator chooses the hold time (3, 7 or 14 days) and the units one request may hold (1 to 100).
+export const HOLD_DAYS_CHOICES = [3, 7, 14];
+export const HOLD_DAYS_DEFAULT = 7;
+export const UNITS_PER_ORDER_DEFAULT = 5;
+export const UNITS_PER_ORDER_MAX = 100;
+export const MAX_TOTAL_UNITS_LIMIT = 1000000;
+export const BULK_REVIEW_MAX = 10;
+export const REQUESTER_LABEL = 'Requester';
+export const REQUESTER_CANCEL_NOTE = 'Cancelled by the requester';
+export const EXPIRED_LABEL = 'System (expired)';
+// Countries whose address needs a postal code (the same list as the recipient page).
+const NEEDS_POSTAL = new Set(['US', 'CA', 'GB', 'AU', 'DE', 'FR', 'NL', 'ES', 'IT', 'JP']);
 
 const now = () => new Date().toISOString();
 const day = (v) => String(v || '').slice(0, 10);
@@ -247,6 +262,16 @@ function parseInviteNote(v) {
   if (LINK_IN_TEXT_RE.test(s)) throw err('The message cannot contain links', 400);
   return s;
 }
+export const SIGNOFF_MAX = 80;
+// The campaign's e-mail sign-off: one line of plain text. Control characters are removed, links are refused. Empty = none.
+function parseSignoff(v) {
+  if (v === null || v === undefined) return null;
+  const s = String(v).replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (s.length > SIGNOFF_MAX) throw err(`The e-mail sign-off can have at most ${SIGNOFF_MAX} characters`, 400);
+  if (LINK_IN_TEXT_RE.test(s) || /mailto:|\bwww\b/i.test(s)) throw err('The e-mail sign-off cannot contain links', 400);
+  return s;
+}
 function parseMaxUnits(v) {
   if (v === null || v === '' || v === undefined) return null;
   const n = Number(v);
@@ -255,6 +280,35 @@ function parseMaxUnits(v) {
   }
   return n;
 }
+
+function parseHoldDays(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!HOLD_DAYS_CHOICES.includes(n)) throw err('The hold time must be 3, 7 or 14 days', 400);
+  return n * 24;
+}
+function parseUnitsPerOrder(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > UNITS_PER_ORDER_MAX) throw err(`Items per order must be a whole number from 1 to ${UNITS_PER_ORDER_MAX}`, 400);
+  return n;
+}
+function parseMaxTotalUnits(v) {
+  if (v === null || v === undefined || v === '') return null;
+  const n = Number(v);
+  if (!Number.isInteger(n) || n < 1 || n > MAX_TOTAL_UNITS_LIMIT) throw err(`Total units must be a whole number from 1 to ${MAX_TOTAL_UNITS_LIMIT}`, 400);
+  return n;
+}
+const parseSwitch = (v) => (v === false || v === 0 || v === '0' ? 0 : 1);
+// Hours a waiting request of this campaign holds its stock. Public link: the creator's choice; old rows keep REDEEM_PENDING_DAYS.
+const holdHoursOf = (portal, env) => {
+  if (portal?.type !== 'OPEN_PORTAL') return pendingDays(env) * 24;
+  const h = int(portal.hold_hours, 0);
+  if (h > 0) return Math.min(h, 336);
+  return env?.REDEEM_PENDING_DAYS ? Math.min(pendingDays(env), 14) * 24 : HOLD_DAYS_DEFAULT * 24;
+};
+// The units one Public-link request may hold in total (the stored per-person column is reused for it).
+const unitsPerOrderOf = (portal) => (portal?.max_units_per_person == null ? UNITS_PER_ORDER_DEFAULT : int(portal.max_units_per_person, UNITS_PER_ORDER_DEFAULT));
 
 function portalCountries(portal) {
   const list = arrayOf(parseJson(portal?.countries_json, null)).map((c) => String(c).toUpperCase());
@@ -281,13 +335,18 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     updated: day(r.updated_at),
     requiresApproval: approvalRequired(r),
     approvalLocked: r.type === 'OPEN_PORTAL',
-    captchaRequired: int(r.captcha_required, 0) === 1,
+    captchaRequired: r.type === 'OPEN_PORTAL' || int(r.captcha_required, 0) === 1,
     maxTotalOrders: r.max_total_orders == null ? null : int(r.max_total_orders, 0),
     endsAt: r.ends_at || null,
     endsOn: r.ends_at ? day(r.ends_at) : '',
     ended: portalEnded(r),
     inviteNote: r.invite_note || '',
+    signoff: r.signoff || '',
     maxUnitsPerPerson: r.max_units_per_person == null ? null : int(r.max_units_per_person, 0),
+    ...(r.type === 'OPEN_PORTAL' ? {
+      maxUnitsPerOrder: unitsPerOrderOf(r), maxTotalUnits: r.max_total_units == null ? null : int(r.max_total_units, 0),
+      holdDays: Math.round(holdHoursOf(r, {}) / 24), notifyOnRequest: int(r.notify_on_request, 1) !== 0,
+    } : {}),
     countries: portalCountries(r),
     openToken: withToken && r.type === 'OPEN_PORTAL' ? (r.open_token || '') : undefined,
     openLink: withToken && r.type === 'OPEN_PORTAL' && r.open_token ? `/redeem/?open=${r.open_token}` : undefined,
@@ -296,6 +355,13 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     pendingCount: int(counts.pending_count, 0),
     testOrderCount: int(counts.test_order_count, 0),
     liveOrderCount: int(counts.live_order_count, 0),
+    // Progress numbers for the campaign cards (test orders are not counted).
+    sentCount: int(counts.sent_count, 0),
+    failedCount: int(counts.failed_count, 0),
+    requestCount: int(counts.request_count, 0),
+    withCyndiCount: int(counts.with_cyndi_count, 0),
+    shippedCount: int(counts.shipped_count, 0),
+    unitsUsed: int(counts.units_used, 0),
   };
 }
 
@@ -304,7 +370,15 @@ const COUNT_COLUMNS = `
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_redeemed = 1) AS redeemed_count,
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.approval_status = 'PENDING') AS pending_count,
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 1) AS test_order_count,
-      (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = p.id AND c.counts = 1) AS live_order_count`;
+      (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = p.id AND c.counts = 1) AS live_order_count,
+      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.email_status = 'SENT') AS sent_count,
+      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'FAILED') AS failed_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0) AS request_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+        AND COALESCE(o.status, '') NOT IN ('cancelled', 'shipped', 'in_transit', 'delivered')) AS with_cyndi_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+        AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')) AS shipped_count,
+      (SELECT COALESCE(SUM(o.item_count), 0) FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no WHERE c.portal_id = p.id AND c.counts = 1 AND o.is_test = 0) AS units_used`;
 
 // Client tier (P2): a caller that carries customer.clientId (taken from its client_users row by the endpoint) is
 // scoped to its company: redemption_portals.client_id, so every member sees the channels of every colleague and a
@@ -366,12 +440,17 @@ export async function createPortal(db, customer, data, actor) {
   const requiresApproval = type === 'OPEN_PORTAL' ? 1 : (data?.requiresApproval === true || data?.requiresApproval === 1 ? 1 : 0);
   const countries = parseCountriesInput(data?.countries === undefined ? null : data.countries);
   const maxTotal = parseMaxTotal(data?.maxTotalOrders);
-  // Campaign settings exist for Personal links only; an open link ignores them.
+  // Deadline and message exist for both links. Total items per person is a Personal links setting; the Public link has its own
+  // limits: items per order (stored in the same column), total units, hold time and the "e-mail me" switch.
   const personal = type === 'PERSONAL_LINK';
-  const endsAt = personal ? endOfDayUtc(data?.endsAt) : null;
+  const endsAt = endOfDayUtc(data?.endsAt);
   if (endsAt && Date.parse(endsAt) < Date.now()) throw err('The deadline cannot be in the past', 400);
-  const inviteNote = personal ? parseInviteNote(data?.inviteNote) : null;
-  const maxUnits = personal ? parseMaxUnits(data?.maxUnitsPerPerson) : null;
+  const inviteNote = parseInviteNote(data?.inviteNote);
+  const signoff = parseSignoff(data?.signoff);
+  const maxUnits = personal ? parseMaxUnits(data?.maxUnitsPerPerson) : (parseUnitsPerOrder(data?.maxUnitsPerOrder) ?? UNITS_PER_ORDER_DEFAULT);
+  const maxTotalUnits = personal ? null : parseMaxTotalUnits(data?.maxTotalUnits);
+  const holdHours = personal ? null : (parseHoldDays(data?.holdDays) ?? HOLD_DAYS_DEFAULT * 24);
+  const notifyOnRequest = personal ? 1 : parseSwitch(data?.notifyOnRequest);
   const id = randomId('PT-');
   const ts = now();
   const openToken = type === 'OPEN_PORTAL' ? newOpenToken() : null;
@@ -379,28 +458,39 @@ export async function createPortal(db, customer, data, actor) {
   const scoped = customer?.clientId != null;
   await db.prepare(`INSERT INTO redemption_portals
     (id,customer_id,name,type,slug,status,custom_title,custom_description,created_by,created_at,updated_at,
-     requires_approval,open_token,countries_json,max_total_orders,captcha_required,ends_at,invite_note,max_units_per_person${scoped ? ',client_id' : ''})
-    VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,0,?13,?14,?15${scoped ? ',?16' : ''})`).bind(
+     requires_approval,open_token,countries_json,max_total_orders,captcha_required,ends_at,invite_note,max_units_per_person,
+     max_total_units,hold_hours,notify_on_request,signoff${scoped ? ',client_id' : ''})
+    VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,?17,?13,?14,?15,?18,?19,?20,?21${scoped ? ',?16' : ''})`).bind(
     id, customerId, name, type,
     text(data?.customTitle, 200) || name,
     text(data?.customDescription, 1000),
     actor || customer?.email || 'client', ts,
     requiresApproval, openToken, countries ? JSON.stringify(countries) : null, maxTotal, endsAt, inviteNote, maxUnits,
-    ...(scoped ? [Number(customer.clientId)] : [])
+    scoped ? Number(customer.clientId) : null, type === 'OPEN_PORTAL' ? 1 : 0, maxTotalUnits, holdHours, notifyOnRequest, signoff
   ).run();
 
   const items = Array.isArray(data?.items) ? data.items : [];
   if (items.length) await setPortalItems(db, customer, id, items, actor);
   await portalAudit(db, customer, { id }, 'channel.create', null,
     { type, requiresApproval: !!requiresApproval, maxTotalOrders: maxTotal, countries: countries?.length || 0,
-      deadline: !!endsAt, note: !!inviteNote, maxUnitsPerPerson: maxUnits });
+      deadline: !!endsAt, note: !!inviteNote, signoff: !!signoff, maxUnitsPerPerson: maxUnits,
+      ...(personal ? {} : { maxTotalUnits, holdDays: holdHours / 24, notifyOnRequest: !!notifyOnRequest }) });
 
   return { ok: true, portalId: id, type, status: 'DRAFT', openToken: openToken || undefined, openLink: openToken ? `/redeem/?open=${openToken}` : undefined };
 }
 
-export async function listPortals(db, customer) {
+// Lazy expiry for a screen load (no scheduler exists). Needs ctx.env so the requester notice can go out; without it nothing runs.
+async function lazyExpiry(db, ctx, scope) {
+  if (!ctx?.env) return;
+  try {
+    await expirePending(db, ctx.env, { limit: 25, baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl, waitUntil: ctx.waitUntil, ...scope });
+  } catch (e) { console.error('screen expiry:', String(e?.message || e).slice(0, 120)); }
+}
+
+export async function listPortals(db, customer, ctx = {}) {
   await ensureRedemptionSchema(db);
   const scoped = customer?.clientId != null;
+  await lazyExpiry(db, ctx, scoped ? { clientId: Number(customer.clientId) } : { customerId: String(customer?.id ?? '') });
   const res = await db.prepare(`
     SELECT p.*, ${COUNT_COLUMNS}
     FROM redemption_portals p WHERE p.${scoped ? 'client_id' : 'customer_id'} = ?1 ORDER BY p.created_at DESC`)
@@ -410,9 +500,10 @@ export async function listPortals(db, customer) {
   return out;
 }
 
-export async function getPortal(db, customer, portalId) {
+export async function getPortal(db, customer, portalId, ctx = {}) {
   await ensureRedemptionSchema(db);
   const r = await withOpenToken(db, await ownedPortal(db, customer, portalId));
+  await lazyExpiry(db, ctx, { portalId: r.id });
   const counts = await db.prepare(`SELECT ${COUNT_COLUMNS} FROM redemption_portals p WHERE p.id = ?1`).bind(r.id).first();
   const items = await db.prepare(
     'SELECT product_id, max_qty_per_order, sort_order FROM redemption_portal_items WHERE portal_id = ?1 ORDER BY sort_order ASC'
@@ -496,7 +587,7 @@ async function changePortalStatus(db, customer, current, to, actor, env) {
       throw err('Some products have no stock record yet. Ask Cyndi to add stock rows for them first.', 409,
         { code: 'MISSING_STOCK_ROWS', details: stock.missing.slice(0, 20) });
     }
-    if (from === 'DRAFT' && current.type === 'OPEN_PORTAL') {
+    if ((from === 'DRAFT' || from === 'TEST') && current.type === 'OPEN_PORTAL') {
       if (!turnstileConfigured(env)) {
         throw err('The captcha keys are not configured yet, so this open link cannot go live.', 409, { code: 'CAPTCHA_NOT_CONFIGURED' });
       }
@@ -554,20 +645,40 @@ export async function updatePortal(db, customer, portalId, data, actor, env = {}
     const m = parseMaxTotal(data.maxTotalOrders);
     sets.push('max_total_orders=?'); binds.push(m); audited.maxTotalOrders = m;
   }
-  if (current.type === 'PERSONAL_LINK') {
-    if (data?.endsAt !== undefined) {
-      const ends = endOfDayUtc(data.endsAt);
-      // Re-saving the stored day is always fine; a new day must not be in the past.
-      if (ends && ends !== current.ends_at && Date.parse(ends) < Date.now()) throw err('The deadline cannot be in the past', 400);
-      sets.push('ends_at=?'); binds.push(ends); audited.deadline = !!ends;
+  if (data?.endsAt !== undefined) {
+    const ends = endOfDayUtc(data.endsAt);
+    // Re-saving the stored day is always fine; a new day must not be in the past.
+    if (ends && ends !== current.ends_at && Date.parse(ends) < Date.now()) throw err('The deadline cannot be in the past', 400);
+    sets.push('ends_at=?'); binds.push(ends); audited.deadline = !!ends;
+  }
+  if (data?.inviteNote !== undefined) {
+    const note = parseInviteNote(data.inviteNote);
+    sets.push('invite_note=?'); binds.push(note); audited.note = !!note;
+  }
+  if (data?.signoff !== undefined) {
+    const so = parseSignoff(data.signoff);
+    sets.push('signoff=?'); binds.push(so); audited.signoff = !!so;
+  }
+  if (current.type === 'PERSONAL_LINK' && data?.maxUnitsPerPerson !== undefined) {
+    const m = parseMaxUnits(data.maxUnitsPerPerson);
+    sets.push('max_units_per_person=?'); binds.push(m); audited.maxUnitsPerPerson = m;
+  }
+  if (current.type === 'OPEN_PORTAL') {
+    if (data?.maxUnitsPerOrder !== undefined) {
+      const m = parseUnitsPerOrder(data.maxUnitsPerOrder) ?? UNITS_PER_ORDER_DEFAULT;
+      sets.push('max_units_per_person=?'); binds.push(m); audited.maxUnitsPerOrder = m;
     }
-    if (data?.inviteNote !== undefined) {
-      const note = parseInviteNote(data.inviteNote);
-      sets.push('invite_note=?'); binds.push(note); audited.note = !!note;
+    if (data?.maxTotalUnits !== undefined) {
+      const m = parseMaxTotalUnits(data.maxTotalUnits);
+      sets.push('max_total_units=?'); binds.push(m); audited.maxTotalUnits = m;
     }
-    if (data?.maxUnitsPerPerson !== undefined) {
-      const m = parseMaxUnits(data.maxUnitsPerPerson);
-      sets.push('max_units_per_person=?'); binds.push(m); audited.maxUnitsPerPerson = m;
+    if (data?.holdDays !== undefined) {
+      const h = parseHoldDays(data.holdDays) ?? HOLD_DAYS_DEFAULT * 24;
+      sets.push('hold_hours=?'); binds.push(h); audited.holdDays = h / 24;
+    }
+    if (data?.notifyOnRequest !== undefined) {
+      const v = parseSwitch(data.notifyOnRequest);
+      sets.push('notify_on_request=?'); binds.push(v); audited.notifyOnRequest = !!v;
     }
   }
   if (sets.length) {
@@ -725,7 +836,7 @@ export async function importInvites(db, customer, portalId, invites, actor, dedu
   const list = Array.isArray(invites) ? invites : [];
   if (!list.length) throw err('No recipients provided', 400);
   if (list.length > MAX_PEOPLE_PER_IMPORT) {
-    throw err(`A paste or file can hold at most ${MAX_PEOPLE_PER_IMPORT} people. Split it into smaller parts.`, 400, { code: 'IMPORT_TOO_LARGE' });
+    throw err(`A paste or file can hold at most ${MAX_PEOPLE_PER_IMPORT} recipients. Split it into smaller parts.`, 400, { code: 'IMPORT_TOO_LARGE' });
   }
   const dryRun = options?.dryRun === true;
   const isTest = normStatus(portal.status) === 'TEST' ? 1 : 0;
@@ -733,7 +844,7 @@ export async function importInvites(db, customer, portalId, invites, actor, dedu
   const existing = new Set(rows.map((r) => normEmail(r.recipient_email)));
   const checked = checkPeople(list, existing, dedupe);
   if (rows.length + checked.ready.length > MAX_PEOPLE_PER_CAMPAIGN) {
-    throw err(`A campaign can hold ${MAX_PEOPLE_PER_CAMPAIGN} people. This one has ${rows.length} and you are adding ${checked.ready.length}.`, 409,
+    throw err(`A campaign can hold ${MAX_PEOPLE_PER_CAMPAIGN} recipients. This one has ${rows.length} and you are adding ${checked.ready.length}.`, 409,
       { code: 'PEOPLE_LIMIT' });
   }
   const summary = {
@@ -764,7 +875,7 @@ const PERSON_WORD_SQL = `CASE
     WHEN i.revoked_at IS NOT NULL THEN 'Closed'
     WHEN ?2 = 1 THEN 'Closed'
     WHEN i.email_status IN ('PENDING', 'FAILED') THEN 'Not sent'
-    ELSE 'Waiting for person' END`;
+    ELSE 'Waiting for recipient' END`;
 const SHIP_SELECT_ON = `,
     (SELECT s.carrier FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS carrier,
     (SELECT s.tracking_no FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS tracking_no,
@@ -790,20 +901,28 @@ function shapePerson(r, ended) {
     revokedAt: r.revoked_at || null, firstOpenedAt: r.first_opened_at || null, isTest: int(r.is_test, 0) === 1,
     redeemed: Number(r.is_redeemed) === 1, redeemedAt: r.redeemed_at, orderId: r.order_id || '',
     order: r.order_id && r.o_status != null ? {
-      orderNo: r.order_id, status: r.o_status, approvalStatus: r.o_approval || '', units: int(r.o_units, 0),
+      orderNo: r.order_id, status: r.o_status, approvalStatus: r.o_approval || '', units: int(r.o_units, 0), country: r.o_country || '', city: r.o_city || '',
       carrier: r.carrier || '', trackingNo: r.tracking_no || '', trackingUrl: httpUrlOnly(r.tracking_url),
     } : null,
     created: day(r.created_at),
   };
 }
-async function peopleRows(db, portal, { limit, offset, q = '', all = false }) {
+// Filter chips of the Recipients table. Words are fixed literals (never user text).
+const FILTER_SQL = {
+  notsent: ` AND ${PERSON_WORD_SQL} = 'Not sent'`,
+  notordered: ` AND ${PERSON_WORD_SQL} IN ('Not sent', 'Waiting for recipient')`,
+  needs: ` AND ${PERSON_WORD_SQL} = 'Action needed'`,
+  ordered: ' AND i.is_redeemed = 1',
+};
+const filterSql = (f) => FILTER_SQL[String(f || '')] || '';
+async function peopleRows(db, portal, { limit, offset, q = '', all = false, filter = '' }) {
   const ended = portalEnded(portal) ? 1 : 0;
   const needle = text(q, 40).toLowerCase();
   const build = (ship) => `SELECT i.id, i.recipient_name, i.recipient_email, i.email_status, i.email_sent_at, i.email_error, i.send_count,
       i.remind_count, i.reminded_at, i.revoked_at, i.first_opened_at, i.is_test, i.is_redeemed, i.redeemed_at, i.order_id, i.created_at,
-      o.status AS o_status, o.approval_status AS o_approval, o.item_count AS o_units, ${PERSON_WORD_SQL} AS word${ship}
+      o.status AS o_status, o.approval_status AS o_approval, o.item_count AS o_units, o.shipping_country_code AS o_country, o.shipping_city AS o_city, ${PERSON_WORD_SQL} AS word${ship}
     FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id
-    WHERE i.portal_id = ?1${needle ? " AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)" : ''}
+    WHERE i.portal_id = ?1${needle ? " AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)" : ''}${filterSql(filter)}
     ORDER BY i.rowid ASC${all ? '' : ` LIMIT ${limit} OFFSET ${offset}`}`;
   const binds = needle ? [portal.id, ended, needle] : [portal.id, ended];
   let res;
@@ -815,16 +934,17 @@ async function peopleRows(db, portal, { limit, offset, q = '', all = false }) {
 }
 
 /** One page of people (default 100, at most 500) with the total, so nobody is cut off silently. */
-export async function listInvitesPage(db, customer, portalId, { limit = PEOPLE_PAGE_DEFAULT, offset = 0, q = '' } = {}) {
+export async function listInvitesPage(db, customer, portalId, { limit = PEOPLE_PAGE_DEFAULT, offset = 0, q = '', filter = '' } = {}) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   const lim = Math.min(PEOPLE_PAGE_MAX, Math.max(1, int(limit, PEOPLE_PAGE_DEFAULT)));
   const off = Math.max(0, int(offset, 0));
   const needle = text(q, 40).toLowerCase();
-  const total = int((await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1${needle
-    ? ' AND (instr(lower(i.recipient_name), ?2) > 0 OR instr(i.email_norm, ?2) > 0)' : ''}`)
-    .bind(...(needle ? [portal.id, needle] : [portal.id])).first())?.n, 0);
-  return { invites: await peopleRows(db, portal, { limit: lim, offset: off, q }), total, limit: lim, offset: off };
+  const ended = portalEnded(portal) ? 1 : 0;
+  const total = int((await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id WHERE i.portal_id = ?1 AND ?2 IN (0, 1)${needle
+    ? ' AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)' : ''}${filterSql(filter)}`)
+    .bind(...(needle ? [portal.id, ended, needle] : [portal.id, ended])).first())?.n, 0);
+  return { invites: await peopleRows(db, portal, { limit: lim, offset: off, q, filter }), total, limit: lim, offset: off };
 }
 
 /** Every person of the campaign (at most 2000), for the callers that need the whole list. */
@@ -839,15 +959,17 @@ export async function peopleSummary(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   const ended = portalEnded(portal) ? 1 : 0;
-  const res = await db.prepare(`SELECT ${PERSON_WORD_SQL} AS word, COUNT(*) AS n
+  const res = await db.prepare(`SELECT ${PERSON_WORD_SQL} AS word, COUNT(*) AS n, SUM(CASE WHEN i.is_redeemed = 1 THEN 1 ELSE 0 END) AS ord
     FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id WHERE i.portal_id = ?1 GROUP BY word`).bind(portal.id, ended).all();
   const by = Object.fromEntries((res.results || []).map((r) => [r.word, int(r.n, 0)]));
+  const ordered = (res.results || []).reduce((a, r) => a + int(r.ord, 0), 0);
   const remind = await db.prepare(`SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1 AND ${REMIND_ELIGIBLE_SQL}`)
     .bind(portal.id, new Date(Date.now() - REMIND_AFTER_MS).toISOString(), REMIND_MAX).first().catch(() => null);
   return {
     people: Object.values(by).reduce((a, b) => a + b, 0),
-    notSent: by['Not sent'] || 0, waiting: by['Waiting for person'] || 0, actionNeeded: by['Action needed'] || 0,
+    notSent: by['Not sent'] || 0, waiting: by['Waiting for recipient'] || 0, actionNeeded: by['Action needed'] || 0,
     pendingCyndi: by['Pending Cyndi'] || 0, completed: by.Completed || 0, closed: by.Closed || 0,
+    ordered, notOrdered: (by['Not sent'] || 0) + (by['Waiting for recipient'] || 0),
     canRemind: ended ? 0 : int(remind?.n, 0),
   };
 }
@@ -862,7 +984,7 @@ export async function exportInvitesCsv(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   const people = await peopleRows(db, portal, { all: true });
-  const head = ['Name', 'E-mail', 'Link', 'Sent', 'Redeemed', 'Order', 'Status', 'Units', 'Carrier', 'Tracking number', 'Tracking link'];
+  const head = ['Name', 'E-mail', 'Link', 'Sent', 'Ordered', 'Order', 'Status', 'Units', 'Carrier', 'Tracking number', 'Tracking link'];
   const lines = [head.map(csvCell).join(',')];
   for (const p of people) {
     lines.push([p.name, p.email, p.linkState, p.emailSentAt ? day(p.emailSentAt) : '', p.redeemedAt ? day(p.redeemedAt) : '',
@@ -932,6 +1054,8 @@ export async function closeCampaign(db, customer, portalId, { alsoRejectPending 
   await ensureRedemptionSchema(db);
   const current = await ownedPortal(db, customer, portalId);
   if (normStatus(current.status) !== 'CLOSED') await changePortalStatus(db, customer, current, 'CLOSED', actor, env);
+  // A closed Public link keeps its waiting requests: the client can still review them and they expire normally.
+  if (current.type === 'OPEN_PORTAL') alsoRejectPending = false;
   let rejected = 0, remaining = 0;
   if (alsoRejectPending) {
     const rows = (await db.prepare(`SELECT order_no FROM orders WHERE portal_id = ?1 AND approval_status = 'PENDING'
@@ -981,49 +1105,53 @@ export async function getInviteTokens(db, customer, portalId) {
 
 async function portalItems(db, portalId) {
   // Hidden products are never offered. A database that has no `hidden` column yet has nothing hidden.
-  const sql = (hiddenFilter) => `
-    SELECT p.id, p.sku, p.name, p.image, p.colors_json, p.sizes_json,
+  // The customer-facing detail columns are optional: an older database without them still lists the products.
+  const sql = (extra, hiddenFilter) => `
+    SELECT p.id, p.sku, p.name, p.image, p.colors_json, p.sizes_json${extra},
            i.max_qty_per_order, i.sort_order
     FROM redemption_portal_items i JOIN showcase_products p ON p.id = i.product_id
     WHERE i.portal_id = ?1${hiddenFilter} ORDER BY i.sort_order ASC`;
-  let res;
-  try {
-    res = await db.prepare(sql(' AND COALESCE(p.hidden, 0) = 0')).bind(portalId).all();
-  } catch (e) {
-    if (!/no such column/i.test(e?.message || '')) throw e;
-    res = await db.prepare(sql('')).bind(portalId).all();
+  const DETAIL = ', p.description, p.features_json, p.materials, p.gallery_json, p.size_chart';
+  for (const [extra, hidden] of [[DETAIL, ' AND COALESCE(p.hidden, 0) = 0'], [DETAIL, ''], ['', ' AND COALESCE(p.hidden, 0) = 0'], ['', '']]) {
+    try {
+      return (await db.prepare(sql(extra, hidden)).bind(portalId).all()).results || [];
+    } catch (e) {
+      if (!/no such column/i.test(e?.message || '')) throw e;
+    }
   }
-  return res.results || [];
+  return [];
 }
 
-const ORDERABLE_CAP = 100;
 
-// No prices, no stock numbers: a variant is in stock or not, plus the configured most the person may pick.
-function publicProduct(r, stockRows) {
+// The recipient page (personal and open links) gets no stock information at all: every variant is listed as selectable and the
+// server decides at submit.
+// Only what a recipient may see about a product. Every value is cut to size and every URL must be http(s) or a same-origin path.
+const safeUrl = (u) => {
+  const v = typeof u === 'string' ? u.trim() : '';
+  return v.length <= 1000 && (/^https?:\/\/[^\s]+$/i.test(v) || /^\/(?!\/)[^\s]*$/.test(v)) ? v : '';
+};
+const cutText = (v, max) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '');
+const safeHex = (v) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v.trim()) ? v.trim() : '');
+function publicProduct(r) {
   const colors = arrayOf(parseJson(r.colors_json, []));
   const sizes = arrayOf(parseJson(r.sizes_json, [])).filter((s) => typeof s === 'string');
-  const byVariant = new Map();
-  for (const s of stockRows) if (s.product_id === r.id) byVariant.set(JSON.stringify([s.color_id, s.size]), s);
   const maxQty = r.max_qty_per_order === null || r.max_qty_per_order === undefined ? null : int(r.max_qty_per_order, 1);
   const variants = [];
   for (const c of colors.length ? colors : [null]) {
     const colorId = c && typeof c.id === 'string' ? c.id : '';
     for (const size of sizes.length ? sizes : ['']) {
-      const row = byVariant.get(JSON.stringify([colorId, size]));
-      const available = row ? int(row.available, 0) : 0; // a variant without a stock row cannot be ordered
-      variants.push({
-        colorId, colorName: c?.name || '', colorHex: c?.hex || '',
-        size: size || 'OS',
-        inStock: available > 0,
-        // The configured limit only. The real stock is never sent; the server decides at submit.
-        maxSelectable: available > 0 ? Math.min(maxQty ?? ORDERABLE_CAP, ORDERABLE_CAP) : 0,
-      });
+      variants.push({ colorId, colorName: c?.name || '', colorHex: safeHex(c?.hex), size: size || 'OS' });
     }
   }
   return {
     id: String(r.id), sku: r.sku || String(r.id), name: r.name || 'Product',
-    image: r.image || '',
-    colors: colors.filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id || ''), name: c.name || '', hex: c.hex || '' })),
+    image: safeUrl(r.image),
+    gallery: arrayOf(parseJson(r.gallery_json, [])).map(safeUrl).filter(Boolean).slice(0, 8),
+    description: cutText(r.description, 2000),
+    features: arrayOf(parseJson(r.features_json, [])).map((f) => cutText(f, 200)).filter(Boolean).slice(0, 12),
+    materials: cutText(r.materials, 300),
+    sizeChart: safeUrl(r.size_chart),
+    colors: colors.filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id || ''), name: cutText(c.name, 60), hex: safeHex(c.hex), image: safeUrl(c.image) })),
     sizes, variants, maxQty,
   };
 }
@@ -1062,7 +1190,10 @@ async function loadPublicPortal(db, { token, open }) {
   if (!portal) throw lookupFailed('This portal is not available');
   const status = normStatus(portal.status);
   if (status === 'PAUSED') throw err('This portal is currently paused', 410);
-  if (status === 'CLOSED') throw err('This portal is closed', 410);
+  if (status === 'CLOSED') {
+    if (portal.type === 'OPEN_PORTAL') throw err('This offer has ended.', 410, { code: 'ENDED' });
+    throw err('This portal is closed', 410);
+  }
   if (status === 'DRAFT') throw err('This portal is not available', 404);
   if (invite?.revoked_at && Number(invite.is_redeemed) !== 1) {
     throw err('This link is no longer valid. Please ask the person who sent it to you.', 410, { code: 'REVOKED' });
@@ -1082,16 +1213,18 @@ const TRACK_LABELS = {
   delivered: 'Delivered',
   cancelled: 'Cancelled',
   rejected: 'Not approved',
+  expired: 'Expired',
 };
 
 /** Status only: carrier / tracking info, never a name, address or e-mail. */
 async function orderTrackView(db, orderNo) {
-  const o = await db.prepare(`SELECT order_no, status, approval_status, fulfilment_status, is_test
+  const o = await db.prepare(`SELECT order_no, status, approval_status, fulfilment_status, is_test, reviewed_by, review_note
     FROM orders WHERE order_no = ?1`).bind(orderNo).first();
   if (!o) return null;
   let state;
-  if (o.approval_status === 'REJECTED') state = 'rejected';
-  else if (o.status === 'cancelled') state = 'cancelled';
+  if (o.approval_status === 'REJECTED') {
+    state = o.reviewed_by === REQUESTER_LABEL ? 'cancelled' : (o.reviewed_by === EXPIRED_LABEL ? 'expired' : 'rejected');
+  } else if (o.status === 'cancelled') state = 'cancelled';
   else if (o.approval_status === 'PENDING') state = 'awaiting_approval';
   else if (['shipped', 'in_transit', 'delivered'].includes(o.status)) state = o.status;
   else state = 'preparing';
@@ -1104,7 +1237,7 @@ async function orderTrackView(db, orderNo) {
       status: s.status || '', eta: s.eta || '',
     }));
   } catch { shipments = []; }
-  return { orderNo: o.order_no, state, label: TRACK_LABELS[state], isTest: int(o.is_test, 0) === 1, shipments };
+  return { orderNo: o.order_no, state, label: TRACK_LABELS[state], isTest: int(o.is_test, 0) === 1, shipments, canCancel: state === 'awaiting_approval' };
 }
 
 export async function trackRedemption(db, trackToken) {
@@ -1116,8 +1249,15 @@ export async function trackRedemption(db, trackToken) {
   return view;
 }
 
-export async function getPublicRedemption(db, { token, open }, env = {}) {
+export async function getPublicRedemption(db, { token, open }, env = {}, ctx = {}) {
   const { portal, invite, status } = await loadPublicPortal(db, { token, open });
+  // No scheduler exists: a visit to the page of a Public link also releases its overdue requests.
+  if (portal.type === 'OPEN_PORTAL') {
+    try { await expirePending(db, env, { portalId: portal.id, limit: 25, ...ctx }); } catch (e) {
+      console.error('page expiry:', String(e?.message || e).slice(0, 120));
+    }
+  }
+  const isOpen = portal.type === 'OPEN_PORTAL';
   const header = {
     title: portal.custom_title || portal.name,
     description: portal.custom_description || '',
@@ -1125,8 +1265,9 @@ export async function getPublicRedemption(db, { token, open }, env = {}) {
     test: status === 'TEST',
     requiresApproval: approvalRequired(portal),
     clientName: await clientNameOf(db, portal),
-    endsAt: portal.type === 'PERSONAL_LINK' ? (portal.ends_at || null) : null,
+    endsAt: portal.ends_at || null,
     maxUnitsPerPerson: portal.type === 'PERSONAL_LINK' && portal.max_units_per_person != null ? int(portal.max_units_per_person, 0) : null,
+    ...(isOpen ? { maxUnitsPerOrder: unitsPerOrderOf(portal), holdDays: Math.round(holdHoursOf(portal, env) / 24), note: portal.invite_note || '' } : {}),
   };
   const privacy = { contactEmail: privacyContact(env) };
   if (invite && Number(invite.is_redeemed) === 1) {
@@ -1142,17 +1283,20 @@ export async function getPublicRedemption(db, { token, open }, env = {}) {
       .bind(invite.id, now()).run().catch(() => {});
   }
   const items = await portalItems(db, portal.id);
-  let stockRows = [];
-  try { stockRows = await invLoadForProducts(db, items.map((r) => String(r.id))); } catch { /* shown as out of stock */ }
-  const captcha = portal.type === 'OPEN_PORTAL' && int(portal.captcha_required, 0) === 1 && turnstileConfigured(env)
-    ? { siteKey: env.TURNSTILE_SITE_KEY } : null;
+  // The captcha is mandatory for every Public link, whatever the stored flag says (old campaigns included).
+  const captcha = isOpen && turnstileConfigured(env) ? { siteKey: env.TURNSTILE_SITE_KEY } : null;
+  const products = items.map((r) => publicProduct(r));
   return {
     portal: header,
     redeemed: false,
     recipient: invite ? { name: invite.recipient_name, email: invite.recipient_email } : null,
-    products: items.map((r) => publicProduct(r, stockRows)),
+    products,
     countries: allowedCountries(portal),
     captcha,
+    ...(isOpen ? {
+      captchaUnavailable: !captcha,
+      emailCheck: true,
+    } : {}),
     privacy,
   };
 }
@@ -1187,22 +1331,27 @@ async function findReplay(db, portalId, idemKey) {
 }
 
 // Why did the claim / guard statements refuse? Priority: link used, e-mail used, cap reached, channel not live.
-async function diagnoseRefusal(db, { portal, invite, emailNorm, resolvedStatus }) {
+async function diagnoseRefusal(db, { portal, invite, emailNorm, emailKey, itemCount = 0, resolvedStatus }) {
   if (invite) {
     const inv = await db.prepare('SELECT is_redeemed, revoked_at FROM redemption_invites WHERE id = ?1').bind(invite.id).first();
     if (!inv || Number(inv.is_redeemed) === 1) return err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
     if (inv.revoked_at) return err('This link is no longer valid. Please ask the person who sent it to you.', 410, { code: 'REVOKED' });
   }
   if (emailNorm) {
-    const c = await db.prepare(`SELECT 1 AS n FROM redemption_claims WHERE portal_id = ?1 AND email_norm = ?2
-      AND counts = 1 AND invite_id IS NULL`).bind(portal.id, emailNorm).first();
+    const c = await db.prepare(`SELECT 1 AS n FROM redemption_claims WHERE portal_id = ?1 AND (email_norm = ?2 OR (?3 IS NOT NULL AND email_key = ?3))
+      AND counts = 1 AND invite_id IS NULL`).bind(portal.id, emailNorm, emailKey || null).first();
     if (c) return err('There is already an open request for this email address.', 409, { code: 'EMAIL_USED' });
   }
-  const cur = await db.prepare('SELECT status, max_total_orders FROM redemption_portals WHERE id = ?1').bind(portal.id).first();
+  const cur = await db.prepare('SELECT status, max_total_orders, max_total_units FROM redemption_portals WHERE id = ?1').bind(portal.id).first();
   if (!cur || normStatus(cur.status) !== resolvedStatus) return err('This portal is no longer available', 410, { code: 'NOT_AVAILABLE' });
   if (cur.max_total_orders != null) {
     const n = await db.prepare('SELECT COUNT(*) AS n FROM redemption_claims WHERE portal_id = ?1 AND counts = 1').bind(portal.id).first();
     if (int(n?.n, 0) >= int(cur.max_total_orders, 0)) return err('This portal has reached its order limit.', 409, { code: 'CAP_REACHED' });
+  }
+  if (cur.max_total_units != null) {
+    const u = await db.prepare(`SELECT COALESCE(SUM(o.item_count), 0) AS n FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no
+      WHERE c.portal_id = ?1 AND c.counts = 1`).bind(portal.id).first();
+    if (int(u?.n, 0) + itemCount > int(cur.max_total_units, 0)) return err('This portal has reached its limit.', 409, { code: 'CAP_REACHED' });
   }
   return err('Could not submit your order. Please try again.', 409, { code: 'CONFLICT' });
 }
@@ -1222,7 +1371,7 @@ function classifyClaimError(e) {
  */
 export async function submitRedemption(db, env, params) {
   const {
-    token, open, contact, shipping, items, idemKey, captchaToken, ip, ipHash, fetchImpl, waitUntil, baseUrl,
+    token, open, contact, shipping, items, idemKey, captchaToken, ticket, ip, ipHash, fetchImpl, waitUntil, baseUrl,
   } = params || {};
   await ensureRedemptionSchema(db);
   const { portal, invite, status: portalStatus } = await loadPublicPortal(db, { token, open });
@@ -1240,16 +1389,11 @@ export async function submitRedemption(db, env, params) {
 
   if (invite && Number(invite.is_redeemed) === 1) throw err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
 
-  // Captcha for open portals that require it; then the per-portal throttle.
+  // Public link: the e-mail check comes first. No unused ticket for this address and campaign, no request, no reservation.
+  // (The captcha is solved at the code step, which is the only way to get a ticket.) Then the per-portal throttle.
+  let ticketInfo = null;
   if (portal.type === 'OPEN_PORTAL') {
-    if (int(portal.captcha_required, 0) === 1) {
-      const v = await verifyTurnstile(env, captchaToken, ip, fetchImpl || fetch);
-      if (!v.ok) {
-        if (v.reason === 'unavailable') throw err('Verification is temporarily unavailable. Please try again later.', 503, { code: 'CAPTCHA_UNAVAILABLE' });
-        if (v.reason === 'missing') throw err('Please complete the verification.', 400, { code: 'CAPTCHA_REQUIRED' });
-        throw err('Verification failed. Please try again.', 400, { code: 'CAPTCHA_FAILED' });
-      }
-    }
+    ticketInfo = await checkTicket(db, env, { portal, email: normEmail(text(contact?.email, 254)), ticket });
     let hit;
     try { hit = await throttleHit(db, `portal:${portal.id}`, THROTTLE_LIMITS.portalHour); } catch {
       throw err('Service temporarily unavailable', 503, { code: 'THROTTLE_UNAVAILABLE' }); // fail closed
@@ -1276,10 +1420,9 @@ export async function submitRedemption(db, env, params) {
   if (!allowedCountries(portal).some((c) => c.code === ship.countryCode)) {
     throw err('Choose a valid delivery country', 400);
   }
-  // The phone is optional for a personal link and required for an open link.
-  if (!ship.city || !ship.address1 || (!ship.phone && !isPersonal)) {
-    throw err(isPersonal ? 'City and street address are required' : 'Phone, city and street address are required', 400);
-  }
+  // The phone is optional for both links. An open link needs a postal code where the country uses one.
+  if (!ship.city || !ship.address1) throw err('City and street address are required', 400);
+  if (portal.type === 'OPEN_PORTAL' && NEEDS_POSTAL.has(ship.countryCode) && !ship.postalCode) throw err('A postal code is required for this country', 400);
 
   const allowed = await portalItems(db, portal.id);
   const allowedById = new Map(allowed.map((r) => [String(r.id), r]));
@@ -1309,7 +1452,8 @@ export async function submitRedemption(db, env, params) {
     });
     byProduct.set(productId, int(byProduct.get(productId), 0) + qty);
   }
-  const maxTotal = isPersonal && portal.max_units_per_person != null ? int(portal.max_units_per_person, 0) : null;
+  const maxTotal = isPersonal && portal.max_units_per_person != null ? int(portal.max_units_per_person, 0)
+    : (portal.type === 'OPEN_PORTAL' ? unitsPerOrderOf(portal) : null);
   if (maxTotal != null && parsedLines.reduce((n, l) => n + l.quantity, 0) > maxTotal) {
     throw err(`You can choose at most ${maxTotal} item${maxTotal === 1 ? '' : 's'} in total`, 400, { code: 'MAX_PER_PERSON' });
   }
@@ -1328,17 +1472,13 @@ export async function submitRedemption(db, env, params) {
   })), stockRows);
   if (stock.error) throw err(stock.error, 400);
   const shortageBody = (list) => list.map((s) => ({ name: s.name || '', colorName: s.colorName || '', size: s.size || '' }));
-  if (stock.shortages.length) {
-    throw err('Some items are out of stock. Please reduce the quantity or choose something else.', 409,
-      { code: 'INSUFFICIENT_STOCK', shortages: shortageBody(stock.shortages) });
-  }
+  // Every recipient page answers a shortage the same way: no counts, no reason, the names of the affected variants only.
+  const shortage = (list) => err('Some items are not available right now. Please review your choice.', 409, { code: 'UNAVAILABLE', shortages: shortageBody(list) });
+  if (stock.shortages.length) throw shortage(stock.shortages);
   // A line with no stock record cannot be reserved, so it cannot be ordered (also in TEST).
   const untracked = parsedLines.filter((_, i) => !stock.lineSkus[i]);
   if (untracked.length) {
-    throw err('Some items are not available right now.', 409, {
-      code: 'UNAVAILABLE',
-      shortages: untracked.map((l) => ({ name: l.src.name || '', colorName: l.colorName || '', size: l.size || '' })),
-    });
+    throw shortage(untracked.map((l) => ({ name: l.src.name || '', colorName: l.colorName || '', size: l.size || '' })));
   }
 
   // No prices are shown or stored: the purchase order already covered the goods (D11, owner to confirm).
@@ -1361,9 +1501,12 @@ export async function submitRedemption(db, env, params) {
   const notes = `[redemption:${channel}:${portal.id}] ${invite ? invite.recipient_name : name}`;
   const actor = invite ? `invite:${invite.id}` : 'public';
   const emailNorm = oneOrderPerEmail(env) ? email : null;
+  // Public link: one active request per normalised address (no +tag, no gmail dots), checked by the unique index ux_claims_email_key.
+  const emailKey = ticketInfo && emailNorm ? normaliseEmailKey(email) : null;
   const counts = isTest ? 0 : 1;
   const cap = portal.max_total_orders == null ? null : int(portal.max_total_orders, 0);
-  const expires = needsApproval ? new Date(Date.now() + pendingDays(env) * 86400000).toISOString() : null;
+  const unitCap = portal.max_total_units == null ? null : int(portal.max_total_units, 0);
+  const expires = needsApproval ? new Date(Date.now() + holdHoursOf(portal, env) * 3600000).toISOString() : null;
   // The portal's own client (migration 0020) wins; the owner account's client is the fallback.
   const clientId = portal.client_id != null ? Number(portal.client_id) : await auditClientIdForCustomer(db, portal.customer_id);
   // orders.client_id is written whenever the channel itself carries a client (then the column exists too).
@@ -1376,6 +1519,8 @@ export async function submitRedemption(db, env, params) {
       createdAt = now();
       trackToken = randomHex(16);
       const batch = [
+        // 0. Public link: the ticket is checked and consumed first; any later failure rolls the whole batch back.
+        ...(ticketInfo ? ticketStatements(db, { id: ticketInfo.id, ticketHash: ticketInfo.ticketHash, key: ticketInfo.key, portalId: portal.id, now: createdAt }) : []),
         // 1. The channel must still be live in the state we resolved it in (and the link unused).
         guardStmt(db, `EXISTS (SELECT 1 FROM redemption_portals WHERE id = ?1 AND status = ?2)
           AND (?3 IS NULL OR EXISTS (SELECT 1 FROM redemption_invites WHERE id = ?3 AND is_redeemed = 0 AND revoked_at IS NULL))`,
@@ -1383,11 +1528,15 @@ export async function submitRedemption(db, env, params) {
         // 2. The claim: partial unique indexes make the second concurrent submit fail here, the total
         //    cap is part of the INSERT, and a refused INSERT (0 rows) is caught by the guard below.
         rdxBind(db, `INSERT INTO redemption_claims
-          (order_no, portal_id, client_id, invite_id, email_norm, idem_key, counts, track_token, ip_hash, submitted_at)
-          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10
+          (order_no, portal_id, client_id, invite_id, email_norm, idem_key, counts, track_token, ip_hash, submitted_at, verified_at, email_key)
+          SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?12, ?13
           WHERE (?11 IS NULL OR ?7 = 0
-            OR (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = ?2 AND c.counts = 1) < ?11)`,
-        [orderNo, portal.id, clientId, invite?.id || null, emailNorm, idem, counts, trackToken, ipHash || null, createdAt, cap]),
+            OR (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = ?2 AND c.counts = 1) < ?11)
+            AND (?14 IS NULL OR ?7 = 0
+            OR (SELECT COALESCE(SUM(o.item_count), 0) FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no
+                WHERE c.portal_id = ?2 AND c.counts = 1) + ?15 <= ?14)`,
+        [orderNo, portal.id, clientId, invite?.id || null, emailNorm, idem, counts, trackToken, ipHash || null, createdAt, cap,
+          ticketInfo ? ticketInfo.verifiedAt : null, emailKey, unitCap, itemCount]),
         guardStmt(db, 'EXISTS (SELECT 1 FROM redemption_claims WHERE order_no = ?1)', [orderNo]),
         db.prepare(`INSERT INTO orders
           (order_no,customer_id,customer_name,customer_email,customer_phone,company,notes,items_json,item_count,total,
@@ -1429,12 +1578,16 @@ export async function submitRedemption(db, env, params) {
       const claimKind = classifyClaimError(e);
       if ((kind === 'order_no_taken' || claimKind === 'order_no') && attempt < INV_ORDER_NO_ATTEMPTS) continue;
       if (kind === 'insufficient') {
-        throw err('Stock just changed. Please review your selection and try again.', 409, { code: 'INSUFFICIENT_STOCK' });
+        throw err('Some items are not available right now. Please review your choice.', 409, { code: 'UNAVAILABLE' });
       }
       if (claimKind === 'claim') {
         const again = await findReplay(db, portal.id, idem);
         if (again) return replayResult(again);
-        throw await diagnoseRefusal(db, { portal, invite, emailNorm: isPersonal ? null : emailNorm, resolvedStatus: portalStatus });
+        if (ticketInfo) {
+          // A ticket that was used or expired between the check and the batch: the same generic answer as no ticket.
+          await checkTicket(db, env, { portal, email, ticket });
+        }
+        throw await diagnoseRefusal(db, { portal, invite, emailNorm: isPersonal ? null : emailNorm, emailKey, itemCount, resolvedStatus: portalStatus });
       }
       if (e?.status) throw e;
       console.error('redemption submit:', String(e?.message || e).slice(0, 160));
@@ -1448,6 +1601,10 @@ export async function submitRedemption(db, env, params) {
   // A personal-links request that waits for approval: one notice per campaign and day to the campaign owner.
   if (needsApproval && isPersonal && !isTest) {
     await runAfterResponse(waitUntil, notifyClientPending(db, env, portal, orderNo, { baseUrl, fetchImpl }));
+  }
+  // A verified Public-link request: one notice per order to every member who may approve (the campaign switch decides).
+  if (ticketInfo && !isTest) {
+    await runAfterResponse(waitUntil, notifyClientRequest(db, env, portal, orderNo, { baseUrl, fetchImpl }));
   }
 
   return {
@@ -1514,6 +1671,12 @@ export async function listPendingApprovals(db, customerId, ctx = {}) {
   const byClient = ctx.clientId != null;
   const where = byClient ? 'AND p.client_id = ?1' : (customerId ? 'AND p.customer_id = ?1' : '');
   const binds = byClient ? [Number(ctx.clientId)] : (customerId ? [String(customerId)] : []);
+  // Public-link reminders (waiting 3 days, 3 days before release) go out lazily from here too, once per request.
+  if (ctx.env) {
+    await runAfterResponse(ctx.waitUntil, sendDueReminders(db, ctx.env, {
+      clientId: byClient ? Number(ctx.clientId) : undefined, baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl,
+    }));
+  }
   const res = await approvalRows(db, (sel) => `${sel}
     WHERE o.approval_status = 'PENDING' ${where}
     ORDER BY o.created_at ASC LIMIT 500`, binds);
@@ -1521,8 +1684,9 @@ export async function listPendingApprovals(db, customerId, ctx = {}) {
 }
 
 // Full M3/M4 order list for the admin Orders screen: pending, approved and rejected.
-export async function listRedemptionOrders(db, customerId) {
+export async function listRedemptionOrders(db, customerId, ctx = {}) {
   await ensureRedemptionSchema(db);
+  await lazyExpiry(db, ctx, customerId ? { customerId: String(customerId) } : {});
   const where = customerId ? 'AND p.customer_id = ?1' : '';
   const binds = customerId ? [String(customerId)] : [];
   const res = await approvalRows(db, (sel) => `${sel}
@@ -1647,7 +1811,7 @@ export async function expirePending(db, env, options = {}) {
   for (const order of rows) {
     try {
       await rejectPendingBatch(db, order, {
-        reviewedBy: 'System (expired)', actorId: 'expiry', actorKind: 'system', note: 'Expired without approval',
+        reviewedBy: EXPIRED_LABEL, actorId: 'expiry', actorKind: 'system', note: 'Expired without approval',
         auditAction: 'order.expire',
       });
       expired++;
@@ -1685,4 +1849,315 @@ export async function adminSetPortalStatus(db, portalId, status, adminUser) {
     throw err(exists ? 'This channel cannot be changed to that status from its current status' : 'Portal not found', exists ? 409 : 404);
   }
   return { ok: true, status: to };
+}
+
+// ---------------- Public link: e-mail check, cancel, bulk review, export, counters ----------------
+
+/** Step 1 of a Public-link request: mail a 6-digit code (captcha required). params: { open, email, captchaToken, ip, fetchImpl }. */
+export async function requestEmailCode(db, env, params) {
+  const { portal } = await loadPublicPortal(db, { open: params?.open });
+  if (portal.type !== 'OPEN_PORTAL') throw lookupFailed('This link is invalid');
+  return sendCode(db, env, { ...params, portal });
+}
+
+/** Step 2: check the code. Returns the single-use ticket the submit needs. params: { open, email, code, ip }. */
+export async function confirmEmailCode(db, env, params) {
+  const { portal } = await loadPublicPortal(db, { open: params?.open });
+  if (portal.type !== 'OPEN_PORTAL') throw lookupFailed('This link is invalid');
+  return verifyCode(db, env, { ...params, portal });
+}
+
+/**
+ * The words the client sees for one request (one mapping for the whole product) plus the detail state.
+ * Needs: approval_status, status, reviewed_by.
+ */
+export function requestStatus(o) {
+  if (o.approval_status === 'PENDING') return { word: 'Action needed', state: 'awaiting_approval' };
+  if (o.approval_status === 'REJECTED' || o.status === 'cancelled') {
+    const state = o.reviewed_by === REQUESTER_LABEL ? 'cancelled' : (o.reviewed_by === EXPIRED_LABEL ? 'expired' : (o.status === 'cancelled' && o.approval_status !== 'REJECTED' ? 'cancelled' : 'rejected'));
+    return { word: 'Closed', state };
+  }
+  if (['shipped', 'in_transit', 'delivered'].includes(o.status)) return { word: 'Completed', state: o.status };
+  return { word: 'Pending Cyndi', state: 'preparing' };
+}
+
+/**
+ * The requester withdraws their own request with the secret tracking token. Possible only while the request waits for approval
+ * (the PENDING guard of the batch makes it a no-op once it was approved). Releases the stock and frees the e-mail claim.
+ */
+export async function cancelByRequester(db, env, { trackToken, waitUntil, baseUrl, fetchImpl } = {}) {
+  await ensureRedemptionSchema(db);
+  if (!TRACK_TOKEN_RE.test(String(trackToken || ''))) throw lookupFailed('This tracking link is invalid');
+  const order = await db.prepare(`SELECT o.*, p.customer_id AS portal_customer, p.type AS portal_type
+    FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no JOIN redemption_portals p ON p.id = o.portal_id
+    WHERE c.track_token = ?1`).bind(trackToken).first();
+  if (!order || order.portal_type !== 'OPEN_PORTAL') throw lookupFailed('This tracking link is invalid');
+  if (order.approval_status !== 'PENDING') {
+    throw err('This request can no longer be cancelled here. Please contact the person who shared the link.', 409, { code: 'NOT_PENDING' });
+  }
+  try {
+    await rejectPendingBatch(db, order, {
+      reviewedBy: REQUESTER_LABEL, actorId: null, actorKind: 'recipient', note: REQUESTER_CANCEL_NOTE, auditAction: 'order.cancel_by_requester',
+    });
+  } catch (e) {
+    if (e?.status === 409) throw err('This request can no longer be cancelled here. Please contact the person who shared the link.', 409, { code: 'NOT_PENDING' });
+    throw e;
+  }
+  await runAfterResponse(waitUntil, notifyOrder(db, env || {}, order.order_no, 'redeem.cancelled', { baseUrl, fetchImpl }));
+  return { ok: true, state: 'cancelled' };
+}
+
+async function ownsReviewedOrder(db, orderNo, options) {
+  try {
+    const r = await db.prepare(`SELECT p.client_id, p.customer_id FROM orders o JOIN redemption_portals p ON p.id = o.portal_id
+      WHERE o.order_no = ?1 AND o.approval_status <> 'PENDING' AND o.source_type IN ('PERSONAL_LINK','OPEN_PORTAL')`).bind(orderNo).first();
+    if (!r) return false;
+    if (options?.clientId != null) return r.client_id != null && Number(r.client_id) === Number(options.clientId);
+    if (options?.customerId != null) return String(r.customer_id) === String(options.customerId);
+    return String(options?.role) === 'admin';
+  } catch { return false; }
+}
+
+/**
+ * Approve or reject up to 10 requests, one guarded batch per row, so one failure never rolls back the others.
+ * `reason` is one of PRESET_REASONS (rejections only). options: as reviewRedemptionOrder.
+ * Returns { approved, rejected, failed: [{ orderNo, code }], results: [{ orderNo, ok, code? }] }.
+ */
+export async function reviewOrdersBulk(db, orderNos, decision, reason, actor, options = {}) {
+  const dec = String(decision || '').toUpperCase();
+  if (!['APPROVE', 'REJECT'].includes(dec)) throw err('Unknown decision', 400);
+  const list = [...new Set((Array.isArray(orderNos) ? orderNos : []).map((n) => String(n || '').trim()).filter(Boolean))];
+  if (!list.length) throw err('Choose at least one request', 400);
+  if (list.length > BULK_REVIEW_MAX) throw err(`Choose at most ${BULK_REVIEW_MAX} requests at a time`, 400, { code: 'TOO_MANY' });
+  let note = '';
+  if (dec === 'REJECT') {
+    if (!isPresetReason(reason)) throw err('Choose one of the listed reasons', 400, { code: 'REASON_REQUIRED' });
+    note = String(reason);
+  }
+  const results = [];
+  for (const orderNo of list) {
+    try {
+      await reviewRedemptionOrder(db, orderNo, dec, actor, note, options);
+      results.push({ orderNo, ok: true });
+    } catch (e) {
+      let code = e?.status === 404 ? 'NOT_FOUND' : e?.status === 403 ? 'FORBIDDEN' : e?.status === 409 ? 'ALREADY_REVIEWED' : 'ERROR';
+      // A row someone else already decided is not "missing" for the client that owns it (another client still sees "not found").
+      if (code === 'NOT_FOUND' && await ownsReviewedOrder(db, orderNo, options)) code = 'ALREADY_REVIEWED';
+      if (code === 'ERROR') console.error('bulk review:', String(e?.message || e).slice(0, 120));
+      results.push({ orderNo, ok: false, code });
+    }
+  }
+  const done = results.filter((r) => r.ok).length;
+  return {
+    ok: true, approved: dec === 'APPROVE' ? done : 0, rejected: dec === 'REJECT' ? done : 0,
+    failed: results.filter((r) => !r.ok).map((r) => ({ orderNo: r.orderNo, code: r.code })), results,
+  };
+}
+
+/**
+ * CSV of the requests of one Public link for the client. No street, phone or postal code; every cell is quoted and a leading
+ * = + - @ tab or CR gets an apostrophe. One audit row with counts only.
+ */
+export async function exportRequestsCsv(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const build = (ship) => `SELECT o.order_no, o.created_at, o.customer_name, o.customer_email, o.shipping_country_code, o.shipping_city,
+      o.item_count, o.items_json, o.status, o.approval_status, o.reviewed_by${ship}
+    FROM orders o WHERE o.portal_id = ?1 AND o.is_test = 0 ORDER BY o.created_at ASC LIMIT 5000`;
+  let rows;
+  try { rows = (await db.prepare(build(SHIP_SELECT_ON)).bind(portal.id).all()).results || []; } catch (e) {
+    if (!/no such table|no such column/i.test(e?.message || '')) throw e;
+    rows = (await db.prepare(build(SHIP_SELECT_OFF)).bind(portal.id).all()).results || [];
+  }
+  const head = ['Order', 'Date', 'Status', 'Name', 'E-mail', 'Country', 'City', 'Units', 'Items', 'Carrier', 'Tracking number'];
+  const lines = [head.map(csvCell).join(',')];
+  for (const r of rows) {
+    const items = arrayOf(parseJson(r.items_json, [])).map((it) => `${it?.name || 'Product'}${it?.colorName ? ` ${it.colorName}` : ''} ${it?.size || 'OS'} x${int(it?.quantity, 1)}`).join('; ');
+    const st = requestStatus(r);
+    lines.push([r.order_no, day(r.created_at), `${st.word}${st.state === 'awaiting_approval' ? '' : ` (${st.state.replace(/_/g, ' ')})`}`, r.customer_name, r.customer_email,
+      r.shipping_country_code || '', r.shipping_city || '', int(r.item_count, 0), items, r.carrier || '', r.tracking_no || ''].map(csvCell).join(','));
+  }
+  await portalAudit(db, customer, portal, 'campaign.export', null, { rows: rows.length });
+  return `${lines.join('\r\n')}\r\n`;
+}
+
+/**
+ * "Ordered items" of one campaign (personal links and Public link): what has been asked for, per product, colour and size,
+ * in three columns. One SQL aggregation over the order lines (json_each), scoped by the owned portal, no personal data.
+ *   waiting  = still waiting for the client's approval (Action needed)
+ *   approved = approved, with Cyndi (Pending Cyndi)
+ *   shipped  = shipped, in transit or delivered
+ * Rejected, cancelled and expired requests and test orders are not counted; people who have not asked are not in the table.
+ */
+export async function orderedItemsSummary(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const rows = (await db.prepare(`SELECT
+      COALESCE(json_extract(j.value, '$.productId'), '') AS product_id,
+      COALESCE(json_extract(j.value, '$.colorName'), '') AS color_name,
+      COALESCE(json_extract(j.value, '$.colorHex'), '') AS color_hex,
+      COALESCE(json_extract(j.value, '$.size'), '') AS size,
+      MAX(COALESCE(json_extract(j.value, '$.name'), '')) AS name,
+      MAX(COALESCE(json_extract(j.value, '$.sku'), '')) AS sku,
+      MAX(COALESCE(json_extract(j.value, '$.image'), '')) AS image,
+      COALESCE(SUM(CASE WHEN o.approval_status = 'PENDING' THEN CAST(json_extract(j.value, '$.quantity') AS INTEGER) END), 0) AS waiting,
+      COALESCE(SUM(CASE WHEN COALESCE(o.approval_status, '') <> 'PENDING' AND COALESCE(o.status, '') NOT IN ('shipped', 'in_transit', 'delivered')
+        THEN CAST(json_extract(j.value, '$.quantity') AS INTEGER) END), 0) AS approved,
+      COALESCE(SUM(CASE WHEN COALESCE(o.approval_status, '') <> 'PENDING' AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')
+        THEN CAST(json_extract(j.value, '$.quantity') AS INTEGER) END), 0) AS shipped
+    FROM orders o, json_each(o.items_json) j
+    WHERE o.portal_id = ?1 AND o.is_test = 0 AND COALESCE(o.approval_status, '') <> 'REJECTED' AND COALESCE(o.status, '') <> 'cancelled'
+    GROUP BY product_id, color_name, color_hex, size
+    ORDER BY name COLLATE NOCASE, product_id, color_name COLLATE NOCASE, size`).bind(portal.id).all()).results || [];
+  const products = [];
+  const byId = new Map();
+  const totals = { waiting: 0, approved: 0, shipped: 0, total: 0 };
+  for (const r of rows) {
+    let p = byId.get(r.product_id);
+    if (!p) {
+      p = { productId: String(r.product_id), name: r.name || 'Product', sku: r.sku || '', image: r.image || '', rows: [], totals: { waiting: 0, approved: 0, shipped: 0, total: 0 } };
+      byId.set(r.product_id, p);
+      products.push(p);
+    }
+    const row = { colorName: r.color_name || '', colorHex: /^#[0-9a-f]{3,8}$/i.test(r.color_hex || '') ? r.color_hex : '', size: r.size || 'OS',
+      waiting: int(r.waiting, 0), approved: int(r.approved, 0), shipped: int(r.shipped, 0) };
+    row.total = row.waiting + row.approved + row.shipped;
+    p.rows.push(row);
+    for (const k of ['waiting', 'approved', 'shipped', 'total']) { p.totals[k] += row[k]; totals[k] += row[k]; }
+  }
+  return { approvalRequired: approvalRequired(portal), products, totals };
+}
+/** The same summary as CSV: one row per product, colour and size. No stock, no price; every cell quoted, formulas defused. */
+export async function exportOrderedItemsCsv(db, customer, portalId) {
+  const sum = await orderedItemsSummary(db, customer, portalId);
+  const head = ['product', 'sku', 'colour', 'size', 'waiting_for_approval', 'approved', 'shipped', 'total'];
+  const lines = [head.map(csvCell).join(',')];
+  for (const p of sum.products) {
+    for (const r of p.rows) lines.push([p.name, p.sku, r.colorName, r.size, r.waiting, r.approved, r.shipped, r.total].map(csvCell).join(','));
+  }
+  const t = sum.totals;
+  lines.push(['Total', '', '', '', t.waiting, t.approved, t.shipped, t.total].map(csvCell).join(','));
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+/**
+ * The shipped orders behind the "Shipped" numbers of the Ordered items table: one line per order and item, for the whole campaign in ONE query
+ * (json_each over the order lines, the first shipment per order by a correlated subquery; no per-row reads). Scoped by the owned portal (so by the
+ * client), test orders, rejected and cancelled orders excluded. Only name, city and country of the recipient: no street, phone or e-mail.
+ */
+export async function shippedItemLines(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const build = (ship) => `SELECT o.order_no, o.customer_name, o.shipping_city, o.shipping_country_code, o.status,
+      COALESCE(json_extract(j.value, '$.productId'), '') AS product_id, COALESCE(json_extract(j.value, '$.name'), '') AS name,
+      COALESCE(json_extract(j.value, '$.sku'), '') AS sku, COALESCE(json_extract(j.value, '$.colorName'), '') AS color_name,
+      COALESCE(json_extract(j.value, '$.size'), '') AS size, CAST(json_extract(j.value, '$.quantity') AS INTEGER) AS quantity${ship}
+    FROM orders o, json_each(o.items_json) j
+    WHERE o.portal_id = ?1 AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+      AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')
+    ORDER BY product_id, color_name COLLATE NOCASE, size, o.order_no LIMIT 5000`;
+  const on = `${SHIP_SELECT_ON},
+    (SELECT s.shipped_at FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS shipped_at`;
+  let rows;
+  try { rows = (await db.prepare(build(on)).bind(portal.id).all()).results || []; } catch (e) {
+    if (!/no such table|no such column/i.test(e?.message || '')) throw e;
+    rows = (await db.prepare(build(`${SHIP_SELECT_OFF}, NULL AS shipped_at`)).bind(portal.id).all()).results || [];
+  }
+  return rows.map((r) => ({
+    productId: String(r.product_id), name: r.name || '', sku: r.sku || '', colorName: r.color_name || '', size: r.size || 'OS',
+    orderNo: r.order_no, recipient: r.customer_name || '', city: r.shipping_city || '', country: r.shipping_country_code || '',
+    quantity: int(r.quantity, 0), carrier: r.carrier || '', trackingNo: r.tracking_no || '', trackingUrl: httpUrlOnly(r.tracking_url),
+    status: r.status === 'delivered' ? 'Delivered' : 'Shipped', shippedAt: r.shipped_at || '',
+  }));
+}
+/** The shipped lines as CSV: one row per order and item, with tracking. Every cell quoted, formulas defused, UTF-8 BOM, CRLF. */
+export async function exportShippedItemsCsv(db, customer, portalId) {
+  const lines = await shippedItemLines(db, customer, portalId);
+  const head = ['order_no', 'recipient_name', 'city', 'country', 'product', 'sku', 'colour', 'size', 'quantity', 'carrier', 'tracking_no', 'tracking_url', 'status', 'shipped_at'];
+  const out = [head.map(csvCell).join(',')];
+  for (const l of lines) {
+    out.push([l.orderNo, l.recipient, l.city, l.country, l.name, l.sku, l.colorName, l.size, l.quantity, l.carrier, l.trackingNo, l.trackingUrl, l.status, l.shippedAt].map(csvCell).join(','));
+  }
+  return `\uFEFF${out.join('\r\n')}\r\n`;
+}
+/**
+ * Progress counters of one Public link: every request is in exactly one of the four client states, plus what is used of the caps
+ * and the days left. Test orders are not counted.
+ */
+export async function campaignCounters(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const rows = (await db.prepare(`SELECT approval_status, status, reviewed_by, COUNT(*) AS n FROM orders
+    WHERE portal_id = ?1 AND is_test = 0 GROUP BY approval_status, status, reviewed_by`).bind(portal.id).all()).results || [];
+  const out = { received: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, notApproved: 0, expired: 0, cancelled: 0 };
+  for (const r of rows) {
+    const n = int(r.n, 0);
+    const st = requestStatus(r);
+    out.received += n;
+    if (st.word === 'Action needed') out.actionNeeded += n;
+    else if (st.word === 'Pending Cyndi') out.pendingCyndi += n;
+    else if (st.word === 'Completed') out.completed += n;
+    else {
+      out.closed += n;
+      if (st.state === 'rejected') out.notApproved += n; else if (st.state === 'expired') out.expired += n; else out.cancelled += n;
+    }
+  }
+  const used = await db.prepare(`SELECT COUNT(*) AS orders, COALESCE(SUM(o.item_count), 0) AS units FROM redemption_claims c
+    JOIN orders o ON o.order_no = c.order_no WHERE c.portal_id = ?1 AND c.counts = 1`).bind(portal.id).first();
+  const ends = portal.ends_at ? Date.parse(portal.ends_at) : NaN;
+  return {
+    ...out,
+    ordersUsed: int(used?.orders, 0), maxTotalOrders: portal.max_total_orders == null ? null : int(portal.max_total_orders, 0),
+    unitsUsed: int(used?.units, 0), maxTotalUnits: portal.max_total_units == null ? null : int(portal.max_total_units, 0),
+    daysLeft: Number.isFinite(ends) ? Math.max(0, Math.ceil((ends - Date.now()) / 86400000)) : null,
+  };
+}
+/**
+ * One page of the requests of one Public link for the client's approval list, newest first.
+ * filters: { status: 'Action needed' | 'Pending Cyndi' | 'Completed' | 'Closed', olderThanDays, q }. Street, phone and postal code
+ * are returned only for requests that still wait for a decision (the approver needs them), never for decided ones.
+ */
+export const REQUEST_PAGE_MAX = 100;
+export async function listRequestsPage(db, customer, portalId, { status = '', olderThanDays = 0, q = '', offset = 0, limit = 50 } = {}) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const res = await approvalRows(db, (sel) => `${sel} WHERE o.portal_id = ?1 AND o.is_test = 0 ORDER BY o.created_at DESC LIMIT 1000`, [portal.id]);
+  const want = String(status || '');
+  const cutoff = int(olderThanDays, 0) > 0 ? Date.now() - int(olderThanDays, 0) * 86400000 : 0;
+  const needle = String(q || '').trim().toLowerCase().slice(0, 80);
+  const rows = [];
+  for (const r of res.results || []) {
+    const st = requestStatus(r);
+    if (want && st.word !== want) continue;
+    if (cutoff && !(Date.parse(r.created_at) <= cutoff)) continue;
+    if (needle && !`${r.customer_name || ''} ${r.customer_email || ''} ${r.order_no}`.toLowerCase().includes(needle)) continue;
+    const row = shapeApprovalRow(r);
+    row.statusWord = st.word;
+    row.state = st.state;
+    if (st.state !== 'awaiting_approval') {
+      // Decided requests: name, country and city, units, status and tracking only (no street, phone or e-mail).
+      row.phone = '';
+      row.email = '';
+      row.shipping = { ...row.shipping, email: '', phone: '', address1: '', address2: '', postalCode: '', state: '' };
+    }
+    rows.push(row);
+  }
+  const lim = Math.min(REQUEST_PAGE_MAX, Math.max(1, int(limit, 50)));
+  const off = Math.max(0, int(offset, 0));
+  const page = rows.slice(off, off + lim);
+  // Tracking of the shipped ones: one query for this page only.
+  const shipped = page.filter((r) => ['shipped', 'in_transit', 'delivered'].includes(r.status));
+  if (shipped.length) {
+    try {
+      const marks = shipped.map((_, i) => `?${i + 1}`).join(',');
+      const sh = (await db.prepare(`SELECT order_no, carrier, tracking_no, tracking_url FROM shipments WHERE order_no IN (${marks}) ORDER BY id`)
+        .bind(...shipped.map((r) => r.orderNo)).all()).results || [];
+      const first = new Map();
+      for (const x of sh) if (!first.has(x.order_no)) first.set(x.order_no, x);
+      for (const r of shipped) {
+        const x = first.get(r.orderNo);
+        if (x) { r.carrier = x.carrier || ''; r.trackingNo = x.tracking_no || ''; r.trackingUrl = httpUrlOnly(x.tracking_url); }
+      }
+    } catch (e) { if (!/no such (table|column)/i.test(e?.message || '')) throw e; }
+  }
+  return { requests: page, total: rows.length, offset: off, limit: lim };
 }

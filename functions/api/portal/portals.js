@@ -12,7 +12,7 @@
 //     rotateOpenToken   { portalId }                                -> new secret open link (M4)
 //     setItems          { portalId, items:[{productId,maxQty}] }
 //     importInvites     { portalId, invites:[{name,email,line?}], dedupe?, dryRun?, confirmed? }   dryRun checks only (up to 1000 per call, 2000 per campaign)
-//     listInvites       { portalId, offset?, limit?, q? }   one page of people + total
+//     listInvites       { portalId, offset?, limit?, q?, filter? }   one page of recipients + total (filter: notsent | notordered | needs | ordered)
 //     getInviteTokens   { portalId }
 //     sendInvites       { portalId, ids? }   (call again while remaining > 0)
 //     resendInvite      { portalId, inviteId }                 one person, at least 5 minutes after the last mail
@@ -25,7 +25,11 @@
 //  There is deliberately no client action that cancels or reopens an order after it was submitted: only Cyndi can cancel.
 //     approveOrder      { orderNo, note? }
 //     rejectOrder       { orderNo, note? }
+//     reviewBulk        { orderNos (10 at most), decision: APPROVE|REJECT, reason? (preset code, needed for REJECT) } -> per-row results
+//     listRequests      { portalId, status?, olderThanDays?, q?, offset?, limit? }   Public link requests, one page
 //     pendingApprovals
+//  GET ?portalId=..&export=csv&kind=requests   the requests of a Public link as a CSV file (no street, phone or postal code)
+//  GET ?portalId=..   also returns counters (Public link progress)
 // Uses the same customer session as /api/portal/dashboard/.
 //
 // P2: needs a live company membership. Everything here needs redemption.manage, except approveOrder, rejectOrder and
@@ -42,7 +46,7 @@ import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
-  exportInvitesCsv, peopleSummary, campaignStockCheck,
+  exportInvitesCsv, exportOrderedItemsCsv, exportShippedItemsCsv, shippedItemLines, orderedItemsSummary, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
   listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
@@ -65,7 +69,7 @@ async function catalog(db, ctx) {
   }
 }
 // Actions that approve or reject recipients' orders need redemption.approve; every other action manage.
-const APPROVE_ACTIONS = new Set(['approveOrder', 'rejectOrder', 'pendingApprovals']);
+const APPROVE_ACTIONS = new Set(['approveOrder', 'rejectOrder', 'pendingApprovals', 'reviewBulk', 'listRequests']);
 const MANAGE_ACTIONS = new Set(['createPortal', 'updatePortal', 'deletePortal', 'clearTestData', 'rotateOpenToken', 'setItems',
   'importInvites', 'listInvites', 'getInviteTokens', 'markSent', 'sendInvites', 'resendInvite', 'remindInvites', 'revokeInvite',
   'replaceInviteEmail', 'closeCampaign']);
@@ -87,33 +91,68 @@ export async function onRequestGet(reqCtx) {
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil, clientId: ctx0.clientId };
     // once here, not once per branch below (the branches ran the same schema work side by side)
     await ensureRedemptionSchema(env.DB);
-    if (portalId && url.searchParams.get('export') === 'csv') {
+    if (portalId && url.searchParams.get('export') === 'items') {
       let csv;
-      try { csv = await exportInvitesCsv(env.DB, s.customer, portalId); } catch (e) {
+      try { csv = await exportOrderedItemsCsv(env.DB, s.customer, portalId); } catch (e) {
         if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
         throw e;
       }
       return new Response(csv, { status: 200, headers: {
         ...CLIENT_NO_STORE, 'Content-Type': 'text/csv; charset=utf-8',
-        'Content-Disposition': `attachment; filename="personal-links-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
+        'Content-Disposition': `attachment; filename="ordered-items-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
         'X-Content-Type-Options': 'nosniff',
       } });
     }
-    const [portals, products, page, pending, one, summary, stockCheck] = await Promise.all([
-      listPortals(env.DB, s.customer),
+    if (portalId && url.searchParams.get('export') === 'shipped') {
+      let csv;
+      try { csv = await exportShippedItemsCsv(env.DB, s.customer, portalId); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
+      return new Response(csv, { status: 200, headers: {
+        ...CLIENT_NO_STORE, 'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="shipped-items-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
+        'X-Content-Type-Options': 'nosniff',
+      } });
+    }
+    if (portalId && url.searchParams.get('shipped') === '1') {
+      try { return json({ lines: await shippedItemLines(env.DB, s.customer, portalId) }, 200, s.cors); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
+    }
+    if (portalId && url.searchParams.get('export') === 'csv') {
+      let csv;
+      const requests = url.searchParams.get('kind') === 'requests';
+      try { csv = requests ? await exportRequestsCsv(env.DB, s.customer, portalId) : await exportInvitesCsv(env.DB, s.customer, portalId); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
+      return new Response(csv, { status: 200, headers: {
+        ...CLIENT_NO_STORE, 'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="${requests ? 'public-link-requests' : 'personal-links'}-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
+        'X-Content-Type-Options': 'nosniff',
+      } });
+    }
+    const [portals, products, page, pending, one, summary, stockCheck, counters, orderedItems] = await Promise.all([
+      listPortals(env.DB, s.customer, ctx),
       catalog(env.DB, ctx0),
       portalId ? listInvitesPage(env.DB, s.customer, portalId, {
-        offset: url.searchParams.get('offset'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') || '',
+        offset: url.searchParams.get('offset'), limit: url.searchParams.get('limit'), q: url.searchParams.get('q') || '', filter: url.searchParams.get('filter') || '',
       }).catch(() => null) : Promise.resolve(null),
       // The approval queue is part of redemption.approve; a member without it gets an empty list, not the orders.
       ctx0.caps.has('redemption.approve') ? listPendingApprovals(env.DB, String(s.customer.id), ctx) : Promise.resolve([]),
-      portalId ? getPortal(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
+      portalId ? getPortal(env.DB, s.customer, portalId, ctx).catch(() => null) : Promise.resolve(null),
       portalId ? peopleSummary(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
       // The stock check shows the client's own stock: only for members who may see the inventory.
       portalId && ctx0.caps.has('inventory.view') ? campaignStockCheck(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
+      // Public link progress (counts only; no personal data).
+      portalId ? campaignCounters(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
+      // Ordered items per product, colour and size (counts only, no personal data).
+      portalId ? orderedItemsSummary(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
     ]);
     return json({
-      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, stockCheck, portal: one, pending,
+      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, stockCheck, counters, orderedItems, portal: one, pending,
       canApprove: ctx0.caps.has('redemption.approve'),
       countries: shippingCountries(),
       captchaConfigured: turnstileConfigured(env),
@@ -189,7 +228,7 @@ export async function onRequestPost(reqCtx) {
           { dryRun: body.dryRun === true, confirmed: body.confirmed === true });
         break;
       case 'listInvites':
-        result = await listInvitesPage(env.DB, s.customer, body.portalId, { offset: body.offset, limit: body.limit, q: body.q });
+        result = await listInvitesPage(env.DB, s.customer, body.portalId, { offset: body.offset, limit: body.limit, q: body.q, filter: body.filter });
         result.summary = await peopleSummary(env.DB, s.customer, body.portalId);
         break;
       case 'resendInvite':
@@ -234,6 +273,14 @@ export async function onRequestPost(reqCtx) {
       case 'rejectOrder':
         result = await reviewRedemptionOrder(env.DB, body.orderNo, 'REJECT', actor, body.note || '', {
           role: 'client', customerId, ...ctx,
+        });
+        break;
+      case 'reviewBulk':
+        result = await reviewOrdersBulk(env.DB, body.orderNos, body.decision, body.reason, actor, { role: 'client', customerId, ...ctx });
+        break;
+      case 'listRequests':
+        result = await listRequestsPage(env.DB, s.customer, body.portalId, {
+          status: body.status, olderThanDays: body.olderThanDays, q: body.q, offset: body.offset, limit: body.limit,
         });
         break;
       case 'pendingApprovals':

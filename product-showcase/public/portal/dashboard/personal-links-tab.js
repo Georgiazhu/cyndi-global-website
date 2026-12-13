@@ -1,11 +1,11 @@
 /*
- * Portal "Personal links" (inside the Requisitions tab): one campaign = one set of products, a list of named people and one unique link per person.
+ * Portal "Personal links" (inside the Requisitions tab): one campaign = one set of products, a list of named recipients and one unique link per recipient.
  *   GET  /api/portal/portals/                          -> { portals[], products[], countries[], pending[], canApprove, mailConfigured }
  *   GET  /api/portal/portals/?portalId=&offset=&limit=&q=  -> the same plus { portal, invites[], invitesTotal, summary, stockCheck }
- *   GET  /api/portal/portals/?portalId=&export=csv      -> the people as a CSV file (no street, phone or postal code)
+ *   GET  /api/portal/portals/?portalId=&export=csv      -> the recipients as a CSV file (no street, phone or postal code)
  *   POST /api/portal/portals/ { action: createPortal | updatePortal | importInvites (dryRun) | sendInvites | resendInvite | remindInvites |
  *                               revokeInvite | replaceInviteEmail | closeCampaign | clearTestData | getInviteTokens | approveOrder | rejectOrder }
- * What the person sees in the table: Not sent, Waiting for person, and (after they ordered) the four words Action needed, Pending Cyndi, Completed, Closed.
+ * What the client sees in the table: Not sent, Waiting for recipient, and (after they ordered) the four words Action needed, Pending Cyndi, Completed, Closed.
  * There is deliberately no button that cancels or reopens an order after it was submitted: only Cyndi can cancel. The client can reject a request
  * that is still waiting for approval (Action needed) and can close a campaign.
  * The server decides everything (company, rights, limits); hiding a button is a convenience. Needs redemption.manage; approving needs redemption.approve.
@@ -26,16 +26,18 @@
   var MAX_PER_CAMPAIGN = 2000;
   // All wording in one place (a second language is a text change).
   var T = {
-    title: 'Personal links', newCampaign: 'New personal-links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
-    none: 'No personal-links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
-    sub: 'One unique link per person. Units are reserved when a person submits. Only Cyndi can cancel an order after it was submitted.',
+    remindTip: 'Reminders go to recipients invited 3 or more days ago who have not ordered yet. At most 2 per recipient.',
+    signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
+    title: 'Personal links', newCampaign: 'New personal links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
+    none: 'No personal links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
+    sub: 'One unique link per person. Each person chooses their items and address.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
-    words: ['Not sent', 'Waiting for person', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
+    words: ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
     deadline: 'Deadline', noDeadline: 'No deadline', until: function (d) { return 'until the end of ' + d + ' (UTC)'; },
   };
   var state = {
     loaded: false, loading: false, data: null, error: '', mode: 'list', id: '', detail: null, form: null, formError: '', busy: '', message: '', messageErr: false,
-    offset: 0, q: '', check: null, paste: '', confirmed: false, closing: false, closeReject: true, replacing: '', stateError: '', approvals: {},
+    offset: 0, q: '', filter: '', adding: false, check: null, paste: '', confirmed: false, closing: false, closeReject: true, replacing: '', stateError: '', approvals: {},
   };
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
@@ -67,7 +69,7 @@
   }
   function httpHref(u) { return typeof u === 'string' && /^https?:\/\//i.test(u) ? u : ''; }
   function chip(word) {
-    var cls = word === 'Completed' ? 'ok' : word === 'Closed' ? 'company' : word === 'Action needed' ? 'wait pl-act' : 'wait';
+    var cls = word === 'Completed' ? 'ok' : word === 'Closed' ? 'company' : word === 'Not sent' ? 'orange' : word === 'Action needed' ? 'wait pl-act' : 'wait';
     return h('span', { class: 'pill ' + cls, text: word });
   }
   // One read or write. CyndiTabs.request also serves the ?preview=1 sample data; without it a plain fetch does the same.
@@ -92,37 +94,56 @@
   }
   // ---------- list ----------
   function renderList() {
-    root.appendChild(h('div', { class: 'pl-bar' }, [
-      btn(T.newCampaign, 'pl-new', function () { startForm(null); }),
-      btn(state.loading ? T.loading : T.refresh, 'gray pl-refresh', function () { load(true); }, state.loading ? { disabled: true } : null),
-    ]));
     put(notice());
-    var rows = campaigns().map(function (p) {
-      var open = btn('Open', 'gray small', function () { openCampaign(p.id); });
-      open.setAttribute('data-campaign', p.id);
-      return h('tr', { 'data-campaign': p.id }, [
-        h('td', null, h('b', { text: p.name || p.id })), h('td', null, h('span', { class: 'badge ' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })),
-        h('td', { text: p.endsOn ? 'Until ' + p.endsOn : T.noDeadline }),
-        h('td', { class: 'pl-num', text: fmt(p.inviteCount) }), h('td', { class: 'pl-num', text: fmt(p.redeemedCount) }), h('td', { class: 'pl-num', text: fmt(p.pendingCount) }),
-        h('td', null, open),
-      ]);
-    });
-    if (!rows.length) rows = [h('tr', null, h('td', { colspan: 7, class: 'pl-empty', text: T.none }))];
-    root.appendChild(h('div', { class: 'section' }, [h('h2', { text: T.title }), h('div', { class: 'body tight' }, [
-      h('p', { class: 'pl-sub pl-pad', text: T.sub }),
-      h('table', { class: 'pl-table' }, [h('thead', null, h('tr', null, ['Campaign', 'Status', 'Deadline', 'People', 'Redeemed', 'Waiting for approval', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows)]),
-    ])]));
+    var cards = sortedCampaigns().map(campaignCard);
+    if (!cards.length) cards = [h('div', { class: 'pl-empty', text: T.none })];
+    root.appendChild(h('div', { class: 'pl-cards' }, cards));
+  }
+  // Newest first, closed campaigns last (the server already returns newest first; the sort keeps that order inside each group).
+  function sortedCampaigns() {
+    return campaigns().map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) {
+      var ca = a.p.status === 'CLOSED' ? 1 : 0, cb = b.p.status === 'CLOSED' ? 1 : 0;
+      if (ca !== cb) return ca - cb;
+      var da = String(a.p.created || ''), db = String(b.p.created || '');
+      return da === db ? a.i - b.i : da < db ? 1 : -1;
+    }).map(function (x) { return x.p; });
+  }
+  function settingsLine(p) {
+    var parts = [p.endsOn ? 'Ends ' + p.endsOn : 'No end date'];
+    if (p.maxUnitsPerPerson) parts.push(p.maxUnitsPerPerson + ' per person');
+    parts.push(p.requiresApproval ? 'Approval on' : 'Approval off');
+    return parts.join(' \u00b7 ');
+  }
+  function progressLine(p) {
+    return 'Recipients ' + fmt(p.inviteCount) + ' \u00b7 Sent ' + fmt(p.sentCount) + ' \u00b7 Ordered ' + fmt(p.redeemedCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount);
+  }
+  function campaignCard(p) {
+    var closed = p.status === 'CLOSED';
+    var open = btn('Open', 'pl-open', function () { openCampaign(p.id); });
+    open.setAttribute('data-campaign', p.id);
+    var chips = [];
+    if (n(p.pendingCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-wait', text: fmt(p.pendingCount) + ' waiting' }));
+    if (n(p.failedCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-failed', text: fmt(p.failedCount) + ' not delivered' }));
+    return h('div', { class: 'pl-card' + (closed ? ' pl-closed' : ''), 'data-campaign': p.id }, [
+      h('div', { class: 'pl-card-main' }, [
+        h('div', { class: 'pl-card-head' }, [h('b', { class: 'pl-card-name', text: p.name || p.id }), h('span', { class: 'pl-st pl-st-' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })]),
+        h('div', { class: 'pl-sub pl-card-set', text: settingsLine(p) }),
+        h('div', { class: 'pl-card-prog', text: progressLine(p) }),
+        chips.length ? h('div', { class: 'pl-card-chips' }, chips) : null,
+      ]),
+      h('div', { class: 'pl-card-acts' }, open),
+    ]);
   }
   // ---------- create / edit ----------
   function startForm(p) {
     var items = {};
     ((p && p.items) || []).forEach(function (it) { items[it.productId] = it.maxQty == null ? '' : String(it.maxQty); });
     state.form = {
-      id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '',
+      id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
       maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
       items: items, countries: (p && p.countries) || [],
     };
-    state.formError = ''; state.mode = 'form'; render();
+    state.formError = ''; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
   }
   function renderForm() {
     var f = state.form;
@@ -131,6 +152,8 @@
     function text(k, v, max, type) { var c = h('input', { id: 'pl-f-' + k, 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: v || '' }); inputs[k] = c; return c; }
     var note = h('textarea', { id: 'pl-f-note', 'data-k': 'note', maxlength: '300', value: f.note || '' });
     inputs.note = note;
+    var signoff = h('input', { id: 'pl-f-signoff', 'data-k': 'signoff', type: 'text', maxlength: '80', value: f.signoff || '' });
+    inputs.signoff = signoff;
     var left = h('small', { class: 'pl-sub' });
     function count() { left.textContent = (300 - note.value.length) + ' characters left. Plain text, no links.'; }
     on(note, 'input', count); count();
@@ -155,7 +178,7 @@
       var countries = Array.prototype.slice.call(sel.children || []).filter(function (o) { return o.selected; }).map(function (o) { return o.value; });
       var body = {
         name: inputs.name.value.trim(), customTitle: inputs.title.value.trim(), customDescription: inputs.desc.value.trim(), endsAt: inputs.endsOn.value.trim() || null,
-        inviteNote: note.value, maxUnitsPerPerson: String(inputs.maxUnits.value).trim() === '' ? null : Number(inputs.maxUnits.value),
+        inviteNote: note.value, signoff: signoff.value, maxUnitsPerPerson: String(inputs.maxUnits.value).trim() === '' ? null : Number(inputs.maxUnits.value),
         maxTotalOrders: String(inputs.cap.value).trim() === '' ? null : Number(inputs.cap.value), requiresApproval: approval.checked, countries: countries.length ? countries : null, items: items,
       };
       return body;
@@ -163,7 +186,7 @@
     var save = btn(state.busy === 'save' ? 'Saving\u2026' : 'Save campaign', 'pl-save', function () {
       var body = collect();
       if (!body.name) { state.formError = 'Enter a campaign name.'; render(); return; }
-      state.form = { id: f.id, name: body.name, title: body.customTitle, desc: body.customDescription, endsOn: body.endsAt || '', note: body.inviteNote, maxUnits: body.maxUnitsPerPerson ? String(body.maxUnitsPerPerson) : '',
+      state.form = { id: f.id, name: body.name, title: body.customTitle, desc: body.customDescription, endsOn: body.endsAt || '', note: body.inviteNote, signoff: body.signoff, maxUnits: body.maxUnitsPerPerson ? String(body.maxUnitsPerPerson) : '',
         cap: body.maxTotalOrders ? String(body.maxTotalOrders) : '', approval: body.requiresApproval, items: Object.fromEntries(body.items.map(function (it) { return [it.productId, it.maxQty == null ? '' : String(it.maxQty)]; })), countries: body.countries || [] };
       state.busy = 'save'; state.formError = ''; render();
       var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'PERSONAL_LINK' }, body);
@@ -185,11 +208,12 @@
         field('Deadline: the last day the links work', text('endsOn', f.endsOn, 10, 'date'), h('small', { class: 'pl-sub', text: 'Until the end of that day (UTC). Empty = no deadline.' })),
         field('Most items per person in total', text('maxUnits', f.maxUnits, 4, 'number'), h('small', { class: 'pl-sub', text: 'Empty = only the per-product limits below.' })),
         field('Message in the invitation e-mail (optional)', note, left, 'full'),
+        field(T.signoffLabel, signoff, h('small', { class: 'pl-sub', text: T.signoffHelp }), 'full'),
         h('div', { class: 'field full' }, [h('label', null, [approval, ' Require your approval before an order goes to Cyndi'])]),
         field('Total order limit (optional)', text('cap', f.cap, 6, 'number')),
         field('Allowed countries (none selected = all)', sel),
       ]),
-      h('h3', { text: 'Products people can choose from' }), picker,
+      h('h3', { text: 'Products recipients can choose from' }), picker,
       state.formError ? h('div', { class: 'np-error', role: 'alert', text: state.formError }) : null,
       h('div', { class: 'footbar' }, [save]),
     ])]));
@@ -209,7 +233,7 @@
     return out;
   }
   function counters(s) {
-    var items = [['People', s.people], ['Not sent', s.notSent], ['Waiting for person', s.waiting], ['Action needed', s.actionNeeded], ['Pending Cyndi', s.pendingCyndi], ['Completed', s.completed], ['Closed', s.closed]];
+    var items = [['Recipients', s.people], ['Not sent', s.notSent], ['Waiting for recipient', s.waiting], ['Action needed', s.actionNeeded], ['Pending Cyndi', s.pendingCyndi], ['Completed', s.completed], ['Closed', s.closed]];
     return h('div', { class: 'pl-counters' }, items.map(function (c) { return h('div', { class: 'pl-counter', 'data-counter': c[0] }, [h('b', { text: fmt(c[1]) }), h('span', { text: c[0] })]); }));
   }
   function closePanel(p) {
@@ -257,7 +281,7 @@
     return out;
   }
   function peopleBlock(p) {
-    var area = h('textarea', { id: 'pl-paste', class: 'pl-paste', placeholder: 'Jane Doe, jane@example.com\nJohn Smith, john@example.com', 'aria-label': 'Paste people, one per line: name, e-mail', value: state.paste });
+    var area = h('textarea', { id: 'pl-paste', class: 'pl-paste', placeholder: 'Jane Doe, jane@example.com\nJohn Smith, john@example.com', 'aria-label': 'Paste recipients, one per line: name, e-mail', value: state.paste });
     on(area, 'input', function () { state.paste = area.value; state.check = null; });
     var file = h('input', { type: 'file', id: 'pl-file', accept: '.csv,.txt,text/csv,text/plain', 'aria-label': 'Choose a CSV file' });
     on(file, 'change', function () {
@@ -270,7 +294,7 @@
       var list = parsePeople(area.value);
       state.paste = area.value;
       if (!list.length) { say('Paste at least one person, or choose a file.', true); render(); return; }
-      if (list.length > MAX_PER_FILE) { say('A paste or file can hold at most ' + fmt(MAX_PER_FILE) + ' people. Split it into smaller parts.', true); render(); return; }
+      if (list.length > MAX_PER_FILE) { say('A paste or file can hold at most ' + fmt(MAX_PER_FILE) + ' recipients. Split it into smaller parts.', true); render(); return; }
       state.busy = 'check'; say('', false); render();
       post({ action: 'importInvites', portalId: p.id, invites: list, dryRun: true }).then(function (x) {
         state.busy = '';
@@ -279,7 +303,7 @@
         render();
       });
     }, state.busy ? { disabled: true } : null);
-    var out = [h('h3', { text: 'Add people' }), h('p', { class: 'pl-sub', text: 'One person per line: name, e-mail. Or a CSV file with the columns name and email (at most 1 MB). Up to ' + fmt(MAX_PER_FILE) + ' people at a time, ' + fmt(MAX_PER_CAMPAIGN) + ' per campaign.' }),
+    var out = [h('h3', { text: 'Add recipients' }), h('p', { class: 'pl-sub', text: 'One recipient per line: name, e-mail. Or a CSV file with the columns name and email (at most 1 MB). Up to ' + fmt(MAX_PER_FILE) + ' recipients at a time, ' + fmt(MAX_PER_CAMPAIGN) + ' per campaign.' }),
       area, h('div', { class: 'pl-row' }, [file, check])];
     var c = state.check;
     if (c) {
@@ -291,44 +315,81 @@
       if (c.ready > 0) {
         var ok = h('input', { type: 'checkbox', id: 'pl-confirm' });
         ok.checked = state.confirmed;
-        var add = btn(state.busy === 'import' ? 'Adding\u2026' : 'Add ' + fmt(c.ready) + ' people', 'pl-add', function () {
+        var add = btn(state.busy === 'import' ? 'Adding\u2026' : 'Add ' + fmt(c.ready) + ' recipients', 'pl-add', function () {
           state.busy = 'import'; render();
           post({ action: 'importInvites', portalId: p.id, invites: c.list, confirmed: true }).then(function (x) {
             state.busy = '';
-            if (!x.ok) { say(errText(x, 'Could not add the people.'), true); render(); return; }
+            if (!x.ok) { say(errText(x, 'Could not add the recipients.'), true); render(); return; }
             say(fmt(x.data.added) + ' added' + (x.data.skipped ? ', ' + fmt(x.data.skipped) + ' skipped' : '') + '.', false);
-            state.check = null; state.paste = ''; state.confirmed = false; state.offset = 0;
+            state.check = null; state.paste = ''; state.confirmed = false; state.offset = 0; state.adding = false;
             load(true).then(function () { openCampaign(p.id, true); });
           });
         }, ok.checked && !state.busy ? null : { disabled: true });
         on(ok, 'change', function () { state.confirmed = ok.checked; add.disabled = !ok.checked || !!state.busy; });
-        out.push(h('div', { class: 'pl-row' }, [h('label', null, [ok, ' These people expect to hear from us about this offer.']), add]));
+        out.push(h('div', { class: 'pl-row' }, [h('label', null, [ok, ' These recipients expect to hear from us about this offer.']), add]));
       }
     }
     return out;
   }
-  function sendBar(p, s) {
-    var live = p.status === 'ACTIVE' || p.status === 'TEST';
-    var mailOff = state.data && state.data.mailConfigured === false;
-    var out = [h('h3', { text: 'Send' })];
-    out.push(h('div', { class: 'pl-row' }, [
-      btn(state.busy === 'send' ? 'Sending\u2026' : 'Send to all not sent', 'small pl-send', function () { sendLoop(p, 'sendInvites', 'send', {}); }, !live || state.busy || !s.notSent ? { disabled: true } : null),
-      btn(state.busy === 'remind' ? 'Sending\u2026' : 'Remind those who have not redeemed', 'line small pl-remind', function () { sendLoop(p, 'remindInvites', 'remind', {}); }, !live || p.status === 'TEST' || state.busy || !s.canRemind ? { disabled: true } : null),
-      h('span', { class: 'pl-sub', text: 'Reminders go to people mailed 3 or more days ago, at most 2 each.' }),
-    ]));
-    if (!live) out.push(h('div', { class: 'pl-sub', text: 'Start the test or activate the campaign before sending e-mails.' }));
-    if (mailOff) out.push(h('div', { class: 'pl-sub', text: 'The mail service is not configured yet: copy the links instead.' }));
-    return out;
+  var MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  function shortDate(v) {
+    var m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(v || ''));
+    return m ? Number(m[3]) + ' ' + (MONTHS[Number(m[2]) - 1] || '') : '';
+  }
+  // Why a send button is off (empty = it is on). The server decides everything; this only explains.
+  function sendReason(p, count, kind) {
+    if (p.status === 'CLOSED') return 'The campaign is closed.';
+    if (p.status !== 'ACTIVE' && p.status !== 'TEST') return 'Start the test or activate the campaign first.';
+    if (state.data && state.data.mailConfigured === false) return 'The mail service is not configured yet. Copy the links instead.';
+    if (kind === 'remind' && p.status === 'TEST') return 'Reminders are not sent in test mode.';
+    if (!count) return kind === 'remind' ? 'Nobody is due a reminder yet.' : 'Everyone has been invited.';
+    return '';
+  }
+  function tip(textValue) {
+    var id = 'pl-tip-' + Math.random().toString(36).slice(2, 8);
+    var i = h('span', { class: 'pl-tipmark', tabindex: '0', role: 'img', 'aria-label': textValue, 'aria-describedby': id, title: textValue, text: 'i' });
+    return h('span', { class: 'pl-tip' }, [i, h('span', { id: id, class: 'pl-tipbox', role: 'tooltip', text: textValue })]);
+  }
+  function toolbar(p, s) {
+    var busy = !!state.busy;
+    var sendWhy = sendReason(p, s.notSent, 'send'), remWhy = sendReason(p, s.canRemind, 'remind');
+    var add = btn('+ Add recipients', 'pl-add-toggle', function () { state.adding = !state.adding; render(); }, p.status === 'CLOSED' ? { disabled: true } : { 'aria-expanded': state.adding ? 'true' : 'false' });
+    var send = btn(state.busy === 'send' ? 'Sending\u2026' : 'Send invitations (' + fmt(s.notSent) + ')', 'pl-blue pl-send', function () { sendLoop(p, 'sendInvites', 'send', {}); }, sendWhy || busy ? { disabled: true, title: sendWhy } : null);
+    var remind = btn(state.busy === 'remind' ? 'Sending\u2026' : 'Send reminders (' + fmt(s.canRemind) + ')', 'line pl-remind', function () { sendLoop(p, 'remindInvites', 'remind', {}); }, remWhy || busy ? { disabled: true, title: remWhy } : null);
+    var reason = sendWhy === remWhy ? sendWhy : [sendWhy, remWhy].filter(Boolean).join(' ');
+    return h('div', { class: 'pl-toolbar' }, [
+      h('div', { class: 'pl-toolbar-main' }, [add, send, remind, tip(T.remindTip)]),
+      h('a', { class: 'btn gray small pl-export', href: API + '?portalId=' + encodeURIComponent(p.id) + '&export=csv', download: 'personal-links.csv', text: 'Export CSV' }),
+      reason ? h('div', { class: 'pl-sub pl-why', 'data-state': 'send-reason', text: reason }) : null,
+    ]);
+  }
+  function chips(s) {
+    var defs = [['', 'All', s.people], ['notsent', 'Not sent', s.notSent], ['notordered', 'Not ordered yet', s.notOrdered], ['needs', 'Needs you', s.actionNeeded], ['ordered', 'Ordered', s.ordered]];
+    return h('div', { class: 'pl-chips', role: 'group', 'aria-label': 'Filter recipients' }, defs.map(function (d) {
+      var on_ = state.filter === d[0];
+      var b = h('button', { type: 'button', class: 'pl-fchip' + (d[0] === 'needs' ? ' pl-fchip-amber' : '') + (on_ ? ' on' : ''), 'data-filter': d[0] || 'all', 'aria-pressed': on_ ? 'true' : 'false', text: d[1] + ' ' + fmt(d[2]) });
+      return on(b, 'click', function () { state.filter = d[0]; state.offset = 0; openCampaign(state.id, true); });
+    }));
+  }
+  function inviteCell(i) {
+    var sent = i.emailSentAt ? 'Sent ' + shortDate(i.emailSentAt) : '';
+    var rem = i.remindCount ? ' \u00b7 reminded ' + i.remindCount + 'x' : '';
+    if (i.linkState === 'not_sent') return h('span', { class: 'pill orange', text: 'Not sent' });
+    if (i.linkState === 'failed') return h('span', { class: 'pill orange', text: 'Send failed' });
+    if (i.linkState === 'revoked') return h('span', { class: 'pl-sub', text: 'Link revoked' });
+    if (i.linkState === 'expired') return h('span', { class: 'pl-sub', text: 'Link expired' });
+    return h('span', { class: 'pl-sub', text: (sent || (i.redeemed ? 'Sent' : 'Sending\u2026')) + rem });
   }
   function rowActions(p, i) {
     var acts = [];
     var busy = state.busy ? { disabled: true } : null;
     if (!i.redeemed && i.linkState !== 'revoked' && p.status !== 'CLOSED') {
-      var mail = (p.status === 'ACTIVE') && i.linkState !== 'expired';
-      if (mail) acts.push(btn('Resend', 'gray small pl-resend', function () { resend(p, i); }, busy));
+      var canMail = p.status === 'ACTIVE' && i.linkState !== 'expired' && !(state.data && state.data.mailConfigured === false);
+      var again = i.linkState === 'sent' || i.linkState === 'sending';
+      if (canMail) acts.push(btn(again ? 'Resend' : 'Send', 'gray small ' + (again ? 'pl-resend' : 'pl-send-one'), function () { resend(p, i); }, busy));
       acts.push(btn('Copy link', 'gray small pl-copy', function () { copyLink(p, i); }, busy));
       acts.push(btn('Replace e-mail', 'gray small pl-replace', function () { state.replacing = i.id; render(); }, busy));
-      acts.push(btn('Revoke', 'gray small pl-revoke', function () { revoke(p, i); }, busy));
+      acts.push(btn('Revoke link', 'gray small pl-revoke', function () { revoke(p, i); }, busy));
     }
     if (i.word === 'Action needed' && canApprove() && i.order) {
       acts.push(btn('Approve', 'small pl-approve', function () { review(i.order.orderNo, 'approveOrder'); }, busy));
@@ -336,40 +397,40 @@
     }
     return h('div', { class: 'pl-acts' }, acts);
   }
-  function peopleTable(p) {
+  function shippedLoader(id) { return { csvHref: API + '?portalId=' + encodeURIComponent(id) + '&export=shipped', load: function () { return call('GET', API + '?portalId=' + encodeURIComponent(id) + '&shipped=1'); } }; }
+  function peopleTable(p, s) {
     var d = state.detail;
     var rows = d.invites.map(function (i) {
-      var detail = i.linkState === 'sent' || i.linkState === 'sending' ? 'Sent ' + ymd(i.emailSentAt) + (i.remindCount ? ' (' + i.remindCount + ' reminder' + (i.remindCount === 1 ? '' : 's') + ')' : '')
-        : i.linkState === 'failed' ? 'Send failed' : i.linkState === 'not_sent' ? 'Not sent' : i.linkState === 'revoked' ? 'Revoked' : i.linkState === 'expired' ? 'Expired' : 'Ordered ' + ymd(i.redeemedAt);
-      var order = i.order ? h('span', null, [i.order.orderNo + (i.order.units ? ' \u00b7 ' + i.order.units + ' item' + (i.order.units === 1 ? '' : 's') : ''), ' ',
+      var order = i.order ? h('span', { class: 'pl-sub' }, [i.order.orderNo + (i.order.units ? ' \u00b7 ' + i.order.units + ' item' + (i.order.units === 1 ? '' : 's') : '') + (i.order.city || i.order.country ? ' \u00b7 ' + [i.order.city, i.order.country].filter(Boolean).join(', ') : ''), ' ',
         i.order.trackingNo || i.order.carrier ? (httpHref(i.order.trackingUrl)
           ? h('a', { href: i.order.trackingUrl, target: '_blank', rel: 'noopener noreferrer', text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })
-          : h('span', { text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })) : null]) : h('span', { text: '\u2014' });
+          : h('span', { text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })) : null]) : null;
+      var orderCell = i.redeemed || i.word === 'Closed' && i.order ? h('div', null, [chip(i.word), order ? h('div', null, order) : null]) : h('span', { class: 'pl-sub', text: '\u2014' });
       var main = h('tr', { 'data-person': i.id }, [
-        h('td', null, [h('b', { text: i.name }), i.isTest ? h('span', { class: 'badge test', text: ' test' }) : null]), h('td', { text: i.email }), h('td', null, chip(i.word)), h('td', { class: 'pl-sub', text: detail }), h('td', null, order), h('td', null, rowActions(p, i)),
+        h('td', null, [h('b', { text: i.name }), i.isTest ? h('span', { class: 'badge test', text: ' test' }) : null]), h('td', { text: i.email }), h('td', null, inviteCell(i)), h('td', null, orderCell), h('td', null, rowActions(p, i)),
       ]);
       if (state.replacing !== i.id) return [main];
       var input = h('input', { type: 'email', id: 'pl-replace-email', maxlength: '254', 'aria-label': 'New e-mail for ' + i.name, placeholder: 'new@address' });
       var go = btn('Replace and send a new link later', 'small pl-replace-go', function () { replaceEmail(p, i, input.value); });
-      return [main, h('tr', { class: 'pl-replace-row' }, h('td', { colspan: 6 }, [h('span', { text: 'New e-mail for ' + i.name + ': ' }), input, ' ', go, ' ',
-        btn('Never mind', 'gray small', function () { state.replacing = ''; render(); }), h('div', { class: 'pl-sub', text: 'The old link stops working and a new one is made. The person goes back to Not sent.' })]))];
+      return [main, h('tr', { class: 'pl-replace-row' }, h('td', { colspan: 5 }, [h('span', { text: 'New e-mail for ' + i.name + ': ' }), input, ' ', go, ' ',
+        btn('Never mind', 'gray small', function () { state.replacing = ''; render(); }), h('div', { class: 'pl-sub', text: 'The old link stops working and a new one is made. The recipient goes back to Not sent.' })]))];
     });
     var flat = [];
     rows.forEach(function (r) { r.forEach(function (x) { flat.push(x); }); });
-    if (!flat.length) flat = [h('tr', null, h('td', { colspan: 6, class: 'pl-empty', text: state.q ? 'Nobody matches your search.' : 'No people yet.' }))];
+    if (!flat.length) flat = [h('tr', null, h('td', { colspan: 5, class: 'pl-empty', text: state.q || state.filter ? 'No recipient matches.' : 'No recipients yet.' }))];
     var total = d.total, from = total ? state.offset + 1 : 0, to = Math.min(total, state.offset + PAGE);
-    var search = h('input', { type: 'search', class: 'pl-search', placeholder: 'Search name or e-mail', 'aria-label': 'Search people', maxlength: '40', value: state.q });
+    var search = h('input', { type: 'search', class: 'pl-search', placeholder: 'Search name or e-mail', 'aria-label': 'Search recipients', maxlength: '40', value: state.q });
     var timer = null;
     on(search, 'input', function () { if (timer) clearTimeout(timer); timer = setTimeout(function () { state.q = search.value; state.offset = 0; state.focusSearch = true; openCampaign(p.id, true); }, 300); });
     // The page is drawn again after a search: put the cursor back in the box once it is on the page.
     if (state.focusSearch) { state.focusSearch = false; Promise.resolve().then(function () { if (search.focus) search.focus(); }); }
     var pager = h('div', { class: 'pl-pager' }, [
-      btn('Previous', 'gray small pl-prev', function () { state.offset = Math.max(0, state.offset - PAGE); openCampaign(p.id, true); }, state.offset === 0 ? { disabled: true } : null),
-      h('span', { class: 'pl-sub', text: total ? 'Showing ' + fmt(from) + ' to ' + fmt(to) + ' of ' + fmt(total) : 'No people' }),
-      btn('Next', 'gray small pl-next', function () { state.offset += PAGE; openCampaign(p.id, true); }, to >= total ? { disabled: true } : null),
+      h('span', { class: 'pl-sub', text: total ? 'Showing ' + fmt(from) + '-' + fmt(to) + ' of ' + fmt(total) : 'No recipients' }),
+      btn('Previous', 'gray small pl-prev', function () { state.offset = Math.max(0, state.offset - PAGE); state.goTable = true; openCampaign(p.id, true); }, state.offset === 0 ? { disabled: true } : null),
+      btn('Next', 'gray small pl-next', function () { state.offset += PAGE; state.goTable = true; openCampaign(p.id, true); }, to >= total ? { disabled: true } : null),
     ]);
-    return [h('h3', { text: 'People' }), h('div', { class: 'pl-row' }, [search, h('a', { class: 'btn gray small pl-export', href: API + '?portalId=' + encodeURIComponent(p.id) + '&export=csv', download: 'personal-links.csv', text: 'Export CSV' })]),
-      h('table', { class: 'pl-table pl-people' }, [h('thead', null, h('tr', null, ['Name', 'E-mail', 'Status', 'Link', 'Order', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, flat)]), pager];
+    return [h('div', { class: 'pl-row pl-filters' }, [chips(s), search]),
+      h('table', { class: 'pl-table pl-people' }, [h('thead', null, h('tr', null, ['Name', 'E-mail', 'Invitation', 'Order', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, flat)]), pager];
   }
   function approvals(p) {
     var list = pendingOf(p.id);
@@ -387,23 +448,24 @@
   }
   function renderCampaign() {
     var p = state.detail && state.detail.portal;
-    root.appendChild(h('div', { class: 'pl-bar' }, [btn(T.back, 'gray pl-back', function () { state.mode = 'list'; state.detail = null; state.closing = false; state.replacing = ''; say('', false); render(); }),
+    root.appendChild(crumb(T.title, p ? p.name : state.id, toList));
+    root.appendChild(h('div', { class: 'pl-bar' }, [btn(T.back, 'gray pl-back', toList),
       btn(state.loading ? T.loading : T.refresh, 'gray pl-refresh', function () { openCampaign(state.id, true); }, state.loading ? { disabled: true } : null)]));
     if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
-    var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, canRemind: 0 };
+    var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, ordered: 0, notOrdered: 0, canRemind: 0 };
     root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
-      h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step'].filter(Boolean).join(' \u00b7 ') }),
+      h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step', p.signoff ? 'E-mail sign-off: ' + p.signoff : ''].filter(Boolean).join(' \u00b7 ') }),
       h('div', { class: 'footbar' }, stateButtons(p)),
       state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
       closePanel(p), notice(), counters(s),
     ])]));
     put(approvals(p));
+    // Order on the page: header and counters, approvals, Recipients, Stock check, Ordered items.
+    var head = h('div', { class: 'pl-rechead' }, [h('h2', { text: 'Recipients' }),
+      h('span', { class: 'pl-sub pl-headline', 'data-state': 'headline', text: fmt(s.people) + ' recipients \u00b7 ' + fmt(s.notSent) + ' not sent \u00b7 ' + fmt(s.notOrdered) + ' have not ordered yet' })]);
+    root.appendChild(h('div', { class: 'section pl-recipients' }, h('div', { class: 'body' }, [head, toolbar(p, s), state.adding && p.status !== 'CLOSED' ? h('div', { class: 'pl-addpanel' }, peopleBlock(p)) : null].concat(peopleTable(p, s)))));
     put(stockCard(state.detail.stockCheck));
-    if (p.status === 'CLOSED') {
-      root.appendChild(h('div', { class: 'section' }, h('div', { class: 'body' }, peopleTable(p))));
-      return;
-    }
-    root.appendChild(h('div', { class: 'section' }, h('div', { class: 'body' }, [peopleBlock(p), sendBar(p, s), peopleTable(p)])));
+    if (state.detail.orderedItems && window.CyndiOrderedItems) put(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items', shippedLoader(p.id)));
   }
   // ---------- actions ----------
   function changeStatus(to) {
@@ -497,8 +559,48 @@
     });
   }
   // ---------- load and render ----------
-  function render() {
+  // Tab header (heading, one-line explanation, "+ New" button) is only for the list view; other views show a breadcrumb instead.
+  function setHead(on) { var e = doc.getElementById('plHead'); if (e) e.classList[on ? 'remove' : 'add']('hidden'); }
+  function crumb(first, last, back) {
+    return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })]);
+  }
+  // One history entry per step away from the list, so the browser Back button returns to the list.
+  function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch { /* the page still works */ } }
+  if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
+  function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.closing = false; state.replacing = ''; say('', false); render(); }
+  function render() { keepView(renderNow); }
+  // Redraws the whole root but keeps the reader where they were: the page scroll, the focused control and the root height (so the page does not shrink and clamp the scroll).
+  // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content; paging sets goTable.
+  function focusSig() {
+    var a = doc.activeElement;
+    if (!a || !a.tagName || a === doc.body || typeof root.contains !== 'function' || !root.contains(a)) return null;
+    return { tag: String(a.tagName).toLowerCase(), id: a.id || '', cls: a.className || '', txt: String(a.tagName).toUpperCase() === 'BUTTON' ? a.textContent : '' };
+  }
+  function focusBack(sig) {
+    if (!sig) return;
+    var all = root.querySelectorAll(sig.tag);
+    for (var i = 0; i < all.length; i++) {
+      var e = all[i];
+      if (sig.id ? e.id === sig.id : (e.className === sig.cls && (!sig.txt || e.textContent === sig.txt))) { if (e.focus) e.focus({ preventScroll: true }); return; }
+    }
+  }
+  function keepView(fn) {
+    var y = window.pageYOffset || 0, hh = root.offsetHeight || 0, sig = focusSig(), top = state.goTop, tbl = state.goTable;
+    state.goTop = false; state.goTable = false;
+    if (hh && root.style) root.style.minHeight = hh + 'px';
+    fn();
+    focusBack(sig);
+    var release = function () {
+      if (root.style) root.style.minHeight = '';
+      if (top) { if (root.scrollIntoView) root.scrollIntoView(); }
+      else if (tbl) { var t = root.querySelector('table'); if (t && t.scrollIntoView) t.scrollIntoView(); }
+      else if ((window.pageYOffset || 0) !== y && typeof window.scrollTo === 'function') window.scrollTo(0, y);
+    };
+    if (typeof window.requestAnimationFrame === 'function' && hh) window.requestAnimationFrame(release); else release();
+  }
+  function renderNow() {
     clear(root);
+    setHead(state.mode === 'list');
     if (state.error && !state.data) {
       root.appendChild(h('div', { class: 'info', role: 'alert', 'data-state': 'error' }, [state.error + ' ', btn('Try again', 'gray pl-retry', function () { load(true); })]));
       return;
@@ -521,14 +623,16 @@
     });
   }
   function openCampaign(id, keep) {
-    if (!keep) { state.offset = 0; state.q = ''; state.check = null; state.closing = false; state.replacing = ''; state.stateError = ''; }
+    if (!keep) state.goTop = true;
+    if (!keep) { state.offset = 0; state.q = ''; state.filter = ''; state.adding = false; state.check = null; state.closing = false; state.replacing = ''; state.stateError = ''; }
+    if (state.mode === 'list') pushStep();
     state.mode = 'campaign'; state.id = id; if (!keep) state.detail = null; state.loading = true; render();
-    var qs = '?portalId=' + encodeURIComponent(id) + '&offset=' + state.offset + '&limit=' + PAGE + (state.q ? '&q=' + encodeURIComponent(state.q) : '');
+    var qs = '?portalId=' + encodeURIComponent(id) + '&offset=' + state.offset + '&limit=' + PAGE + (state.q ? '&q=' + encodeURIComponent(state.q) : '') + (state.filter ? '&filter=' + encodeURIComponent(state.filter) : '');
     return call('GET', API + qs).then(function (x) {
       state.loading = false;
       if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
       if (x.ok && x.data && x.data.portal) {
-        state.detail = { portal: x.data.portal, invites: x.data.invites || [], total: n(x.data.invitesTotal), summary: x.data.summary, stockCheck: x.data.stockCheck };
+        state.detail = { portal: x.data.portal, invites: x.data.invites || [], total: n(x.data.invitesTotal), summary: x.data.summary, stockCheck: x.data.stockCheck, orderedItems: x.data.orderedItems };
         state.data = Object.assign({}, state.data, { pending: x.data.pending || [], portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, mailConfigured: x.data.mailConfigured });
         state.error = '';
       } else state.error = 'This campaign could not be loaded.';

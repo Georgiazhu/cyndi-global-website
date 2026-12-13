@@ -97,7 +97,7 @@ POST /api/admin/upload
 
 | 变量 | 必需 | 作用 |
 |---|---|---|
-| `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | 新建 M4 开放门户必需 | Cloudflare Turnstile 验证码。缺少时，新建的开放门户不能从草稿首次激活（已经上线的旧门户不受影响，暂停后仍能恢复）。 |
+| `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | 公开链接（Public link，M4）**必需** | Cloudflare Turnstile 验证码。公开链接的邮箱验证要先过验证码，所以每个公开链接（包括旧的）都强制开启。缺少时，公开链接不能激活或恢复，访客看到"页面维护中"的提示而不是报错。 |
 | `RESEND_API_KEY` + `EMAIL_FROM` | 发邮件必需 | 邀请邮件、订单回执、批准/拒绝、发货通知。缺少时邮件记为失败，业务不中断。 |
 | `CUSTOMER_SESSION_SECRET` | 已有 | 客户登录。 |
 | `AUDIT_IP_SECRET` | 可选 | 对 `CF-Connecting-IP` 做 HMAC 后写入审计和限流键；不设则审计里不存 IP 哈希，限流键用截断的 SHA-256。 |
@@ -105,7 +105,7 @@ POST /api/admin/upload
 | `REDEEM_MAIL_DAILY_LIMIT` | 可选 | 每个客户每天的邀请邮件上限，默认 500。 |
 | `REDEEM_PENDING_DAYS` | 可选 | 待审批订单自动释放库存的天数，默认 14。 |
 | `REDEEM_ONE_ORDER_PER_EMAIL` | 可选 | 开放链接"每个邮箱同时只能有一张有效订单"，默认开；设为 `0` 关闭。 |
-| `REDEEM_MAIL_MODE=log` | **只用于本地** | 不真正发信，只在控制台打印邮件类型和收件人域名。**生产环境必须不设**，否则邮件会被静默吞掉。 |
+| `REDEEM_MAIL_MODE=log` | **只用于本地** | 不真正发信，只在控制台打印邮件类型和收件人域名（公开链接的验证码也会打印一行 `code[log] …`，仅本地调试用）。**生产环境必须不设**，否则邮件会被静默吞掉。 |
 
 本地测试：用 Cloudflare 公布的 Turnstile 测试密钥（`1x00000000000000000000AA` / `1x0000000000000000000000000000000AA` 总是通过，`2x0000000000000000000000000000000AA` 总是失败）放在 `.dev.vars` 或 `wrangler pages dev --binding`，不要用于线上。
 
@@ -129,6 +129,20 @@ POST /api/admin/upload
 说明：提醒只能由客户手动点按钮发送（没有定时任务）：只发给最后一封邮件超过 3 天、提醒不足 2 次、没有撤销、没有过期、没有下单的人。收件人的姓名、邮箱和地址目前**没有自动清除功能**，会一直保存（清除功能未做）。
 迁移 0030（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**；没有新表，所以没有 A 部分）：
 `0030_personal_links_columns.sql`（B，六条 `ALTER`，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0030_personal_links_finish.sql`（C，只读检查，可重复执行）。不粘也能用：代码首次访问时会自动补六列（只加不删，不改旧数据）。
+## 公开链接（Public link，Option B）与迁移 0031
+客户在 Portal 的 Requisitions 页建"公开链接"：一个共享链接，访客先填姓名和邮箱、过验证码、输入邮件里的 6 位验证码（15 分钟有效，最多试 5 次，60 秒后可重发），验证通过后才能选货和填地址；每张申请都要客户批准后才到 Cyndi。创建人自己选：等待批准的保留时间（3、7 或 14 天，默认 7）、每张单最多件数（1 到 100，默认 5）、整个链接的总件数上限和总订单上限（都可不填）、截止日期、允许的国家。申请人批准前可以自己取消，释放库存。客户可以单个或批量（每次最多 10 张，只能选预设原因）批准或拒绝，导出申请 CSV（不含街道、电话、邮编）。Cyndi 在 Logistics → Shipping orders 用 Type 筛选 Open link：**还在等客户批准的申请不会出现在 Cyndi 的待发列表里**。
+| 变量 | 必需 | 作用 |
+|---|---|---|
+| `TURNSTILE_SITE_KEY` + `TURNSTILE_SECRET_KEY` | **必需** | 见上面的表。没有它，公开链接不能上线。 |
+| `RESEND_API_KEY` + `EMAIL_FROM` | **必需** | 验证码邮件、申请通知（发给有批准权限的成员）、3 天提醒、到期前 3 天提醒、被拒绝/取消通知。缺少时验证码发不出去，访客看到"邮件暂时不可用"。 |
+| `REDEEM_CODE_MAIL_DAILY_LIMIT` | 可选 | 验证码邮件每天的总量上限（独立于邀请邮件的 `REDEEM_MAIL_DAILY_LIMIT`）。 |
+| `PRIVACY_CONTACT_EMAIL` | 可选 | 同上一节：不设时隐私说明里不显示联系方式这一行。 |
+说明：提醒和到期通知没有定时任务，只在客户打开审批列表或管理员后台刷新时顺带发送（每次最多 10 封，同一张单每种邮件只发一次）。申请人的姓名、邮箱和地址目前**没有自动清除功能**，会一直保存。没有"异常流量自动暂停"。
+迁移 0031（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**），三部分按顺序：
+1. `0031_public_link_tables.sql`（A，整文件，可重复执行；新表 `redemption_email_checks`，只存哈希，不存邮箱和验证码明文）。
+2. `0031_public_link_columns.sql`（B，五条 `ALTER`，**一条一条粘**，`duplicate column name` 就跳过）。
+3. `0031_public_link_finish.sql`（C，整文件，可重复执行；建唯一索引 `ux_claims_email_key`，文件末尾的检查 `found` 必须等于 `expected`）。
+不粘也能用：代码首次访问时会自动补表、五列和索引（只加不删，不改旧数据）。回滚：C 文件头有 `DROP INDEX` 一行。
 ## 客户用户邀请（P3：`/api/client/users`、`/api/admin/client-users`、`/api/public/invite`）
 
 邀请和重置访问的链接由服务器发邮件，令牌只存哈希，页面和接口都不会显示链接。上线前在 Cloudflare Pages 的环境变量里确认：

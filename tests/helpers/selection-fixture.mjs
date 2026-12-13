@@ -24,6 +24,7 @@ export const MIGRATIONS_0023 = { A: '0023_mockup_comment_images_limit.sql' }; //
 export const MIGRATIONS_0025 = { A: '0025_product_shortlist.sql', B: '0025_product_shortlist_copy.sql', C: '0025_product_shortlist_finish.sql' };
 export const MIGRATIONS_0026 = { A: '0026_order_price_offers.sql', B: '0026_order_price_offers_columns.sql', C: '0026_order_price_offers_finish.sql' };
 export const MIGRATIONS_0027 = { A: '0027_mockup_options.sql', B: '0027_mockup_options_columns.sql', C: '0027_mockup_options_finish.sql', D: '0027_mockup_options_after_deploy.sql' };
+export const MIGRATIONS_0031 = { A: '0031_public_link_tables.sql', B: '0031_public_link_columns.sql', C: '0031_public_link_finish.sql' };
 export const MIGRATIONS_0030 = { B: '0030_personal_links_columns.sql', C: '0030_personal_links_finish.sql' };
 export const MIGRATIONS_0028 = { A: '0028_stock_receipts.sql', B: '0028_stock_receipts_columns.sql', C: '0028_stock_receipts_finish.sql' };
 export const T0 = '2026-03-01T10:00:00.000Z';
@@ -101,6 +102,10 @@ export function applyNewFlow(sqlite, { F = true, G = true } = {}) {
   // 0030 (personal links columns), so the redemption schema probe of a fully migrated database finds everything
   applyOneByOne(sqlite, MIGRATIONS_0030.B);
   applyWhole(sqlite, MIGRATIONS_0030.C);
+  // 0031 (public link: e-mail check table, claim and campaign columns, duplicate-key index)
+  applyWhole(sqlite, MIGRATIONS_0031.A);
+  applyOneByOne(sqlite, MIGRATIONS_0031.B);
+  applyWhole(sqlite, MIGRATIONS_0031.C);
 }
 export function selWorld(opts) {
   const sqlite = selSqlite(opts);

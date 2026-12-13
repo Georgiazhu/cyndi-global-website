@@ -58,9 +58,9 @@ const PRODUCT = {
   id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', maxQty: 4,
   colors: [{ id: 'blk', name: 'Black' }], sizes: ['S', 'M', 'L'],
   variants: [
-    { colorId: 'blk', colorName: 'Black', size: 'S', inStock: true, maxSelectable: 4 },
-    { colorId: 'blk', colorName: 'Black', size: 'M', inStock: true, maxSelectable: 4 },
-    { colorId: 'blk', colorName: 'Black', size: 'L', inStock: false, maxSelectable: 0 },
+    { colorId: 'blk', colorName: 'Black', size: 'S' },
+    { colorId: 'blk', colorName: 'Black', size: 'M' },
+    { colorId: 'blk', colorName: 'Black', size: 'L' },
   ],
 };
 const COUNTRIES = [{ code: 'US', name: 'United "States"' }, { code: 'NL', name: 'Netherlands' }, { code: 'X"><img src=x onerror=alert(1)>', name: 'Evil' }];
@@ -117,27 +117,16 @@ test('privacy contact line appears only when the server sends the configured add
   const link = allNodes(box).find((n) => n.tag === 'a');
   assert.equal(link.getAttribute('href'), 'mailto:privacy@example.test');
 });
-test('availability: only Available or Out of stock, no stock numbers, quantity limited by the configured cap', async () => {
+test('no availability anywhere on the recipient page: no markers, no sold-out state, quantity limited only by the campaign rules', async () => {
   const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }] });
   await flush();
-  const avail = () => text(page.q('[data-avail="0-0"]'));
-  assert.equal(avail(), 'Available');
+  assert.equal(page.q('[data-avail]'), null);
+  assert.equal(page.q('[data-role="all-out"]'), null);
   page.q('[data-size="0-0"]').value = 'L'; fire(page.q('[data-size="0-0"]'), 'change');
-  assert.equal(avail(), 'Out of stock');
-  assert.equal(page.q('[data-qty="0-0"]').value, '0');
-  assert.equal(page.q('[data-qty="0-0"]').max, 0);
-  page.q('[data-size="0-0"]').value = 'M'; fire(page.q('[data-size="0-0"]'), 'change');
-  assert.equal(page.q('[data-qty="0-0"]').max, 4, 'the configured limit, not the stock');
+  assert.equal(page.q('[data-qty="0-0"]').max, 3, 'the smaller of the product maximum (4) and the per-person limit (3)');
   const shown = text(page.get('productList'));
-  assert.doesNotMatch(shown.replace(EVIL, '').replace(/HD-01|Max \d+ per person/g, ''), /\d/, 'no number except the quantity box: no stock count, no price');
-  assert.doesNotMatch(shown, /\$|price|in stock \(/i);
-  assert.ok(!html.includes('orderableMax'), 'the page no longer reads the old stock field');
-});
-test('everything out of stock: the person is told to contact the sender', async () => {
-  const body = { ...PERSONAL, products: [{ ...PRODUCT, variants: PRODUCT.variants.map((v) => ({ ...v, inStock: false, maxSelectable: 0 })) }] };
-  const page = makePage({ search: TOKEN, responses: [{ status: 200, body }] });
-  await flush();
-  assert.match(text(page.q('[data-role="all-out"]')), /out of stock at the moment.*contact the person who sent you this link/);
+  assert.doesNotMatch(shown, /available|out of stock|sold out|in stock|\$|price/i);
+  for (const word of ['orderableMax', 'inStock', 'maxSelectable', 'Out of stock', 'data-avail']) assert.ok(!html.includes(word), word);
 });
 test('two sizes of one shirt: a second line, three steps, phone left empty, one request with both lines', async () => {
   const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }, OK_ORDER] });
@@ -206,8 +195,13 @@ test('limits on the page: per product, in total, and out of stock; the first pro
   assert.equal(page.get('stepChoose').classList.contains('hidden'), false, 'stays on step 1');
   assert.equal(page.doc.activeElement, page.q('[data-qty="0-0"]'), 'focus goes to the quantity');
   await chooseOne(page, { size: 'S', qty: '4' });
+  assert.equal(page.q('[data-qty="0-0"]').value, '3', 'the box is held at the campaign limit');
+  click(page.q('[data-add="0"]'));
+  page.q('[data-size="0-1"]').value = 'M'; fire(page.q('[data-size="0-1"]'), 'change');
+  page.q('[data-qty="0-1"]').value = '1'; fire(page.q('[data-qty="0-1"]'), 'input'); fire(page.q('[data-qty="0-1"]'), 'change');
   await page.next();
   assert.match(page.get('chooseMsg').textContent, /at most 3 items in total|up to 3 item/);
+  click(page.q('[data-remove="0-1"]'));
   await chooseOne(page, { size: 'S', qty: '3' });
   await page.next();
   assert.equal(page.get('chooseMsg').textContent, '');
@@ -241,21 +235,250 @@ test('field errors: required fields are named, focus moves to the first one, the
   page.get('fCountry').value = 'NL'; fire(page.get('fCountry'), 'change');
   assert.equal(page.get('stateLabel').textContent, 'State / province');
 });
-test('open link: the phone and the e-mail stay required and editable (unchanged behaviour)', async () => {
-  const page = makePage({ search: OPEN, responses: [{ status: 200, body: OPEN_PAGE }] });
+// ---------------- Public link mode ----------------
+const SITE_KEY = '1x00000000000000000000AA';
+const PUB_PAGE = {
+  ...PERSONAL, portal: { ...PERSONAL.portal, type: 'OPEN_PORTAL', clientName: '', endsAt: '2099-01-31T23:59:59.999Z', maxUnitsPerPerson: null, requiresApproval: true,
+    maxUnitsPerOrder: 5, holdDays: 7, note: 'Please choose one size <b>only</b>' },
+  recipient: null, captcha: { siteKey: SITE_KEY }, captchaUnavailable: false, emailCheck: true,
+  // A Public link payload has no availability of any kind.
+  products: [{ ...PRODUCT, variants: PRODUCT.variants.map(({ colorId, colorName, size }) => ({ colorId, colorName, size })) }],
+};
+const SENT = { status: 200, body: { ok: true, resendAfter: 60 } };
+const VERIFIED = { status: 200, body: { ok: true, ticket: `EC-${'a'.repeat(24)}.${'b'.repeat(48)}`, expiresInMinutes: 60 } };
+const posted = (page) => page.fetchCalls.filter((c) => c.method === 'POST').map((c) => c.body);
+function makePublic(responses, search = OPEN) {
+  const page = makePage({ search, responses: [{ status: 200, body: PUB_PAGE }, ...responses] });
+  return page;
+}
+function solveCaptcha(page, token = 'tok-1') {
+  let cb;
+  page.sandbox.window.turnstile = { render: (sel, opts) => { cb = opts.callback; return 3; }, reset() { cb = null; } };
+  page.sandbox.window.__onTurnstileLoad();
+  cb(token);
+}
+async function checkEmail(page, { email = 'alex@example.test', code = '123456' } = {}) {
+  solveCaptcha(page);
+  page.setVal('vName', 'Alex Person'); page.setVal('vEmail', email);
+  await page.next();
+  page.setVal('vCode', code);
+  await page.next();
+}
+test('public link: intro shows the deadline, the note and the limits as text; the e-mail step comes first; four steps', async () => {
+  const page = makePublic([]);
   await flush();
-  assert.equal(page.get('fEmail').readOnly, undefined);
-  assert.notEqual(page.get('phoneLabel').textContent, 'Phone (optional)', 'the label keeps its required wording');
-  assert.equal(page.get('heroTitle').textContent, 'Spring <b>gifts</b>');
-  assert.equal(page.get('heroDeadline').classList.contains('hidden'), true);
+  assert.equal(page.get('heroNote').textContent, 'Please choose one size <b>only</b>');
+  assert.equal(page.get('heroDeadline').classList.contains('hidden'), false);
+  assert.match(page.get('limitNote').textContent, /Up to 5 items per request\. .* within 7 days is released/);
+  assert.equal(page.get('stepVerify').classList.contains('hidden'), false);
+  assert.equal(page.get('stepChoose').classList.contains('hidden'), true);
+  assert.deepEqual(['stepTab0', 'stepTab1', 'stepTab2', 'stepTab3'].map((id) => page.get(id).textContent), ['1 E-mail', '2 Choose', '3 Delivery', '4 Confirm']);
+  assert.equal(page.get('submitBtn').textContent, 'Send code');
+  assert.equal(page.get('backBtn').classList.contains('hidden'), true);
+  assert.equal(page.headScripts.length, 1, 'the captcha is loaded for the code step');
+  assert.equal(page.get('captchaBox').classList.contains('hidden'), false);
+  assert.doesNotMatch(JSON.stringify(PUB_PAGE), /"(\w*stock\w*|avail\w*|maxSelectable|soldOut)"\s*:/i);
+});
+test('public link: no code is sent without a name, a valid e-mail and a solved captcha', async () => {
+  const page = makePublic([SENT]);
+  await flush();
+  await page.next();
+  assert.equal(page.get('err-vName').textContent, 'Full name is required.');
+  assert.equal(page.doc.activeElement, page.get('vName'));
+  page.setVal('vName', 'Alex'); page.setVal('vEmail', 'nope');
+  await page.next();
+  assert.equal(page.get('err-vEmail').textContent, 'Enter a valid e-mail address.');
+  page.setVal('vEmail', 'alex@example.test');
+  await page.next();
+  assert.match(page.get('toast').textContent, /verification/i);
+  assert.equal(posted(page).length, 0, 'nothing is sent');
+});
+test('public link: send code, resend timer, check code, then the products; the e-mail is locked and the captcha is gone', async () => {
+  const page = makePublic([SENT, VERIFIED]);
+  await flush();
+  solveCaptcha(page);
+  page.setVal('vName', 'Alex Person'); page.setVal('vEmail', 'alex@example.test');
+  await page.next();
+  assert.deepEqual(posted(page)[0], { action: 'sendCode', open: 'a'.repeat(48), email: 'alex@example.test', captchaToken: 'tok-1' });
+  assert.equal(page.get('row-vCode').classList.contains('hidden'), false);
+  assert.equal(page.get('vEmail').readOnly, true);
+  assert.match(page.get('verifyMsg').textContent, /code is on its way/);
+  assert.equal(page.get('resendBtn').disabled, true);
+  assert.match(page.get('resendBtn').textContent, /^New code in \d+ s$/);
+  assert.equal(page.get('submitBtn').textContent, 'Check code');
+  page.setVal('vCode', '12ab');
+  await page.next();
+  assert.equal(page.get('err-vCode').textContent, 'Enter the 6-digit code.');
+  assert.equal(posted(page).length, 1);
+  page.setVal('vCode', '123456');
+  await page.next();
+  assert.deepEqual(posted(page)[1], { action: 'verifyCode', open: 'a'.repeat(48), email: 'alex@example.test', code: '123456' });
+  assert.equal(page.get('stepChoose').classList.contains('hidden'), false);
+  assert.equal(page.get('captchaBox').classList.contains('hidden'), true);
+  assert.equal(page.get('fEmail').value, 'alex@example.test');
+  assert.equal(page.get('fEmail').readOnly, true);
+  assert.equal(page.get('fName').value, 'Alex Person');
+  assert.equal(page.get('backBtn').classList.contains('hidden'), true, 'no way back into the finished check');
+});
+test('public link: a wrong code shows the generic server message and keeps the page on the code step', async () => {
+  const page = makePublic([SENT, { status: 400, body: { error: 'That code is not valid or has expired. Please request a new one.', code: 'CODE_INVALID' } }]);
+  await flush();
+  await checkEmail(page);
+  assert.equal(page.get('err-vCode').textContent, 'That code is not valid or has expired. Please request a new one.');
+  assert.equal(page.get('stepVerify').classList.contains('hidden'), false);
+  assert.equal(page.get('stepChoose').classList.contains('hidden'), true);
+});
+test('public link: rate limit and mail failure are shown; another e-mail can be used after the code was sent', async () => {
+  const limited = makePublic([{ status: 429, headers: { 'Retry-After': '1800' }, body: { error: 'Too many codes were requested. Please try again later.', code: 'RATE_LIMITED' } }]);
+  await flush();
+  solveCaptcha(limited);
+  limited.setVal('vName', 'Alex'); limited.setVal('vEmail', 'alex@example.test');
+  await limited.next();
+  assert.equal(limited.get('toast').textContent, 'Too many requests. Please try again in 30 minutes.');
+  assert.equal(limited.get('row-vCode').classList.contains('hidden'), true);
+  const page = makePublic([SENT]);
+  await flush();
+  solveCaptcha(page);
+  page.setVal('vName', 'Alex'); page.setVal('vEmail', 'alex@example.test');
+  await page.next();
+  click(page.get('changeEmailBtn'));
+  assert.equal(page.get('vEmail').readOnly, false);
+  assert.equal(page.get('row-vCode').classList.contains('hidden'), true);
+  assert.equal(page.get('submitBtn').textContent, 'Send code');
+});
+test('public link: delivery has an optional phone, a required postal code only where the country uses one, and a locked e-mail', async () => {
+  const page = makePublic([SENT, VERIFIED]);
+  await flush();
+  await checkEmail(page);
+  assert.equal(page.get('phoneLabel').textContent, 'Phone (optional)');
+  await chooseOne(page, { size: 'S', qty: '1' });
+  await page.next();
+  await fillDelivery(page, { fPhone: '', fCountry: 'US', fState: 'NY', fPostal: '' });
+  await page.next();
+  assert.equal(page.get('err-fPostal').textContent, 'Postal code is required.');
+  assert.equal(page.get('err-fPhone').textContent, '');
+  assert.equal(page.get('err-fEmail').textContent, '');
+  page.get('fCountry').value = 'X"><img src=x onerror=alert(1)>';
+  await fillDelivery(page, { fCountry: 'X"><img src=x onerror=alert(1)>', fPostal: '' });
+  await page.next();
+  assert.equal(page.get('stepReview').classList.contains('hidden'), false);
+});
+test('public link: the per-order limit is enforced on the page and no stock numbers are drawn', async () => {
+  const free = { ...PUB_PAGE.products[0], maxQty: null };
+  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, products: [free] } }, SENT, VERIFIED] });
+  await flush();
+  await checkEmail(page);
+  await chooseOne(page, { size: 'S', qty: '4' });
+  page.q('[data-size="0-0"]').value = 'L'; fire(page.q('[data-size="0-0"]'), 'change');
+  const drawn = text(page.get('productList'));
+  assert.equal(page.q('[data-avail]'), null, 'no availability marker in Public link mode');
+  assert.doesNotMatch(drawn, /available|out of stock|sold out|in stock|\bleft\b/i);
+  assert.equal(page.q('[data-role="all-out"]'), null);
+  assert.equal(page.get('productList').querySelectorAll('[data-pill]').length, 3, 'every size is a pill');
+  page.q('[data-size="0-0"]').value = 'S'; fire(page.q('[data-size="0-0"]'), 'change');
+  page.q('[data-qty="0-0"]').value = '4'; fire(page.q('[data-qty="0-0"]'), 'input'); fire(page.q('[data-qty="0-0"]'), 'change');
+  const second = page.q('[data-add="0"]');
+  click(second);
+  page.q('[data-size="0-1"]').value = 'M'; fire(page.q('[data-size="0-1"]'), 'change');
+  page.q('[data-qty="0-1"]').value = '2'; fire(page.q('[data-qty="0-1"]'), 'input'); fire(page.q('[data-qty="0-1"]'), 'change');
+  await page.next();
+  assert.equal(page.get('chooseMsg').textContent, 'You can choose up to 5 items in total.');
+  assert.equal(page.get('stepChoose').classList.contains('hidden'), false);
+});
+async function placePublic(page) {
+  await checkEmail(page);
   await chooseOne(page, { size: 'S', qty: '1' });
   await page.next();
   await fillDelivery(page, { fPhone: '' });
-  page.setVal('fEmail', 'not-an-address');
   await page.next();
-  assert.equal(page.doc.activeElement, page.get('fEmail'));
-  assert.equal(page.get('err-fEmail').textContent, 'Enter a valid e-mail address.');
-  assert.equal(page.get('err-fPhone').textContent, 'Phone is required.');
+  await page.next();
+}
+test('public link: a shortage found at submit shows the friendly answer without numbers and keeps the person\'s choices', async () => {
+  const msg = 'Some items are not available right now. Please review your choice.';
+  const page = makePublic([SENT, VERIFIED, { status: 409, body: { error: msg, code: 'UNAVAILABLE', shortages: [{ name: 'Hoodie', colorName: 'Black', size: 'S' }] } }]);
+  await flush();
+  await placePublic(page);
+  assert.equal(page.get('toast').textContent, msg);
+  assert.doesNotMatch(page.get('toast').textContent, /\d/);
+  assert.equal(page.get('receipt').classList.contains('hidden'), true);
+  assert.equal(page.get('stepReview').classList.contains('hidden'), false, 'the form stays as it was');
+  assert.notEqual(page.get('fAddress1').value, '', 'the delivery fields keep their values');
+});
+test('public link: submit carries the ticket and no captcha token; the confirmation offers Cancel only while waiting, with two clicks', async () => {
+  const page = makePublic([SENT, VERIFIED, WAITING, { status: 200, body: { ok: true, state: 'cancelled' } }]);
+  await flush();
+  await placePublic(page);
+  const submit = posted(page)[2];
+  assert.equal(submit.ticket, VERIFIED.body.ticket);
+  assert.equal(submit.captchaToken, undefined);
+  assert.equal(submit.open, 'a'.repeat(48));
+  assert.equal(submit.contact.email, 'alex@example.test');
+  assert.equal(submit.shipping.phone, '');
+  assert.equal(page.get('receipt').classList.contains('hidden'), false);
+  const btn = page.get('receiptCancel');
+  assert.equal(btn.classList.contains('hidden'), false);
+  assert.equal(btn.textContent, 'Cancel my request');
+  click(btn);
+  assert.equal(btn.textContent, 'Yes, cancel my request');
+  assert.equal(posted(page).length, 3, 'the first click only asks');
+  click(btn);
+  await flush();
+  assert.deepEqual(posted(page)[3], { action: 'cancel', track: 'b'.repeat(32) });
+  assert.equal(page.get('receiptMsg').textContent, 'Your request was cancelled.');
+  assert.equal(page.get('receiptTitle').textContent, 'Request cancelled');
+  assert.equal(btn.classList.contains('hidden'), true);
+});
+test('public link: an approved request has no cancel button; a refused cancel shows the server message', async () => {
+  const approved = makePublic([SENT, VERIFIED, { status: 201, body: { ...WAITING.body, approvalStatus: 'NOT_REQUIRED' } }]);
+  await flush();
+  await placePublic(approved);
+  assert.equal(approved.get('receiptCancel').classList.contains('hidden'), true);
+  const late = makePublic([SENT, VERIFIED, WAITING, { status: 409, body: { error: 'This request can no longer be cancelled here. Please contact the person who shared the link.', code: 'NOT_PENDING' } }]);
+  await flush();
+  await placePublic(late);
+  click(late.get('receiptCancel')); click(late.get('receiptCancel'));
+  await flush();
+  assert.match(late.get('receiptMsg').textContent, /no longer be cancelled/);
+  assert.equal(late.get('receiptCancel').classList.contains('hidden'), true);
+});
+test('public link: an expired ticket sends the person back to the e-mail step', async () => {
+  const page = makePublic([SENT, VERIFIED, { status: 403, body: { error: 'Please verify your e-mail address first.', code: 'TICKET_INVALID' } }]);
+  await flush();
+  await placePublic(page);
+  assert.equal(page.get('stepVerify').classList.contains('hidden'), false);
+  assert.equal(page.get('receipt').classList.contains('hidden'), true);
+  assert.equal(page.get('vEmail').readOnly, false);
+  assert.equal(page.get('submitBtn').textContent, 'Send code');
+});
+test('public link: status page shows Cancel only while waiting and redraws the timeline; expired and cancelled are shown', async () => {
+  const waiting = makePage({ search: `?track=${'c'.repeat(32)}`, responses: [{ status: 200, body: { orderNo: 'RDM-00020', state: 'awaiting_approval', canCancel: true, shipments: [] } }, { status: 200, body: { ok: true } }] });
+  await flush();
+  const btn = waiting.get('trackCancel');
+  assert.equal(btn.classList.contains('hidden'), false);
+  click(btn); click(btn);
+  await flush();
+  assert.deepEqual(posted(waiting)[0], { action: 'cancel', track: 'c'.repeat(32) });
+  assert.deepEqual(waiting.get('trackTimeline').querySelectorAll('li').map((li) => text(li)), ['Order received', 'Cancelled']);
+  assert.equal(btn.classList.contains('hidden'), true);
+  for (const [state, last] of [['preparing', null], ['expired', 'Expired'], ['cancelled', 'Cancelled'], ['rejected', 'Not approved']]) {
+    const t = makePage({ search: `?track=${'d'.repeat(32)}`, responses: [{ status: 200, body: { orderNo: 'RDM-00021', state, canCancel: false, shipments: [] } }] });
+    await flush();
+    assert.equal(t.get('trackCancel').classList.contains('hidden'), true, state);
+    if (last) assert.equal(text(t.get('trackTimeline').querySelectorAll('li').pop()), last);
+  }
+});
+test('public link: a campaign whose captcha is not configured shows a friendly page and no form', async () => {
+  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, captcha: null, captchaUnavailable: true } }] });
+  await flush();
+  assert.equal(page.get('error').textContent, 'This page is paused for maintenance. Please try again later.');
+  assert.equal(page.get('content').classList.contains('hidden'), true);
+  assert.equal(page.headScripts.length, 0);
+});
+test('public link: an ended campaign shows the server message and no form', async () => {
+  const page = makePage({ search: OPEN, responses: [{ status: 410, body: { error: 'This offer has ended.', code: 'ENDED' } }] });
+  await flush();
+  assert.equal(page.get('error').textContent, 'This offer has ended.');
+  assert.equal(page.get('content').classList.contains('hidden'), true);
 });
 // ---------------- request key, double click, captcha ----------------
 async function toReview(page) {
@@ -266,7 +489,7 @@ async function toReview(page) {
   await page.next();
 }
 test('one request key per link, reused on retry, cleared after the server answered; a double click sends once', async () => {
-  const page = makePage({ search: OPEN, responses: [{ status: 200, body: OPEN_PAGE }, { status: 500, body: { error: 'x' } }, OK_ORDER] });
+  const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }, { status: 500, body: { error: 'x' } }, OK_ORDER] });
   await flush();
   await toReview(page);
   fire(page.get('redeemForm'), 'submit');
@@ -276,24 +499,24 @@ test('one request key per link, reused on retry, cleared after the server answer
   assert.equal(posts().length, 1, 'the double click produced one request');
   const key1 = posts()[0].body.idemKey;
   assert.match(key1, /^[A-Za-z0-9_-]{16,64}$/);
-  assert.ok(page.sessionData.has(`rdm-idem:${'a'.repeat(48)}`), 'a 500 keeps the key for the retry');
+  assert.ok(page.sessionData.has(`rdm-idem:${'f'.repeat(64)}`), 'a 500 keeps the key for the retry');
   assert.equal(page.get('submitBtn').disabled, false);
   assert.equal(page.get('receipt').classList.contains('hidden'), true);
   await page.next();
   assert.equal(posts().length, 2);
   assert.equal(posts()[1].body.idemKey, key1, 'the retry replays the same key');
   assert.equal(page.sessionData.size, 0, 'a final answer spends the key');
-  assert.equal(posts()[0].body.open, 'a'.repeat(48));
+  assert.equal(posts()[0].body.token, 'f'.repeat(64));
   assert.equal(page.get('receiptOrder').textContent, 'RDM-00001');
 });
 test('a request that waits for approval says so; a 409 is final; a network failure keeps the key', async () => {
-  const waiting = makePage({ search: OPEN, responses: [{ status: 200, body: OPEN_PAGE }, WAITING] });
+  const waiting = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }, WAITING] });
   await flush();
   await toReview(waiting);
   await waiting.next();
   assert.equal(waiting.get('receiptTitle').textContent, 'Request submitted for approval');
   assert.match(waiting.get('receiptText').textContent, /waiting for approval/);
-  const page = makePage({ search: OPEN, responses: [{ status: 200, body: OPEN_PAGE }, new Error('offline'), { status: 409, body: { error: 'There is already an open request for this email address.', code: 'EMAIL_USED' } }] });
+  const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }, new Error('offline'), { status: 409, body: { error: 'There is already an open request for this email address.', code: 'EMAIL_USED' } }] });
   await flush();
   await toReview(page);
   await page.next();
@@ -304,11 +527,11 @@ test('a request that waits for approval says so; a 409 is final; a network failu
   assert.equal(page.get('receipt').classList.contains('hidden'), true);
 });
 test('the captcha widget is requested only when the payload has captcha, and a token is required', async () => {
-  const none = makePage({ search: OPEN, responses: [{ status: 200, body: OPEN_PAGE }] });
+  const none = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }] });
   await flush();
   assert.equal(none.headScripts.length, 0, 'no Turnstile script without a captcha payload');
   assert.equal(none.get('captchaBox').classList.contains('hidden'), true);
-  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...OPEN_PAGE, captcha: { siteKey: '1x00000000000000000000AA' } } }, OK_ORDER] });
+  const page = makePage({ search: TOKEN, responses: [{ status: 200, body: { ...PERSONAL, captcha: { siteKey: '1x00000000000000000000AA' } } }, OK_ORDER] });
   await flush();
   assert.equal(page.headScripts.length, 1);
   assert.match(page.headScripts[0].src, /^https:\/\/challenges\.cloudflare\.com\/turnstile\/v0\/api\.js\?render=explicit/);
@@ -381,4 +604,127 @@ test('source guards: no innerHTML or inline handlers, no money or stock fields, 
   assert.match(code, /const T=\{/);
   assert.match(html, /<meta name="viewport"/);
   assert.match(html, /<title>Your gift \| Cyndi Global<\/title>/);
+});
+// ---------------- product detail card and colour legend ----------------
+const RICH = {
+  ...PRODUCT, image: '/img/hood.jpg', gallery: ['/img/hood-2.jpg', 'javascript:alert(1)'], description: `Soft fleece ${EVIL}\nSecond line`,
+  features: ['Kangaroo pocket', 'Brushed inside'], materials: '80% cotton', sizeChart: 'https://example.test/size.png',
+  colors: [{ id: 'blk', name: 'Black', hex: '#000000', image: '' }, { id: 'wht', name: 'Off white', hex: '#FAFAFA', image: '/img/hood-white.jpg' }, { id: 'red', name: 'Red', hex: '#c00', image: '' }],
+  sizes: ['S', 'M'],
+  variants: ['blk', 'wht', 'red'].flatMap((c) => ['S', 'M'].map((size) => ({ colorId: c, colorName: c, size }))),
+};
+const richPage = (extra = {}, search = TOKEN) => makePage({ search, responses: [{ status: 200, body: { ...PERSONAL, products: [RICH], ...extra } }] });
+test('colour legend: round swatches always shown (no dropdown), names as label and title, selected ring, colour image swaps the product picture', async () => {
+  const page = richPage();
+  await flush();
+  const sw = page.get('productList').querySelectorAll('[data-sw]');
+  assert.equal(sw.length, 3, 'every colour is a swatch');
+  assert.deepEqual(sw.map((b) => b.getAttribute('title')), ['Black', 'Off white', 'Red']);
+  assert.deepEqual(sw.map((b) => b.getAttribute('aria-label')), ['Black', 'Off white', 'Red']);
+  assert.equal(page.get('productList').querySelectorAll('select').length, 0, 'no dropdown for colour or size');
+  assert.deepEqual(sw.map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false']);
+  assert.equal(text(page.q('[data-cname="0-0"]')), 'Black');
+  assert.ok(sw[1].querySelector('img'), 'a colour with its own picture shows a thumbnail');
+  assert.equal(sw[0].style.background, '#000000');
+  assert.match(sw[2].style.background, /#c00/);
+  click(sw[1]);
+  assert.deepEqual(page.get('productList').querySelectorAll('[data-sw]').map((b) => b.getAttribute('aria-checked')), ['false', 'true', 'false']);
+  assert.equal(text(page.q('[data-cname="0-0"]')), 'Off white');
+  assert.equal(page.q('[data-color="0-0"]').value, 'wht');
+  assert.equal(page.q('.phead img').getAttribute('src'), '/img/hood-white.jpg');
+  click(page.q('[data-sw="0-0:red"]'));
+  assert.equal(page.q('.phead img').getAttribute('src'), '/img/hood.jpg', 'a colour without a picture shows the product picture');
+  const pills = page.get('productList').querySelectorAll('[data-pill]');
+  assert.deepEqual(pills.map((b) => text(b)), ['S', 'M']);
+  click(pills[1]);
+  assert.equal(page.q('[data-size="0-0"]').value, 'M');
+  assert.equal(page.q('[data-pill="0-0:M"]').getAttribute('aria-checked'), 'true');
+});
+test('colour legend: two lines of one product keep their own colour and size', async () => {
+  const page = richPage();
+  await flush();
+  click(page.q('[data-sw="0-0:red"]'));
+  click(page.q('[data-add="0"]'));
+  assert.equal(page.get('productList').querySelectorAll('[data-sw]').length, 6);
+  click(page.q('[data-sw="0-1:wht"]')); click(page.q('[data-pill="0-1:M"]'));
+  assert.equal(page.q('[data-color="0-0"]').value, 'red');
+  assert.equal(page.q('[data-color="0-1"]').value, 'wht');
+  assert.equal(page.q('[data-size="0-1"]').value, 'M');
+});
+test('detail card: opens from the product, shows only existing fields as text, closes with Esc / Close / backdrop, returns focus', async () => {
+  const page = richPage();
+  await flush();
+  const opener = page.q('[data-detail="0"]');
+  assert.equal(page.q('[data-dialog]'), null);
+  click(opener);
+  const dlg = page.q('[data-dialog="0"]');
+  assert.ok(dlg);
+  assert.equal(dlg.getAttribute('role'), 'dialog');
+  assert.equal(dlg.getAttribute('aria-modal'), 'true');
+  assert.equal(page.doc.activeElement, page.q('[data-dclose]'), 'focus moves into the card');
+  const shown = text(dlg);
+  assert.match(shown, /Soft fleece <img src=x onerror=alert\(1\)> Second line/, 'description is text');
+  assert.equal(allNodes(dlg).filter((n) => 'onerror' in n.attrs).length, 0);
+  assert.match(shown, /Kangaroo pocket/); assert.match(shown, /Brushed inside/); assert.match(shown, /80% cotton/); assert.match(shown, /Size guide/);
+  assert.equal(page.q('[data-dmain]').getAttribute('src'), '/img/hood.jpg');
+  const srcs = allNodes(dlg).filter((n) => n.tag === 'img').map((n) => n.getAttribute('src'));
+  assert.ok(!srcs.some((u) => /javascript:/i.test(u || '')), 'an unsafe picture address never reaches the page');
+  assert.ok(srcs.includes('/img/hood-2.jpg'));
+  assert.doesNotMatch(shown, /\$|price|cost|stock|available/i);
+  click(page.q('[data-dialog="0"] [data-thumb="1"]'));
+  assert.equal(page.q('[data-dmain]').getAttribute('src'), '/img/hood-2.jpg');
+  fire(dlg, 'keydown', { key: 'Escape' });
+  assert.equal(page.q('[data-dialog]'), null);
+  assert.equal(page.doc.activeElement, opener, 'focus returns to the product');
+  click(opener); click(page.q('[data-dclose]'));
+  assert.equal(page.q('[data-dialog]'), null);
+  click(opener); click(page.q('[data-ddone]'));
+  assert.equal(page.q('[data-dialog]'), null);
+  click(opener); fire(page.q('[data-dialog-bg]'), 'click');
+  assert.equal(page.q('[data-dialog]'), null, 'a click on the backdrop closes');
+});
+test('detail card: Tab stays inside; the choices and quantity use the campaign limits and update the page', async () => {
+  const page = richPage();
+  await flush();
+  click(page.q('[data-detail="0"]'));
+  const dlg = page.q('[data-dialog="0"]');
+  const closeBtn = page.q('[data-dclose]'), done = page.q('[data-ddone]');
+  done.focus();
+  fire(dlg, 'keydown', { key: 'Tab' });
+  assert.equal(page.doc.activeElement, closeBtn, 'Tab from the last control wraps to the first');
+  fire(dlg, 'keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(page.doc.activeElement, done, 'Shift+Tab from the first wraps to the last');
+  click(page.q('[data-dialog="0"] [data-sw="d0:wht"]'));
+  assert.equal(page.q('[data-color="0-0"]').value, 'wht', 'the line behind the card follows');
+  assert.equal(page.q('[data-dmain]').getAttribute('src'), '/img/hood-white.jpg', 'the colour picture shows in the card');
+  assert.equal(text(page.q('[data-dcname="0"]')), 'Off white');
+  click(page.q('[data-dialog="0"] [data-pill="d0:M"]'));
+  const q = page.q('[data-dqty="0"]');
+  q.value = '9'; fire(q, 'change');
+  assert.equal(q.value, '3', 'held at the smaller of the product maximum (4) and the per-person limit (3)');
+  assert.equal(page.q('[data-qty="0-0"]').value, '3');
+  assert.equal(page.get('summaryText').textContent, '3 items selected');
+});
+test('detail card: a product with no description, features, gallery or colours shows only what exists', async () => {
+  const bare = { id: 'p9', sku: 'X-1', name: 'Plain cap', image: '', maxQty: null, colors: [], sizes: [], variants: [{ colorId: '', colorName: '', size: 'OS' }], gallery: [], description: '', features: [], materials: '', sizeChart: '' };
+  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, products: [bare] } }] });
+  await flush();
+  assert.equal(page.get('productList').querySelectorAll('[data-sw]').length, 0, 'no swatches without colours');
+  click(page.q('[data-detail="0"]'));
+  const dlg = page.q('[data-dialog="0"]');
+  assert.equal(dlg.querySelectorAll('[data-sec]').length, 0);
+  assert.equal(page.q('[data-dmain]'), null);
+  assert.equal(text(page.q('[data-dialog] h2')), 'Plain cap');
+  assert.equal(allNodes(dlg).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(dlg.querySelectorAll('[data-pill]').length, 1, 'OS');
+});
+test('detail card and swatches also work on a public link', async () => {
+  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, products: [RICH] } }] });
+  await flush();
+  assert.equal(page.get('productList').querySelectorAll('[data-sw]').length, 3);
+  click(page.q('[data-detail="0"]'));
+  assert.ok(page.q('[data-dialog="0"]'));
+});
+test('the page script never writes server values with innerHTML', () => {
+  assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });

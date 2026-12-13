@@ -5,7 +5,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { fixture, makeChannel } from './helpers/redemption-fixture.mjs';
+import { fixture, makeChannel, submitRedemption } from './helpers/redemption-fixture.mjs';
 import { p2World, req, rolesWith, adminCookie, MEMBERS } from './helpers/tenancy-fixture.mjs';
 import * as portalsRoute from '../functions/api/portal/portals.js';
 import * as dashboardRoute from '../functions/api/portal/dashboard.js';
@@ -13,7 +13,7 @@ import * as adminDashboardRoute from '../functions/api/admin/dashboard.js';
 import * as publicRoute from '../functions/api/public/redeem.js';
 import {
   MAX_PEOPLE_PER_CAMPAIGN, closeCampaign, createPortal, getInviteTokens, getPortal, getPublicRedemption, importInvites, listInvites,
-  listInvitesPage, peopleSummary, replaceInviteEmail, revokeInvite, setPortalItems, submitRedemption, updatePortal, exportInvitesCsv,
+  listInvitesPage, peopleSummary, replaceInviteEmail, revokeInvite, setPortalItems, updatePortal, exportInvitesCsv,
   reviewRedemptionOrder,
 } from '../functions/_lib/redemption.js';
 import { REMIND_MAX, sendPortalInvites } from '../functions/_lib/redemption-mail.js';
@@ -156,13 +156,14 @@ test('activation: one variant with a stock row is enough; none is refused; an op
   await assert.rejects(() => updatePortal(w.db, cust, open.portalId, { status: 'ACTIVE' }, 'admin-a', { TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' }),
     (e) => e.code === 'MISSING_STOCK_ROWS');
 });
-test('recipient payload: Available or Out of stock only (variants without a row or without stock are out), no stock numbers, e-mail and deadline shown', async () => {
+test('recipient payload: no availability of any kind, no stock numbers, e-mail and deadline shown', async () => {
   const w = await campaignWorld({ people: [{ name: 'Ann', email: 'ann@example.test' }], items: [{ productId: 'pa1', maxQty: 3 }], endsAt: '2099-01-31', maxUnitsPerPerson: 2 });
   w.sqlite.exec("UPDATE inventory SET available = 0 WHERE sku = 'HD-01-BLK-M'");
   const token = w.tokens[0].token;
   const view = await getPublicRedemption(w.db, { token }, { PRIVACY_CONTACT_EMAIL: 'privacy@example.test' });
   const variants = view.products[0].variants;
-  assert.deepEqual(variants.map((v) => [v.size, v.inStock, v.maxSelectable]), [['S', true, 3], ['M', false, 0]]);
+  assert.deepEqual(variants.map((v) => v.size), ['S', 'M'], 'a variant without stock is listed like any other');
+  assert.ok(variants.every((v) => !('inStock' in v) && !('maxSelectable' in v)));
   const json = JSON.stringify(view);
   assert.ok(!/orderableMax|"available"|"reserved"|"stock"/.test(json), 'no stock fields');
   assert.ok(!json.includes('"50"') && !json.includes(':50,') && !json.includes(':20,'), 'neither 50 nor 20 units of stock appear');
@@ -226,14 +227,15 @@ test('phone is optional for a personal link (stored empty), the invited e-mail i
   assert.equal(o.customer_name, 'Ann A');
   await assert.rejects(() => w.submit(w.tokens[0].token), (e) => e.code === 'ALREADY_REDEEMED');
 });
-test('an open link still needs a phone number (unchanged)', async () => {
+test('an open link takes a request without a phone number, like a personal link', async () => {
   const fx = await fixture();
   const { openToken } = await makeChannel(fx.db, fx.customer, { items: [{ productId: 'p2', maxQty: null }] });
-  await assert.rejects(() => submitRedemption(fx.db, {}, { open: openToken, contact: { name: 'Zed', email: 'zed@example.test' },
-    shipping: SHIP({ phone: '', email: 'zed@example.test' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] }), (e) => e.status === 400 && /Phone/.test(e.message));
   const ok = await submitRedemption(fx.db, {}, { open: openToken, contact: { name: 'Zed', email: 'zed@example.test' },
-    shipping: SHIP({ phone: '+1 555 0100', email: 'zed@example.test' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] });
+    shipping: SHIP({ phone: '', email: 'zed@example.test' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] });
   assert.equal(ok.ok, true);
+  assert.equal((await fx.db.prepare('SELECT shipping_phone FROM orders WHERE order_no = ?1').bind(ok.orderNo).first()).shipping_phone, '');
+  await assert.rejects(() => submitRedemption(fx.db, {}, { open: openToken, contact: { name: 'Yan', email: 'yan@example.test' },
+    shipping: SHIP({ email: 'yan@example.test', city: '' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] }), (e) => e.status === 400 && /City/.test(e.message));
 });
 test('campaign message: plain text up to 300 characters, links refused', async () => {
   const w = await campaignWorld({ people: [] });
@@ -266,7 +268,7 @@ test('revoke: the link stops working, a second revoke and a revoke after redempt
   assert.equal(w.count('audit_log', "action = 'invite.revoke'"), 1);
   const rows = Object.fromEntries((await listInvites(w.db, ADMIN, w.portalId)).map((p) => [p.id, p]));
   assert.deepEqual([rows[a.id].word, rows[a.id].linkState], ['Closed', 'revoked']);
-  assert.deepEqual([rows[b.id].word, rows[c.id].word], ['Waiting for person', 'Pending Cyndi']);
+  assert.deepEqual([rows[b.id].word, rows[c.id].word], ['Waiting for recipient', 'Pending Cyndi']);
 });
 test('replace e-mail: new link, back to Not sent, duplicates and redeemed people refused, no address in the audit log', async () => {
   const w = await campaignWorld({ people: people(2) });
@@ -486,7 +488,7 @@ test('export CSV: every cell quoted, formulas defused, no street, phone or posta
   const csv = await exportInvitesCsv(w.db, ADMIN, w.portalId);
   const lines = csv.trim().split('\r\n');
   assert.equal(lines.length, 6);
-  assert.match(lines[0], /^"Name","E-mail","Link","Sent","Redeemed","Order","Status","Units","Carrier","Tracking number","Tracking link"$/);
+  assert.match(lines[0], /^"Name","E-mail","Link","Sent","Ordered","Order","Status","Units","Carrier","Tracking number","Tracking link"$/);
   for (const l of lines) assert.match(l, /^"([^"]|"")*"(,"([^"]|"")*")*$/, 'every cell is quoted');
   assert.ok(csv.includes(`"'=HYPERLINK(""http://x.example.test"",""click"")"`), 'a formula starts with an apostrophe');
   for (const lead of ["'@SUM(1)", "'-2+3", "'+1"]) assert.ok(csv.includes(`"${lead}"`), lead);
@@ -501,7 +503,7 @@ test('export CSV: every cell quoted, formulas defused, no street, phone or posta
   for (const who of ['viewer', 'buyer', 'designer']) assert.equal((await w.call(null, who, { method: 'GET', qs: `?portalId=${w.portalId}&export=csv` })).status, 403, who);
   assert.equal((await w.call(null, 'adminB', { method: 'GET', qs: `?portalId=${w.portalId}&export=csv` })).status, 404, 'another company gets a 404, never the file');
 });
-test('person status words: Not sent, Waiting for person, Action needed, Pending Cyndi, Completed, Closed (tracking only for http links)', async () => {
+test('person status words: Not sent, Waiting for recipient, Action needed, Pending Cyndi, Completed, Closed (tracking only for http links)', async () => {
   const w = await campaignWorld({ people: people(6), approval: true });
   const [a, b, c, d, e] = w.tokens;
   const { fetchImpl } = recorder();
@@ -514,7 +516,7 @@ test('person status words: Not sent, Waiting for person, Action needed, Pending 
   const byEmail = async () => Object.fromEntries((await listInvites(w.db, ADMIN, w.portalId)).map((p) => [p.email, p]));
   let rows = await byEmail();
   assert.deepEqual([rows[a.email].word, rows[b.email].word, rows[c.email].word, rows[d.email].word, rows[e.email].word, rows[w.tokens[5].email].word],
-    ['Waiting for person', 'Action needed', 'Pending Cyndi', 'Closed', 'Waiting for person', 'Not sent']);
+    ['Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Closed', 'Waiting for recipient', 'Not sent']);
   const cNo = order(w, c.token).order_no;
   w.sqlite.prepare("UPDATE orders SET status = 'shipped' WHERE order_no = ?").run(cNo);
   w.sqlite.prepare("INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, created_at, updated_at) VALUES (?, 'TestCarrier', 'TRK1', 'javascript:alert(1)', 'shipped', ?, ?)").run(cNo, ago(1000), ago(1000));
@@ -524,6 +526,15 @@ test('person status words: Not sent, Waiting for person, Action needed, Pending 
     { carrier: 'TestCarrier', no: 'TRK1', url: '' }, 'a script link is dropped');
   const s = await peopleSummary(w.db, ADMIN, w.portalId);
   assert.deepEqual([s.people, s.notSent, s.waiting, s.actionNeeded, s.pendingCyndi, s.completed, s.closed], [6, 1, 2, 1, 0, 1, 1]);
+  assert.deepEqual([s.ordered, s.notOrdered], [3, 3], 'ordered = redeemed links; not ordered yet = not sent + waiting');
+  // Filter chips: the server filters, counts the total and keeps the search working together with the filter.
+  const page = (filter, q = '') => listInvitesPage(w.db, ADMIN, w.portalId, { filter, q });
+  assert.deepEqual([(await page('')).total, (await page('notsent')).total, (await page('notordered')).total, (await page('needs')).total, (await page('ordered')).total], [6, 1, 3, 1, 3]);
+  assert.deepEqual((await page('needs')).invites.map((p) => p.email), [b.email]);
+  assert.equal((await page('notordered', a.email)).total, 1, 'search and filter work together');
+  assert.equal((await page('ordered', a.email)).total, 0);
+  assert.equal((await page('nonsense')).total, 6, 'an unknown filter is ignored');
+  assert.equal((await page('ordered', 'zzz-nobody')).total, 0);
 });
 test('client dashboard payload: orders from personal links, open links and shipping orders carry only city and country', async () => {
   const w = await campaignWorld({ people: [{ name: 'Ann', email: 'ann@example.test' }] });
@@ -675,7 +686,7 @@ test('the campaign page payload: stock check with counts only, canApprove, peopl
   const cap = r.json.stockCheck.find((s) => s.productId === 'pa2');
   assert.equal(cap.units, 10);
   assert.ok(!JSON.stringify(r.json.stockCheck).includes('reserved'));
-  assert.deepEqual(r.json.summary, { people: 2, notSent: 1, waiting: 0, actionNeeded: 1, pendingCyndi: 0, completed: 0, closed: 0, canRemind: 0 });
+  assert.deepEqual(r.json.summary, { people: 2, notSent: 1, waiting: 0, actionNeeded: 1, pendingCyndi: 0, completed: 0, closed: 0, ordered: 1, notOrdered: 1, canRemind: 0 });
   assert.equal(r.json.invites.find((p) => p.order).word, 'Action needed');
   assert.equal(r.json.pending.length, 1);
   assert.equal((await w.call(null, 'viewer', { method: 'GET' })).status, 403);

@@ -4,9 +4,10 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
 import { d1 } from './helpers/d1.mjs';
+import { submitRedemption } from './helpers/redemption-fixture.mjs';
 import { insertLegacyProject } from './helpers/legacy-order-fixture.mjs';
 import {
-  ensureRedemptionSchema, createPortal, setPortalItems, getPublicRedemption, submitRedemption,
+  ensureRedemptionSchema, createPortal, setPortalItems, getPublicRedemption,
   CREATABLE_PORTAL_TYPES,
 } from '../functions/_lib/redemption.js';
 import {

@@ -148,57 +148,25 @@ tr:last-child td{border-bottom:0}
 .toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%) translateY(12px);background:var(--ink);color:#fff;padding:9px 18px;border-radius:999px;font-size:11.6px;opacity:0;pointer-events:none;transition:.2s;z-index:99}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-/* Redemption portals — four delivery methods */
+/* Requisitions page: three sections, each with its own heading and list */
 .ways-head{font-size:23.1px;font-weight:700;letter-spacing:-.6px;margin:0 0 8px}
-.ways-sub{font-size:12.6px;color:var(--muted);margin:0 0 22px}
-.ways{display:grid;grid-template-columns:repeat(4,1fr);gap:14px;margin-bottom:26px}
-.way{border:1px solid var(--line);border-radius:13px;background:#fff;padding:17px 16px 16px;min-height:188px;display:flex;flex-direction:column;box-shadow:0 1px 2px rgba(15,31,58,.04);transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease}
-.way:hover{border-color:var(--accent);box-shadow:0 4px 14px rgba(168,94,44,.12);transform:translateY(-2px)}
-.way .wtag{align-self:flex-start;background:var(--band);color:var(--muted);border-radius:999px;padding:3px 10px;font-size:10.5px;font-weight:700;margin-bottom:16px}
-.way h3{font-size:13.7px;font-weight:700;margin-bottom:8px}
-.way p{font-size:11.6px;color:var(--muted);margin:0;line-height:1.55;flex:1}
-.way .way-actions{margin-top:14px}
-.way .btn{width:100%}
-@media(max-width:1100px){.ways{grid-template-columns:repeat(2,1fr)}}
-@media(max-width:620px){.ways{grid-template-columns:1fr}}
-.portal-card{border:1px solid var(--line);border-radius:12px;background:#fff;padding:14px 16px;margin-bottom:10px;display:flex;align-items:center;gap:14px}
-.portal-card .pc-main{flex:1;min-width:0}
-.portal-card .pc-main b{font-size:13.7px;display:block}
-.portal-card .pc-main .pc-sub{font-size:10.5px;color:var(--muted);margin-top:3px}
-.portal-card .pc-stats{display:flex;gap:14px;font-size:10.5px;color:var(--muted)}
-.portal-card .pc-stats b{color:var(--ink);font-size:12.6px;display:block}
-.portal-card .pc-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.badge{display:inline-block;font-size:9.5px;font-weight:700;padding:2px 9px;border-radius:999px;border:1px solid}
-.badge.active{color:var(--green);border-color:var(--green);background:var(--green-soft)}
-.badge.paused{color:#2B3038;border-color:#FCE7B2;background:#FFF7E6}
-.badge.archived{color:var(--muted);border-color:var(--line);background:var(--band)}
-.badge.pending{color:var(--accent);border-color:var(--accent);background:var(--accent-soft)}
-.badge.draft{color:var(--muted);border-color:var(--line);background:#fff}
-.badge.test{color:#7A5B00;border-color:#E8C96B;background:#FFF4D6}
-.badge.closed{color:#8a3b3b;border-color:#e3bcbc;background:#fbeeee}
-.testbar{background:#FFF4D6;border:1px solid #E8C96B;color:#7A5B00;border-radius:9px;padding:9px 12px;font-size:11.6px;margin-bottom:10px}
-.state-err{color:#B42318;font-size:11.2px;margin-top:8px;white-space:pre-wrap}
-.cfg-grid{display:grid;grid-template-columns:1fr 1fr;gap:14px}
-@media(max-width:760px){.cfg-grid{grid-template-columns:1fr}}
-.cfg-grid .full{grid-column:1/-1}
-.item-pick{display:flex;align-items:center;gap:10px;padding:9px 0;border-bottom:1px solid #F1F3F6}
-.item-pick:last-child{border-bottom:0}
-.item-pick img{width:38px;height:38px;object-fit:cover;border-radius:7px;background:var(--band)}
-.item-pick .nm{flex:1;font-size:11.6px}
-.item-pick .nm small{display:block;color:var(--muted);font-size:9.5px}
-.item-pick input[type=number]{width:74px;padding:5px 7px;border:1px solid var(--line);border-radius:6px}
-.link-box{display:flex;gap:8px;align-items:center;background:var(--band);border-radius:8px;padding:9px 11px;font-size:10.5px;word-break:break-all;margin:8px 0}
-.link-box code{flex:1;font-family:ui-monospace,Menlo,monospace;color:var(--ink2)}
-.review-card{border:1px solid var(--line);border-radius:11px;background:#fff;padding:13px 15px;margin-bottom:10px}
-.review-card .rh{display:flex;justify-content:space-between;gap:12px;align-items:baseline;margin-bottom:8px}
-.review-card .rh b{font-size:12.6px}
-.review-card .rh span{font-size:10.5px;color:var(--muted)}
-.review-card .addr{font-size:10.5px;color:var(--ink2);line-height:1.6;background:var(--band);border-radius:7px;padding:8px 10px;margin:8px 0}
-.review-card .ritems{font-size:10.5px;color:var(--muted)}
-@media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}.portal-card{flex-wrap:wrap}}
+.ways-sub{font-size:12.6px;color:var(--muted);margin:0 0 10px}
+.req-sec{margin:0 0 30px}
+.req-sec h2{font-size:17px;font-weight:700;margin:0 0 4px}
+.req-sec .req-actions{margin:0 0 12px}
+.req-head{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap}
+.req-crumb{display:flex;align-items:center;flex-wrap:wrap;gap:6px;margin:0 0 12px;font-size:13px}
+.req-crumb .req-crumb-link{background:none;border:0;padding:0;color:var(--blue,#1d4ed8);cursor:pointer;font:inherit;text-decoration:underline}
+.req-crumb .req-crumb-sep{color:var(--muted,#6B7280)}
+.req-head .btn{background:var(--ink,#111418);border-color:var(--ink,#111418);color:#fff}
+.req-subnav{margin:6px 0 18px;overflow-x:auto;max-width:100%}
+.req-subnav .ps-tabs{flex-wrap:nowrap}
+.req-subnav .ps-tab{white-space:nowrap;flex:0 0 auto}
+.ps-tab .ps-count.req-badge,.ps-tab.on .ps-count.req-badge{background:var(--amber-bg,#FFF7E6);color:var(--amber-tx,#B45309);border:1px solid var(--amber-bd,#FCE7B2)}
+@media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20261230a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270106a" />
 </head>
 <body>
 
@@ -249,89 +217,41 @@ tr:last-child td{border-bottom:0}
 
 <!-- REQUISITIONS -->
 <section class="view" id="view-portals">
-  <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
   <h1 class="ways-head">Requisitions</h1>
-  <p class="ways-sub">Requisitions are requests to use stock: submitting one reserves / reduces units, while rejecting or cancelling it releases them back. Purchase orders, which you follow in each project, replenish stock.</p>
-
-  <div class="ways">
-    <div class="way">
-      <span class="wtag">R1</span>
-      <h3>Shipping order</h3>
-      <p>Send goods from your stock at Cyndi to one address. Cyndi arranges the carrier and adds the tracking.</p>
-      <div class="way-actions"><button class="btn line small" id="shipNewBtn" type="button">New shipping order</button></div>
+  <p class="ways-sub">Send goods from your stock at Cyndi to people. Choose how below.</p>
+  <div class="req-subnav"><div class="ps-tabs" id="reqTabs" role="tablist" aria-label="Requisition types">
+    <button type="button" class="ps-tab" role="tab" id="reqTab-shipping" data-sub="shipping" aria-controls="sec-shipping" aria-selected="false" tabindex="-1">Shipping orders <span class="ps-count req-badge hidden"></span></button>
+    <button type="button" class="ps-tab" role="tab" id="reqTab-personal" data-sub="personal" aria-controls="sec-personal" aria-selected="false" tabindex="-1">Personal links <span class="ps-count req-badge hidden"></span></button>
+    <button type="button" class="ps-tab" role="tab" id="reqTab-public" data-sub="public" aria-controls="sec-public" aria-selected="false" tabindex="-1">Public link <span class="ps-count req-badge hidden"></span></button>
+  </div></div>
+  <div class="req-sec" id="sec-shipping" role="tabpanel" aria-labelledby="reqTab-shipping">
+    <div id="shipHead">
+      <div class="req-head"><h2>Shipping order</h2><button class="btn small" id="shipNewBtn" type="button">+ New shipping order</button></div>
+      <p class="ways-sub">Send goods from your stock at Cyndi to one address. Cyndi arranges the carrier and adds the tracking.</p>
     </div>
-    <div class="way">
-      <span class="wtag">R2</span>
-      <h3>Employee rewards store</h3>
-      <p>You issue points; employees redeem gifts from a company-controlled catalog. Each redemption is a requisition that draws down stock.</p>
-      <div class="way-actions"><button class="btn line small" disabled title="Coming soon">Coming soon</button></div>
-    </div>
-    <div class="way">
-      <span class="wtag">R3</span>
-      <h3>Personal links</h3>
-      <p>A unique requisition link per person. Named recipients are pre-approved; units are reserved when submitted.</p>
-      <div class="way-actions"><button class="btn line small" id="plNewBtn" type="button">New campaign</button></div>
-    </div>
-    <div class="way">
-      <span class="wtag">R4</span>
-      <h3>Public link</h3>
-      <p>One shared requisition link. Every request waits for your approval before fulfillment and reduces stock until released.</p>
-      <div class="way-actions"><button class="btn line small" onclick="startPortal('OPEN_PORTAL')">Set up links</button></div>
-    </div>
+    <!-- shipping orders (filled by the shipping tab script) -->
+    <div id="shipRoot"></div>
   </div>
-
-  <!-- shipping orders (filled by the shipping tab script) -->
-  <div id="shipRoot"></div>
-  <!-- personal-links campaigns (filled by the personal links tab script) -->
-  <div id="plRoot"></div>
-  <!-- create / edit requisition portal form -->
-  <div class="section hidden" id="portalEditor">
-    <h2 id="portalEditorTitle">Set up a requisition portal</h2>
-    <div class="body">
-      <div class="cfg-grid">
-        <div class="field"><label>Requisition portal name (internal)</label><input id="ptName" placeholder="e.g. Holiday 2026 Gifts" /></div>
-        <div class="field"><label>Page title (shown to recipients)</label><input id="ptTitle" placeholder="e.g. Pick your holiday gift" /></div>
-        <div class="field full"><label>Description</label><textarea id="ptDesc" placeholder="A short note for recipients…"></textarea></div>
-        <div class="field full" id="ptApprovalField"><label><input type="checkbox" id="ptApproval" style="width:auto;margin-right:6px" /> Require your approval before an order is dispatched</label><small id="ptApprovalNote" style="color:var(--muted)"></small></div>
-        <div class="field"><label>Total order limit (optional)</label><input id="ptCap" type="number" min="1" max="100000" placeholder="e.g. 200 (empty = no limit)" /></div>
-        <div class="field"><label>Allowed countries (none selected = all)</label><select id="ptCountries" multiple size="5"></select></div>
-      </div>
-      <h3 style="font-size:11.6px;margin:18px 0 6px;color:var(--muted)">Products people can choose from</h3>
-      <div id="ptItems"></div>
-      <div class="footbar">
-        <button class="btn" id="ptSaveBtn" onclick="savePortal()">Save requisition portal</button>
-        <button class="btn gray" onclick="closePortalEditor()">Cancel</button>
-        <span class="note" id="ptNote"></span>
-      </div>
-      <div class="np-error hidden" id="ptError"></div>
+  <div class="req-sec hidden" id="sec-personal" role="tabpanel" aria-labelledby="reqTab-personal">
+    <div id="plHead">
+      <div class="req-head"><h2>Personal links</h2><button class="btn small" id="plNewBtn" type="button">+ New personal links campaign</button></div>
+      <p class="ways-sub">One unique link per person. Each person chooses their items and address.</p>
     </div>
+    <!-- personal-links campaigns (filled by the personal links tab script) -->
+    <div id="plRoot"></div>
   </div>
-
-  <!-- requisition portal detail / invites / approvals -->
-  <div class="section hidden" id="portalDetail">
-    <h2 id="ptDetailTitle">Requisition portal</h2>
-    <div class="body">
-      <div id="ptTestBar" class="testbar hidden"></div>
-      <div id="ptDetailLinks"></div>
-      <div class="footbar" style="margin-top:8px">
-        <button class="btn line small" onclick="copyPortalLink()">Copy link</button>
-        <span id="ptStateBtns"></span>
-        <button class="btn gray small" onclick="closePortalDetail()">Close panel</button>
-      </div>
-      <div class="state-err hidden" id="ptStateErr"></div>
+  <div class="req-sec hidden" id="sec-public" role="tabpanel" aria-labelledby="reqTab-public">
+    <div id="puHead">
+      <div class="req-head"><h2>Public link</h2><button class="btn small" id="puNewBtn" type="button">+ New public link campaign</button></div>
+      <p class="ways-sub">One shared link. Anyone with it can ask; you approve each request before Cyndi ships.</p>
     </div>
+    <!-- public link campaigns (filled by the public link tab script) -->
+    <div id="puRoot"></div>
   </div>
-
-  <div class="section"><h2>Your public links</h2><div class="body" id="portalRows"></div></div>
-
-  <div class="section"><h2>Requisitions awaiting your approval (R4)</h2><div class="body tight"><div id="reqPending"></div></div></div>
-
-  <div class="section"><h2>Requisition history (R2 – R4)</h2><div class="body tight"><table><thead><tr><th>Req ID</th><th>Channel</th><th>Portal / Ship to</th><th>Items</th><th>Units</th><th>Total</th><th>Created</th><th>Approval</th><th>Status</th><th>Action</th></tr></thead><tbody id="reqRows"></tbody></table></div></div>
 </section>
 
 <!-- INVENTORY -->
 <section class="view" id="view-inventory">
-  <div class="backbar"><button type="button" class="back-btn" onclick="backToProjects()">← Back to Projects</button></div>
   <div class="band"><h1>Inventory</h1><div class="meta">Stock grows when Cyndi counts a delivery in; requisitions draw it down and rejected or cancelled ones return it.</div></div>
   <div id="invRoot"></div>
 </section>
@@ -388,7 +308,6 @@ function apply(d){
   projects=d.projects||[];orders=d.orders||[];
   showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
   live=!!d.user;
-  renderAll();
   if(pendingOrder&&projects.some(x=>x.id===pendingOrder))openOrderForm(pendingOrder);
 }
 async function load(){
@@ -458,11 +377,11 @@ function syncViewUrl(v,project,step){
     const u=new URL(location.href);
     const pub=v==='portals'?'requisitions':v;
     if(project){
-      u.searchParams.delete('view');u.searchParams.set('project',project);
+      u.searchParams.delete('view');u.searchParams.delete('sub');u.searchParams.set('project',project);
       if(step&&step!=='overview')u.searchParams.set('step',step);else u.searchParams.delete('step');
       u.hash='';
     }else{
-      u.searchParams.delete('project');u.searchParams.delete('step');if(v!=='inventory')u.searchParams.delete('order');
+      u.searchParams.delete('project');u.searchParams.delete('step');if(v!=='portals')u.searchParams.delete('sub');if(v!=='inventory')u.searchParams.delete('order');
       if(v==='projects')u.searchParams.delete('view');else u.searchParams.set('view',pub);
       const own={'tab-shortlist':'#shortlist','tab-mockups':'#mockups'}[v]||'';
       const h=u.hash.split('?')[0];
@@ -504,259 +423,16 @@ function confirmOrder(){
   // then back to the project's Purchase order step, which now lists the new order
   act({action:'confirmOrder',projectNo:p.id},()=>{if(window.CyndiPortal)window.CyndiPortal.go(p.id,'order');else setView('projects');});
 }
-const CHANNEL_NAMES={M1:'R1 · Bulk',M2:'R2 · Rewards',M3:'R3 · Personal',M4:'R4 · Public link'};
-function channelPill(ch){const c=['M3','M4'].includes(ch)?'individual':'company';return '<span class="pill '+c+'">'+esc(CHANNEL_NAMES[ch]||ch||'M1')+'</span>';}
-function approvalPill(status){
-  const s=String(status||'NOT_REQUIRED').toUpperCase();
-  if(s==='PENDING')return '<span class="pill wait">Approval pending</span>';
-  if(s==='APPROVED')return '<span class="pill ok">Approved</span>';
-  if(s==='REJECTED')return '<span class="pill" style="color:#9a3d22;border-color:#E7BDB0;background:#FFF1EB">Rejected</span>';
-  return '<span class="pill" style="color:var(--muted)">Pre-approved</span>';
-}
-function personalRequestCard(o){
-  const sh=o.shipping||{},addr=[sh.address1,sh.address2,sh.city,sh.state,sh.postalCode,sh.countryCode].filter(Boolean).join(', ');
-  const items=(o.items||[]).map(i=>esc(i.name)+' ('+esc(i.color||'')+' · '+esc(i.size||'')+') × '+esc(i.qty)).join('<br>');
-  return '<div class="review-card"><div class="rh"><b>Requisition '+esc(o.orderNo)+' · '+esc(o.name||'')+(o.isTest?' <span class="badge test">test</span>':'')+'</b><span>'+channelPill(o.channel||'M4')+' '+esc(o.created)+(o.expiresAt?' · expires '+esc(String(o.expiresAt).slice(0,10)):'')+'</span></div>'
-    +'<div class="addr">'+esc(addr||'—')+' · '+esc(o.email||'')+' · '+esc(o.phone||'')+'</div>'
-    +'<div class="ritems">'+items+'</div>'
-    +'<div class="footbar"><button class="btn small" data-review="approve" data-order="'+esc(o.orderNo)+'">Approve for dispatch</button>'
-    +'<button class="btn gray small" data-review="reject" data-order="'+esc(o.orderNo)+'">Reject & release stock</button></div></div>';
-}
-function isReqOrder(o){return o?.kind==='REQUISITION'||(!o?.kind&&!!o?.portalId);}
-function renderRequisitions(){
-  const reqs=orders.filter(isReqOrder);
-  const pending=portalData.pending||[];
-  $('reqPending').innerHTML=pending.map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval. Pre-approved R2/R3 requests still appear in the history below.</div>';
-  $('reqRows').innerHTML=reqs.map(o=>{
-    const approval=approvalPill(o.approvalStatus);
-    const statusClass=['pending','cancelled'].includes(o.status)?'orange':'green';
-    const items=o.items.map(i=>esc(i[0])+' ('+esc(i[4]?i[4]+' · ':'')+esc(i[2])+' × '+esc(i[3])+')').join('<br>');
-    const destination=o.shipping?.city?('Ship to '+esc(o.shipping.city)+', '+esc(o.shipping.countryCode)):'Portal requisition';
-    const a=String(o.approvalStatus||'').toUpperCase();
-    let action='<span style="color:var(--muted)">Cyndi handles fulfilment</span>';
-    if(a==='PENDING')action='<button class="btn small" data-review="approve" data-order="'+esc(o.id)+'">Approve</button> '
-      +'<button class="btn gray small" data-review="reject" data-order="'+esc(o.id)+'">Reject & release stock</button>';
-    else if(a==='APPROVED')action='<span class="pill ok">Approved · queued for dispatch</span>';
-    else if(a==='NOT_REQUIRED')action='<span class="pill ok">Pre-approved · stock reserved</span>';
-    else if(a==='REJECTED')action='<span style="color:var(--muted)">Stock released</span>';
-    return '<tr><td><b>'+esc(o.id)+'</b></td><td>'+channelPill(o.channel||'M4')+'</td><td>'+destination+'</td><td>'+items+'</td>'
-      +'<td><b>'+esc(o.items.reduce((a,b)=>a+(Number(b[3])||0),0))+'</b></td><td><b>'+money(o.total)+'</b></td><td>'+esc(o.created)+'</td>'
-      +'<td>'+approval+'</td><td><span class="pill '+statusClass+'">'+esc(o.status||'Received')+'</span></td><td>'+action+'</td></tr>';
-  }).join('')||'<tr><td colspan="10" style="color:var(--muted)">No requisitions yet.</td></tr>';
-}
-/* ---- Requisition portals (M1–M4) ---- */
-const METHOD_LABELS={BULK_SHIPMENT:'Bulk requisition',REWARDS_STORE:'Employee rewards store',PERSONAL_LINK:'Personal links',OPEN_PORTAL:'Public link'};
-let portalData={portals:[],products:[],pending:[],countries:[]},editingPortal=null,activePortal=null;
-
-async function loadPortals(){
-  // Requisition channels belong to redemption.manage; other roles never ask for them (no 403 after sign-in).
-  if(live&&!can('redemption.manage')){renderPortals();renderRequisitions();return;}
-  try{
-    const r=await fetch('/api/portal/portals/',{cache:'no-store',signal:AbortSignal.timeout(30000)});
-    if(!r.ok)return;
-    const d=await r.json();
-    if(d.error)return;
-    portalData={portals:d.portals||[],products:d.products||[],pending:d.pending||[],countries:d.countries||[]};
-    if(activePortal){
-      const found=portalData.portals.find(p=>p.id===activePortal.id);
-      if(found)activePortal=found;
-    }
-  }catch(e){console.warn('Portals load failed:',e.message);}
-  safeRender(renderPortals,'portals');
-  safeRender(renderRequisitions,'requisitions');
-}
-async function portalPost(body){
-  const r=await fetch('/api/portal/portals/',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
-  const d=await r.json().catch(()=>({}));
-  if(!r.ok||d.error){const err=new Error(d.error||('HTTP '+r.status));err.code=d.code;err.details=d.details;throw err;}
-  return d;
-}
-function portalLinkOf(p){return p.openLink?location.origin+p.openLink:'';}
-function renderPortals(){
-  // Personal-links campaigns are managed by personal-links-tab.js; this list is for public links.
-  const list=(portalData.portals||[]).filter(p=>p.type!=='PERSONAL_LINK');
-  const rows=$('portalRows'),pending=$('portalPending');
-  if(rows)rows.innerHTML=list.map(p=>{
-    const badge='<span class="badge '+esc(String(p.status||'').toLowerCase())+'">'+esc(String(p.status||'').toLowerCase())+'</span>';
-    const link=p.openLink?('<div class="pc-sub">Link: '+esc(p.openLink)+'</div>'):'';
-    const extra=(p.requiresApproval?' · approval required':' · no approval')+(p.maxTotalOrders?(' · limit '+esc(Number(p.maxTotalOrders))):'')+(p.status==='TEST'&&Number(p.testOrderCount)?(' · '+esc(Number(p.testOrderCount))+' test order(s)'):'');
-    return '<div class="portal-card"><div class="pc-main"><b>'+esc(p.name||p.id)+'</b> '
-      +'<span class="badge" style="border-color:var(--line);background:var(--band)">'+esc(METHOD_LABELS[p.type]||p.type)+'</span> '+badge
-      +'<div class="pc-sub">'+esc(METHOD_LABELS[p.type]||p.type)+' · created '+esc(p.created||'')+esc(extra)+'</div>'+link+'</div>'
-      +'<div class="pc-stats"><div><b>'+esc(Number(p.inviteCount)||0)+'</b>invites</div><div><b>'+esc(Number(p.redeemedCount)||0)+'</b>redeemed</div><div><b>'+esc(Number(p.pendingCount)||0)+'</b>pending</div></div>'
-      +'<div class="pc-actions"><button class="btn line small" data-act="openPortalDetail" data-id="'+esc(p.id)+'">Manage</button>'
-      +'<button class="btn gray small" data-act="editPortal" data-id="'+esc(p.id)+'">Edit</button></div></div>';
-  }).join('')||'<div style="color:var(--muted);font-size:11.6px">No public links yet — choose Public link above to set one up.</div>';
-
-  if(pending)pending.innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
-}
-
-function startPortal(type){
-  if(type!=='OPEN_PORTAL'){toast('This delivery method is not available yet');return;}
-  editingPortal={type};activePortal=null;
-  $('portalEditorTitle').textContent='Set up a '+(METHOD_LABELS[type]||type).toLowerCase();
-  $('ptName').value='';$('ptTitle').value='';$('ptDesc').value='';
-  setupEditorFields({type,requiresApproval:type==='OPEN_PORTAL',maxTotalOrders:null,countries:null});
-  $('ptNote').textContent='One shared link — every order waits for your approval. New channels start as a draft.';
-  $('ptError').classList.add('hidden');
-  renderItemPicker([]);
-  $('portalEditor').classList.remove('hidden');
-  $('portalDetail').classList.add('hidden');
-  $('portalEditor').scrollIntoView({behavior:'smooth',block:'start'});
-}
-function closePortalEditor(){$('portalEditor').classList.add('hidden');editingPortal=null;}
-// Approval switch (M3 only), order cap and allowed countries. Options are built with the DOM API, not HTML strings.
-function setupEditorFields(p){
-  const open=p.type==='OPEN_PORTAL';
-  const box=$('ptApproval');
-  box.checked=open?true:!!p.requiresApproval;
-  box.disabled=open;
-  $('ptApprovalNote').textContent=open?' Always on for a public link: it cannot be switched off.':' Off by default. Turn on to review every personal-link order.';
-  $('ptCap').value=p.maxTotalOrders?String(Number(p.maxTotalOrders)):'';
-  const sel=$('ptCountries');sel.textContent='';
-  const chosen=new Set(Array.isArray(p.countries)?p.countries:[]);
-  (portalData.countries||[]).forEach(c=>{const o=document.createElement('option');o.value=String(c.code);o.textContent=String(c.name);o.selected=chosen.has(c.code);sel.appendChild(o);});
-}
-function renderItemPicker(selected){
-  const picked=new Map((selected||[]).map(x=>[String(x.productId||x.id),x.maxQty]));
-  $('ptItems').innerHTML=(portalData.products||[]).map(p=>{
-    const sel=picked.has(String(p.id)),val=picked.get(String(p.id));
-    return '<label class="item-pick">'+(p.image?'<img src="'+esc(safeUrl(p.image))+'" alt="" />':'')
-      +'<span class="nm">'+esc(p.name)+'<small>'+esc(p.sku)+' · '+money(p.price)+'</small></span>'
-      +'<input type="checkbox" data-pid="'+esc(p.id)+'" '+(sel?'checked':'')+' onchange="togglePickItem(this)" />'
-      +'<input type="number" min="1" placeholder="limit" data-max="'+esc(p.id)+'" value="'+(val===null||val===undefined?'':esc(val))+'" '+(sel?'':'disabled')+' title="Leave empty for unlimited" />'
-      +'</label>';
-  }).join('')||'<div style="color:var(--muted);font-size:11.6px">No products in your showcase yet.</div>';
-}
-function togglePickItem(box){
-  const max=document.querySelector('[data-max="'+CSS.escape(box.dataset.pid)+'"]');
-  if(max)max.disabled=!box.checked;
-}
-async function savePortal(){
-  if(!editingPortal)return;
-  const name=$('ptName').value.trim();
-  if(!name){$('ptError').textContent='Enter a portal name.';$('ptError').classList.remove('hidden');return;}
-  const items=[...document.querySelectorAll('#ptItems input[type=checkbox]:checked')].map(box=>{
-    const maxEl=document.querySelector('[data-max="'+CSS.escape(box.dataset.pid)+'"]');
-    const raw=(maxEl?.value||'').trim();
-    return {productId:box.dataset.pid,maxQty:raw===''?null:Number(raw)};
-  });
-  const capRaw=$('ptCap').value.trim();
-  const countries=[...$('ptCountries').selectedOptions].map(o=>o.value);
-  const payload={name,customTitle:$('ptTitle').value.trim(),customDescription:$('ptDesc').value.trim(),items,
-    maxTotalOrders:capRaw===''?null:Number(capRaw),countries:countries.length?countries:null};
-  if(editingPortal.type==='PERSONAL_LINK')payload.requiresApproval=$('ptApproval').checked;
-  if(editingPortal.id){
-    payload.action='updatePortal';payload.portalId=editingPortal.id;
-  }else{
-    payload.action='createPortal';payload.type=editingPortal.type;
-  }
-  const btn=$('ptSaveBtn');btn.disabled=true;btn.textContent='Saving…';
-  try{
-    await portalPost(payload);
-    await loadPortals();
-    closePortalEditor();
-    toast('Portal saved');
-  }catch(e){$('ptError').textContent=e.message;$('ptError').classList.remove('hidden');}
-  finally{btn.disabled=false;btn.textContent='Save portal';}
-}
-async function editPortal(id){
-  const r=await fetch('/api/portal/portals/?portalId='+encodeURIComponent(id),{cache:'no-store'});
-  const d=await r.json().catch(()=>({}));
-  if(!d.portal){toast('Could not open portal');return;}
-  const p=d.portal;
-  editingPortal={type:p.type,id:p.id};
-  $('portalEditorTitle').textContent='Edit '+p.name;
-  $('ptName').value=p.name;$('ptTitle').value=p.customTitle;$('ptDesc').value=p.customDescription;
-  setupEditorFields(p);
-  $('ptNote').textContent='';$('ptError').classList.add('hidden');
-  renderItemPicker(p.items||[]);
-  $('portalEditor').classList.remove('hidden');
-  $('portalEditor').scrollIntoView({behavior:'smooth',block:'start'});
-}
-async function openPortalDetail(id){
-  const p=portalData.portals.find(x=>x.id===id);if(!p)return;
-  activePortal=p;
-  $('ptDetailTitle').textContent=p.name+' · '+(METHOD_LABELS[p.type]||p.type);
-  const link=portalLinkOf(p);
-  $('ptDetailLinks').innerHTML='<div class="link-box"><code id="ptLinkText">'+esc(link)+'</code></div>';
-  renderPortalState(p);
-  $('portalDetail').classList.remove('hidden');
-  $('portalDetail').scrollIntoView({behavior:'smooth',block:'start'});
-}
-function closePortalDetail(){$('portalDetail').classList.add('hidden');activePortal=null;}
-function copyPortalLink(){
-  const el=$('ptLinkText');if(!el)return;
-  copyText(el.textContent,'Link copied');
-}
-function copyText(value,message){
-  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(()=>toast(message)).catch(()=>toast('Copy failed'));}
-  else{const t=document.createElement('textarea');t.value=value;document.body.appendChild(t);t.select();try{document.execCommand('copy');toast(message);}catch(e){toast('Copy failed');}t.remove();}
-}
-// Buttons for the channel state machine (DRAFT -> TEST/ACTIVE, TEST -> ACTIVE, ACTIVE <-> PAUSED, any -> CLOSED).
-// Built with the DOM API; the server decides what is allowed and answers 409 with a code otherwise.
-function renderPortalState(p){
-  const box=$('ptStateBtns');box.textContent='';
-  $('ptStateErr').classList.add('hidden');
-  const add=(label,act,to,cls)=>{const b=document.createElement('button');b.type='button';b.className='btn '+(cls||'gray')+' small';b.textContent=label;b.dataset.act=act;b.dataset.id=p.id;if(to)b.dataset.to=to;b.style.marginLeft='6px';box.appendChild(b);};
-  const st=p.status;
-  if(st==='DRAFT'){add('Start test','portalState','TEST','line');add('Activate','portalState','ACTIVE','');}
-  if(st==='TEST'){add('Clear test data','clearTest','','line');add('Activate','portalState','ACTIVE','');}
-  if(st==='ACTIVE')add('Pause','portalState','PAUSED','');
-  if(st==='PAUSED')add('Resume','portalState','ACTIVE','');
-  if(p.type==='OPEN_PORTAL'&&st!=='CLOSED')add('Rotate link','rotateLink','','gray');
-  if(st!=='CLOSED')add('Close channel','portalState','CLOSED','gray');
-  const bar=$('ptTestBar');
-  bar.classList.toggle('hidden',st!=='TEST');
-  if(st==='TEST')bar.textContent='TEST: orders placed now reserve no stock and cannot be shipped. Clear the test data before you activate. Testers get no real e-mail.';
-}
-function showStateError(e){
-  const el=$('ptStateErr');
-  let msg=e.message||'Could not change the channel';
-  if(e.code==='MISSING_STOCK_ROWS'&&Array.isArray(e.details)){
-    msg+='\nMissing a stock record: '+e.details.map(d=>[d.name,[d.colorName,d.size].filter(Boolean).join(' / ')].filter(Boolean).join(' ')).join('; ');
-  }
-  el.textContent=msg;el.classList.remove('hidden');
-}
-async function portalState(id,to){
-  if(!activePortal||activePortal.id!==id||!['TEST','ACTIVE','PAUSED','CLOSED'].includes(to))return;
-  if(to==='CLOSED'&&!confirm('Close this channel? A closed channel cannot be reopened.'))return;
-  try{await portalPost({action:'updatePortal',portalId:id,status:to});await loadPortals();
-    const p=portalData.portals.find(x=>x.id===id);if(p)openPortalDetail(id);toast('Channel is now '+to.toLowerCase());}
-  catch(e){showStateError(e);}
-}
-async function clearTest(id){
-  if(!activePortal||activePortal.id!==id)return;
-  if(!confirm('Delete every test order and test recipient of this channel?'))return;
-  try{const r=await portalPost({action:'clearTestData',portalId:id});await loadPortals();openPortalDetail(id);toast(Number(r.removedOrders||0)+' test order(s) removed');}
-  catch(e){showStateError(e);}
-}
-async function rotateLink(id){
-  if(!activePortal||activePortal.id!==id)return;
-  if(!confirm('Create a new link? The current link stops working immediately and must be shared again.'))return;
-  try{await portalPost({action:'rotateOpenToken',portalId:id});await loadPortals();openPortalDetail(id);toast('New link created');}
-  catch(e){showStateError(e);}
-}
-async function reviewOrder(orderNo,decision){
-  try{
-    await portalPost({action:decision==='approve'?'approveOrder':'rejectOrder',orderNo});
-    await loadPortals();
-    toast(decision==='approve'?'Order approved':'Order rejected');
-  }catch(e){toast(e.message);}
-}
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-function renderAll(){safeRender(renderRequisitions,'requisitions');safeRender(renderPortals,'portals');loadPortals();}
 load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
-const CLICK_ACTIONS={openOrderForm,openPortalDetail,editPortal,portalState,clearTest,rotateLink};
+const CLICK_ACTIONS={openOrderForm};
 document.addEventListener('click',e=>{
   const t=e.target&&e.target.closest?e.target:null;if(!t)return;
   const act=t.closest('[data-act]');
   if(act&&Object.prototype.hasOwnProperty.call(CLICK_ACTIONS,act.dataset.act)){CLICK_ACTIONS[act.dataset.act](act.dataset.id,act.dataset.to);return;}
-  const rv=t.closest('[data-review]');
-  if(rv&&(rv.dataset.review==='approve'||rv.dataset.review==='reject'))reviewOrder(rv.dataset.order,rv.dataset.review);
 });
 // Keep admin pushes visible without a manual refresh.
 document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
@@ -782,17 +458,20 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace('/portal/login/');});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20261230a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20261230a"></script>
-<script src="/portal/dashboard/thumb-common.js?v=20261230a"></script>
-<script src="/portal/dashboard/project-views.js?v=20261230a"></script>
-<script src="/portal/dashboard/item-views.js?v=20261230a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/shipping-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/personal-links-tab.js?v=20261230a"></script>
-<script src="/portal/dashboard/user-menu.js?v=20261230a"></script>
+<script src="/portal/dashboard/access.js?v=20270106a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20270106a"></script>
+<script src="/portal/dashboard/thumb-common.js?v=20270106a"></script>
+<script src="/portal/dashboard/project-views.js?v=20270106a"></script>
+<script src="/portal/dashboard/item-views.js?v=20270106a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/ordered-items.js?v=20270106a"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/public-link-tab.js?v=20270106a"></script>
+<script src="/portal/dashboard/requisitions-switch.js?v=20270106a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20270106a"></script>
 </body>
 </html>

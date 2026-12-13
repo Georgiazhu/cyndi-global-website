@@ -162,6 +162,7 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
   };
   const until = longDate(options.endsAt);
   const note = String(options.note || '').trim();
+  const signoff = String(options.signoff || '').trim();
   const privacyEmail = String(options.privacyEmail || '').trim();
   const subject = INVITE_TEXT.subject(o);
   const text = [
@@ -172,13 +173,14 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
     link,
     ...(until ? ['', INVITE_TEXT.deadline(until)] : []),
     ...(note ? ['', INVITE_TEXT.noteHead(o.clientName), note] : []),
+    ...(signoff ? ['', signoff] : []),
     '',
     INVITE_TEXT.unique,
     '',
     INVITE_TEXT.privacy,
     ...(privacyEmail ? [INVITE_TEXT.privacyContact(privacyEmail)] : []),
     '',
-    'Cyndi Global',
+    'Sent via Cyndi Global',
   ].join('\n');
   const html = `
     <div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
@@ -189,9 +191,10 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
       <p style="font-size:12px;color:#8C7B66">Or copy this URL: ${escapeHtml(link)}</p>
       ${until ? `<p>${escapeHtml(INVITE_TEXT.deadline(until))}</p>` : ''}
       ${note ? `<p style="margin-bottom:0">${escapeHtml(INVITE_TEXT.noteHead(o.clientName))}</p><div style="${NOTE_QUOTE_STYLE}">${escapeHtml(note)}</div>` : ''}
+      ${signoff ? `<p><b>${escapeHtml(signoff)}</b></p>` : ''}
       <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.unique)}</p>
       <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}</p>
-      <p style="color:#8C7B66;font-size:12px">Cyndi Global</p>
+      <p style="color:#8C7B66;font-size:12px">Sent via Cyndi Global</p>
     </div>`;
   return mailSend(env, {
     to, subject, text, html, kind: o.reminder ? 'redeem.remind' : 'redeem.invite', idempotencyKey: options.idempotencyKey,

@@ -1,0 +1,392 @@
+// The Portal "Public link" screen (public-link-tab.js): campaign list with limits, three-step form, link box with copy and rotate, state buttons, counters,
+// filters, single and bulk decisions with a preset reason and a result summary, CSV export link, roles, hostile text. The real script runs in node:vm
+// against the tiny DOM of tests/helpers/tabs-dom-stub.mjs with a scripted fetch. Every name and id is made up.
+// Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-public-link-tab.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import vm from 'node:vm';
+import { readFileSync } from 'node:fs';
+import { allNodes, boot, buttonsWithText, click, fire, flush, src } from './helpers/tabs-dom-stub.mjs';
+const J = (json, status = 200) => ({ status, json });
+const EVIL = '<img src=x onerror=alert(1)>';
+const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
+const CAMP = {
+  id: 'PT-9', name: 'Open day swag', type: 'OPEN_PORTAL', status: 'ACTIVE', customTitle: 'Pick', customDescription: '', requiresApproval: true, maxTotalOrders: 200, maxTotalUnits: 500,
+  maxUnitsPerOrder: 4, holdDays: 7, notifyOnRequest: true, endsAt: '2099-01-31T23:59:59.999Z', endsOn: '2099-01-31', ended: false, inviteNote: 'Hello', countries: ['US'], pendingCount: 2,
+  requestCount: 6, withCyndiCount: 1, shippedCount: 1, unitsUsed: 9, created: '2026-12-01',
+  openLink: '/redeem/?open=tok123', items: [{ productId: 'p1', maxQty: 2, sortOrder: 0 }],
+};
+const PERSONAL = { ...CAMP, id: 'PT-1', name: 'Personal one', type: 'PERSONAL_LINK' };
+const COUNTERS = { received: 6, actionNeeded: 2, pendingCyndi: 1, completed: 1, closed: 2, notApproved: 1, expired: 1, cancelled: 0, ordersUsed: 4, maxTotalOrders: 200, unitsUsed: 9, maxTotalUnits: 500, daysLeft: 30 };
+const req = (no, over = {}) => ({ orderNo: no, created: '2026-12-01', name: `Name ${no}`, email: `${no.toLowerCase()}@example.test`, statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T10:00:00Z',
+  shipping: { address1: '1 Example Street', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }], ...over });
+const REQS = [req('RDM-1', { name: EVIL }), req('RDM-2'), req('RDM-3', { statusWord: 'Completed', state: 'shipped', shipping: { city: 'Springfield', countryCode: 'US' } })];
+const LIST_BODY = (over = {}) => ({ portals: [CAMP, PERSONAL], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
+  countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: [], canApprove: true, captchaConfigured: true, portal: null, counters: null, ...over });
+const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, counters: COUNTERS, ...over });
+async function open({ routes = {}, active = true, listBody, detailBody, clipboard, confirmAnswer = true } = {}) {
+  const calls = [];
+  const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), listRequests: () => J({ requests: REQS, total: 3, offset: 0, limit: 25 }), ...routes };
+  const route = (url, method, body) => {
+    if (!url.startsWith('/api/portal/portals')) return undefined;
+    calls.push({ url, method, body });
+    if (method === 'GET') return url.includes('portalId=') ? state.detail(url) : state.list(url);
+    return (state[body && body.action] || (() => J({ ok: true })))(body);
+  };
+  const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
+  const root = b.doc.createElement('div'); root.setAttribute('id', 'puRoot'); section.appendChild(root);
+  const head = b.doc.createElement('div'); head.setAttribute('id', 'puHead'); section.appendChild(head);
+  const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'puNewBtn'); head.appendChild(newBtn);
+  const pops = [], pushes = [];
+  b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
+  b.sandbox.history = { pushState: () => { pushes.push(1); } };
+  b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
+  vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
+  Object.assign(b, { root, section, newBtn, head, pops, pushes, api: calls });
+  await flush();
+  return b;
+}
+async function openCampaign(opts) {
+  const b = await open(opts);
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  return b;
+}
+const find = (root, sel) => root.querySelector(sel);
+const setValue = (el, v) => { el.value = v; fire(el, 'input'); fire(el, 'change'); };
+const posts = (b, action) => b.api.filter((c) => c.method === 'POST' && (!action || c.body.action === action));
+const tick = (el, on = true) => { el.checked = on; fire(el, 'change'); };
+
+test('the list reads once when the tab is active; only public links are listed with their limits; every server value is text', async () => {
+  const b = await open({ listBody: LIST_BODY({ portals: [{ ...CAMP, name: EVIL }, PERSONAL] }) });
+  assert.equal(b.api.filter((c) => c.method === 'GET').length, 1);
+  const rows = b.root.querySelectorAll('.pu-card');
+  assert.equal(rows.length, 1, 'personal links are not listed here');
+  assert.ok(text(rows[0]).includes(EVIL));
+  assert.match(text(rows[0]), /Live.*Ends 2099-01-31 \u00b7 4 per order \u00b7 7-day hold \u00b7 500 unit cap/);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(buttonsWithText(b.root, /New public link campaign|Refresh/).length, 0, 'the page header owns the New button');
+});
+test('campaign cards: progress line, waiting chip, Copy link only on live campaigns, newest first, closed last and greyed', async () => {
+  const mk = (id, over) => ({ ...CAMP, id, name: `C ${id}`, ...over });
+  const portals = [
+    mk('PT-OLD', { status: 'CLOSED', created: '2026-12-09', pendingCount: 0, openLink: undefined }),
+    mk('PT-P', { status: 'PAUSED', created: '2026-11-01', pendingCount: 0 }),
+    mk('PT-DR', { status: 'DRAFT', created: '2026-12-05', pendingCount: 0 }),
+    mk('PT-T', { status: 'TEST', created: '2026-12-04', pendingCount: 0 }),
+    mk('PT-NOCAP', { created: '2026-12-02', pendingCount: 0, maxTotalUnits: null, endsOn: '', endsAt: null, name: EVIL }),
+    mk('PT-LIVE', { created: '2026-12-03' }),
+    PERSONAL,
+  ];
+  const b = await open({ listBody: LIST_BODY({ portals }) });
+  const cards = b.root.querySelectorAll('.pu-card');
+  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-DR', 'PT-T', 'PT-LIVE', 'PT-NOCAP', 'PT-P', 'PT-OLD']);
+  const by = (id) => cards.find((c) => c.getAttribute('data-campaign') === id);
+  const live = text(by('PT-LIVE'));
+  assert.match(live, /Live/);
+  assert.match(live, /Requests 6 \u00b7 Waiting 2 \u00b7 With Cyndi 1 \u00b7 Shipped 1 \u00b7 Units used 9 of 500/);
+  assert.match(live, /2 waiting/);
+  const nocap = text(by('PT-NOCAP'));
+  assert.match(nocap, /No end date \u00b7 4 per order \u00b7 7-day hold \u00b7 no unit cap/);
+  assert.ok(!/Units used/.test(nocap), 'no units figure without a cap');
+  assert.ok(nocap.includes(EVIL));
+  assert.match(text(by('PT-P')), /Paused/); assert.match(text(by('PT-DR')), /Draft/); assert.match(text(by('PT-T')), /Test/); assert.match(text(by('PT-OLD')), /Closed/);
+  assert.ok(!/waiting/.test(text(by('PT-P'))), 'no chip when nothing waits');
+  assert.ok(by('PT-OLD').className.includes('pu-closed') && !by('PT-LIVE').className.includes('pu-closed'));
+  const labels = (id) => buttonsWithText(by(id), /./).map((x) => x.textContent);
+  assert.deepEqual(labels('PT-LIVE'), ['Copy link', 'Open']);
+  for (const id of ['PT-P', 'PT-DR', 'PT-T', 'PT-OLD']) assert.deepEqual(labels(id), ['Open'], id);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  const copied = [];
+  const c2 = await open({ clipboard: copied });
+  click(buttonsWithText(c2.root, /^Copy link$/)[0]); await flush();
+  assert.deepEqual(copied, ['https://app.example.com/redeem/?open=tok123']);
+});
+test('not read until the Requisitions tab opens; the card button opens the form', async () => {
+  const b = await open({ active: false });
+  assert.equal(b.api.length, 0);
+  assert.equal(b.root.getAttribute('data-ready'), '1');
+  b.section.className = 'view active';
+  click(b.newBtn); await flush();
+  assert.equal(find(b.root, '.pu-steps').querySelectorAll('li').length, 3);
+});
+test('a role without redemption.manage gets a message and no controls', async () => {
+  const b = await open({ routes: { list: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
+  assert.match(text(b.root), /Your role cannot manage public links/);
+  assert.equal(buttonsWithText(b.root, /New public link campaign|Open/).length, 0);
+});
+test('the form is a three-step stepper: Basics, Products and rules, Review; the choices go out in one createPortal', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const steps = () => find(b.root, '.pu-steps').querySelectorAll('li').map((li) => text(li));
+  assert.deepEqual(steps(), ['1Basics', '2Products and rules', '3Review']);
+  assert.ok(find(b.root, '.pu-steps li[data-step="0"]').hasClass('on'));
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /Enter a name/, 'a name is needed to leave step 1');
+  setValue(find(b.root, '#pu-f-name'), 'Autumn event');
+  setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
+  setValue(find(b.root, '#pu-f-signoff'), 'The HRT People Team');
+  assert.match(text(b.root), /E-mail sign-off \(optional\).*Shown at the end of every e-mail of this campaign\. Plain text, up to 80 characters, no links\. Leave empty for no sign-off\./);
+  assert.equal(find(b.root, '#pu-f-signoff').getAttribute('maxlength'), '80');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.ok(find(b.root, '.pu-steps li[data-step="1"]').hasClass('on'));
+  assert.deepEqual(find(b.root, '#pu-f-hold').children.map((o) => o.value), ['3', '7', '14']);
+  assert.deepEqual(find(b.root, '#pu-f-hold').children.filter((o) => o.selected).map((o) => o.value), ['7'], 'default hold time is 7 days');
+  assert.equal(find(b.root, '#pu-f-perOrder').value, '5');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /Choose at least one product/);
+  tick(find(b.root, '[data-product="p1"]'));
+  setValue(find(b.root, '[data-max="p1"]'), '2');
+  setValue(find(b.root, '#pu-f-perOrder'), '101');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /1 to 100/);
+  setValue(find(b.root, '#pu-f-perOrder'), '3');
+  setValue(find(b.root, '#pu-f-hold'), '14');
+  setValue(find(b.root, '#pu-f-totalUnits'), '120');
+  setValue(find(b.root, '#pu-f-totalOrders'), '40');
+  tick(find(b.root, '#pu-f-notify'), false);
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.ok(find(b.root, '.pu-steps li[data-step="2"]').hasClass('on'));
+  assert.match(text(find(b.root, '.pu-review')), /Name\s*Autumn event.*Hold time\s*14 days.*Items per order\s*3.*Items in total\s*120.*Orders in total\s*40.*E-mail me on each request\s*No.*E-mail sign-off\s*The HRT People Team/);
+  assert.equal(posts(b, 'createPortal').length, 0, 'nothing is saved before the last step');
+  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  const sent = posts(b, 'createPortal')[0].body;
+  assert.deepEqual(sent, { action: 'createPortal', type: 'OPEN_PORTAL', name: 'Autumn event', customTitle: '', customDescription: '', endsAt: '2099-02-01', inviteNote: '', signoff: 'The HRT People Team', holdDays: 14,
+    maxUnitsPerOrder: 3, maxTotalUnits: 120, maxTotalOrders: 40, notifyOnRequest: false, countries: null, items: [{ productId: 'p1', maxQty: 2 }] });
+});
+test('editing starts from the saved values and sends updatePortal', async () => {
+  const b = await openCampaign();
+  click(buttonsWithText(b.root, /^Edit$/)[0]); await flush();
+  assert.equal(find(b.root, '#pu-f-name').value, 'Open day swag');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.equal(find(b.root, '#pu-f-perOrder').value, '4');
+  assert.equal(find(b.root, '#pu-f-totalUnits').value, '500');
+  assert.equal(find(b.root, '[data-max="p1"]').value, '2');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  const sent = posts(b, 'updatePortal')[0].body;
+  assert.equal(sent.portalId, 'PT-9');
+  assert.equal(sent.maxUnitsPerOrder, 4);
+  assert.deepEqual(sent.countries, ['US']);
+});
+test('a campaign page: link box with copy, limits, counters with the closed split, no stock numbers anywhere', async () => {
+  const clip = [];
+  const b = await openCampaign({ clipboard: clip });
+  assert.match(text(find(b.root, '.pu-link')), /^https:\/\/app\.example\.com\/redeem\/\?open=tok123$/);
+  click(find(b.root, '.pu-copy')); await flush();
+  assert.deepEqual(clip, ['https://app.example.com/redeem/?open=tok123']);
+  assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['6Received', '2Action needed', '1Pending Cyndi', '1Completed', '2Closed', '9 of 500Units used', '4 of 200Orders used', '30Days left']);
+  assert.match(text(find(b.root, '[data-closed-split]')), /1 not approved, 1 expired, 0 cancelled by the requester/);
+  assert.match(text(find(b.root, '.pu-limits')), /4 per order.*7-day hold.*e-mail on each request/);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+});
+test('state buttons per state; rotate asks first and replaces the link; close keeps waiting requests', async () => {
+  const b = await openCampaign({ routes: { rotateOpenToken: () => J({ ok: true, openLink: '/redeem/?open=new' }) } });
+  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Pause', 'Edit', 'Rotate link', 'Close public link']);
+  click(buttonsWithText(b.root, /^Pause$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-9', status: 'PAUSED' });
+  const declined = await openCampaign({ confirmAnswer: false });
+  click(buttonsWithText(declined.root, /Rotate link/)[0]); await flush();
+  assert.equal(posts(declined, 'rotateOpenToken').length, 0, 'declined: nothing sent');
+  click(buttonsWithText(b.root, /Rotate link/)[0]); await flush();
+  assert.deepEqual(posts(b, 'rotateOpenToken')[0].body, { action: 'rotateOpenToken', portalId: 'PT-9' });
+  click(buttonsWithText(b.root, /^Close public link$/)[0]); await flush();
+  assert.match(text(find(b.root, '.pu-closebox')), /stay in your list and expire normally/);
+  click(find(b.root, '.pu-close-go')); await flush();
+  assert.deepEqual(posts(b, 'closeCampaign')[0].body, { action: 'closeCampaign', portalId: 'PT-9', alsoRejectPending: false });
+  const draft = await openCampaign({ listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }), detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, captchaConfigured: false }) });
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 2), ['Start test', 'Activate']);
+  assert.match(text(find(draft.root, '[data-state="captcha"]')), /Turnstile.*cannot go live/);
+  const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
+  assert.equal(find(closed.root, '.pu-link'), null, 'a closed link shows no address');
+  assert.equal(buttonsWithText(closed.root, /Rotate|Pause|Edit|Close public link/).length, 0);
+});
+test('requests: status, address only for waiting ones, hostile text stays text, tracking-free', async () => {
+  const b = await openCampaign();
+  const first = b.api.find((c) => c.body && c.body.action === 'listRequests').body;
+  assert.deepEqual(first, { action: 'listRequests', portalId: 'PT-9', offset: 0, limit: 25 });
+  const r1 = find(b.root, 'tr[data-order="RDM-1"]');
+  assert.ok(text(r1).includes(EVIL));
+  assert.match(text(r1), /Action needed.*Waiting for your approval.*2 × Hoodie · Black \/ M.*1 Example Street, Springfield, 12345, US/);
+  assert.match(text(find(b.root, 'tr[data-order="RDM-3"]')), /Completed.*Shipped.*Springfield, US/);
+  assert.ok(!text(find(b.root, 'tr[data-order="RDM-3"]')).includes('Example Street'));
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(find(b.root, 'tr[data-order="RDM-3"] .pu-tick'), null, 'decided requests have no tick box');
+  assert.equal(find(b.root, '.pu-export').getAttribute('href'), '/api/portal/portals/?portalId=PT-9&export=csv&kind=requests');
+});
+test('filters send status, age and search with the request', async () => {
+  const b = await openCampaign();
+  const status = find(b.root, '.pu-filter-status');
+  assert.deepEqual(status.children.map((o) => o.value), ['', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed']);
+  setValue(status, 'Action needed'); await flush();
+  setValue(find(b.root, '.pu-filter-older'), '3'); await flush();
+  const last = posts(b, 'listRequests').pop().body;
+  assert.deepEqual([last.status, last.olderThanDays, last.offset], ['Action needed', 3, 0]);
+});
+test('single approve and reject; reject needs a preset reason', async () => {
+  const b = await openCampaign({ routes: { reviewBulk: (body) => J({ ok: true, approved: body.decision === 'APPROVE' ? 1 : 0, rejected: body.decision === 'REJECT' ? 1 : 0, failed: [], results: [] }) } });
+  click(buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Approve$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'reviewBulk')[0].body, { action: 'reviewBulk', orderNos: ['RDM-2'], decision: 'APPROVE' });
+  assert.match(text(find(b.root, '[data-state="summary"]')), /^1 approved, 0 failed\.$/);
+  click(buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Reject$/)[0]); await flush();
+  assert.equal(posts(b, 'reviewBulk').length, 1, 'no reason: nothing was sent');
+  assert.match(text(find(b.root, '[data-state="summary"]')), /Choose a reason first/);
+  const reason = find(b.root, '.pu-reason');
+  assert.deepEqual(reason.children.map((o) => o.value), ['', 'OUT_OF_STOCK', 'NOT_ELIGIBLE', 'OVER_LIMIT', 'DUPLICATE', 'OTHER']);
+  setValue(reason, 'OUT_OF_STOCK');
+  click(buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Reject$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'reviewBulk')[1].body, { action: 'reviewBulk', orderNos: ['RDM-2'], decision: 'REJECT', reason: 'OUT_OF_STOCK' });
+});
+test('bulk: tick rows, send groups of at most 10, the summary says N approved, M failed (reason)', async () => {
+  const many = Array.from({ length: 12 }, (_, i) => req(`RDM-${100 + i}`));
+  const b = await openCampaign({ routes: {
+    listRequests: () => J({ requests: many, total: 12, offset: 0, limit: 25 }),
+    reviewBulk: (body) => J({ ok: true, approved: body.orderNos.length - (body.orderNos.includes('RDM-111') ? 1 : 0), rejected: 0, failed: body.orderNos.includes('RDM-111') ? [{ orderNo: 'RDM-111', code: 'ALREADY_REVIEWED' }] : [], results: [] }),
+  } });
+  assert.equal(find(b.root, '.pu-bulk-approve').disabled, true, 'nothing ticked');
+  tick(find(b.root, '.pu-tick-all'));
+  assert.match(text(find(b.root, '[data-picked]')), /12 selected/);
+  click(find(b.root, '.pu-bulk-approve')); await flush();
+  const sent = posts(b, 'reviewBulk').map((c) => c.body.orderNos.length);
+  assert.deepEqual(sent, [10, 2]);
+  assert.equal(text(find(b.root, '[data-state="summary"]')), '11 approved, 1 failed (1 already decided).');
+  assert.ok(find(b.root, '[data-state="summary"]').hasClass('np-error'));
+});
+test('bulk reject sends the one preset reason with every group', async () => {
+  const b = await openCampaign({ routes: { reviewBulk: (body) => J({ ok: true, approved: 0, rejected: body.orderNos.length, failed: [], results: [] }) } });
+  tick(find(b.root, 'tr[data-order="RDM-1"] .pu-tick')); tick(find(b.root, 'tr[data-order="RDM-2"] .pu-tick'));
+  setValue(find(b.root, '.pu-reason'), 'DUPLICATE');
+  click(find(b.root, '.pu-bulk-reject')); await flush();
+  assert.deepEqual(posts(b, 'reviewBulk')[0].body, { action: 'reviewBulk', orderNos: ['RDM-1', 'RDM-2'], decision: 'REJECT', reason: 'DUPLICATE' });
+  assert.equal(text(find(b.root, '[data-state="summary"]')), '2 rejected, 0 failed.');
+});
+test('a role without redemption.approve sees counters and no request list, no decision button, no request call', async () => {
+  const b = await openCampaign({ listBody: LIST_BODY({ canApprove: false }), detailBody: DETAIL_BODY({ canApprove: false }) });
+  assert.equal(posts(b, 'listRequests').length, 0);
+  assert.equal(buttonsWithText(b.root, /Approve|Reject/).length, 0);
+  assert.equal(b.root.querySelectorAll('[data-order]').length, 0);
+  assert.equal(b.root.querySelectorAll('[data-counter]').length, 8);
+  assert.match(text(find(b.root, '[data-state="no-approve"]')), /needs the approve right/);
+});
+test('the script uses no innerHTML, no inline handlers and never posts a cancel after approval', () => {
+  const source = readFileSync(new URL('../product-showcase/public/portal/dashboard/public-link-tab.js', import.meta.url), 'utf8');
+  assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|eval\(|new Function/.test(source));
+  assert.ok(!/\bon(click|change|error|load)\s*=/.test(source) && !/setAttribute\('on/.test(source));
+  assert.ok(!/action:\s*'(cancel|reopen)/i.test(source));
+});
+
+const OI = { approvalRequired: true, totals: { waiting: 2, approved: 3, shipped: 4, total: 9 }, products: [
+  { productId: 'p1', name: EVIL, sku: 'HD-01', image: '', totals: { waiting: 2, approved: 3, shipped: 4, total: 9 }, rows: [
+    { colorName: 'Black', colorHex: '#000000', size: 'S', waiting: 2, approved: 0, shipped: 4, total: 6 },
+    { colorName: EVIL, colorHex: '', size: 'M', waiting: 0, approved: 3, shipped: 0, total: 3 }] }] };
+test('public campaign page: Ordered items table with the three columns, totals, text only, CSV link; empty state'
+, async () => {
+  const b = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: OI }) });
+  const card = find(b.root, '[data-ordered-items]');
+  assert.ok(card, 'the card is on the campaign page');
+  assert.deepEqual(card.querySelectorAll('th').map((t) => text(t)), ['Product / colour', 'Size', 'Waiting for approval', 'Approved / with Cyndi', 'Shipped', 'Total']);
+  assert.deepEqual(card.querySelectorAll('[data-oi-row]').map((r) => r.querySelectorAll('td').map((c) => text(c))), [['Black', 'S', '2', '0', '4 \u25b8', '6'], [EVIL, 'M', '0', '3', '0', '3']]);
+  assert.deepEqual(find(card, '[data-oi-total]').querySelectorAll('td').map((c) => text(c)), ['All products', '2', '3', '4', '9']);
+  assert.equal(allNodes(card).filter((n) => n.tag === 'img').length, 0, 'a picture is only ever an image element, never markup');
+  assert.equal(allNodes(card).filter((n) => 'onerror' in n.attrs).length, 0);
+  assert.match(find(card, '.oi-export').getAttribute('href'), /\?portalId=PT-\d&export=items$/);
+  assert.doesNotMatch(text(card), /stock|price|\$/i);
+  const noApproval = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: { ...OI, approvalRequired: false } }) });
+  assert.deepEqual(find(noApproval.root, '[data-ordered-items]').querySelectorAll('th').map((t) => text(t)).slice(2), ['Approved / with Cyndi', 'Shipped', 'Total'], 'no waiting column without approval');
+  const empty = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: { approvalRequired: true, products: [], totals: { waiting: 0, approved: 0, shipped: 0, total: 0 } } }) });
+  assert.equal(text(find(empty.root, '[data-ordered-items] [data-empty]')), 'No orders yet');
+});
+test('request rows show name, city and country, units, status word and tracking; a tracking link is only drawn for http(s)', async () => {
+  const done = req('RDM-7', { name: 'Sam Sample', email: '', statusWord: 'Completed', state: 'shipped', itemCount: 3, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1', shipping: { city: 'Springfield', countryCode: 'US' } });
+  const bad = req('RDM-8', { name: 'Bo Sample', email: '', statusWord: 'Completed', state: 'shipped', itemCount: 1, carrier: 'X', trackingNo: 'T2', trackingUrl: 'javascript:alert(1)', shipping: { city: 'Leeds', countryCode: 'GB' } });
+  const b = await openCampaign({ routes: { listRequests: () => J({ requests: [done, bad], total: 2, offset: 0, limit: 25 }) } });
+  const row = find(b.root, '[data-order="RDM-7"]');
+  assert.match(text(row), /Sam Sample/); assert.match(text(row), /Springfield, US/); assert.match(text(row), /\(3 items\)/); assert.match(text(row), /Completed/); assert.match(text(row), /TestCarrier TRK1/);
+  assert.equal(find(row, 'a').getAttribute('href'), 'https://track.example.test/TRK1');
+  assert.equal(find(find(b.root, '[data-order="RDM-8"]'), 'a'), null, 'a javascript: tracking address is shown as text only');
+});
+test('the campaign page shows the e-mail sign-off in the settings summary only when one is set', async () => {
+  const withSo = await open({ detailBody: DETAIL_BODY({ portal: { ...CAMP, signoff: 'The <b>HRT</b> Team' } }) });
+  click(buttonsWithText(withSo.root, /^Open$/)[0]); await flush();
+  assert.ok(text(withSo.root).includes('e-mail sign-off: The <b>HRT</b> Team'));
+  assert.equal(allNodes(withSo.root).filter((n) => n.tag === 'b').filter((n) => n.textContent === 'HRT').length, 0, 'text, not markup');
+  const without = await open();
+  click(buttonsWithText(without.root, /^Open$/)[0]); await flush();
+  assert.ok(!/sign-off/.test(text(without.root)));
+});
+
+const newShown = (b) => !b.head.classList.contains('hidden') && b.head.querySelectorAll('button').length === 1;
+const crumbOf = (b) => b.root.querySelectorAll('.req-crumb');
+test('the New button is shown only on the list: not on a campaign page nor in the open form; the breadcrumb goes back to the list', async () => {
+  const b = await open();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  assert.ok(!newShown(b), 'hidden on the campaign page');
+  const c = crumbOf(b); assert.equal(c.length, 1);
+  assert.equal(text(c[0]), 'Public link \u203a ' + CAMP.name);
+  click(c[0].querySelector('button')); await flush();
+  assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
+  click(b.newBtn); await flush();
+  assert.ok(!newShown(b), 'hidden while the form is open');
+});
+test('browser Back from a campaign page returns to the list', async () => {
+  const b = await open();
+  click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
+  b.pops.forEach((f) => f()); await flush();
+  assert.ok(newShown(b));
+});
+const scrollSpy = (b, y = 600) => { const calls = []; b.sandbox.pageYOffset = y; b.sandbox.scrollTo = (x, yy) => { calls.push([x, yy]); }; return calls; };
+const noJump = (calls) => assert.ok(!calls.some(([x, y]) => x === 0 && y === 0), 'no scrollTo(0,0): ' + JSON.stringify(calls));
+const everyButtonTyped = (root) => { const bad = allNodes(root).filter((n) => n.tag === 'button' && n.getAttribute('type') !== 'button'); assert.equal(bad.length, 0, 'buttons without type=button'); };
+const noHashLinks = (root) => assert.equal(allNodes(root).filter((n) => n.tag === 'a' && /^#?$/.test(n.getAttribute('href') || '#')).length, 0, 'no <a href="#">');
+test('filters, search and a row action do not scroll to the top; focus stays on the control; typed buttons, no <a href="#">', async () => {
+  const b = await openCampaign();
+  const calls = scrollSpy(b);
+  everyButtonTyped(b.root); noHashLinks(b.root);
+  const sel = find(b.root, 'select.pu-filter-status'); sel.focus(); setValue(sel, 'Waiting'); await flush();
+  assert.equal(b.doc.activeElement && b.doc.activeElement.className, 'pu-filter-status');
+  setValue(find(b.root, 'input.pu-search'), 'eve'); await new Promise((r) => setTimeout(r, 350)); await flush();
+  const ap = buttonsWithText(find(b.root, 'tr[data-order="RDM-2"]'), /^Approve$/)[0];
+  if (ap) { ap.focus(); click(ap); await flush(); }
+  noJump(calls); assert.equal(calls.length, 0);
+  everyButtonTyped(b.root); noHashLinks(b.root);
+});
+const SHIPPED = [
+  { productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorName: 'Black', size: 'S', orderNo: 'RDM-1', recipient: 'Ann Example', city: 'Springfield', country: 'US', quantity: 2, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1', status: 'Shipped', shippedAt: '2026-01-02' },
+  { productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorName: 'Black', size: 'S', orderNo: 'RDM-2', recipient: EVIL, city: 'Leeds', country: 'GB', quantity: 2, carrier: 'X', trackingNo: 'TRK2', trackingUrl: 'javascript:alert(1)', status: 'Delivered', shippedAt: '' },
+  { productId: 'p1', name: 'Hoodie', sku: 'HD-01', colorName: 'Red', size: 'S', orderNo: 'RDM-3', recipient: 'Other Row', city: 'Rome', country: 'IT', quantity: 1, carrier: '', trackingNo: '', trackingUrl: '', status: 'Shipped', shippedAt: '' },
+];
+const shippedRoutes = (body) => ({ detail: (url) => (url.includes('shipped=1') ? J({ lines: SHIPPED }) : J(body)) });
+test('Ordered items: a Shipped number above zero is a blue button that opens that row\'s shipped orders without touching the scroll position; a zero stays plain text', async () => {
+  const b = await openCampaign({ routes: shippedRoutes(DETAIL_BODY({ orderedItems: OI })), detailBody: DETAIL_BODY({ orderedItems: OI }) });
+  const calls = scrollSpy(b);
+  const card = find(b.root, '[data-ordered-items]');
+  const rows = card.querySelectorAll('[data-oi-row]');
+  assert.equal(rows[1].querySelectorAll('button').length, 0, 'a zero is plain text');
+  const btn = find(rows[0], 'button.oi-ship');
+  assert.equal(btn.getAttribute('type'), 'button'); assert.equal(btn.getAttribute('aria-expanded'), 'false'); assert.equal(text(btn), '4 \u25b8');
+  const reads = b.api.length;
+  btn.focus(); click(btn); await flush();
+  assert.equal(b.api.length, reads + 1, 'one read for the whole campaign');
+  assert.match(b.api.at(-1).url, /shipped=1/);
+  assert.equal(btn.getAttribute('aria-expanded'), 'true'); assert.equal(text(btn), '4 \u25be');
+  const sub = find(card, '[data-oi-sub]');
+  const subRows = sub.querySelectorAll('tbody tr');
+  assert.deepEqual(subRows.map((r) => r.getAttribute('data-oi-order')), ['RDM-1', 'RDM-2'], 'only this product, colour and size');
+  assert.match(text(subRows[0]), /RDM-1\s*Ann Example · Springfield, US\s*2\s*TestCarrier\s*TRK1\s*Shipped/);
+  assert.match(text(subRows[1]), /Delivered/);
+  assert.ok(text(subRows[1]).includes(EVIL), 'hostile text stays text');
+  const links = sub.querySelectorAll('a');
+  assert.equal(links.length, 1, 'only an http(s) tracking URL is a link');
+  assert.equal(links[0].getAttribute('href'), 'https://track.example.test/TRK1');
+  assert.equal(links[0].getAttribute('target'), '_blank'); assert.match(links[0].getAttribute('rel'), /noopener/);
+  assert.doesNotMatch(text(sub), /street|@|\+1 555/i);
+  assert.ok(b.doc.activeElement === btn, 'focus stays on the button');
+  click(btn); await flush();
+  assert.ok(find(card, '[data-oi-sub]') === null, 'collapsed again'); assert.equal(btn.getAttribute('aria-expanded'), 'false');
+  assert.equal(b.api.length, reads + 1, 'the second open uses what was already read');
+  noJump(calls); assert.equal(calls.length, 0);
+  assert.match(find(card, '.oi-export-shipped').getAttribute('href'), /\?portalId=PT-\d&export=shipped$/);
+});
