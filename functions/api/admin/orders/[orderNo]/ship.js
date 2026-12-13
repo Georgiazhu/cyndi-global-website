@@ -14,7 +14,7 @@ import { invClassifyError, invTransitionStatements } from '../../../../_lib/inve
 import { shpParseShipmentFields } from '../../../../_lib/shipments.js';
 import { auditClientIdForCustomer, auditStatement } from '../../../../_lib/audit.js';
 import { guardStmt, isBatchGuardError, rdxBind } from '../../../../_lib/batch-guard.js';
-import { mailBaseUrl, notifyOrder, runAfterResponse } from '../../../../_lib/redemption-mail.js';
+import { mailBaseUrl, notifyOrder, notifyShippingShipped, runAfterResponse } from '../../../../_lib/redemption-mail.js';
 import { readCappedJson, sameOriginOk } from '../../../../_lib/public-guard.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
@@ -49,7 +49,7 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
     await ensureOrderChannelSchema(env.DB);
     await ensureRedemptionSchema(env.DB);
     const order = await env.DB.prepare(
-      'SELECT order_no, status, is_test, approval_status, customer_id FROM orders WHERE order_no = ?1'
+      'SELECT order_no, status, is_test, approval_status, customer_id, source_type FROM orders WHERE order_no = ?1'
     ).bind(no).first();
     if (!order) return reply({ error: 'Order not found' }, 404);
     if (Number(order.is_test) === 1) return reply({ error: 'This is a TEST order. It cannot be shipped.' }, 409);
@@ -105,6 +105,12 @@ export async function onRequestPost({ request, env, params, waitUntil }) {
       baseUrl: mailBaseUrl(env, request.url),
       extra: { shipmentId: ship?.id, carrier: v.carrier || '', trackingNo: v.trackingNo || '' },
     }));
+    // Shipping orders only: tell the member who created the order. Other orders are unchanged.
+    if (order.source_type === 'SHIPPING_ORDER') {
+      await runAfterResponse(waitUntil, notifyShippingShipped(env.DB, env, no, {
+        baseUrl: mailBaseUrl(env, request.url), carrier: v.carrier || '', trackingNo: v.trackingNo || '', trackingUrl: v.trackingUrl || '',
+      }));
+    }
     console.log(`admin ship: ${admin.username} shipped ${no}`);
     return reply({ ok: true, orderNo: no, status: 'shipped', shipmentId: ship?.id ?? null });
   } catch (e) {

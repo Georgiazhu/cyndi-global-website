@@ -170,6 +170,25 @@
         ],
       });
     }
+    if (path === '/api/portal/shipping-orders') {
+      if (!has('inventory.view')) return forbid();
+      if (method === 'GET' && q.get('orderNo')) {
+        return ok({ order: { orderNo: q.get('orderNo'), created: '2026-11-20', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Sample Recipient', city: 'Springfield', country: 'US' }, reference: '', shipment: null,
+          destination: { name: 'Sample Recipient', phone: '+1 555 0100', countryCode: 'US', state: '', city: 'Springfield', postalCode: '', address1: '1 Sample Street', address2: '', reference: '', note: '' },
+          lines: [{ name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', colorName: 'Black', colorHex: '#000', image: '', size: 'M', quantity: 12 }], editedByCyndi: false } });
+      }
+      if (method === 'GET') {
+        return ok({ stock: [{ productId: 'hoodie', name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', image: '', variants: [{ colorId: 'blk', colorName: 'Black', colorHex: '#000', image: '', size: 'M', available: 480 }, { colorId: 'blk', colorName: 'Black', colorHex: '#000', image: '', size: 'L', available: 120 }] }, { productId: 'cap', name: 'Embroidered Cap', sku: 'KP-CAP-02', image: '', variants: [{ colorId: 'nvy', colorName: 'Navy', colorHex: '#1E3A5F', image: '', size: 'OS', available: 90 }] }],
+          orders: [{ orderNo: 'RDM-00007', created: '2026-11-20', status: 'processing', statusWord: 'Pending Cyndi', units: 12, to: { name: 'Sample Recipient', city: 'Springfield', country: 'US' }, reference: '', shipment: null },
+            { orderNo: 'RDM-00006', created: '2026-11-18', status: 'shipped', statusWord: 'Shipped', units: 6, to: { name: 'Sample Recipient', city: 'Springfield', country: 'US' }, reference: '', shipment: { carrier: 'Sample Carrier', trackingNo: 'TRK0006', trackingUrl: '' } },
+            { orderNo: 'RDM-00005', created: '2026-11-10', status: 'delivered', statusWord: 'Delivered', units: 3, to: { name: 'Sample Recipient', city: 'Springfield', country: 'US' }, reference: '', shipment: { carrier: 'Sample Carrier', trackingNo: 'TRK0005', trackingUrl: '' } }],
+          countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], limits: { maxLines: 300, maxUnits: 200000 }, canCancel: true });
+      }
+      if (method === 'POST' && body && body.action === 'preview') return ok({ ok: true, lines: (body.lines || []).map(function (l, i) { return { n: i + 1, productId: l.productId, colorId: l.colorId, size: l.size, name: 'Heavyweight Hoodie', colorName: 'Black', colorHex: '#000', image: '', quantity: l.quantity, available: 480, status: 'ok' }; }), units: (body.lines || []).reduce(function (a, l) { return a + l.quantity; }, 0), lineCount: (body.lines || []).length, warnings: [], shortages: [] });
+      if (method === 'POST' && body && body.action === 'create') return ok({ ok: true, replayed: false, orderNo: 'RDM-00008', status: 'processing', statusWord: 'Pending Cyndi', units: 1 });
+      if (method === 'POST' && body && body.action === 'cancel') return ok({ ok: true, orderNo: body.orderNo, status: 'cancelled', statusWord: 'Closed' });
+      return { status: 404, data: {} };
+    }
     if (path === '/api/client/shortlist' && method === 'GET') { if (!has('shortlist.view')) return forbid(); return forcedList() || ok(strip({ projects: filterProjects(DB.shortlist, q) })); }
     if (path === '/api/client/mockups' && method === 'GET') {
       if (!has('mockup.view')) return forbid();

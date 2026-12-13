@@ -444,10 +444,10 @@ test('no portal or admin page calls a retired endpoint or action (no dead button
   const retired = /mockup-upload|action\s*:\s*['"](uploadMockup|removeMockup|returnMockup|confirmMockup|publishMockups|createOrder)['"]/;
   for (const f of files) assert.doesNotMatch(readFileSync(f, 'utf8'), retired, `${f} calls a retired endpoint or action`);
 });
-test('only three places create an order row: the store order (shared lib), the project order step (gated, one shared function) and the redemption flow; a new one must be reviewed', () => {
+test('only four places create an order row: the store order (shared lib), the project order step (gated, one shared function), the redemption flow and the shipping order (a member of the company, own stock); a new one must be reviewed', () => {
   const root = new URL('../functions', import.meta.url).pathname + '/';
   const hits = walk(root).filter((f) => f.endsWith('.js') && /INSERT\s+INTO\s+orders\b/i.test(readFileSync(f, 'utf8'))).map((f) => f.slice(root.length)).sort();
-  assert.deepEqual(hits, ['_lib/dashboard.js', '_lib/orders.js', '_lib/redemption.js']);
+  assert.deepEqual(hits, ['_lib/dashboard.js', '_lib/orders.js', '_lib/redemption.js', '_lib/shipping-orders.js']);
   // dashboard.js has exactly ONE insert of an order row: the shared function that the client confirm and Cyndi's create both call (the gates cannot drift apart)
   const dashSrc = readFileSync(`${root}_lib/dashboard.js`, 'utf8').replace(/^\s*\/\/.*$/gm, '');
   assert.equal((dashSrc.match(/INSERT\s+INTO\s+orders\b/gi) || []).length, 1);

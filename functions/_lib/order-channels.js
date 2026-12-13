@@ -31,10 +31,16 @@ export const CHANNELS = {
     code: 'M4', label: 'Open portal', sourceType: 'OPEN_PORTAL',
     origin: 'INDIVIDUAL', approval: 'PENDING',
   },
+  // M5: a client member sends goods from the Cyndi warehouse stock to one address. The member's confirmation is the approval.
+  M5: {
+    code: 'M5', label: 'Shipping order', sourceType: 'SHIPPING_ORDER',
+    origin: 'COMPANY', approval: 'NOT_REQUIRED',
+  },
 };
 
 export const COMPANY_CHANNELS = ['M1', 'M2'];
 export const PERSONAL_CHANNELS = ['M3', 'M4'];
+export const SHIPPING_CHANNELS = ['M5'];
 
 export function normalizeChannel(value, fallback = 'M1') {
   const code = String(value || '').trim().toUpperCase();
@@ -49,6 +55,10 @@ export function channelForSource(sourceType) {
 
 export function isPersonalChannel(channel) {
   return PERSONAL_CHANNELS.includes(normalizeChannel(channel));
+}
+
+export function isShippingChannel(channel) {
+  return SHIPPING_CHANNELS.includes(normalizeChannel(channel));
 }
 
 export function channelLabel(channel) {
@@ -66,7 +76,7 @@ export function orderKind(order) {
   const portalId = order?.portalId ?? order?.portal_id;
   if (portalId) return 'REQUISITION';
   const source = String(order?.sourceType ?? order?.source_type ?? '').toUpperCase();
-  if (['REWARDS_STORE', 'PERSONAL_LINK', 'OPEN_PORTAL'].includes(source)) return 'REQUISITION';
+  if (['REWARDS_STORE', 'PERSONAL_LINK', 'OPEN_PORTAL', 'SHIPPING_ORDER'].includes(source)) return 'REQUISITION';
   return 'PURCHASE_ORDER';
 }
 
@@ -83,6 +93,13 @@ export function canReviewOrder(order, role) {
 // and once approved they only move forward (dispatch → delivery) or cancel.
 export function allowedNextStatuses(order) {
   const s = String(order?.status || '');
+  // Shipping orders are created pre-approved by the client; Cyndi ships (stock is deducted by ship.js) or cancels.
+  if (isShippingChannel(order?.orderChannel || order?.channel)) {
+    if (s === 'processing') return ['shipped', 'cancelled'];
+    if (s === 'shipped') return ['in_transit', 'delivered'];
+    if (s === 'in_transit') return ['delivered'];
+    return [];
+  }
   if (!isPersonalChannel(order?.orderChannel || order?.channel)) return null; // use legacy enum
   const approval = String(order?.approvalStatus || order?.approval_status || '').toUpperCase();
   if (approval === 'PENDING') return ['cancelled'];

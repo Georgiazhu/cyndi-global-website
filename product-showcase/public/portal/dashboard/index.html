@@ -256,9 +256,9 @@ tr:last-child td{border-bottom:0}
   <div class="ways">
     <div class="way">
       <span class="wtag">R1</span>
-      <h3>Bulk requisition</h3>
-      <p>Purchase order delivered to your event; confirming it adds units to stock.</p>
-      <div class="way-actions"><button class="btn line small" onclick="startBulkPortal()">Create purchase order</button></div>
+      <h3>Shipping order</h3>
+      <p>Send goods from your stock at Cyndi to one address. Cyndi arranges the carrier and adds the tracking.</p>
+      <div class="way-actions"><button class="btn line small" id="shipNewBtn" type="button">New shipping order</button></div>
     </div>
     <div class="way">
       <span class="wtag">R2</span>
@@ -280,6 +280,8 @@ tr:last-child td{border-bottom:0}
     </div>
   </div>
 
+  <!-- shipping orders (filled by the shipping tab script) -->
+  <div id="shipRoot"></div>
   <!-- create / edit requisition portal form -->
   <div class="section hidden" id="portalEditor">
     <h2 id="portalEditorTitle">Set up a requisition portal</h2>
@@ -592,7 +594,6 @@ function renderPortals(){
   if(pending)pending.innerHTML=(portalData.pending||[]).map(personalRequestCard).join('')||'<div style="padding:12px;font-size:11.6px;color:var(--muted)">Nothing waiting for approval.</div>';
 }
 
-function startBulkPortal(){toast('Bulk shipments use a purchase order — go to a project and use Go To Purchase Order.');setView('projects');}
 function startPortal(type){
   if(!['PERSONAL_LINK','OPEN_PORTAL'].includes(type)){toast('This delivery method is not available yet');return;}
   editingPortal={type};activePortal=null;
@@ -846,12 +847,14 @@ setInterval(()=>{if(!document.hidden)load()},30000);
 </script>
 <script src="/portal/dashboard/access.js?v=20261230a"></script>
 <script src="/portal/dashboard/tabs-common.js?v=20261230a"></script>
+<script src="/portal/dashboard/thumb-common.js?v=20261230a"></script>
 <script src="/portal/dashboard/project-views.js?v=20261230a"></script>
 <script src="/portal/dashboard/item-views.js?v=20261230a"></script>
 <script src="/portal/dashboard/shortlist-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/mockups-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/team-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/inventory-tab.js?v=20261230a"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=20261230a"></script>
 <script src="/portal/dashboard/user-menu.js?v=20261230a"></script>
 </body>
 </html>

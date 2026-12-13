@@ -112,6 +112,14 @@ POST /api/admin/upload
 迁移 0019（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**），顺序和说明写在各文件头：
 `0019_redemption_hardening.sql`（A，整文件）→ `0019_redemption_hardening_columns.sql`（B，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0019_redemption_hardening_finish.sql`（C，整文件）→ 部署新代码并验证 → `0019b_redemption_hardening_after_deploy.sql`（D 触发器，整文件，文件末尾有回滚段）。每个文件末尾都有一条只读检查，`found` 必须等于 `expected`。
 
+## 发货单（Shipping order，订单号 `RDM-NNNNN`）与迁移 0029
+客户在 Portal 的 Requisitions 页选货、填一个收件地址后生成发货单，库存立即预留；Cyndi 在后台 Logistics → Shipping orders 打印、填承运商和单号后发货，发货时库存才真正扣减。
+| 变量 | 必需 | 作用 |
+|---|---|---|
+| `CYNDI_NOTIFY_EMAIL` | 可选 | Cyndi 收"有新发货单"提醒邮件的地址。在 Pages 控制台 Settings → Environment variables 里新增（Production 和 Preview 各自设置），值是一个普通邮箱地址。**不设或地址格式不对时，什么都不发**，只能在后台页面看到新单，创建发货单不受影响。邮件只含订单号、客户名、总件数、国家和城市，不含街道地址和电话。每张单只发一次，不受"每个邮箱每天 3 封"的限制，但仍计入 `REDEEM_MAIL_DAILY_LIMIT` 的每日总量。 |
+| `RESEND_API_KEY` + `EMAIL_FROM` | 发邮件必需 | 同上一节。缺少时：发货单照常创建和发货，邮件记为失败。发货后给创建人的通知邮件（订单号、承运商、单号、链接、件数，不含地址）也靠它。 |
+迁移 0029（只在 D1 Studio 里粘贴，**不要用 `--remote` 或 `migrations apply`**；没有新表，所以没有 A 部分）：
+`0029_shipping_orders_columns.sql`（B，**一条一条粘**，`duplicate column name` 就跳过，粘完跑文件末尾的检查）→ `0029_shipping_orders_finish.sql`（C，整文件，可重复执行）。不粘也能用：代码首次访问时会自动补两列和一个唯一索引（只加不删，不改旧数据）。
 ## 客户用户邀请（P3：`/api/client/users`、`/api/admin/client-users`、`/api/public/invite`）
 
 邀请和重置访问的链接由服务器发邮件，令牌只存哈希，页面和接口都不会显示链接。上线前在 Cloudflare Pages 的环境变量里确认：

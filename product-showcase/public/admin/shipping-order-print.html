@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Shipping order | Cyndi Global</title>
+<link rel="stylesheet" href="/admin/admin-ui.css?v=e1">
+<style>
+*{box-sizing:border-box}
+body{margin:0;font-family:Arial,Helvetica,sans-serif;color:#111;background:#f3f4f6;font-size:13px}
+.bar{display:flex;gap:10px;align-items:center;padding:10px 16px;background:#fff;border-bottom:1px solid #ddd}
+.bar button{border:1px solid #111;border-radius:999px;padding:6px 16px;background:#111;color:#fff;font:inherit;font-weight:600;cursor:pointer}
+.sheet{width:210mm;min-height:297mm;margin:12px auto;padding:16mm;background:#fff;box-shadow:0 1px 4px rgba(0,0,0,.15);page-break-after:always}
+.sheet:last-child{page-break-after:auto}
+.sheet h1{margin:0 0 2px;font-size:20px}
+.sheet .sub{color:#555;margin:0 0 14px}
+.sheet h2{font-size:12px;text-transform:uppercase;letter-spacing:.05em;color:#555;margin:18px 0 6px}
+.sheet table{width:100%;border-collapse:collapse}
+.sheet th,.sheet td{border:1px solid #bbb;padding:6px 8px;text-align:left}
+.sheet th{background:#f3f4f6;font-size:11px;text-transform:uppercase}
+.sheet td.num,.sheet th.num{text-align:right}
+.shipto{font-size:15px;line-height:1.5}
+.thumb-cell{width:34px;padding:3px 4px!important}
+.line-thumb{display:inline-block;width:28px;height:28px;border:1px solid #bbb;border-radius:3px;background:#f3f4f6;overflow:hidden;vertical-align:middle;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+.line-thumb img{width:100%;height:100%;object-fit:cover;display:block}
+.boxes{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px}
+.box{border:1px solid #888;min-height:34px;padding:4px 8px;font-size:11px;color:#555}
+#state{padding:30px;text-align:center;color:#555}
+@page{size:A4;margin:0}
+@media print{body{background:#fff}.bar,.as-header,header{display:none!important}.sheet{margin:0;box-shadow:none;width:auto;min-height:0;padding:14mm}}
+</style>
+</head>
+<body class="as-page" data-as-page>
+<header></header>
+<div class="bar"><button type="button" id="printBtn">Print / Save as PDF</button><span id="count"></span></div>
+<div id="state" role="status">Loading...</div>
+<div id="sheets"></div>
+<script src="/admin/admin-auth.js"></script>
+<script src="/admin/admin-shell.js?v=e1"></script>
+<script src="/admin/admin-thumb.js?v=e1"></script>
+<script src="/admin/shipping-order-print.js?v=e1"></script>
+</body>
+</html>

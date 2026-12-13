@@ -38,7 +38,7 @@ test('seven groups in the agreed order; the second-level strips of Projects, Cat
   const nav = b.doc.body.querySelector('nav.as-nav');
   assert.deepEqual(nav.querySelectorAll('a').map((a) => a.textContent.replace(/\d+$/, '')), GROUPS);
   const subs = Object.fromEntries([...b.sandbox.CyndiAdminShell.NAV].filter((g) => g.sub).map((g) => [g.label, [...g.sub.map((s) => s.label)]]));
-  assert.deepEqual(subs, { Projects: ['Projects', 'Product requests'], Catalog: ['Client catalogues', 'Shop products'], Logistics: ['Orders & shipments', 'Tracking records'] });
+  assert.deepEqual(subs, { Projects: ['Projects', 'Product requests'], Catalog: ['Client catalogues', 'Shop products'], Logistics: ['Orders & shipments', 'Shipping orders', 'Tracking records'] });
 });
 
 test('every admin page and old URL has an active group; no page is left without one (nothing is unreachable)', async () => {

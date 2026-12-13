@@ -47,7 +47,10 @@
   function clear(el) { while (el.firstChild) el.removeChild(el.firstChild); return el; }
   function n(v) { var x = Number(v); return isFinite(x) ? x : 0; }
   function fmt(v) { return n(v).toLocaleString('en-US'); }
-  function safeImg(u) { return typeof u === 'string' && /^(\/[^/\\]|https?:\/\/)/.test(u) ? u : ''; }
+  function safeImg(u) {
+    if (window.CyndiThumb) return window.CyndiThumb.safeImg(u);
+    return typeof u === 'string' && /^(\/[^/\\]|https?:\/\/)/.test(u) ? u : '';
+  }
   function table(heads, rows, empty) {
     var body = rows.length ? rows : [h('tr', null, h('td', { colspan: heads.length, class: 'inv-empty', text: empty }))];
     return h('table', { class: 'inv-table' }, [
