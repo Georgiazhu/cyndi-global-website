@@ -1,4 +1,4 @@
-// The Portal "Public link" screen (public-link-tab.js): campaign list with limits, three-step form, link box with copy and rotate, state buttons, counters,
+// The Portal "Public link" screen (public-link-tab.js): campaign list with limits, three-step form (campaign-form.js), link box with copy and rotate, state buttons, counters,
 // filters, single and bulk decisions with a preset reason and a result summary, CSV export link, roles, hostile text. The real script runs in node:vm
 // against the tiny DOM of tests/helpers/tabs-dom-stub.mjs with a scripted fetch. Every name and id is made up.
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-public-link-tab.test.mjs
@@ -21,20 +21,23 @@ const COUNTERS = { received: 6, actionNeeded: 2, pendingCyndi: 1, shipped: 1, de
 const req = (no, over = {}) => ({ orderNo: no, created: '2026-12-01', name: `Name ${no}`, email: `${no.toLowerCase()}@example.test`, statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T10:00:00Z',
   shipping: { address1: '1 Example Street', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }], ...over });
 const REQS = [req('RDM-1', { name: EVIL }), req('RDM-2'), req('RDM-3', { statusWord: 'Shipped', state: 'shipped', shipping: { city: 'Springfield', countryCode: 'US' } })];
-const LIST_BODY = (over = {}) => ({ portals: [CAMP, PERSONAL], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
+const COLOURS = [{ name: 'Black', hex: '#111111' }, { name: 'Sand', hex: '#d2b48c' }, { name: 'Red', hex: '#cc0000' }];
+const LIST_BODY = (over = {}) => ({ portals: [CAMP, PERSONAL], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '', colors: COLOURS, sizes: ['S', 'M', 'XL'] }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '', colors: [], sizes: [] }],
   countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: [], canApprove: true, captchaConfigured: true, portal: null, counters: null, ...over });
 const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, counters: COUNTERS, ...over });
-async function open({ routes = {}, active = true, listBody, detailBody, clipboard, confirmAnswer = true } = {}) {
+async function open({ routes = {}, active = true, listBody, detailBody, clipboard, confirmAnswer = true, inventory } = {}) {
   const calls = [];
   const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), listRequests: () => J({ requests: REQS, total: 3, offset: 0, limit: 25 }), ...routes };
+  const confirms = [];
   const route = (url, method, body) => {
+    if (url.startsWith('/api/client/inventory')) return inventory ? J({ stock: inventory }) : J({ error: 'No access', code: 'NO_CAPABILITY' }, 403);
     if (!url.startsWith('/api/portal/portals')) return undefined;
     calls.push({ url, method, body });
     if (method === 'GET') return url.includes('portalId=') ? state.detail(url) : state.list(url);
     return (state[body && body.action] || (() => J({ ok: true })))(body);
   };
   const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
-  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: (m) => { confirms.push(m); return confirmAnswer; }, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'puRoot'); section.appendChild(root);
   const head = b.doc.createElement('div'); head.setAttribute('id', 'puHead'); section.appendChild(head);
@@ -43,11 +46,13 @@ async function open({ routes = {}, active = true, listBody, detailBody, clipboar
   b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
   b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/thumb-common.js'), b.sandbox, { filename: 'thumb-common.js' });
+  vm.runInContext(src('portal/dashboard/campaign-form.js'), b.sandbox, { filename: 'campaign-form.js' });
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
   vm.runInContext(src('portal/dashboard/vendor/qrcode.js'), b.sandbox, { filename: 'qrcode.js' });
   vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
-  Object.assign(b, { root, section, newBtn, head, pops, pushes, api: calls });
+  Object.assign(b, { root, section, newBtn, head, pops, pushes, api: calls, confirms });
   await flush();
   return b;
 }
@@ -112,66 +117,300 @@ test('not read until the Requisitions tab opens; the card button opens the form'
   assert.equal(b.root.getAttribute('data-ready'), '1');
   b.section.className = 'view active';
   click(b.newBtn); await flush();
-  assert.equal(find(b.root, '.pu-steps').querySelectorAll('li').length, 3);
+  assert.equal(find(b.root, '.ps-stepper').querySelectorAll('li').length, 3);
 });
 test('a role without redemption.manage gets a message and no controls', async () => {
   const b = await open({ routes: { list: () => J({ error: 'x', code: 'NO_CAPABILITY' }, 403) } });
   assert.match(text(b.root), /Your role cannot manage public links/);
   assert.equal(buttonsWithText(b.root, /New public link campaign|Open/).length, 0);
 });
-test('the form is a three-step stepper: Basics, Products and rules, Review; the choices go out in one createPortal', async () => {
+const next = (b) => buttonsWithText(b.root, /^Next$/)[0];
+const step = (b, i) => find(b.root, `.ps-stepper li[data-step="${i}"]`);
+const fillBasics = (b, name = 'Autumn event') => { setValue(find(b.root, '#pu-f-name'), name); };
+const addProduct = (b, id = 'p1') => click(find(b.root, `[data-product="${id}"]`));
+test('the form is a three-step bar like the project page: Basics, Products and rules, Review', async () => {
   const b = await open();
   click(b.newBtn); await flush();
-  const steps = () => find(b.root, '.pu-steps').querySelectorAll('li').map((li) => text(li));
-  assert.deepEqual(steps(), ['1Basics', '2Products and rules', '3Review']);
-  assert.ok(find(b.root, '.pu-steps li[data-step="0"]').hasClass('on'));
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  assert.match(text(find(b.root, '.np-error')), /Enter a name/, 'a name is needed to leave step 1');
-  setValue(find(b.root, '#pu-f-name'), 'Autumn event');
+  assert.deepEqual(find(b.root, '.ps-stepper').querySelectorAll('li').map((li) => text(li)), ['1BasicsName, text, deadline (current step)', '2Products and rulesWhat people can choose (not yet)', '3ReviewCheck and save (not yet)']);
+  assert.ok(find(b.root, '.ps-stepper').hasClass('ps-stepper'), 'the shared step bar class');
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]') && find(b.root, '.ps-step.ps-locked[data-step="1"]') && find(b.root, '.ps-step.ps-locked[data-step="2"]'));
+  assert.equal(find(b.root, '.ps-step[data-step="0"]').getAttribute('aria-current'), 'step');
+  assert.equal(step(b, 1).querySelectorAll('button').length, 0, 'an upcoming step is not clickable');
+  assert.equal(next(b).disabled, false, 'Next is always enabled');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'a fresh form shows no red');
+  assert.equal(find(b.root, '.cf-hint'), null, 'there is no footer hint line');
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'Next does not advance with a bad field');
+  assert.match(text(find(b.root, '.field-err')), /^Enter a name for this public link\.$/);
+  fillBasics(b);
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'the red goes as soon as the value is valid');
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-done[data-step="0"]'), 'step 1 is done');
+  assert.equal(text(find(b.root, '.ps-step.ps-done .ps-dot')), '\u2713', 'a done step shows a check');
+  assert.equal(find(b.root, '.ps-step.ps-done').tag, 'button', 'a done step is a button');
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'));
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'), 'no product yet: stays');
+  assert.match(text(find(b.root, '.field-err')), /^Choose at least one product\.$/);
+  addProduct(b);
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="2"]'));
+  click(find(b.root, '.ps-step.ps-done[data-step="0"]')); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'a done step goes back');
+  assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event', 'what was typed is kept');
+});
+test('the choices go out in one createPortal with the same payload as before; nothing is saved before Save', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  fillBasics(b);
   setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
   setValue(find(b.root, '#pu-f-signoff'), 'The HRT People Team');
   assert.match(text(b.root), /E-mail sign-off \(optional\).*Shown at the end of every e-mail of this campaign\. Plain text, up to 80 characters, no links\. Leave empty for no sign-off\./);
-  assert.equal(find(b.root, '#pu-f-signoff').getAttribute('maxlength'), '80');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  assert.ok(find(b.root, '.pu-steps li[data-step="1"]').hasClass('on'));
-  assert.deepEqual(find(b.root, '#pu-f-hold').children.map((o) => o.value), ['3', '7', '14']);
-  assert.deepEqual(find(b.root, '#pu-f-hold').children.filter((o) => o.selected).map((o) => o.value), ['7'], 'default hold time is 7 days');
-  assert.equal(find(b.root, '#pu-f-perOrder').value, '5');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  assert.match(text(find(b.root, '.np-error')), /Choose at least one product/);
-  tick(find(b.root, '[data-product="p1"]'));
+  click(next(b)); await flush();
+  assert.equal(find(b.root, '#pu-f-perOrder').value, '5', 'default items per order');
+  assert.deepEqual(b.root.querySelectorAll('[data-hold]').map((x) => x.getAttribute('aria-checked')), ['false', 'true', 'false'], 'default hold time is 7 d');
+  addProduct(b);
   setValue(find(b.root, '[data-max="p1"]'), '2');
   setValue(find(b.root, '#pu-f-perOrder'), '101');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  assert.match(text(find(b.root, '.np-error')), /1 to 100/);
+  assert.match(text(find(b.root, '.field-err')), /^Enter a whole number from 1 to 100\.$/);
+  assert.equal(find(b.root, '#pu-f-perOrder').getAttribute('aria-invalid'), 'true');
   setValue(find(b.root, '#pu-f-perOrder'), '3');
-  setValue(find(b.root, '#pu-f-hold'), '14');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  click(find(b.root, '[data-hold="14"]'));
   setValue(find(b.root, '#pu-f-totalUnits'), '120');
   setValue(find(b.root, '#pu-f-totalOrders'), '40');
   tick(find(b.root, '#pu-f-notify'), false);
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  assert.ok(find(b.root, '.pu-steps li[data-step="2"]').hasClass('on'));
-  assert.match(text(find(b.root, '.pu-review')), /Name\s*Autumn event.*Hold time\s*14 days.*Items per order\s*3.*Items in total\s*120.*Orders in total\s*40.*E-mail me on each request\s*No.*E-mail sign-off\s*The HRT People Team/);
+  click(next(b)); await flush();
+  assert.match(text(find(b.root, '.cf-review')), /Campaign name\s*Autumn event.*E-mail sign-off\s*The HRT People Team.*Items per order\s*3.*Hold time\s*14 days.*Total items cap\s*120.*Total orders cap\s*40.*E-mail me when a request arrives\s*No/);
   assert.equal(posts(b, 'createPortal').length, 0, 'nothing is saved before the last step');
-  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  click(buttonsWithText(b.root, /^Save campaign$/)[0]); await flush();
   const sent = posts(b, 'createPortal')[0].body;
   assert.deepEqual(sent, { action: 'createPortal', type: 'OPEN_PORTAL', name: 'Autumn event', customTitle: '', customDescription: '', endsAt: '2099-02-01', inviteNote: '', signoff: 'The HRT People Team', holdDays: 14,
     maxUnitsPerOrder: 3, maxTotalUnits: 120, maxTotalOrders: 40, notifyOnRequest: false, countries: null, items: [{ productId: 'p1', maxQty: 2 }] });
 });
-test('editing starts from the saved values and sends updatePortal', async () => {
+test('the review step shows every field, then Back and Save campaign', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  fillBasics(b);
+  setValue(find(b.root, '#pu-f-title'), 'Pick your gift');
+  setValue(find(b.root, '#pu-f-desc'), 'Free for the team');
+  setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
+  setValue(find(b.root, '#pu-f-signoff'), 'The HRT People Team');
+  setValue(find(b.root, '#pu-f-note'), 'Thanks for your work');
+  click(next(b)); await flush();
+  addProduct(b); setValue(find(b.root, '[data-max="p1"]'), '2'); addProduct(b, 'p2');
+  setValue(find(b.root, '#pu-f-totalUnits'), '120');
+  click(find(b.root, '[data-countries-toggle]'));
+  const sel = find(b.root, '#pu-f-countries'); sel.children.find((o) => o.value === 'GB').selected = true; fire(sel, 'change');
+  click(next(b)); await flush();
+  const rows = Object.fromEntries(b.root.querySelectorAll('.cf-review-row').map((r) => [text(r.querySelector('dt')), text(r.querySelector('dd'))]));
+  assert.deepEqual(Object.keys(rows), ['Campaign name', 'Title on the request page', 'Short text under the title', 'Last day', 'E-mail sign-off', 'Message in the e-mails', 'Products', 'Items per order', 'Hold time', 'Total items cap', 'Total orders cap', 'E-mail me when a request arrives', 'Countries']);
+  assert.equal(rows['Campaign name'], 'Autumn event'); assert.equal(rows['Title on the request page'], 'Pick your gift'); assert.equal(rows['Short text under the title'], 'Free for the team');
+  assert.equal(rows['Last day'], '2099-02-01'); assert.equal(rows['E-mail sign-off'], 'The HRT People Team'); assert.equal(rows['Message in the e-mails'], 'Thanks for your work');
+  assert.ok(rows.Products.includes('(max 2 per person)') && rows.Products.includes('Cap')); assert.ok(rows.Products.includes(EVIL), 'hostile text stays text');
+  assert.equal(rows['Items per order'], '5'); assert.equal(rows['Hold time'], '7 days'); assert.equal(rows['Total items cap'], '120'); assert.equal(rows['Total orders cap'], 'No cap');
+  assert.equal(rows['E-mail me when a request arrives'], 'Yes'); assert.equal(rows.Countries, 'United Kingdom');
+  assert.deepEqual(buttonsWithText(find(b.root, '.cf-foot'), /./).map((x) => text(x)), ['Cancel', 'Back', 'Save campaign']);
+  click(buttonsWithText(b.root, /^Back$/)[0]); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'));
+});
+test('editing starts from the saved values, says Save changes and sends updatePortal', async () => {
   const b = await openCampaign();
   click(buttonsWithText(b.root, /^Edit$/)[0]); await flush();
   assert.equal(find(b.root, '#pu-f-name').value, 'Open day swag');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  assert.match(text(find(b.root, '.req-crumb')), /^\u2039 Public link \u203a Edit Open day swag$/);
+  click(next(b)); await flush();
   assert.equal(find(b.root, '#pu-f-perOrder').value, '4');
   assert.equal(find(b.root, '#pu-f-totalUnits').value, '500');
   assert.equal(find(b.root, '[data-max="p1"]').value, '2');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  assert.ok(find(b.root, '[data-product-card="p1"]').hasClass('on') && !find(b.root, '[data-product-card="p2"]').hasClass('on'));
+  click(next(b)); await flush();
+  assert.equal(buttonsWithText(b.root, /^Save campaign$/).length, 0);
+  click(buttonsWithText(b.root, /^Save changes$/)[0]); await flush();
   const sent = posts(b, 'updatePortal')[0].body;
   assert.equal(sent.portalId, 'PT-9');
   assert.equal(sent.maxUnitsPerOrder, 4);
+  assert.equal(sent.holdDays, 7);
   assert.deepEqual(sent.countries, ['US']);
+  assert.deepEqual(sent.items, [{ productId: 'p1', maxQty: 2 }]);
+  assert.deepEqual(Object.keys(sent).sort(), ['action', 'portalId', 'name', 'customTitle', 'customDescription', 'endsAt', 'inviteNote', 'signoff', 'holdDays', 'maxUnitsPerOrder', 'maxTotalUnits', 'maxTotalOrders', 'notifyOnRequest', 'countries', 'items'].sort());
+});
+test('breadcrumb: ‹ Public link › New public link campaign, no extra back button; it asks before leaving a changed form', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  assert.match(text(find(b.root, '.req-crumb')), /^\u2039 Public link \u203a New public link campaign$/);
+  assert.equal(b.root.querySelectorAll('.pu-back').length, 0);
+  assert.equal(buttonsWithText(b.root, /Back to public links/).length, 0);
+  click(find(b.root, '.req-crumb-link')); await flush();
+  assert.equal(b.confirms.length, 0, 'an untouched form leaves without asking');
+  assert.ok(newShown(b));
+});
+test('text counters show N / limit, turn red over the limit and Next marks the field', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const counter = (k) => find(b.root, `[data-count="${k}"]`);
+  for (const [k, max] of Object.entries({ name: 120, title: 200, desc: 1000, note: 300, signoff: 80 })) assert.equal(text(counter(k)), `0 / ${max}`, k);
+  setValue(find(b.root, '#pu-f-name'), 'Autumn event');
+  assert.equal(text(counter('name')), '12 / 120');
+  for (const [k, max] of Object.entries({ title: 200, desc: 1000, note: 300, signoff: 80 })) {
+    setValue(find(b.root, `#pu-f-${k}`), 'x'.repeat(max));
+    fire(find(b.root, `#pu-f-${k}`), 'blur');
+    assert.ok(!counter(k).hasClass('over') && !find(b.root, '.field-err'), `${k} at the limit is fine`);
+    setValue(find(b.root, `#pu-f-${k}`), 'x'.repeat(max + 1));
+    assert.ok(counter(k).hasClass('over'), `${k} over the limit is red`);
+    assert.equal(text(counter(k)), `${max + 1} / ${max}`);
+    click(next(b)); await flush();
+    assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), `${k} over the limit blocks Next`);
+    assert.match(text(find(b.root, '.field-err')), new RegExp(`^At most ${max} characters \\(you entered ${max + 1}\\)\\.$`));
+    assert.equal(find(b.root, `#pu-f-${k}`).getAttribute('aria-describedby'), find(b.root, '.field-err').id);
+    assert.ok(b.doc.activeElement === find(b.root, `#pu-f-${k}`), 'focus moves to the field');
+    setValue(find(b.root, `#pu-f-${k}`), '');
+    assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  }
+});
+test('text limits: the Basics fields carry the server limit as maxlength; a 400 TOO_LONG returns to step 1 with the message next to the field', async () => {
+  const b = await open({ routes: { createPortal: () => J({ error: 'Page title: at most 200 characters (you entered 201).', code: 'TOO_LONG', field: 'customTitle' }, 400) } });
+  click(b.newBtn); await flush();
+  for (const [k, max] of Object.entries({ name: '120', title: '200', desc: '1000', note: '300', signoff: '80' })) assert.equal(find(b.root, `#pu-f-${k}`).getAttribute('maxlength'), max, k);
+  fillBasics(b);
+  click(next(b)); await flush();
+  addProduct(b); setValue(find(b.root, '[data-max="p1"]'), '2');
+  click(next(b)); await flush();
+  click(buttonsWithText(b.root, /^Save campaign$/)[0]); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'the form goes back to the step that holds the field');
+  assert.match(text(find(b.root, '.field-err')), /^Page title: at most 200 characters \(you entered 201\)\.$/);
+  assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-describedby'), find(b.root, '.field-err').id);
+  assert.ok(b.doc.activeElement === find(b.root, '#pu-f-title'), 'focus is on the field');
+  assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-invalid'), 'true');
+  assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event');
+  assert.equal(find(b.root, '.cf-next').disabled, false, 'the buttons work again after the error');
+});
+test('a save error is shown under the form and the form keeps its values', async () => {
+  const b = await open({ routes: { createPortal: () => J({ error: 'Add at least one product first', code: 'NO_ITEMS' }, 409) } });
+  click(b.newBtn); await flush();
+  fillBasics(b); click(next(b)); await flush(); addProduct(b); click(next(b)); await flush();
+  click(buttonsWithText(b.root, /^Save campaign$/)[0]); await flush();
+  assert.match(text(find(b.root, '.np-error')), /Add at least one product first/);
+  assert.equal(find(b.root, '.cf-save').disabled, false);
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="2"]'));
+});
+test('products are cards: add and remove, the inline Max per person input, selected style, every colour as a swatch, sizes', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  fillBasics(b); click(next(b)); await flush();
+  const card = (id) => find(b.root, `[data-product-card="${id}"]`);
+  assert.equal(b.root.querySelectorAll('.cf-pcard').length, 2);
+  assert.match(text(card('p1')), /HD-01 \u00b7 S\u2013XL/);
+  assert.equal(card('p1').querySelectorAll('.cf-sw').length, 3, 'every colour has its own swatch (never collapsed)');
+  assert.equal(text(find(card('p1'), '[data-product]')), '+ Add');
+  assert.ok(!card('p1').hasClass('on') && !find(b.root, '[data-max="p1"]'));
+  addProduct(b);
+  assert.ok(card('p1').hasClass('on'), 'an added card is in the selected style');
+  assert.equal(text(find(card('p1'), '[data-product]')), 'Remove');
+  assert.equal(find(card('p1'), '[data-product]').getAttribute('aria-pressed'), 'true');
+  assert.match(text(card('p1')), /Max per person/);
+  assert.equal(find(b.root, '[data-max="p1"]').value, '');
+  setValue(find(b.root, '[data-max="p1"]'), '3');
+  addProduct(b); // remove
+  assert.ok(!card('p1').hasClass('on') && !find(b.root, '[data-max="p1"]'));
+  addProduct(b);
+  assert.equal(find(b.root, '[data-max="p1"]').value, '', 'a product added again starts without a limit');
+  addProduct(b, 'p2');
+  assert.equal(next(b).disabled, false);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0, 'no picture without an image url; hostile names stay text');
+  assert.ok(text(card('p1')).includes(EVIL));
+});
+test('stock: N available in total with a line per colour only when the inventory can be read', async () => {
+  const stock = [{ productId: 'p1', colour: 'Black', inStock: 10 }, { productId: 'p1', colour: 'Sand', inStock: 5 }, { productId: 'p1', colour: 'Red', inStock: 0 }, { productId: 'p2', colour: '', inStock: 0 }];
+  const b = await open({ inventory: stock });
+  click(b.newBtn); await flush();
+  fillBasics(b); click(next(b)); await flush();
+  const card = (id) => find(b.root, `[data-product-card="${id}"]`);
+  assert.match(text(find(card('p1'), '.cf-stock')), /^15 available in total$/);
+  assert.match(text(find(card('p1'), '.cf-stockdetail')), /Black 10.*Sand 5.*Red 0/);
+  assert.equal(find(card('p1'), '.cf-more'), null, 'three colours or fewer: no Show all link');
+  assert.match(text(find(card('p2'), '.cf-stock')), /^0 available in total$/);
+  const none = await open();
+  click(none.newBtn); await flush();
+  fillBasics(none); click(next(none)); await flush();
+  assert.equal(none.root.querySelectorAll('.cf-stock').filter((x) => text(x) !== '').length, 0, 'no stock numbers without the inventory right');
+  assert.ok(!/available in total/.test(text(none.root)));
+});
+test('hold time: three segmented buttons 3 d / 7 d / 14 d, default 7 d, keyboard arrows move the choice', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  fillBasics(b); click(next(b)); await flush(); addProduct(b);
+  const segs = () => b.root.querySelectorAll('[data-hold]');
+  assert.deepEqual(segs().map((x) => text(x)), ['3 d', '7 d', '14 d']);
+  assert.ok(segs().every((x) => x.tag === 'button' && x.getAttribute('type') === 'button' && x.getAttribute('role') === 'radio'));
+  assert.equal(find(b.root, '.cf-seg').getAttribute('role'), 'radiogroup');
+  const on = () => segs().filter((x) => x.getAttribute('aria-checked') === 'true').map((x) => x.getAttribute('data-hold'));
+  assert.deepEqual(on(), ['7']);
+  assert.deepEqual(segs().map((x) => x.getAttribute('tabindex')), ['-1', '0', '-1'], 'one tab stop');
+  click(segs()[0]); assert.deepEqual(on(), ['3']);
+  fire(segs()[0], 'keydown', { key: 'ArrowRight' }); assert.deepEqual(on(), ['7']);
+  fire(segs()[1], 'keydown', { key: 'ArrowRight' }); assert.deepEqual(on(), ['14']);
+  assert.ok(b.doc.activeElement === segs()[2], 'focus follows the choice');
+  fire(segs()[2], 'keydown', { key: 'ArrowRight' }); assert.deepEqual(on(), ['3'], 'wraps around');
+  fire(segs()[0], 'keydown', { key: 'ArrowLeft' }); assert.deepEqual(on(), ['14']);
+  assert.match(text(find(b.root, '[data-sum="hold"]')), /^14 days$/);
+});
+test('the Summary card updates live and carries the Draft note', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const sum = (k) => text(find(b.root, `[data-sum="${k}"]`));
+  assert.deepEqual(b.root.querySelectorAll('.cf-sum-row dt').map((x) => text(x)), ['Type', 'Name', 'Products', 'Per order', 'Hold time', 'Deadline', 'Countries']);
+  assert.equal(sum('type'), 'Public link'); assert.equal(sum('name'), '\u2014'); assert.equal(sum('deadline'), 'No deadline'); assert.equal(sum('countries'), 'All countries');
+  assert.equal(text(find(b.root, '.cf-sumnote')), 'Saved as Draft. You can test it or make it live from the campaign page.');
+  setValue(find(b.root, '#pu-f-name'), 'Autumn event'); assert.equal(sum('name'), 'Autumn event');
+  setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01'); assert.equal(sum('deadline'), '2099-02-01');
+  click(next(b)); await flush();
+  assert.equal(sum('products'), 'None yet'); assert.equal(sum('limit'), '5 items'); assert.equal(sum('hold'), '7 days');
+  addProduct(b); assert.equal(sum('products'), '1'); addProduct(b, 'p2'); assert.equal(sum('products'), '2');
+  setValue(find(b.root, '#pu-f-perOrder'), '1'); assert.equal(sum('limit'), '1 item');
+  click(find(b.root, '[data-hold="3"]')); assert.equal(sum('hold'), '3 days');
+  const sel = find(b.root, '#pu-f-countries'); sel.children.find((o) => o.value === 'US').selected = true; fire(sel, 'change');
+  assert.equal(sum('countries'), 'United States');
+  assert.match(text(find(b.root, '[data-countries-toggle]')), /^United States \u00b7 change$/);
+  assert.ok(find(b.root, '.cf-summary'), 'the summary sits after the form in the page, so it goes under it on phones');
+  assert.ok(find(b.root, '.cf-layout').children[0].hasClass('cf-main') && find(b.root, '.cf-layout').children[1].hasClass('cf-summary'));
+});
+test('Cancel asks before throwing away a change; unchanged it just leaves; editing returns to the campaign page', async () => {
+  const b = await open({ confirmAnswer: false });
+  click(b.newBtn); await flush();
+  click(buttonsWithText(b.root, /^Cancel$/)[0]); await flush();
+  assert.equal(b.confirms.length, 0, 'untouched: no question');
+  assert.ok(newShown(b), 'back on the list');
+  click(b.newBtn); await flush();
+  fillBasics(b);
+  click(buttonsWithText(b.root, /^Cancel$/)[0]); await flush();
+  assert.equal(b.confirms.length, 1); assert.match(b.confirms[0], /Discard your changes/);
+  assert.ok(find(b.root, '.cf-form'), 'declined: the form stays');
+  assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event');
+  const yes = await open({ confirmAnswer: true });
+  click(yes.newBtn); await flush(); fillBasics(yes);
+  click(buttonsWithText(yes.root, /^Cancel$/)[0]); await flush();
+  assert.equal(yes.confirms.length, 1); assert.ok(newShown(yes)); assert.equal(posts(yes, 'createPortal').length, 0);
+  const ed = await openCampaign({ confirmAnswer: true });
+  click(buttonsWithText(ed.root, /^Edit$/)[0]); await flush();
+  click(buttonsWithText(ed.root, /^Cancel$/)[0]); await flush();
+  assert.equal(ed.confirms.length, 0);
+  assert.ok(find(ed.root, '.pu-link'), 'back on the campaign page');
+  assert.equal(posts(ed, 'updatePortal').length, 0);
+});
+test('the form: every button is type=button, the source builds no markup from strings, and moving between steps never jumps the page', async () => {
+  const b = await open();
+  const calls = scrollSpy(b);
+  click(b.newBtn); await flush();
+  const buttons = () => allNodes(b.root).filter((n) => n.tag === 'button');
+  everyButtonTyped(b.root);
+  fillBasics(b); click(next(b)); await flush(); everyButtonTyped(b.root); addProduct(b); click(next(b)); await flush(); everyButtonTyped(b.root);
+  assert.ok(buttons().length > 3);
+  noJump(calls);
+  const code = src('portal/dashboard/campaign-form.js');
+  assert.doesNotMatch(code, /\.innerHTML\s*=|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(|\.on(click|change|input|keydown)\s*=/);
+  assert.doesNotMatch(code, /<\w+[^>]*>['"]\s*\+/);
 });
 test('a campaign page: link box with copy, limits, counters with the closed split, no stock numbers anywhere', async () => {
   const clip = [];
@@ -393,22 +632,6 @@ test('Ordered items: a Shipped number above zero is a blue button that opens tha
   noJump(calls); assert.equal(calls.length, 0);
   assert.match(find(card, '.oi-export-shipped').getAttribute('href'), /\?portalId=PT-\d&export=shipped$/);
 });
-test('text limits: the Basics fields carry the server limit as maxlength; a 400 TOO_LONG returns to step 1 with the message next to the field', async () => {
-  const b = await open({ routes: { createPortal: () => J({ error: 'Page title: at most 200 characters (you entered 201).', code: 'TOO_LONG', field: 'customTitle' }, 400) } });
-  click(b.newBtn); await flush();
-  for (const [k, max] of Object.entries({ name: '120', title: '200', desc: '1000', note: '300', signoff: '80' })) assert.equal(find(b.root, `#pu-f-${k}`).getAttribute('maxlength'), max, k);
-  setValue(find(b.root, '#pu-f-name'), 'Autumn event');
-  setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  tick(find(b.root, '[data-product="p1"]'));
-  setValue(find(b.root, '[data-max="p1"]'), '2');
-  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
-  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
-  assert.ok(find(b.root, '.pu-steps li[data-step="0"]').hasClass('on'), 'the form goes back to the step that holds the field');
-  assert.match(text(find(b.root, '.field-err')), /^Page title: at most 200 characters \(you entered 201\)\.$/);
-  assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-invalid'), 'true');
-  assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event');
-});
 test('request status pill renders as one text node; the e-mail has a tooltip', async () => {
   const b = await openCampaign();
   const row = find(b.root, 'tr[data-order="RDM-1"]');
@@ -552,4 +775,56 @@ test('status colours: every status word used in the Portal maps to exactly one o
   }
   const page = rf(new URL('index.html', dir), 'utf8');
   assert.ok(page.indexOf('status-colours.js') > 0 && page.indexOf('status-colours.js') < page.indexOf('tabs-common.js'));
+});
+
+test('inline errors: blur marks a field, Next marks every bad field of the step and focuses the first, fixing clears', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  const name = find(b.root, '#pu-f-name');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'fresh form: no red');
+  assert.equal(b.root.querySelectorAll('[aria-invalid="true"]').length, 0);
+  fire(name, 'blur');
+  assert.match(text(find(b.root, '.field-err')), /^Enter a name for this public link\.$/, 'leaving an empty name marks it');
+  assert.equal(name.getAttribute('aria-invalid'), 'true');
+  assert.equal(find(b.root, '.field-err').getAttribute('role'), 'alert');
+  name.value = 'A'; fire(name, 'input');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'typing a valid value clears it at once');
+  fillBasics(b); click(next(b)); await flush();
+  addProduct(b);
+  setValue(find(b.root, '[data-max="p1"]'), '0');
+  setValue(find(b.root, '#pu-f-totalUnits'), '1.5');
+  setValue(find(b.root, '#pu-f-perOrder'), '101');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 3, 'each changed number control is marked');
+  setValue(find(b.root, '#pu-f-perOrder'), '');
+  setValue(find(b.root, '#pu-f-perOrder'), '5');
+  setValue(find(b.root, '[data-max="p1"]'), '');
+  setValue(find(b.root, '#pu-f-totalUnits'), '');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  setValue(find(b.root, '#pu-f-totalOrders'), 'x1');
+  setValue(find(b.root, '#pu-f-perOrder'), '0');
+  setValue(find(b.root, '[data-max="p1"]'), '20000');
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'), 'does not advance');
+  assert.ok(b.doc.activeElement === find(b.root, '[data-max="p1"]'), 'focus on the first bad field');
+  assert.match(text(find(b.root, '.cf-maxslot .field-err')), /^Enter a whole number from 1 to 10,000, or leave empty for no limit\.$/);
+  assert.match(text(find(b.root, '#pu-f-perOrder').parentNode), /Enter a whole number from 1 to 100\./);
+  setValue(find(b.root, '[data-max="p1"]'), '3'); setValue(find(b.root, '#pu-f-perOrder'), '4'); setValue(find(b.root, '#pu-f-totalOrders'), '');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0);
+  click(next(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="2"]'));
+});
+test('inline errors: Save on the review step is enabled; a server error naming a field on another step goes there and marks it', async () => {
+  const b = await open({ routes: { createPortal: () => J({ error: 'Short text: at most 1000 characters (you entered 1001).', code: 'TOO_LONG', field: 'customDescription' }, 400) } });
+  click(b.newBtn); await flush();
+  fillBasics(b); click(next(b)); await flush(); addProduct(b); click(next(b)); await flush();
+  assert.equal(find(b.root, '.cf-save').disabled, false);
+  click(find(b.root, '.cf-save')); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'));
+  const e = find(b.root, '#pu-f-desc').parentNode.querySelector('.field-err');
+  assert.match(text(e), /^Short text: at most 1000/);
+  assert.equal(find(b.root, '#pu-f-desc').getAttribute('aria-invalid'), 'true');
+  assert.ok(b.doc.activeElement === find(b.root, '#pu-f-desc'));
+  const d = find(b.root, '#pu-f-desc'); d.value = 'short'; fire(d, 'input');
+  assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'editing the field clears the server message');
+  assert.equal(find(b.root, '.np-error').hasAttribute('hidden'), true, 'the general error area stays empty');
 });

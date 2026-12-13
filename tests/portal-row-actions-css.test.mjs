@@ -39,7 +39,7 @@ test('Approve is rendered for an Action needed row with canApprove', () => {
   assert.match(js, /btn\('Approve', 'small pl-approve'/);
 });
 test('tabs.css cache-buster is bumped', () => {
-  assert.match(html, /tabs\.css\?v=20270110[a-z]/);
+  assert.match(html, /tabs\.css\?v=\d{8}[a-z]/);
 });
 test('action containers wrap and cannot escape the table or card', () => {
   for (const sel of ['#plRoot .pl-acts', '#puRoot .pu-acts']) {

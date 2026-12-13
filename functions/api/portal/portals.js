@@ -55,12 +55,16 @@ const memberOf = (ctx) => ({ ...ctx.customer, clientId: ctx.clientId });
 // The client's own showcase (client_id scope, pool applied). The price field exists only with price.view.
 async function catalog(db, ctx) {
   try {
-    const { categories, products } = await loadClientCatalog(db, ctx, 'id, category_id, sku, name, image, pricing_json');
+    const { categories, products } = await loadClientCatalog(db, ctx, 'id, category_id, sku, name, image, pricing_json, colors_json, sizes_json');
     const names = new Map(categories.map((x) => [x.id, x.name]));
     return products.map((x) => {
       let price = 0;
       try { const a = JSON.parse(x.pricing_json || '[]'); if (a.length) price = Number(a[0].price) || 0; } catch {}
-      return { id: String(x.id), sku: x.sku || String(x.id), name: x.name, image: x.image || '', category: names.get(x.category_id) || '',
+      // Colours (name and hex) and sizes of the product: only labels for the campaign form's product cards.
+      const list = (v) => { try { const a = JSON.parse(v || '[]'); return Array.isArray(a) ? a : []; } catch { return []; } };
+      const colors = list(x.colors_json).filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id ?? ''), name: String(c.name ?? ''), hex: String(c.hex ?? '') }));
+      const sizes = list(x.sizes_json).filter((c) => typeof c === 'string');
+      return { id: String(x.id), sku: x.sku || String(x.id), name: x.name, image: x.image || '', category: names.get(x.category_id) || '', colors, sizes,
         ...priceOnly(ctx.caps, { price }) };
     });
   } catch (e) {

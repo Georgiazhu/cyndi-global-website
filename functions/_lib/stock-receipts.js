@@ -588,7 +588,7 @@ export async function clientInventory(db, clientId, orderNoRaw = '') {
     if (orderKeys && !orderKeys.has(k)) continue;
     seen.add(k);
     stock.push({
-      productId: r.product_id, sku: r.sku, name: r.name, colour: colourName(r.colors_json, r.color_id), size: r.size, image: r.image || '',
+      productId: r.product_id, sku: r.sku, name: r.name, colorId: r.color_id || '', colour: colourName(r.colors_json, r.color_id), size: r.size, image: r.image || '',
       inStock: num(r.available), reserved: num(r.reserved), onTheWay: wayByVariant.get(k) || 0,
     });
   }
@@ -601,7 +601,7 @@ export async function clientInventory(db, clientId, orderNoRaw = '') {
       const m = meta.get(k);
       const p = prods.get(m.productId);
       if (!p || p.client_id == null || Number(p.client_id) !== cid) continue;
-      stock.push({ productId: m.productId, sku: null, name: p.name || m.name, colour: m.colour, size: m.size, image: p.image || '', inStock: 0, reserved: 0, onTheWay: wayByVariant.get(k) || 0 });
+      stock.push({ productId: m.productId, sku: null, name: p.name || m.name, colorId: m.colorId || '', colour: m.colour, size: m.size, image: p.image || '', inStock: 0, reserved: 0, onTheWay: wayByVariant.get(k) || 0 });
     }
   }
   return orderKeys ? { stock, order: wanted } : { stock };
