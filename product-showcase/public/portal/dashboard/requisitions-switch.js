@@ -33,7 +33,12 @@
     var puData = pu && pu.state && pu.state.data, plData = pl && pl.state && pl.state.data;
     var pub = 0;
     if (puData && Array.isArray(puData.portals)) puData.portals.forEach(function (p) { if (p && p.type !== 'PERSONAL_LINK') pub += n(p.pendingCount); });
-    var per = plData && Array.isArray(plData.pending) ? plData.pending.length : 0;
+    var per = 0;
+    if (plData && Array.isArray(plData.pending)) {
+      var personalIds = {};
+      (Array.isArray(plData.portals) ? plData.portals : []).forEach(function (p) { if (p && p.type === 'PERSONAL_LINK') personalIds[p.id] = true; });
+      plData.pending.forEach(function (o) { if (o && personalIds[o.portalId] === true) per += 1; });
+    }
     return { shipping: 0, personal: per, public: pub };
   }
   function defaultSub(c) { for (var i = 0; i < SUBS.length; i++) if (c[SUBS[i]] > 0) return SUBS[i]; return 'shipping'; }

@@ -34,7 +34,7 @@ function setup({ search = '', store = {}, puPending = [], plPending = [] } = {})
   for (const id of ['plRoot', 'puRoot']) { const r = doc.createElement('div'); r.setAttribute('id', id); view.appendChild(r); }
   doc.body.appendChild(view);
   b.sandbox.CyndiPortalPublicLink = { state: { data: puPending === null ? null : { portals: [{ id: 'PT-1', type: 'OPEN_PORTAL', pendingCount: puPending[0] || 0 }, { id: 'PT-2', type: 'PERSONAL_LINK', pendingCount: 9 }, { id: 'PT-3', type: 'OPEN_PORTAL', pendingCount: puPending[1] || 0 }] } } };
-  b.sandbox.CyndiPortalPersonalLinks = { state: { data: { pending: plPending } } };
+  b.sandbox.CyndiPortalPersonalLinks = { state: { data: { portals: [{ id: 'PT-2', type: 'PERSONAL_LINK' }, { id: 'PT-1', type: 'OPEN_PORTAL' }], pending: plPending.map((o) => ({ portalId: 'PT-2', ...o })).concat(plPending.map(() => ({ portalId: 'PT-1' }))) } } };
   const run = () => vm.runInContext(src('portal/dashboard/requisitions-switch.js'), b.sandbox, { filename: 'requisitions-switch.js' });
   const tab = (s) => doc.getElementById('reqTab-' + s), panel = (s) => doc.getElementById('sec-' + s);
   const visible = () => SUBS.filter((s) => !panel(s).hasClass('hidden'));
