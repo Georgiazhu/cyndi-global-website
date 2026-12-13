@@ -870,7 +870,7 @@ function shapePerson(r, ended) {
     revokedAt: r.revoked_at || null, firstOpenedAt: r.first_opened_at || null, isTest: int(r.is_test, 0) === 1,
     redeemed: Number(r.is_redeemed) === 1, redeemedAt: r.redeemed_at, orderId: r.order_id || '',
     order: r.order_id && r.o_status != null ? {
-      orderNo: r.order_id, status: r.o_status, approvalStatus: r.o_approval || '', units: int(r.o_units, 0),
+      orderNo: r.order_id, status: r.o_status, approvalStatus: r.o_approval || '', units: int(r.o_units, 0), country: r.o_country || '', city: r.o_city || '',
       carrier: r.carrier || '', trackingNo: r.tracking_no || '', trackingUrl: httpUrlOnly(r.tracking_url),
     } : null,
     created: day(r.created_at),
@@ -881,7 +881,7 @@ async function peopleRows(db, portal, { limit, offset, q = '', all = false }) {
   const needle = text(q, 40).toLowerCase();
   const build = (ship) => `SELECT i.id, i.recipient_name, i.recipient_email, i.email_status, i.email_sent_at, i.email_error, i.send_count,
       i.remind_count, i.reminded_at, i.revoked_at, i.first_opened_at, i.is_test, i.is_redeemed, i.redeemed_at, i.order_id, i.created_at,
-      o.status AS o_status, o.approval_status AS o_approval, o.item_count AS o_units, ${PERSON_WORD_SQL} AS word${ship}
+      o.status AS o_status, o.approval_status AS o_approval, o.item_count AS o_units, o.shipping_country_code AS o_country, o.shipping_city AS o_city, ${PERSON_WORD_SQL} AS word${ship}
     FROM redemption_invites i LEFT JOIN orders o ON o.order_no = i.order_id
     WHERE i.portal_id = ?1${needle ? " AND (instr(lower(i.recipient_name), ?3) > 0 OR instr(i.email_norm, ?3) > 0)" : ''}
     ORDER BY i.rowid ASC${all ? '' : ` LIMIT ${limit} OFFSET ${offset}`}`;
@@ -2052,12 +2052,30 @@ export async function listRequestsPage(db, customer, portalId, { status = '', ol
     row.statusWord = st.word;
     row.state = st.state;
     if (st.state !== 'awaiting_approval') {
+      // Decided requests: name, country and city, units, status and tracking only (no street, phone or e-mail).
       row.phone = '';
-      row.shipping = { ...row.shipping, phone: '', address1: '', address2: '', postalCode: '', state: '' };
+      row.email = '';
+      row.shipping = { ...row.shipping, email: '', phone: '', address1: '', address2: '', postalCode: '', state: '' };
     }
     rows.push(row);
   }
   const lim = Math.min(REQUEST_PAGE_MAX, Math.max(1, int(limit, 50)));
   const off = Math.max(0, int(offset, 0));
-  return { requests: rows.slice(off, off + lim), total: rows.length, offset: off, limit: lim };
+  const page = rows.slice(off, off + lim);
+  // Tracking of the shipped ones: one query for this page only.
+  const shipped = page.filter((r) => ['shipped', 'in_transit', 'delivered'].includes(r.status));
+  if (shipped.length) {
+    try {
+      const marks = shipped.map((_, i) => `?${i + 1}`).join(',');
+      const sh = (await db.prepare(`SELECT order_no, carrier, tracking_no, tracking_url FROM shipments WHERE order_no IN (${marks}) ORDER BY id`)
+        .bind(...shipped.map((r) => r.orderNo)).all()).results || [];
+      const first = new Map();
+      for (const x of sh) if (!first.has(x.order_no)) first.set(x.order_no, x);
+      for (const r of shipped) {
+        const x = first.get(r.orderNo);
+        if (x) { r.carrier = x.carrier || ''; r.trackingNo = x.tracking_no || ''; r.trackingUrl = httpUrlOnly(x.tracking_url); }
+      }
+    } catch (e) { if (!/no such (table|column)/i.test(e?.message || '')) throw e; }
+  }
+  return { requests: page, total: rows.length, offset: off, limit: lim };
 }

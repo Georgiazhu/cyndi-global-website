@@ -121,7 +121,9 @@ test('page: the dashboard sends NO_MEMBERSHIP to the no-access page, which says 
 
 test('page: the dashboard makes the requisition-channel call only with redemption.manage and never treats a missing capability as an error', () => {
   const dash = page('dashboard/index.html');
-  assert.match(dash, /async function loadPortals\(\)\{[^]*?if\(live&&!can\('redemption\.manage'\)\)\{[^}]*return;\}/);
+  // the dashboard page itself no longer reads the requisition channels: the three tabs do, each on its own, and the server answers 403 to a role without the right
+  assert.doesNotMatch(dash, /fetch\('\/api\/portal\/portals\//);
+  assert.match(page('dashboard/access.js'), /requisitions: \['redemption\.manage', 'delivery\.plan'\]/);
   assert.match(dash, /myCaps=Array\.isArray\(d\.capabilities\)/);
   // the team tab asks for the user list only after /api/client/me listed users.manage
   assert.match(page('dashboard/team-tab.js'), /indexOf\('users\.manage'\) === -1\) return;/);

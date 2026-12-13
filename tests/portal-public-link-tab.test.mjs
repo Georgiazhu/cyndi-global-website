@@ -255,3 +255,12 @@ test('public campaign page: Ordered items table with the three columns, totals, 
   const empty = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: { approvalRequired: true, products: [], totals: { waiting: 0, approved: 0, shipped: 0, total: 0 } } }) });
   assert.equal(text(find(empty.root, '[data-ordered-items] [data-empty]')), 'No orders yet');
 });
+test('request rows show name, city and country, units, status word and tracking; a tracking link is only drawn for http(s)', async () => {
+  const done = req('RDM-7', { name: 'Sam Sample', email: '', statusWord: 'Completed', state: 'shipped', itemCount: 3, carrier: 'TestCarrier', trackingNo: 'TRK1', trackingUrl: 'https://track.example.test/TRK1', shipping: { city: 'Springfield', countryCode: 'US' } });
+  const bad = req('RDM-8', { name: 'Bo Sample', email: '', statusWord: 'Completed', state: 'shipped', itemCount: 1, carrier: 'X', trackingNo: 'T2', trackingUrl: 'javascript:alert(1)', shipping: { city: 'Leeds', countryCode: 'GB' } });
+  const b = await openCampaign({ routes: { listRequests: () => J({ requests: [done, bad], total: 2, offset: 0, limit: 25 }) } });
+  const row = find(b.root, '[data-order="RDM-7"]');
+  assert.match(text(row), /Sam Sample/); assert.match(text(row), /Springfield, US/); assert.match(text(row), /\(3 items\)/); assert.match(text(row), /Completed/); assert.match(text(row), /TestCarrier TRK1/);
+  assert.equal(find(row, 'a').getAttribute('href'), 'https://track.example.test/TRK1');
+  assert.equal(find(find(b.root, '[data-order="RDM-8"]'), 'a'), null, 'a javascript: tracking address is shown as text only');
+});

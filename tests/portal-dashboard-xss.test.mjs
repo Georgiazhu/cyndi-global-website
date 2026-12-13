@@ -106,20 +106,6 @@ function runHostile() {
   const [a, b, c] = EVIL;
   vm.runInContext(`
     apply(__state);
-    portalData = {
-      portals: [{ id: ${JSON.stringify(a)}, name: ${JSON.stringify(b)}, type: ${JSON.stringify(c)}, status: ${JSON.stringify(a)},
-        slug: ${JSON.stringify(b)}, created: ${JSON.stringify(c)}, inviteCount: ${JSON.stringify(a)},
-        redeemedCount: ${JSON.stringify(b)}, pendingCount: ${JSON.stringify(c)},
-        openLink: ${JSON.stringify(a)}, requiresApproval: true, maxTotalOrders: ${JSON.stringify(b)}, testOrderCount: ${JSON.stringify(c)} }],
-      products: [{ id: ${JSON.stringify(a)}, sku: ${JSON.stringify(b)}, name: ${JSON.stringify(c)}, image: ${JSON.stringify(EVIL_URL)}, price: 3 }],
-      pending: [{ orderNo: ${JSON.stringify(a)}, name: ${JSON.stringify(b)}, created: ${JSON.stringify(c)}, total: 4, channel: ${JSON.stringify(a)},
-        email: ${JSON.stringify(b)}, phone: ${JSON.stringify(c)},
-        isTest: true, expiresAt: ${JSON.stringify(a)},
-        shipping: { address1: ${JSON.stringify(a)}, city: ${JSON.stringify(b)}, countryCode: ${JSON.stringify(c)} },
-        items: [{ name: ${JSON.stringify(a)}, color: ${JSON.stringify(b)}, size: ${JSON.stringify(c)}, qty: ${JSON.stringify(a)} }] }],
-      countries: [],
-    };
-    renderRequisitions();
     for (const p of projects) openOrderForm(p.id);
   `, env.ctx);
   return env;
@@ -134,10 +120,9 @@ test('dashboard page: the first inline script is found and parses', () => {
 
 test('dashboard page: hostile project/order/portal/invite data never becomes markup', () => {
   const { written } = runHostile();
-  assert.ok(written.length >= 8, `expected the render functions to run, saw ${written.length} writes`);
+  assert.ok(written.length >= 4, `expected the render functions to run, saw ${written.length} writes`);
   const targets = new Set(written.map((w) => w.id));
-  for (const id of ['ofMeta', 'ofRows',
-    'reqPending', 'reqRows']) {
+  for (const id of ['ofMeta', 'ofRows']) {
     assert.ok(targets.has(id), `${id} was rendered`);
   }
   for (const { id, html: out } of written) {
@@ -165,8 +150,9 @@ test('dashboard page: hostile project/order/portal/invite data never becomes mar
 
 test('dashboard page: server ids travel in escaped data-* attributes, not inline handlers', () => {
   const { written } = runHostile();
-  const pending = written.filter((w) => w.id === 'reqPending').map((w) => w.html).join('');
-  assert.match(pending, /data-review="approve" data-order="&lt;img/);
+  // The old approval list and history table are gone: approvals and requests live on the campaign pages (DOM nodes only).
+  assert.ok(!/reqPending|reqRows|personalRequestCard|renderRequisitions|channelPill|approvalPill|CHANNEL_NAMES|data-review/.test(html), 'the old requisition blocks are gone');
+  assert.ok(!/\bR[1-4]\b|\bM[1-4]\b/.test(html.replace(/channel:'M\d'/g, '')), 'no R/M codes on the page');
   // The recipient list moved to personal-links-tab.js (DOM nodes only, see tests/portal-personal-links-tab.test.mjs).
   assert.ok(!html.includes('ptInviteRows') && !html.includes('copyInviteLink'), 'the old innerHTML recipient list is gone');
 });
@@ -182,13 +168,12 @@ test('dashboard page: delegated click handler only dispatches allow-listed actio
   click({ '[data-act]': { dataset: { act: '__proto__', id: 'x' } } });
   click({ '[data-act]': { dataset: { act: 'reviewOrder', id: 'x' } } });
   click({ '[data-review]': { dataset: { review: 'eval', order: 'RDM-00001' } } });
+  click({ '[data-review]': { dataset: { review: 'approve', order: 'RDM-00001' } } });
   assert.equal(vm.runInContext('currentProject', env.ctx), null, 'nothing was dispatched');
   assert.equal(env.calls.fetch.length, 0);
   click({ '[data-act]': { dataset: { act: 'openOrderForm', id: 'PRJ-1' } } });
   assert.equal(vm.runInContext('currentProject', env.ctx), 'PRJ-1', 'allow-listed action ran with the data-id');
-  click({ '[data-review]': { dataset: { review: 'approve', order: 'RDM-00001' } } });
-  assert.equal(env.calls.fetch.length, 1);
-  assert.deepEqual(JSON.parse(env.calls.fetch[0].body), { action: 'approveOrder', orderNo: 'RDM-00001' });
+  assert.equal(env.calls.fetch.length, 0, 'the dashboard page itself no longer approves or reads requisitions: the campaign pages do');
   assert.equal(env.calls.alert, 0);
 });
 
@@ -225,7 +210,8 @@ test('dashboard page: source guard on innerHTML sites and inline handlers', () =
   // inventory (item 11): 11 -> 10 (the order-sum stock table, invRows, is gone; the tab is drawn by inventory-tab.js as DOM nodes only).
   // public-link: 9 -> 5 (the old public-link list, the pending list copy and the product picker are drawn by public-link-tab.js as DOM nodes only).
   // personal-links: 10 -> 9 (the old recipient list, ptInviteRows, is gone; the people table is drawn by personal-links-tab.js as DOM nodes only).
-  assert.equal(sites, 5, 'innerHTML assignments across the page (re-classify if this changes)');
+  // requisitions cleanup: 5 -> 3 (the old awaiting-approval list and the requisition history table are gone; the campaign pages draw approvals and requests as DOM nodes).
+  assert.equal(sites, 3, 'innerHTML assignments across the page (re-classify if this changes)');
   // Inline handlers built by concatenation may only embed client-generated values: order-line ids, loop indexes and fixed field names.
   const dynamic = [...mainScript.matchAll(/\son[a-z]+=\\?"([^"]*)"/g)].map((m) => m[1]).filter((v) => /\+|\$\{/.test(v));
   // close-legacy-gates: the editable order lines were the last inline handlers built by concatenation; none is left, and the loop below still

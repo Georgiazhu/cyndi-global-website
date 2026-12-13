@@ -341,7 +341,7 @@
     var rows = d.invites.map(function (i) {
       var detail = i.linkState === 'sent' || i.linkState === 'sending' ? 'Sent ' + ymd(i.emailSentAt) + (i.remindCount ? ' (' + i.remindCount + ' reminder' + (i.remindCount === 1 ? '' : 's') + ')' : '')
         : i.linkState === 'failed' ? 'Send failed' : i.linkState === 'not_sent' ? 'Not sent' : i.linkState === 'revoked' ? 'Revoked' : i.linkState === 'expired' ? 'Expired' : 'Ordered ' + ymd(i.redeemedAt);
-      var order = i.order ? h('span', null, [i.order.orderNo + (i.order.units ? ' \u00b7 ' + i.order.units + ' item' + (i.order.units === 1 ? '' : 's') : ''), ' ',
+      var order = i.order ? h('span', null, [i.order.orderNo + (i.order.units ? ' \u00b7 ' + i.order.units + ' item' + (i.order.units === 1 ? '' : 's') : '') + (i.order.city || i.order.country ? ' \u00b7 ' + [i.order.city, i.order.country].filter(Boolean).join(', ') : ''), ' ',
         i.order.trackingNo || i.order.carrier ? (httpHref(i.order.trackingUrl)
           ? h('a', { href: i.order.trackingUrl, target: '_blank', rel: 'noopener noreferrer', text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })
           : h('span', { text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })) : null]) : h('span', { text: '\u2014' });

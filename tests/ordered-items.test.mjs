@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCustomerSession } from '../functions/_lib/customer-auth.js';
 import { onRequestGet as portalsGet } from '../functions/api/portal/portals.js';
-import { exportOrderedItemsCsv, orderedItemsSummary } from '../functions/_lib/redemption.js';
+import { exportOrderedItemsCsv, listInvitesPage, listRequestsPage, orderedItemsSummary } from '../functions/_lib/redemption.js';
 import { fixture, makeChannel, withTenancy } from './helpers/redemption-fixture.mjs';
 const line = (over = {}) => ({ productId: 'p1', sku: 'HD-01', name: 'Hoodie', colorName: 'Black', colorHex: '#000000', size: 'S', quantity: 1, image: '/img/h.jpg', unitPrice: 0, stockSku: 'HD-01-BLK-S', ...over });
 let seq = 0;
@@ -117,4 +117,29 @@ test('HTTP: the campaign GET carries orderedItems; export=items downloads the CS
   const people = await get(`?portalId=${w.ch.portalId}&export=csv`);
   assert.equal(people.status, 200);
   assert.match(await people.text(), /Name/);
+});
+test('request list rows: country and city, units, status word and tracking; decided requests carry no e-mail, street or phone', async () => {
+  const fx = await withTenancy(await fixture({ shipments: true }));
+  const open = await makeChannel(fx.db, fx.customer, { items: [{ productId: 'p1', maxQty: null }] });
+  const waiting = addOrder(fx.sqlite, open.portalId, { approval: 'PENDING', items: [line({ quantity: 2 })] });
+  const shipped = addOrder(fx.sqlite, open.portalId, { status: 'shipped', items: [line({ quantity: 3 })] });
+  fx.sqlite.prepare(`UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street', shipping_phone = '+1 555 0100', shipping_email = 'pat@example.test' WHERE order_no IN (?, ?)`).run(waiting, shipped);
+  fx.sqlite.prepare(`INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, created_at, updated_at) VALUES (?, 'TestCarrier', 'TRK123', 'https://track.example.test/TRK123', 'in_transit', '2026-01-01', '2026-01-01')`).run(shipped);
+  const { requests } = await listRequestsPage(fx.db, fx.customer, open.portalId, {});
+  const w = requests.find((r) => r.orderNo === waiting), d = requests.find((r) => r.orderNo === shipped);
+  assert.equal(w.shipping.address1, '1 Example Street', 'the approver needs the address of a waiting request');
+  assert.equal(w.email, 'pat@example.test');
+  assert.deepEqual({ name: d.name, city: d.shipping.city, country: d.shipping.countryCode, units: d.itemCount, word: d.statusWord, carrier: d.carrier, trackingNo: d.trackingNo, url: d.trackingUrl },
+    { name: 'Pat Person', city: 'Springfield', country: 'US', units: 3, word: 'Completed', carrier: 'TestCarrier', trackingNo: 'TRK123', url: 'https://track.example.test/TRK123' });
+  assert.deepEqual({ e: d.email, a: d.shipping.address1, p: d.phone, sp: d.shipping.phone, se: d.shipping.email }, { e: '', a: '', p: '', sp: '', se: '' });
+});
+test('personal link people rows carry the country and city of the order (no street, phone or e-mail of the order)', async () => {
+  const fx = await withTenancy(await fixture({ shipments: true }));
+  const ch = await makeChannel(fx.db, fx.customer, { type: 'PERSONAL_LINK', invites: [{ name: 'Ann', email: 'ann@example.test' }] });
+  const no = addOrder(fx.sqlite, ch.portalId, { items: [line({ quantity: 2 })] });
+  fx.sqlite.prepare(`UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street' WHERE order_no = ?`).run(no);
+  fx.sqlite.prepare(`UPDATE redemption_invites SET order_id = ?, is_redeemed = 1 WHERE portal_id = ?`).run(no, ch.portalId);
+  const { invites } = await listInvitesPage(fx.db, fx.customer, ch.portalId, {});
+  assert.deepEqual({ city: invites[0].order.city, country: invites[0].order.country, units: invites[0].order.units }, { city: 'Springfield', country: 'US', units: 2 });
+  assert.doesNotMatch(JSON.stringify(invites), /Example Street/);
 });

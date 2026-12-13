@@ -196,7 +196,8 @@ test('static: no innerHTML, no inline handlers, text only; the page wiring, the 
   assert.match(page, /<div id="shipRoot"><\/div>/);
   assert.match(page, /<script src="\/portal\/dashboard\/shipping-tab\.js\?v=\w+"><\/script>/);
   assert.ok(page.indexOf('tabs-common.js') < page.indexOf('shipping-tab.js'));
-  assert.match(page, /<h3>Shipping order<\/h3>/);
+  assert.match(page, /<h2>Shipping order<\/h2>/);
+  assert.ok(page.indexOf('<h2>Shipping order</h2>') < page.indexOf('<h2>Personal links</h2>') && page.indexOf('<h2>Personal links</h2>') < page.indexOf('<h2>Public link</h2>'), 'order: Shipping order, Personal links, Public link');
   assert.match(page, /Send goods from your stock at Cyndi to one address/);
   assert.match(page, /id="shipNewBtn"/);
   assert.ok(!page.includes('startBulkPortal') && !page.includes('Create purchase order'));

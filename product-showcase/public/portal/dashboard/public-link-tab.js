@@ -280,6 +280,11 @@
         ]),
       ]);
     }
+    function trackingLine(r) {
+      var label = [r.carrier, r.trackingNo].filter(Boolean).join(' ');
+      if (!label) return null;
+      return /^https?:\/\//i.test(r.trackingUrl || '') ? h('a', { href: r.trackingUrl, target: '_blank', rel: 'noopener noreferrer', text: label }) : h('span', { text: label });
+    }
     function requestRow(r) {
       var sh = r.shipping || {};
       var waiting = r.state === 'awaiting_approval';
@@ -301,7 +306,7 @@
         h('td', null, pick), h('td', null, [h('b', { text: r.orderNo }), h('div', { class: 'pu-sub', text: ymd(r.created) + (r.expiresAt && waiting ? ' \u00b7 expires ' + ymd(r.expiresAt) : '') })]),
         h('td', null, [h('b', { text: r.name || '' }), h('div', { class: 'pu-sub', text: r.email || '' })]),
         h('td', null, [chip(r.statusWord), h('div', { class: 'pu-sub', text: T.states[r.state] || r.state || '' })]),
-        h('td', { class: 'pu-sub', text: items }), h('td', { class: 'pu-sub', text: where }), h('td', null, h('div', { class: 'pu-acts' }, acts)),
+        h('td', { class: 'pu-sub', text: items + (n(r.itemCount) ? ' (' + n(r.itemCount) + ' item' + (n(r.itemCount) === 1 ? '' : 's') + ')' : '') }), h('td', { class: 'pu-sub' }, [h('div', { text: where }), trackingLine(r)]), h('td', null, h('div', { class: 'pu-acts' }, acts)),
       ]);
     }
     function requestsBlock(p) {
