@@ -56,7 +56,7 @@ test('0030: the run-time schema adds the same columns as the file, and RDX_COLUM
   const viaFile = before0030();
   applyOneByOne(viaFile, B);
   // The run-time schema also adds the 0031 columns; this test compares only what 0030 owns.
-  const later = new Set(['max_total_units', 'hold_hours', 'notify_on_request']);
+  const later = new Set(['max_total_units', 'hold_hours', 'notify_on_request', 'signoff']);
   const cols = (db, t) => db.prepare(`SELECT name, type, "notnull" AS nn, dflt_value AS d FROM pragma_table_info('${t}') ORDER BY name`).all().filter((c) => !later.has(c.name));
   for (const t of ['redemption_portals', 'redemption_invites']) assert.deepEqual(cols(viaCode, t), cols(viaFile, t), t);
   const b = readMigration(B);

@@ -111,6 +111,7 @@ export const RDX_COLUMNS = [
   ['redemption_portals', 'max_total_units', 'INTEGER'],
   ['redemption_portals', 'hold_hours', 'INTEGER'],
   ['redemption_portals', 'notify_on_request', 'INTEGER NOT NULL DEFAULT 1'],
+  ['redemption_portals', 'signoff', 'TEXT'],
   ['redemption_claims', 'verified_at', 'TEXT'],
   ['redemption_claims', 'email_key', 'TEXT'],
 ];

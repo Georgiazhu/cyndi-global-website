@@ -19,6 +19,7 @@
   var BULK_MAX = 10;
   // All wording in one place (a second language is a text change).
   var T = {
+    signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
     title: 'Public link', newCampaign: 'New public link', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to public links',
     none: 'No public links yet.', noRight: 'Your role cannot manage public links.', loadFail: 'Public links could not be loaded right now.',
     sub: 'One shared link. Anyone with it can ask; you approve each request before Cyndi ships.',
@@ -141,7 +142,7 @@
       var items = {};
       ((p && p.items) || []).forEach(function (it) { items[it.productId] = it.maxQty == null ? '' : String(it.maxQty); });
       state.form = {
-        step: 0, id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '',
+        step: 0, id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
         hold: p && p.holdDays ? String(p.holdDays) : '7', perOrder: p && p.maxUnitsPerOrder ? String(p.maxUnitsPerOrder) : '5',
         totalUnits: p && p.maxTotalUnits ? String(p.maxTotalUnits) : '', totalOrders: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '',
         notify: p ? p.notifyOnRequest !== false : true, items: items, countries: (p && p.countries) || [],
@@ -162,7 +163,7 @@
     function formBody(f) {
       var items = Object.keys(f.items).map(function (id) { return { productId: id, maxQty: String(f.items[id]).trim() === '' ? null : Number(f.items[id]) }; });
       return {
-        name: f.name.trim(), customTitle: f.title.trim(), customDescription: f.desc.trim(), endsAt: f.endsOn.trim() || null, inviteNote: f.note,
+        name: f.name.trim(), customTitle: f.title.trim(), customDescription: f.desc.trim(), endsAt: f.endsOn.trim() || null, inviteNote: f.note, signoff: f.signoff,
         holdDays: Number(f.hold), maxUnitsPerOrder: Number(f.perOrder), maxTotalUnits: String(f.totalUnits).trim() === '' ? null : Number(f.totalUnits),
         maxTotalOrders: String(f.totalOrders).trim() === '' ? null : Number(f.totalOrders), notifyOnRequest: !!f.notify,
         countries: f.countries.length ? f.countries : null, items: items,
@@ -181,12 +182,14 @@
       var left = h('small', { class: 'pu-sub' });
       function count() { left.textContent = (300 - note.value.length) + ' characters left. Plain text, no links.'; }
       on(note, 'input', function () { f.note = note.value; count(); }); count();
+      var signoffIn = text('signoff', f.signoff, 80);
       return h('div', { class: 'cfg-grid' }, [
         field('Name (internal) *', text('name', f.name, 120)),
         field('Page title (shown to visitors)', text('title', f.title, 200)),
         field('Short text for visitors', text('desc', f.desc, 1000), null, 'full'),
         field('Deadline: the last day the link works', text('endsOn', f.endsOn, 10, 'date'), h('small', { class: 'pu-sub', text: 'Until the end of that day (UTC). Empty = no deadline.' })),
         field('Message on the page (optional)', note, left, 'full'),
+        field(T.signoffLabel, signoffIn, h('small', { class: 'pu-sub', text: T.signoffHelp }), 'full'),
       ]);
     }
     function formStep1(f) {
@@ -228,7 +231,7 @@
       var rows = [
         ['Name', body.name], ['Deadline', body.endsAt || 'No deadline'], ['Hold time', body.holdDays + ' days'], ['Items per order', String(body.maxUnitsPerOrder)],
         ['Items in total', body.maxTotalUnits ? fmt(body.maxTotalUnits) : 'No cap'], ['Orders in total', body.maxTotalOrders ? fmt(body.maxTotalOrders) : 'No cap'],
-        ['Countries', body.countries ? body.countries.join(', ') : 'All'], ['E-mail me on each request', body.notifyOnRequest ? 'Yes' : 'No'],
+        ['Countries', body.countries ? body.countries.join(', ') : 'All'], ['E-mail me on each request', body.notifyOnRequest ? 'Yes' : 'No'], ['E-mail sign-off', body.signoff || 'None'],
         ['Products', body.items.map(function (it) { return (names[it.productId] || it.productId) + (it.maxQty ? ' (max ' + it.maxQty + ')' : ''); }).join(', ')],
       ];
       return h('div', null, [
@@ -379,7 +382,7 @@
       if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
       var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'TEST' || p.status === 'PAUSED');
       root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
-        h('div', { class: 'pu-sub pu-limits', text: limitsText(p) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') }),
+        h('div', { class: 'pu-sub pu-limits', text: limitsText(p) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
         linkBox(p),
         captchaOff ? h('div', { class: 'pu-sub', 'data-state': 'captcha', text: 'The bot check (Turnstile) is not set up yet, so this link cannot go live. Ask Cyndi to finish the setup.' }) : null,
         h('div', { class: 'footbar' }, stateButtons(p)),

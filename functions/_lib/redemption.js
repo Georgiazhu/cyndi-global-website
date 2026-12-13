@@ -262,6 +262,16 @@ function parseInviteNote(v) {
   if (LINK_IN_TEXT_RE.test(s)) throw err('The message cannot contain links', 400);
   return s;
 }
+export const SIGNOFF_MAX = 80;
+// The campaign's e-mail sign-off: one line of plain text. Control characters are removed, links are refused. Empty = none.
+function parseSignoff(v) {
+  if (v === null || v === undefined) return null;
+  const s = String(v).replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001f\u007f]/g, '').replace(/\s+/g, ' ').trim();
+  if (!s) return null;
+  if (s.length > SIGNOFF_MAX) throw err(`The e-mail sign-off can have at most ${SIGNOFF_MAX} characters`, 400);
+  if (LINK_IN_TEXT_RE.test(s) || /mailto:|\bwww\b/i.test(s)) throw err('The e-mail sign-off cannot contain links', 400);
+  return s;
+}
 function parseMaxUnits(v) {
   if (v === null || v === '' || v === undefined) return null;
   const n = Number(v);
@@ -331,6 +341,7 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     endsOn: r.ends_at ? day(r.ends_at) : '',
     ended: portalEnded(r),
     inviteNote: r.invite_note || '',
+    signoff: r.signoff || '',
     maxUnitsPerPerson: r.max_units_per_person == null ? null : int(r.max_units_per_person, 0),
     ...(r.type === 'OPEN_PORTAL' ? {
       maxUnitsPerOrder: unitsPerOrderOf(r), maxTotalUnits: r.max_total_units == null ? null : int(r.max_total_units, 0),
@@ -435,6 +446,7 @@ export async function createPortal(db, customer, data, actor) {
   const endsAt = endOfDayUtc(data?.endsAt);
   if (endsAt && Date.parse(endsAt) < Date.now()) throw err('The deadline cannot be in the past', 400);
   const inviteNote = parseInviteNote(data?.inviteNote);
+  const signoff = parseSignoff(data?.signoff);
   const maxUnits = personal ? parseMaxUnits(data?.maxUnitsPerPerson) : (parseUnitsPerOrder(data?.maxUnitsPerOrder) ?? UNITS_PER_ORDER_DEFAULT);
   const maxTotalUnits = personal ? null : parseMaxTotalUnits(data?.maxTotalUnits);
   const holdHours = personal ? null : (parseHoldDays(data?.holdDays) ?? HOLD_DAYS_DEFAULT * 24);
@@ -447,21 +459,21 @@ export async function createPortal(db, customer, data, actor) {
   await db.prepare(`INSERT INTO redemption_portals
     (id,customer_id,name,type,slug,status,custom_title,custom_description,created_by,created_at,updated_at,
      requires_approval,open_token,countries_json,max_total_orders,captcha_required,ends_at,invite_note,max_units_per_person,
-     max_total_units,hold_hours,notify_on_request${scoped ? ',client_id' : ''})
-    VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,?17,?13,?14,?15,?18,?19,?20${scoped ? ',?16' : ''})`).bind(
+     max_total_units,hold_hours,notify_on_request,signoff${scoped ? ',client_id' : ''})
+    VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,?17,?13,?14,?15,?18,?19,?20,?21${scoped ? ',?16' : ''})`).bind(
     id, customerId, name, type,
     text(data?.customTitle, 200) || name,
     text(data?.customDescription, 1000),
     actor || customer?.email || 'client', ts,
     requiresApproval, openToken, countries ? JSON.stringify(countries) : null, maxTotal, endsAt, inviteNote, maxUnits,
-    scoped ? Number(customer.clientId) : null, type === 'OPEN_PORTAL' ? 1 : 0, maxTotalUnits, holdHours, notifyOnRequest
+    scoped ? Number(customer.clientId) : null, type === 'OPEN_PORTAL' ? 1 : 0, maxTotalUnits, holdHours, notifyOnRequest, signoff
   ).run();
 
   const items = Array.isArray(data?.items) ? data.items : [];
   if (items.length) await setPortalItems(db, customer, id, items, actor);
   await portalAudit(db, customer, { id }, 'channel.create', null,
     { type, requiresApproval: !!requiresApproval, maxTotalOrders: maxTotal, countries: countries?.length || 0,
-      deadline: !!endsAt, note: !!inviteNote, maxUnitsPerPerson: maxUnits,
+      deadline: !!endsAt, note: !!inviteNote, signoff: !!signoff, maxUnitsPerPerson: maxUnits,
       ...(personal ? {} : { maxTotalUnits, holdDays: holdHours / 24, notifyOnRequest: !!notifyOnRequest }) });
 
   return { ok: true, portalId: id, type, status: 'DRAFT', openToken: openToken || undefined, openLink: openToken ? `/redeem/?open=${openToken}` : undefined };
@@ -642,6 +654,10 @@ export async function updatePortal(db, customer, portalId, data, actor, env = {}
   if (data?.inviteNote !== undefined) {
     const note = parseInviteNote(data.inviteNote);
     sets.push('invite_note=?'); binds.push(note); audited.note = !!note;
+  }
+  if (data?.signoff !== undefined) {
+    const so = parseSignoff(data.signoff);
+    sets.push('signoff=?'); binds.push(so); audited.signoff = !!so;
   }
   if (current.type === 'PERSONAL_LINK' && data?.maxUnitsPerPerson !== undefined) {
     const m = parseMaxUnits(data.maxUnitsPerPerson);

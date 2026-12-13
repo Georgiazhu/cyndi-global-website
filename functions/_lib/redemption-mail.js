@@ -123,6 +123,7 @@ WORDING['client.expiring'] = {
   lines: (p) => [`A request in "${p.portalTitle || 'your campaign'}" will be released in 3 days if nobody reviews it.`,
     'Open the Requisitions tab of your Portal to approve or reject it.'],
 };
+const SENT_VIA = 'Sent via Cyndi Global';
 export const RECIPIENT_MAIL_KINDS = Object.keys(WORDING);
 
 export function renderRecipientMail(kind, p) {
@@ -131,15 +132,18 @@ export function renderRecipientMail(kind, p) {
   const lines = w.lines(p);
   const title = p.portalTitle || 'Cyndi Global gifts';
   const privacy = p.privacyEmail ? `Questions about your data: ${p.privacyEmail}` : '';
+  const signoff = String(p.signoff || '').trim();
   const text = [`Hi ${p.name || 'there'},`, '', ...lines, ...(p.orderNo ? ['', `Order number: ${p.orderNo}`] : []),
-    ...(p.trackUrl ? ['', `Check the status here: ${p.trackUrl}`] : []), ...(privacy ? ['', privacy] : []), '', title, 'Cyndi Global'].join('\n');
+    ...(p.trackUrl ? ['', `Check the status here: ${p.trackUrl}`] : []), ...(signoff ? ['', signoff] : []), ...(privacy ? ['', privacy] : []), '', title, SENT_VIA].join('\n');
   const html = `<div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
     <p>Hi ${escapeHtml(p.name || 'there')},</p>
     ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
     ${p.orderNo ? `<p>Order number: <b>${escapeHtml(p.orderNo)}</b></p>` : ''}
     ${p.trackUrl ? `<p><a href="${escapeHtml(p.trackUrl)}" style="color:#C4763B">Check the status of your order</a></p>` : ''}
+    ${signoff ? `<p><b>${escapeHtml(signoff)}</b></p>` : ''}
     ${privacy ? `<p style="color:#8C7B66;font-size:12px">${escapeHtml(privacy)}</p>` : ''}
-    <p style="color:#8C7B66;font-size:12px">${escapeHtml(title)} · Cyndi Global</p></div>`;
+    <p style="color:#8C7B66;font-size:12px">${escapeHtml(title)}</p>
+    <p style="color:#8C7B66;font-size:12px">${SENT_VIA}</p></div>`;
   return { subject: w.subject(p), text, html };
 }
 
@@ -197,7 +201,7 @@ export async function sendRecipientNotice(db, env, {
 export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra = {}, fetchImpl } = {}) {
   try {
     const o = await db.prepare(`SELECT o.order_no, o.customer_name, o.customer_email, o.is_test, o.invite_id, o.review_note,
-        p.type AS portal_type, p.custom_title, p.name AS portal_name, p.customer_id AS portal_customer,
+        p.type AS portal_type, p.signoff AS portal_signoff, p.custom_title, p.name AS portal_name, p.customer_id AS portal_customer,
         c.track_token, c.client_id AS claim_client
       FROM orders o JOIN redemption_portals p ON p.id = o.portal_id
       LEFT JOIN redemption_claims c ON c.order_no = o.order_no
@@ -214,7 +218,7 @@ export async function notifyOrder(db, env, orderNo, kind, { baseUrl = '', extra 
     return await sendRecipientNotice(db, env, {
       kind, ref, to, clientId: o.claim_client ?? null, fetchImpl,
       params: {
-        orderNo, name, trackUrl, portalTitle: o.custom_title || o.portal_name || '',
+        orderNo, name, trackUrl, portalTitle: o.custom_title || o.portal_name || '', signoff: o.portal_signoff || '',
         approval: !!extra.approval, carrier: extra.carrier || '', trackingNo: extra.trackingNo || '',
         reason: kind === 'redeem.rejected' && isPresetReason(o.review_note) ? PRESET_REASONS[o.review_note] : '',
         privacyEmail: o.portal_type === 'OPEN_PORTAL' ? privacyEmailOf(env) : '',
@@ -310,13 +314,13 @@ const codeMailLimit = (env) => {
  * Mail one verification code. No outbox row (the address is not kept), its own daily bucket (a flood of codes cannot use up the
  * budget of the approval and shipping notices), no name, no order number. Never throws; returns { status: 'sent'|'failed' }.
  */
-export async function sendCodeMail(db, env, { to, code, fetchImpl }) {
+export async function sendCodeMail(db, env, { to, code, signoff = '', fetchImpl }) {
   try {
     if (!mailConfigured(env)) return { status: 'failed', reason: 'not_configured' };
     const dayAll = `mail-code-day:all:${dayKey()}`;
     if (await throttlePeek(db, dayAll, DAY_SEC) >= codeMailLimit(env)) return { status: 'failed', reason: 'daily_limit' };
     await throttleAdd(db, dayAll, DAY_SEC, 1);
-    const msg = renderRecipientMail('redeem.code', { code, name: '', orderNo: '', portalTitle: '', privacyEmail: privacyEmailOf(env) });
+    const msg = renderRecipientMail('redeem.code', { code, name: '', orderNo: '', portalTitle: '', signoff, privacyEmail: privacyEmailOf(env) });
     // Local demo only: with REDEEM_MAIL_MODE=log nothing is sent, so the code goes to the console. Never reached when the mode is unset.
     if (env?.REDEEM_MAIL_MODE === 'log') console.log(`code[log] ${String(code)}`);
     const res = await mailSend(env, { to, ...msg, kind: 'redeem.code', idempotencyKey: `rdm-code-${randHex(12)}` }, fetchImpl || fetch);
@@ -472,7 +476,7 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   const base = mailBaseUrl(env, requestUrl);
   const title = portal.custom_title || portal.name;
   const clientName = await clientNameFor(db, portal);
-  const mailOptions = { clientName, endsAt: portal.ends_at, note: portal.invite_note, privacyEmail: privacyEmailOf(env) };
+  const mailOptions = { clientName, endsAt: portal.ends_at, note: portal.invite_note, signoff: portal.signoff, privacyEmail: privacyEmailOf(env) };
   const remindCutoff = new Date(Date.now() - REMIND_AFTER_MS).toISOString();
   const pendingSql = `SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL AND email_status = 'PENDING'`;
   const remindSql = `SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1 AND ${REMIND_ELIGIBLE_SQL}`;

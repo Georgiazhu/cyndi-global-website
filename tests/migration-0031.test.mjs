@@ -1,4 +1,4 @@
-// Migration 0031 (public link): A one table, B five columns (one statement at a time), C index and verification.
+// Migration 0031 (public link): A one table, B six columns (one statement at a time), C index and verification.
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/migration-0031.test.mjs   Every name and id below is made up.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
@@ -12,7 +12,7 @@ const A = '0031_public_link_tables.sql';
 const B = '0031_public_link_columns.sql';
 const C = '0031_public_link_finish.sql';
 const NEW = [['redemption_portals', 'max_total_units'], ['redemption_portals', 'hold_hours'], ['redemption_portals', 'notify_on_request'],
-  ['redemption_claims', 'verified_at'], ['redemption_claims', 'email_key']];
+  ['redemption_claims', 'verified_at'], ['redemption_claims', 'email_key'], ['redemption_portals', 'signoff']];
 const file = (n) => readFileSync(new URL(`../migrations/${n}`, import.meta.url), 'utf8');
 const allOk = (r) => r.length > 0 && r.every((x) => x.found === x.expected);
 // A database as it is after 0030: the real 0017, 0018, 0019 and 0030 files, one campaign with one claim.
@@ -39,15 +39,15 @@ test('0031: A, B (one by one) then C on a database with data; old rows are untou
   applyWhole(sqlite, A);
   assert.ok(allOk(verificationRows(sqlite, A)), JSON.stringify(verificationRows(sqlite, A)));
   const b = applyOneByOne(sqlite, B);
-  assert.equal(b.length, 5);
+  assert.equal(b.length, 6);
   assert.deepEqual(b.filter((r) => r.error), []);
   assert.ok(allOk(verificationRows(sqlite, B)), JSON.stringify(verificationRows(sqlite, B)));
   applyWhole(sqlite, C);
   assert.ok(allOk(verificationRows(sqlite, C)), JSON.stringify(verificationRows(sqlite, C)));
   const rowsAfter = JSON.stringify([sqlite.prepare('SELECT * FROM redemption_portals').all().map(strip), sqlite.prepare('SELECT * FROM redemption_claims').all().map(strip)]);
   assert.equal(rowsAfter, rowsBefore, 'old rows are identical apart from the new columns');
-  const p = sqlite.prepare("SELECT max_total_units, hold_hours, notify_on_request FROM redemption_portals WHERE id = 'PT-M4'").get();
-  assert.deepEqual({ ...p }, { max_total_units: null, hold_hours: null, notify_on_request: 1 });
+  const p = sqlite.prepare("SELECT max_total_units, hold_hours, notify_on_request, signoff FROM redemption_portals WHERE id = 'PT-M4'").get();
+  assert.deepEqual({ ...p }, { max_total_units: null, hold_hours: null, notify_on_request: 1, signoff: null });
   const done = snapshot(sqlite);
   applyWhole(sqlite, A);
   applyWhole(sqlite, C);
@@ -85,7 +85,7 @@ test('0031: the run-time schema adds the same table, columns and index as the fi
 });
 test('0031: the files are well formed (one statement per line, no drops, no LIKE, no e-mail column, never migrations apply)', () => {
   const b = readMigration(B);
-  assert.equal(b.split('\n').filter((l) => /^\s*ALTER TABLE/i.test(l)).length, 5, 'one statement per line');
+  assert.equal(b.split('\n').filter((l) => /^\s*ALTER TABLE/i.test(l)).length, 6, 'one statement per line');
   assert.match(b, /ONE STATEMENT AT A TIME/);
   assert.match(readMigration(C), /ROLLBACK/);
   for (const f of [A, B, C]) {

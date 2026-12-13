@@ -115,7 +115,7 @@ export async function sendCode(db, env, params) {
     (id, portal_id, email_key, code_hash, salt, expires_at, tries, resend_at, created_at) VALUES (?1,?2,?3,?4,?5,?6,0,?7,?8)`).bind(
     id, portal.id, key, await hashCode(salt, code), salt, new Date(nowMs + CODE_TTL_MS).toISOString(),
     new Date(nowMs + CODE_RESEND_MS).toISOString(), ts).run();
-  const sent = await sendCodeMail(db, env, { to: email, code, fetchImpl });
+  const sent = await sendCodeMail(db, env, { to: email, code, signoff: portal.signoff || '', fetchImpl });
   if (sent.status !== 'sent') {
     await db.prepare('DELETE FROM redemption_email_checks WHERE id = ?1').bind(id).run();
     throw err('We could not send the code right now. Please try again later.', 503, { code: 'MAIL_UNAVAILABLE' });

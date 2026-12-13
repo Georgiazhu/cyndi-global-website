@@ -123,6 +123,9 @@ test('the form is a three-step stepper: Basics, Products and rules, Review; the 
   assert.match(text(find(b.root, '.np-error')), /Enter a name/, 'a name is needed to leave step 1');
   setValue(find(b.root, '#pu-f-name'), 'Autumn event');
   setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
+  setValue(find(b.root, '#pu-f-signoff'), 'The HRT People Team');
+  assert.match(text(b.root), /E-mail sign-off \(optional\).*Shown at the end of every e-mail of this campaign\. Plain text, up to 80 characters, no links\. Leave empty for no sign-off\./);
+  assert.equal(find(b.root, '#pu-f-signoff').getAttribute('maxlength'), '80');
   click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
   assert.ok(find(b.root, '.pu-steps li[data-step="1"]').hasClass('on'));
   assert.deepEqual(find(b.root, '#pu-f-hold').children.map((o) => o.value), ['3', '7', '14']);
@@ -142,11 +145,11 @@ test('the form is a three-step stepper: Basics, Products and rules, Review; the 
   tick(find(b.root, '#pu-f-notify'), false);
   click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
   assert.ok(find(b.root, '.pu-steps li[data-step="2"]').hasClass('on'));
-  assert.match(text(find(b.root, '.pu-review')), /Name\s*Autumn event.*Hold time\s*14 days.*Items per order\s*3.*Items in total\s*120.*Orders in total\s*40.*E-mail me on each request\s*No/);
+  assert.match(text(find(b.root, '.pu-review')), /Name\s*Autumn event.*Hold time\s*14 days.*Items per order\s*3.*Items in total\s*120.*Orders in total\s*40.*E-mail me on each request\s*No.*E-mail sign-off\s*The HRT People Team/);
   assert.equal(posts(b, 'createPortal').length, 0, 'nothing is saved before the last step');
   click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
   const sent = posts(b, 'createPortal')[0].body;
-  assert.deepEqual(sent, { action: 'createPortal', type: 'OPEN_PORTAL', name: 'Autumn event', customTitle: '', customDescription: '', endsAt: '2099-02-01', inviteNote: '', holdDays: 14,
+  assert.deepEqual(sent, { action: 'createPortal', type: 'OPEN_PORTAL', name: 'Autumn event', customTitle: '', customDescription: '', endsAt: '2099-02-01', inviteNote: '', signoff: 'The HRT People Team', holdDays: 14,
     maxUnitsPerOrder: 3, maxTotalUnits: 120, maxTotalOrders: 40, notifyOnRequest: false, countries: null, items: [{ productId: 'p1', maxQty: 2 }] });
 });
 test('editing starts from the saved values and sends updatePortal', async () => {
@@ -299,4 +302,13 @@ test('request rows show name, city and country, units, status word and tracking;
   assert.match(text(row), /Sam Sample/); assert.match(text(row), /Springfield, US/); assert.match(text(row), /\(3 items\)/); assert.match(text(row), /Completed/); assert.match(text(row), /TestCarrier TRK1/);
   assert.equal(find(row, 'a').getAttribute('href'), 'https://track.example.test/TRK1');
   assert.equal(find(find(b.root, '[data-order="RDM-8"]'), 'a'), null, 'a javascript: tracking address is shown as text only');
+});
+test('the campaign page shows the e-mail sign-off in the settings summary only when one is set', async () => {
+  const withSo = await open({ detailBody: DETAIL_BODY({ portal: { ...CAMP, signoff: 'The <b>HRT</b> Team' } }) });
+  click(buttonsWithText(withSo.root, /^Open$/)[0]); await flush();
+  assert.ok(text(withSo.root).includes('e-mail sign-off: The <b>HRT</b> Team'));
+  assert.equal(allNodes(withSo.root).filter((n) => n.tag === 'b').filter((n) => n.textContent === 'HRT').length, 0, 'text, not markup');
+  const without = await open();
+  click(buttonsWithText(without.root, /^Open$/)[0]); await flush();
+  assert.ok(!/sign-off/.test(text(without.root)));
 });

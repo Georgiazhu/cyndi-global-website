@@ -318,6 +318,10 @@ test('create and edit: the form posts the campaign settings; a server error stay
   setValue(find(b.root, '#pl-f-endsOn'), '2099-03-31');
   setValue(find(b.root, '#pl-f-maxUnits'), '2');
   setValue(find(b.root, '#pl-f-note'), 'Thank you!');
+  setValue(find(b.root, '#pl-f-signoff'), 'The HRT People Team');
+  assert.match(text(b.root), /E-mail sign-off \(optional\)/);
+  assert.match(text(b.root), /Shown at the end of every e-mail of this campaign\. Plain text, up to 80 characters, no links\. Leave empty for no sign-off\./);
+  assert.equal(find(b.root, '#pl-f-signoff').getAttribute('maxlength'), '80');
   assert.match(text(b.root), /290 characters left\. Plain text, no links\./);
   const box = find(b.root, '[data-product="p1"]'); box.checked = true;
   setValue(find(b.root, '[data-max="p1"]'), '2');
@@ -325,7 +329,7 @@ test('create and edit: the form posts the campaign settings; a server error stay
   click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
   const create = posts(b, 'createPortal')[0].body;
   assert.deepEqual({ ...create, items: undefined }, { action: 'createPortal', type: 'PERSONAL_LINK', name: 'Autumn gifts', customTitle: 'Pick a gift', customDescription: '', endsAt: '2099-03-31',
-    inviteNote: 'Thank you!', maxUnitsPerPerson: 2, maxTotalOrders: null, requiresApproval: true, countries: null, items: undefined });
+    inviteNote: 'Thank you!', signoff: 'The HRT People Team', maxUnitsPerPerson: 2, maxTotalOrders: null, requiresApproval: true, countries: null, items: undefined });
   assert.deepEqual(create.items, [{ productId: 'p1', maxQty: 2 }]);
   const bad = await open({ routes: { createPortal: () => J({ error: 'The message cannot contain links' }, 400) } });
   click(bad.newBtn); await flush();
@@ -393,4 +397,10 @@ test('personal campaign page: Ordered items table with the three columns, totals
   assert.deepEqual(find(noApproval.root, '[data-ordered-items]').querySelectorAll('th').map((t) => text(t)).slice(2), ['Approved / with Cyndi', 'Shipped', 'Total'], 'no waiting column without approval');
   const empty = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: { approvalRequired: true, products: [], totals: { waiting: 0, approved: 0, shipped: 0, total: 0 } } }) });
   assert.equal(text(find(empty.root, '[data-ordered-items] [data-empty]')), 'No orders yet');
+});
+test('the campaign page shows the e-mail sign-off in the settings summary only when one is set', async () => {
+  const withSo = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, signoff: 'The HRT People Team' } }) });
+  assert.match(text(withSo.root), /E-mail sign-off: The HRT People Team/);
+  const without = await openCampaign();
+  assert.ok(!/sign-off/.test(text(without.root)));
 });

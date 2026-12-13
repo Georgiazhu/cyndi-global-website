@@ -26,6 +26,7 @@
   var MAX_PER_CAMPAIGN = 2000;
   // All wording in one place (a second language is a text change).
   var T = {
+    signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
     title: 'Personal links', newCampaign: 'New personal-links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
     none: 'No personal-links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
     sub: 'One unique link per person. Each person chooses their items and address.',
@@ -137,7 +138,7 @@
     var items = {};
     ((p && p.items) || []).forEach(function (it) { items[it.productId] = it.maxQty == null ? '' : String(it.maxQty); });
     state.form = {
-      id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '',
+      id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
       maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
       items: items, countries: (p && p.countries) || [],
     };
@@ -150,6 +151,8 @@
     function text(k, v, max, type) { var c = h('input', { id: 'pl-f-' + k, 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: v || '' }); inputs[k] = c; return c; }
     var note = h('textarea', { id: 'pl-f-note', 'data-k': 'note', maxlength: '300', value: f.note || '' });
     inputs.note = note;
+    var signoff = h('input', { id: 'pl-f-signoff', 'data-k': 'signoff', type: 'text', maxlength: '80', value: f.signoff || '' });
+    inputs.signoff = signoff;
     var left = h('small', { class: 'pl-sub' });
     function count() { left.textContent = (300 - note.value.length) + ' characters left. Plain text, no links.'; }
     on(note, 'input', count); count();
@@ -174,7 +177,7 @@
       var countries = Array.prototype.slice.call(sel.children || []).filter(function (o) { return o.selected; }).map(function (o) { return o.value; });
       var body = {
         name: inputs.name.value.trim(), customTitle: inputs.title.value.trim(), customDescription: inputs.desc.value.trim(), endsAt: inputs.endsOn.value.trim() || null,
-        inviteNote: note.value, maxUnitsPerPerson: String(inputs.maxUnits.value).trim() === '' ? null : Number(inputs.maxUnits.value),
+        inviteNote: note.value, signoff: signoff.value, maxUnitsPerPerson: String(inputs.maxUnits.value).trim() === '' ? null : Number(inputs.maxUnits.value),
         maxTotalOrders: String(inputs.cap.value).trim() === '' ? null : Number(inputs.cap.value), requiresApproval: approval.checked, countries: countries.length ? countries : null, items: items,
       };
       return body;
@@ -182,7 +185,7 @@
     var save = btn(state.busy === 'save' ? 'Saving\u2026' : 'Save campaign', 'pl-save', function () {
       var body = collect();
       if (!body.name) { state.formError = 'Enter a campaign name.'; render(); return; }
-      state.form = { id: f.id, name: body.name, title: body.customTitle, desc: body.customDescription, endsOn: body.endsAt || '', note: body.inviteNote, maxUnits: body.maxUnitsPerPerson ? String(body.maxUnitsPerPerson) : '',
+      state.form = { id: f.id, name: body.name, title: body.customTitle, desc: body.customDescription, endsOn: body.endsAt || '', note: body.inviteNote, signoff: body.signoff, maxUnits: body.maxUnitsPerPerson ? String(body.maxUnitsPerPerson) : '',
         cap: body.maxTotalOrders ? String(body.maxTotalOrders) : '', approval: body.requiresApproval, items: Object.fromEntries(body.items.map(function (it) { return [it.productId, it.maxQty == null ? '' : String(it.maxQty)]; })), countries: body.countries || [] };
       state.busy = 'save'; state.formError = ''; render();
       var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'PERSONAL_LINK' }, body);
@@ -204,6 +207,7 @@
         field('Deadline: the last day the links work', text('endsOn', f.endsOn, 10, 'date'), h('small', { class: 'pl-sub', text: 'Until the end of that day (UTC). Empty = no deadline.' })),
         field('Most items per person in total', text('maxUnits', f.maxUnits, 4, 'number'), h('small', { class: 'pl-sub', text: 'Empty = only the per-product limits below.' })),
         field('Message in the invitation e-mail (optional)', note, left, 'full'),
+        field(T.signoffLabel, signoff, h('small', { class: 'pl-sub', text: T.signoffHelp }), 'full'),
         h('div', { class: 'field full' }, [h('label', null, [approval, ' Require your approval before an order goes to Cyndi'])]),
         field('Total order limit (optional)', text('cap', f.cap, 6, 'number')),
         field('Allowed countries (none selected = all)', sel),
@@ -411,7 +415,7 @@
     if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
     var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, completed: 0, closed: 0, canRemind: 0 };
     root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
-      h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step'].filter(Boolean).join(' \u00b7 ') }),
+      h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step', p.signoff ? 'E-mail sign-off: ' + p.signoff : ''].filter(Boolean).join(' \u00b7 ') }),
       h('div', { class: 'footbar' }, stateButtons(p)),
       state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
       closePanel(p), notice(), counters(s),
