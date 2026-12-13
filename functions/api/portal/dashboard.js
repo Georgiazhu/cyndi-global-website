@@ -58,7 +58,7 @@ export async function onRequestPost(reqCtx) {
   } catch (e) {
     const status = Number(e?.status) || 500;
     if (status >= 500) console.error('portal dashboard POST:', String(e?.message || e).slice(0, 160));
-    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined, ...(e?.code === 'ALREADY_CONFIRMED' && e?.orderNo ? { orderNo: e.orderNo } : {}) }, status, CLIENT_NO_STORE);
+    return json({ error: status >= 500 ? 'Could not save change' : (e?.message || 'Could not save change'), code: e?.code || undefined, ...(e?.code === 'TOO_LONG' ? { field: e.field } : {}), ...(e?.code === 'ALREADY_CONFIRMED' && e?.orderNo ? { orderNo: e.orderNo } : {}) }, status, CLIENT_NO_STORE);
   }
   });
 }

@@ -39,6 +39,7 @@ import {
   runAfterResponse, sendDueReminders,
 } from './redemption-mail.js';
 import { checkTicket, normaliseEmailKey, sendCode, ticketStatements, verifyCode } from './redemption-verify.js';
+import { boundedText, tooLongMessage } from './text-limits.js';
 export { PRESET_REASONS, normaliseEmailKey };
 
 export const PORTAL_TYPES = ['BULK_SHIPMENT', 'REWARDS_STORE', 'PERSONAL_LINK', 'OPEN_PORTAL'];
@@ -92,6 +93,10 @@ const int = (v, fallback = 0) => {
   return Number.isFinite(n) ? n : fallback;
 };
 const text = (v, max = 500) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+// Text a person typed: trimmed and REFUSED (400 TOO_LONG, field and limit named) when longer than its limit; never cut.
+const tooLong = (label, max, length, field) => err(tooLongMessage(label, max, length), 400, { code: 'TOO_LONG', field: field || label, max });
+const textMax = (v, max, label, field) => boundedText(v, max, label, { field, make: tooLong });
+const trimmed = (v) => (typeof v === 'string' ? v.trim() : '');
 const parseJson = (raw, fallback) => {
   try {
     const v = JSON.parse(raw);
@@ -414,7 +419,7 @@ async function portalAudit(db, customer, portal, action, before, after) {
 function parseCountriesInput(v) {
   if (v === null || v === '') return null;
   if (!Array.isArray(v)) throw err('countries must be a list of country codes', 400);
-  const codes = [...new Set(v.map((c) => text(String(c), 2).toUpperCase()).filter(Boolean))];
+  const codes = [...new Set(v.map((c) => trimmed(String(c)).toUpperCase()).filter(Boolean))];
   const bad = codes.find((c) => !COUNTRY_CODES.has(c));
   if (bad) throw err(`Unknown country code ${bad}`, 400);
   return codes.length ? codes : null;
@@ -432,10 +437,10 @@ function parseMaxTotal(v) {
 
 export async function createPortal(db, customer, data, actor) {
   await ensureRedemptionSchema(db);
-  const type = text(data?.type, 24).toUpperCase();
+  const type = trimmed(data?.type).toUpperCase();
   if (!PORTAL_TYPES.includes(type)) throw err('Unknown portal type', 400);
   if (!CREATABLE_PORTAL_TYPES.includes(type)) throw err('This delivery method is not available yet', 400);
-  const name = text(data?.name, 120) || `${type.replace(/_/g, ' ')} Portal`;
+  const name = textMax(data?.name, 120, 'Campaign name', 'name') || `${type.replace(/_/g, ' ')} Portal`;
   const customerId = String(customer?.id ?? '');
   // M4 always needs approval (no switch); M3 defaults to off and can be switched on.
   const requiresApproval = type === 'OPEN_PORTAL' ? 1 : (data?.requiresApproval === true || data?.requiresApproval === 1 ? 1 : 0);
@@ -463,8 +468,8 @@ export async function createPortal(db, customer, data, actor) {
      max_total_units,hold_hours,notify_on_request,signoff${scoped ? ',client_id' : ''})
     VALUES (?1,?2,?3,?4,NULL,'DRAFT',?5,?6,?7,?8,?8,?9,?10,?11,?12,?17,?13,?14,?15,?18,?19,?20,?21${scoped ? ',?16' : ''})`).bind(
     id, customerId, name, type,
-    text(data?.customTitle, 200) || name,
-    text(data?.customDescription, 1000),
+    textMax(data?.customTitle, 200, 'Campaign title', 'customTitle') || name,
+    textMax(data?.customDescription, 1000, 'Campaign description', 'customDescription'),
     actor || customer?.email || 'client', ts,
     requiresApproval, openToken, countries ? JSON.stringify(countries) : null, maxTotal, endsAt, inviteNote, maxUnits,
     scoped ? Number(customer.clientId) : null, type === 'OPEN_PORTAL' ? 1 : 0, maxTotalUnits, holdHours, notifyOnRequest, signoff
@@ -622,11 +627,12 @@ export async function updatePortal(db, customer, portalId, data, actor, env = {}
   await ensureRedemptionSchema(db);
   const current = await ownedPortal(db, customer, portalId);
   const sets = [], binds = [];
-  for (const [key, col, max] of [
-    ['name', 'name', 120], ['customTitle', 'custom_title', 200], ['customDescription', 'custom_description', 1000],
+  for (const [key, col, max, label] of [
+    ['name', 'name', 120, 'Campaign name'], ['customTitle', 'custom_title', 200, 'Campaign title'],
+    ['customDescription', 'custom_description', 1000, 'Campaign description'],
   ]) {
     if (data?.[key] !== undefined) {
-      const v = text(data[key], max);
+      const v = textMax(data[key], max, label, key);
       if (v) { sets.push(`${col}=?`); binds.push(v); }
     }
   }
@@ -689,7 +695,7 @@ export async function updatePortal(db, customer, portalId, data, actor, env = {}
     if (Object.keys(audited).length) await portalAudit(db, customer, current, 'channel.settings', null, audited);
   }
   if (data?.status !== undefined) {
-    const to = normStatus(text(data.status, 20));
+    const to = normStatus(trimmed(data.status));
     if (!PORTAL_STATUSES.includes(to)) throw err('Unknown status', 400);
     await changePortalStatus(db, customer, current, to, actor, env);
   }
@@ -768,7 +774,7 @@ export async function setPortalItems(db, customer, portalId, items, actor) {
   }
   for (const r of rows.results || []) allowed.add(String(r.id));
   const list = items.slice(0, 200).map((it, i) => {
-    const productId = String(it?.productId || it?.id || '').trim().slice(0, 80);
+    const productId = String(it?.productId || it?.id || '').trim();
     if (!productId || !allowed.has(productId)) {
       throw err(`Product ${productId || '(empty)'} is not in the catalogue`, 400);
     }
@@ -811,7 +817,7 @@ function checkPeople(list, existing, dedupe) {
     const name = rawName.trim();
     const email = normEmail(rawEmail);
     if (!name) return problem(line, 'The name is missing', 'invalid');
-    if (name.length > 120) return problem(line, 'The name is longer than 120 characters', 'invalid');
+    if (name.length > 120) return problem(line, tooLongMessage('Name', 120, name.length), 'invalid');
     if (CONTROL_RE.test(name) || CONTROL_RE.test(rawEmail.trim())) return problem(line, 'The line contains control characters', 'invalid');
     if (!email) return problem(line, 'The e-mail is missing', 'invalid');
     if (email.length > 254) return problem(line, 'The e-mail is longer than 254 characters', 'invalid');
@@ -1021,7 +1027,7 @@ export async function replaceInviteEmail(db, customer, portalId, inviteId, newEm
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
   if (normStatus(portal.status) === 'CLOSED') throw err('This channel is closed', 409);
-  const email = normEmail(text(newEmail, 254));
+  const email = normEmail(textMax(newEmail, 254, 'E-mail', 'email'));
   if (CONTROL_RE.test(String(newEmail || '')) || !PERSON_EMAIL_RE.test(email)) throw err('The e-mail is not valid', 400);
   const dup = await db.prepare('SELECT 1 AS n FROM redemption_invites WHERE portal_id = ?1 AND email_norm = ?2 AND id <> ?3')
     .bind(portal.id, email, String(inviteId || '')).first();
@@ -1394,7 +1400,7 @@ export async function submitRedemption(db, env, params) {
   // (The captcha is solved at the code step, which is the only way to get a ticket.) Then the per-portal throttle.
   let ticketInfo = null;
   if (portal.type === 'OPEN_PORTAL') {
-    ticketInfo = await checkTicket(db, env, { portal, email: normEmail(text(contact?.email, 254)), ticket });
+    ticketInfo = await checkTicket(db, env, { portal, email: normEmail(textMax(contact?.email, 254, 'Email', 'email')), ticket });
     let hit;
     try { hit = await throttleHit(db, `portal:${portal.id}`, THROTTLE_LIMITS.portalHour); } catch {
       throw err('Service temporarily unavailable', 503, { code: 'THROTTLE_UNAVAILABLE' }); // fail closed
@@ -1403,20 +1409,20 @@ export async function submitRedemption(db, env, params) {
   }
 
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
-  const name = text(contact?.name, 120);
+  const name = textMax(contact?.name, 120, 'Name', 'name');
   // A personal link always uses the invited address (the field is read-only on the page); an open link takes the typed one.
-  const email = isPersonal ? normEmail(invite.recipient_email) : normEmail(text(contact?.email, 254));
+  const email = isPersonal ? normEmail(invite.recipient_email) : normEmail(textMax(contact?.email, 254, 'Email', 'email'));
   if (!name || !EMAIL_RE.test(email)) throw err('A valid name and email are required', 400);
   const ship = {
-    name: text(shipping?.name, 120) || name,
-    email: isPersonal ? email : (text(shipping?.email, 254) || email),
-    phone: text(shipping?.phone, 40),
-    countryCode: text(shipping?.countryCode, 2).toUpperCase(),
-    state: text(shipping?.state, 80),
-    city: text(shipping?.city, 120),
-    postalCode: text(shipping?.postalCode, 40),
-    address1: text(shipping?.address1, 200),
-    address2: text(shipping?.address2, 200),
+    name: textMax(shipping?.name, 120, 'Delivery name', 'shipping.name') || name,
+    email: isPersonal ? email : (textMax(shipping?.email, 254, 'Delivery email', 'shipping.email') || email),
+    phone: textMax(shipping?.phone, 40, 'Phone', 'shipping.phone'),
+    countryCode: trimmed(shipping?.countryCode).toUpperCase(),
+    state: textMax(shipping?.state, 80, 'State / province', 'shipping.state'),
+    city: textMax(shipping?.city, 120, 'City', 'shipping.city'),
+    postalCode: textMax(shipping?.postalCode, 40, 'Postal code', 'shipping.postalCode'),
+    address1: textMax(shipping?.address1, 200, 'Address line 1', 'shipping.address1'),
+    address2: textMax(shipping?.address2, 200, 'Address line 2', 'shipping.address2'),
   };
   if (!allowedCountries(portal).some((c) => c.code === ship.countryCode)) {
     throw err('Choose a valid delivery country', 400);
@@ -1435,7 +1441,7 @@ export async function submitRedemption(db, env, params) {
   const byProduct = new Map();
   const parsedLines = [];
   for (const [i, l] of lines.entries()) {
-    const productId = String(l?.productId || '').trim().slice(0, 80);
+    const productId = String(l?.productId || '').trim();
     const src = allowedById.get(productId);
     if (!src) throw err(`Line ${i + 1}: product is not available in this portal`, 403);
     // The quantity is validated, not clamped: 0, negative, decimal, text or missing is refused (nothing reserved, link not used up).
@@ -1444,10 +1450,10 @@ export async function submitRedemption(db, env, params) {
     if (qty > 10000) throw err(`Line ${i + 1}: invalid quantity`, 400);
     const colors = arrayOf(parseJson(src.colors_json, []));
     const sizes = arrayOf(parseJson(src.sizes_json, [])).filter((s) => typeof s === 'string');
-    const colorId = text(l?.colorId, 24);
+    const colorId = trimmed(l?.colorId);
     const color = colors.find((c) => String(c?.id || '') === colorId);
     if (colors.length && !color) throw err(`Line ${i + 1}: choose a colour`, 400);
-    const size = text(l?.size, 20) || (sizes[0] || 'OS');
+    const size = trimmed(l?.size) || (sizes[0] || 'OS');
     if (sizes.length && !sizes.includes(size)) throw err(`Line ${i + 1}: invalid size`, 400);
     parsedLines.push({
       n: i + 1, productId, colorIndex: color ? colors.indexOf(color) : null,
@@ -1715,7 +1721,7 @@ async function rejectPendingBatch(db, order, { reviewedBy, actorId, actorKind, n
   const update = rdxBind(db, `UPDATE orders
     SET approval_status = 'REJECTED', fulfilment_status = 'REJECTED', status = 'cancelled',
         reviewed_by = ?2, reviewed_at = ?3, review_note = ?4, status_updated_at = ?3
-    WHERE order_no = ?1 AND approval_status = 'PENDING'`, [orderNo, reviewedBy, ts, text(note, 500)]);
+    WHERE order_no = ?1 AND approval_status = 'PENDING'`, [orderNo, reviewedBy, ts, note]);
   const core = [
     rdxBind(db, `UPDATE redemption_claims SET counts = 0 WHERE order_no = ?1 AND ${PENDING_GUARD}`, [orderNo]),
     auditStatement(db, {
@@ -1747,6 +1753,7 @@ export async function reviewRedemptionOrder(db, orderNo, decision, actor, note =
   await ensureRedemptionSchema(db);
   const role = String(options?.role || 'admin').toLowerCase();
   if (!['client', 'admin'].includes(role)) throw err('This account cannot approve orders', 403);
+  const noteText = textMax(note, 500, 'Note', 'note');
   const order = await db.prepare(`
     SELECT o.*, p.customer_id AS portal_customer
     FROM orders o JOIN redemption_portals p ON p.id = o.portal_id
@@ -1778,7 +1785,7 @@ export async function reviewRedemptionOrder(db, orderNo, decision, actor, note =
       rdxBind(db, `UPDATE orders
         SET approval_status='APPROVED', fulfilment_status='READY_FOR_DISPATCH',
             status='processing', reviewed_by=?2, reviewed_at=?3, review_note=?4, status_updated_at=?3
-        WHERE order_no=?1 AND approval_status='PENDING'`, [order.order_no, reviewedBy, ts, text(note, 500)]),
+        WHERE order_no=?1 AND approval_status='PENDING'`, [order.order_no, reviewedBy, ts, noteText]),
       auditStatement(db, {
         at: ts, actorKind, actorId, clientId, entity: 'redemption_order', entityId: order.order_no, action: 'order.approve',
         before: { approval: 'PENDING' }, after: { approval: 'APPROVED' },
@@ -1789,7 +1796,7 @@ export async function reviewRedemptionOrder(db, orderNo, decision, actor, note =
     return { ok: true, approvalStatus: 'APPROVED', fulfilmentStatus: 'READY_FOR_DISPATCH' };
   }
   if (decision === 'REJECT' || decision === 'CANCEL') {
-    await rejectPendingBatch(db, order, { reviewedBy, actorId, actorKind, note, auditAction: 'order.reject' });
+    await rejectPendingBatch(db, order, { reviewedBy, actorId, actorKind, note: noteText, auditAction: 'order.reject' });
     await runAfterResponse(options.waitUntil, notifyOrder(db, options.env || {}, order.order_no, 'redeem.rejected', ctx));
     return { ok: true, approvalStatus: 'REJECTED', fulfilmentStatus: 'REJECTED' };
   }

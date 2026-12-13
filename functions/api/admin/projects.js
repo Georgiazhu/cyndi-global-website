@@ -185,7 +185,7 @@ async function handlePost({ request, env }) {
   } catch (e) {
     const status = Number(e?.status) || 500;
     if (status >= 500) console.error('admin projects POST:', e?.message);
-    return reply({ error: e?.message || 'Could not save change', code: e?.code || undefined, ...(typeof e?.details?.field === 'string' ? { field: e.details.field.slice(0, 40) } : {}) }, status);
+    return reply({ error: e?.message || 'Could not save change', code: e?.code || undefined, ...(typeof (e?.details?.field ?? e?.field) === 'string' ? { field: String(e.details?.field ?? e.field).slice(0, 40) } : {}) }, status);
   }
 }
 

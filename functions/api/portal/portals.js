@@ -298,6 +298,7 @@ export async function onRequestPost(reqCtx) {
       error: app && (status < 500 || e.code) ? (e.message || 'Could not save change') : 'Could not save change',
       code: app ? (e.code || undefined) : undefined,
       details: app ? (e.details || undefined) : undefined,
+      field: app && e.code === 'TOO_LONG' ? e.field : undefined,
     }, status, s.cors);
   }
   });

@@ -16,6 +16,7 @@ import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 import { logActivity } from './project-activity.js';
 import { loadClientProductsById } from './client-scope.js';
 import { PROJECT_NO_RE, SelectionError, addShowcaseItem } from './selection.js';
+import { tooLongMessage } from './text-limits.js';
 export const REQUEST_NOTE_MAX = 300;
 export const REQUEST_STATUSES = Object.freeze(['pending', 'added', 'dismissed']);
 export const REQUEST_ERRORS = Object.freeze({ ALREADY_REQUESTED: 409, ALREADY_IN_SHOWCASE: 409, REQUEST_NOT_PENDING: 409 });
@@ -54,7 +55,7 @@ export function cleanNote(v) {
   if (v === undefined || v === null) return '';
   if (typeof v !== 'string') throw invalid('note', 'type');
   const s = v.replace(CTRL, '').trim();
-  if (s.length > REQUEST_NOTE_MAX) throw invalid('note', 'too_long');
+  if (s.length > REQUEST_NOTE_MAX) throw invalid('note', 'too_long', tooLongMessage('Note', REQUEST_NOTE_MAX, s.length));
   return s;
 }
 const asDto = (r) => ({

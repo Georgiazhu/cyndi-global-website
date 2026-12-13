@@ -60,6 +60,7 @@ import {
   MOCKUP_TODO_STATUSES, gate2ConditionSql, mockupSyncAuditStatement, mockupSyncStatements, mockupsConsistentSql, planMockupSync,
 } from './mockup-sql.js';
 import { sniffImageType } from './upload-sniff.js';
+import { humanizeField, tooLongMessage } from './text-limits.js';
 
 export { gate2ConditionSql };
 export const MOCKUP_LIMITS = Object.freeze({
@@ -123,7 +124,7 @@ function text(v, field, max, { newline = false, required = false } = {}) {
   if (typeof v !== 'string') throw invalid(field, 'type');
   const s = v.replace(newline ? CTRL_KEEP_NL : CTRL_ALL, '').trim();
   if (required && !s) throw invalid(field, 'required');
-  if (s.length > max) throw invalid(field, 'too_long', `${field} is too long (max ${max})`);
+  if (s.length > max) throw invalid(field, 'too_long', tooLongMessage(humanizeField(field), max, s.length));
   return s;
 }
 const capsOf = (caps) => (caps instanceof Set ? caps : new Set(Array.isArray(caps) ? caps : []));

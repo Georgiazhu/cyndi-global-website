@@ -11,6 +11,7 @@
 // (product, colour, size) twice is summed, and the unit price is the quantity tier of the TOTAL quantity of that product.
 // There is no cap and no "remaining" quantity: the Shortlist has no quantities.
 import { coloursOf, sizesOf, tierUnitPrice } from './selection.js';
+import { tooLongMessage } from './text-limits.js';
 
 export const ORDER_LIMITS = Object.freeze({ LINES: 200, QTY: 100000, NOTE: 300, MAX_UNIT_PRICE: 100000 });
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
@@ -128,8 +129,9 @@ export async function buildOrderLines(db, { projectNo, clientId, items, unitPric
     } else if (size !== '') throw orderError(400, 'INVALID_SIZE', 'This product has no sizes', { productId: e.productId });
     let note = '';
     if (e.note !== undefined && e.note !== null) {
-      if (typeof e.note !== 'string' || e.note.length > ORDER_LIMITS.NOTE * 2) throw orderError(400, 'BAD_ITEMS', 'A note is too long');
-      note = e.note.trim().slice(0, ORDER_LIMITS.NOTE);
+      if (typeof e.note !== 'string') throw orderError(400, 'BAD_ITEMS', 'A note must be text');
+      note = e.note.trim();
+      if (note.length > ORDER_LIMITS.NOTE) throw orderError(400, 'TOO_LONG', tooLongMessage('Line note', ORDER_LIMITS.NOTE, note.length), { field: 'note', max: ORDER_LIMITS.NOTE });
     }
     if (qty === 0) continue; // an empty cell is not part of the order
     const key = JSON.stringify([e.productId, colour ? colour.id : '', size]);

@@ -33,6 +33,7 @@ import { mailSend } from './mailer.js';
 import { ipKey, sha256Hex, throttleHit } from './public-guard.js';
 import { RDX_TABLES_DDL } from './redemption-schema.js';
 import { ensureTenancySchema } from './tenancy-schema.js';
+import { tooLongMessage } from './text-limits.js';
 
 export const INVITE_TTL_MS = 7 * 24 * 3600 * 1000;
 export const SHARED_MAX_DAYS = 730;
@@ -90,7 +91,7 @@ export function normalizeName(raw, label = 'Name') {
   if (raw == null || raw === '') return null;
   if (typeof raw !== 'string') throw new UserError(400, 'INVALID_NAME', `${label} must be text`);
   const v = raw.replace(/[\u0000-\u001f\u007f]/g, ' ').replace(/\s+/g, ' ').trim();
-  if (v.length > 60) throw new UserError(400, 'INVALID_NAME', `${label} is too long (max 60 characters)`);
+  if (v.length > 60) throw new UserError(400, 'INVALID_NAME', tooLongMessage(label, 60, v.length));
   return v || null;
 }
 export function normalizeRole(raw) {

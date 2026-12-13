@@ -4,6 +4,7 @@
 
 import { runOnce } from './ready-once.js';
 import { schemaPresent } from './schema-probe.js';
+import { boundedText } from './text-limits.js';
 const schemaDone = new WeakSet(); // once per isolate, settled result only
 const SCHEMA_KEY = {};
 
@@ -153,9 +154,9 @@ export async function saveProject(db, body, actor) {
   const stages = body.stages && typeof body.stages === 'object' ? body.stages : {};
   const s = (key) => (stages[key] && typeof stages[key] === 'object' ? stages[key] : {});
   const sh = s('showcase'), mu = s('mockup'), or = s('order');
-  const note = (v) => (typeof v === 'string' ? v.slice(0, 500) : '');
+  const note = (v, label) => boundedText(v, 500, label, { field: 'note' });
 
-  const title = typeof body.title === 'string' && body.title.trim() ? body.title.trim().slice(0, 120) : 'My SWAG Program';
+  const title = boundedText(body.title, 120, 'Title', { field: 'title' }) || 'My SWAG Program';
   const status = ['active', 'archived'].includes(body.status) ? body.status : 'active';
   const ts = now();
 
@@ -171,7 +172,7 @@ export async function saveProject(db, body, actor) {
   `).bind(
     customerId, title,
     clampPct(sh.pct), clampPct(mu.pct), clampPct(or.pct),
-    note(sh.note), note(mu.note), note(or.note),
+    note(sh.note, 'Showcase note'), note(mu.note, 'Mockup note'), note(or.note, 'Order note'),
     status, ts, actor || 'admin'
   ).run();
 

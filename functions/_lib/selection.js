@@ -116,6 +116,7 @@ import { logActivity } from './project-activity.js';
 import { loadClientProductsById } from './client-scope.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { gate2ConditionSql, mockupSyncAuditStatement, mockupSyncStatements, mockupsConsistentSql, planMockupSync } from './mockup-sql.js';
+import { humanizeField, tooLongMessage } from './text-limits.js';
 
 // Gate 2 (D34) predicate for "UPDATE ... WHERE" / guardStmt of the mockup code; same text as mockup-sql.js (no import cycle).
 export { gate2ConditionSql };
@@ -208,7 +209,7 @@ function lineText(v, field, max, { allowNewline = false, optional = true } = {})
   }
   if (typeof v !== 'string') throw invalid(field, 'type');
   const s = v.replace(allowNewline ? CTRL_KEEP_NL : CTRL_ALL, '').trim();
-  if (s.length > max) throw invalid(field, 'too_long', `${field} is too long (max ${max})`);
+  if (s.length > max) throw invalid(field, 'too_long', tooLongMessage(humanizeField(field), max, s.length));
   return s;
 }
 function actorOf(actor, kinds = ['client_user', 'cyndi_admin', 'system']) {

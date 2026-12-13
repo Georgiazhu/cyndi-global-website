@@ -8,6 +8,7 @@ import {
   hashPassword,
   sessionCookie,
 } from '../_lib/customer-auth.js';
+import { tooLongMessage } from '../_lib/text-limits.js';
 
 // POST /api/register —— 商城自助注册。新账号不属于任何客户公司，也没有公司成员记录：公开注册永远不授予任何客户层能力
 // （它只是商城账号；Portal / Showcase 的数据接口对它一律 403 NO_MEMBERSHIP）。按地址限流。
@@ -23,7 +24,8 @@ export async function onRequestPost({ request, env }) {
 
   const email = String(body.email || '').trim().toLowerCase();
   const password = typeof body.password === 'string' ? body.password : '';
-  const displayName = String(body.displayName || '').trim().slice(0, 60) || null;
+  const displayName = String(body.displayName || '').trim() || null;
+  if (displayName && displayName.length > 60) return json({ error: tooLongMessage('Name', 60, displayName.length), code: 'TOO_LONG', field: 'displayName' }, 400, cors);
 
   if (!email || email.length > 254 || !EMAIL_RE.test(email)) return json({ error: 'A valid email is required' }, 400, cors);
   if (password.length < 8) return json({ error: 'Password must be at least 8 characters' }, 400, cors);

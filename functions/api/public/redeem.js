@@ -39,6 +39,7 @@ function errorReply(e, label) {
     error: expose ? (e.message || 'Request failed') : 'Could not complete the request',
     code: app ? (e.code || undefined) : undefined,
     shortages: app ? (e.shortages || undefined) : undefined,
+    field: app && e.code === 'TOO_LONG' ? e.field : undefined,
   }, status, extra);
 }
 

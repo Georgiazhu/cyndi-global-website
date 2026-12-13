@@ -25,7 +25,8 @@ test('the table of the rules: product on the Shortlist, colour and size of the p
   for (const qty of [-1, 1.5, '2', ORDER_LIMITS.QTY + 1]) await fails(w.build([{ productId: 'p3', qty }]), 'BAD_QUANTITY');
   await fails(w.build([{ productId: 'p3', qty: 0 }]), 'BAD_QUANTITY');
   await fails(w.build([{ productId: 'p3', qty: 60000 }, { productId: 'p3', qty: 60000 }]), 'BAD_QUANTITY');
-  await fails(w.build([{ productId: 'p3', qty: 1, note: 'n'.repeat(601) }]), 'BAD_ITEMS');
+  await fails(w.build([{ productId: 'p3', qty: 1, note: 'n'.repeat(ORDER_LIMITS.NOTE + 1) }]), 'TOO_LONG');
+  assert.equal((await w.build([{ productId: 'p3', qty: 1, note: 'n'.repeat(ORDER_LIMITS.NOTE) }])).snapshot[0].note.length, ORDER_LIMITS.NOTE);
   const out = await w.build([
     { productId: 'p5', colorId: 'red', qty: 2 }, { productId: 'p5', colorId: 'blu', qty: 0 }, { productId: 'p5', colorId: 'red', qty: 3, note: 'chest logo' },
     { productId: 'p3', qty: 4, colorId: null, size: null },

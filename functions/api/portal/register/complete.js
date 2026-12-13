@@ -14,6 +14,7 @@ import {
 } from '../../../_lib/customer-auth.js';
 import { ensurePortalSchema, getProjectForCustomer } from '../../../_lib/portal.js';
 import { readRegistrationToken } from '../../../_lib/portal-registration.js';
+import { tooLongMessage } from '../../../_lib/text-limits.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Origin' };
 const PW_RE_UPPER = /[A-Z]/;
@@ -32,7 +33,7 @@ async function readBody(request) {
 
 function displayNameFromEmail(email, raw) {
   if (typeof raw === 'string' && raw.trim()) {
-    const v = raw.trim().slice(0, 60);
+    const v = raw.trim();
     if (/^[\p{L}\p{N} ._'-]+$/u.test(v)) return v;
   }
   const local = email.split('@')[0] || 'Customer';
@@ -72,6 +73,9 @@ export async function onRequestPost({ request, env }) {
     return jsonWithCookies({ error: 'Password must include a number' }, 400, headers);
   }
 
+  if (typeof body.displayName === 'string' && body.displayName.trim().length > 60) {
+    return jsonWithCookies({ error: tooLongMessage('Name', 60, body.displayName.trim().length), code: 'TOO_LONG', field: 'displayName' }, 400, headers);
+  }
   await ensurePortalSchema(env.DB);
   const record = await env.DB.prepare('SELECT * FROM portal_registrations WHERE id = ?1')
     .bind(claims.recordId).first();

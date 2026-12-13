@@ -37,7 +37,7 @@ export async function onRequestPost({ request, env }) {
     console.log(`admin portal-projects: save customer ${body.customerId} by ${admin.username}`);
     return reply({ ok: true, project });
   } catch (e) {
-    if (/Invalid|not found/i.test(e?.message || '')) return reply({ error: e.message }, 400);
+    if (/Invalid|not found/i.test(e?.message || '') || e?.code === 'TOO_LONG') return reply({ error: e.message, field: e.field }, 400);
     console.error('admin portal-projects: save', e?.message);
     return reply({ error: 'Could not save project' }, 500);
   }

@@ -25,6 +25,7 @@ import { clientIdOfMember, hasPrice, loadClientCatalog, priceOnly } from './clie
 import {
   CHANNELS, ensureOrderChannelSchema, normalizeChannel, channelLabel, orderKind,
 } from './order-channels.js';
+import { boundedText, tooLongMessage } from './text-limits.js';
 
 // Per-binding cache: previews and tests use several D1 bindings in one isolate.
 const schemaDone = new WeakSet();
@@ -102,6 +103,10 @@ function parseJson(raw, fallback) {
 }
 function arrayOf(value) { return Array.isArray(value) ? value : []; }
 function text(value, max = 500) { return typeof value === 'string' ? value.trim().slice(0, max) : ''; }
+// Text an admin typed: refused (400, field and limit named) when longer than its limit; never cut.
+const textMax = (value, max, label, field) => boundedText(value, max, label, {
+  field, make: (l, m, n, f) => Object.assign(new Error(tooLongMessage(l, m, n)), { status: 400, code: 'TOO_LONG', field: f || l, max: m }),
+});
 function int(value, fallback = 0) {
   const n = Number.parseInt(value, 10);
   return Number.isFinite(n) ? n : fallback;
@@ -154,7 +159,7 @@ function priceLine(catalogue, sku, qty, setupFee = 0, printFee = 0, decoration =
   const setup = Math.max(0, Number(setupFee) || 0);
   const print = Math.max(0, Number(printFee) || 0);
   const lineTotal = round2(qty * unitPrice + setup + qty * print);
-  return { unitPrice, setupFee: round2(setup), printFee: round2(print), decoration: text(decoration, 40), lineTotal };
+  return { unitPrice, setupFee: round2(setup), printFee: round2(print), decoration: textMax(decoration, 40, 'Decoration', 'decoration'), lineTotal };
 }
 
 /**
@@ -489,7 +494,7 @@ export async function mutateDashboard(db, user, body, scope = null) {
     // shortlist_json is not written any more. The stage column follows the phase (syncLegacyStage).
     case 'addShortlist': {
       const ids = (Array.isArray(body?.productIds) ? body.productIds : [body?.productId])
-        .map((x) => text(x, 80)).filter(Boolean);
+        .map((x) => (typeof x === 'string' ? x.trim() : '')).filter(Boolean);
       if (!ids.length) throw Object.assign(new Error('Choose a product first'), { status: 400 });
       const clientId = scope ? Number(scope.clientId) : (row.client_id == null ? null : Number(row.client_id));
       if (clientId == null) throw Object.assign(new Error('This project is not assigned to a company yet'), { status: 409, code: 'PROJECT_NO_CLIENT' });
@@ -859,9 +864,9 @@ export async function adminCreateProject(db, customer, data, adminName, actorId 
     throw Object.assign(new Error('This account has no company yet; add it to a company before creating a project'), { status: 409, code: 'PROJECT_NO_CLIENT' });
   }
   const fields = {
-    title: text(data?.title, 160) || 'New SWAG Project',
-    brief: text(data?.brief, 600),
-    deliveryCity: text(data?.deliveryCity ?? data?.delivery_city, 120),
+    title: textMax(data?.title, 160, 'Title', 'title') || 'New SWAG Project',
+    brief: textMax(data?.brief, 2000, 'Brief', 'brief'),
+    deliveryCity: textMax(data?.deliveryCity ?? data?.delivery_city, 120, 'Delivery city', 'deliveryCity'),
   };
   for (const k of ['categories', 'qtyEstimate', 'neededBy', 'budgetNote']) if (data && data[k] !== undefined && data[k] !== '') fields[k] = data[k];
   const out = await createProject(db, {
@@ -873,9 +878,9 @@ export async function adminCreateProject(db, customer, data, adminName, actorId 
 
 export async function adminUpdateProject(db, projectNo, data, adminName) {
   await ensureDashboardSchema(db);
-  const title = text(data?.title, 160);
-  const brief = text(data?.brief, 600);
-  const deliveryCity = text(data?.deliveryCity ?? data?.delivery_city, 120);
+  const title = textMax(data?.title, 160, 'Title', 'title');
+  const brief = textMax(data?.brief, 2000, 'Brief', 'brief');
+  const deliveryCity = textMax(data?.deliveryCity ?? data?.delivery_city, 120, 'Delivery city', 'deliveryCity');
   if (!title && !brief && !deliveryCity) return { ok: true };
   const sets = [], binds = [];
   if (title) { sets.push('title=?'); binds.push(title); }
@@ -932,7 +937,7 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opt
     items[i] = [
       items[i][0], items[i][1], items[i][2], qty, String(items[i][4] || ''),
       unitPrice, round2(qty * unitPrice + setup + qty * print),
-      round2(setup), round2(print), String(text(update?.decoration || items[i][9], 40)),
+      round2(setup), round2(print), String(textMax(update?.decoration || items[i][9], 40, 'Decoration', 'decoration')),
     ];
   }
   const total = orderTotal(items);

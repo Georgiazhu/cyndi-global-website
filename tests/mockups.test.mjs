@@ -376,7 +376,14 @@ test('D35 re-confirm: a product that left becomes void (file, comment, approval 
   const ids = mockupIds(w);
   await designAndApprove(w, ids.p1); await designAndApprove(w, ids.p3);
   await submitDesign(w, ids.p5, { n: 3 });                      // submitted, not approved
-  await addComment(w.db, { ...asDesignerA(), mockupId: ids.p5, body: 'looks good' });
+  // comment limit: 2000 characters are accepted, 2001 are refused with a message naming the field and the limit; nothing is written
+  const commentsNow = () => rows(w.sqlite, 'SELECT id FROM mockup_comments').length;
+  const nBefore = commentsNow();
+  await assert.rejects(addComment(w.db, { ...asDesignerA(), mockupId: ids.p5, body: 'c'.repeat(MOCKUP_LIMITS.COMMENT + 1) }),
+    (e) => e.code === 'INVALID_INPUT' && e.message === `Body: at most ${MOCKUP_LIMITS.COMMENT} characters (you entered ${MOCKUP_LIMITS.COMMENT + 1}).`);
+  assert.equal(commentsNow(), nBefore);
+  await addComment(w.db, { ...asDesignerA(), mockupId: ids.p5, body: 'c'.repeat(MOCKUP_LIMITS.COMMENT) });
+  assert.equal(commentsNow(), nBefore + 1);
   const p5before = mockupRow(w, ids.p5);
   await reopen(w);
   await removeLine(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, actor: ADMIN_A, lineNo: 3 });   // p5 is gone from the selection
