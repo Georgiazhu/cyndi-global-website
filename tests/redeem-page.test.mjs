@@ -374,7 +374,7 @@ test('public link: the per-order limit is enforced on the page and no stock numb
   assert.equal(page.q('[data-avail]'), null, 'no availability marker in Public link mode');
   assert.doesNotMatch(drawn, /available|out of stock|sold out|in stock|\bleft\b/i);
   assert.equal(page.q('[data-role="all-out"]'), null);
-  assert.equal(page.q('[data-size="0-0"]').children.length, 3, 'every size is selectable');
+  assert.equal(page.get('productList').querySelectorAll('[data-pill]').length, 3, 'every size is a pill');
   page.q('[data-size="0-0"]').value = 'S'; fire(page.q('[data-size="0-0"]'), 'change');
   page.q('[data-qty="0-0"]').value = '4'; fire(page.q('[data-qty="0-0"]'), 'input'); fire(page.q('[data-qty="0-0"]'), 'change');
   const second = page.q('[data-add="0"]');
@@ -604,4 +604,127 @@ test('source guards: no innerHTML or inline handlers, no money or stock fields, 
   assert.match(code, /const T=\{/);
   assert.match(html, /<meta name="viewport"/);
   assert.match(html, /<title>Your gift \| Cyndi Global<\/title>/);
+});
+// ---------------- product detail card and colour legend ----------------
+const RICH = {
+  ...PRODUCT, image: '/img/hood.jpg', gallery: ['/img/hood-2.jpg', 'javascript:alert(1)'], description: `Soft fleece ${EVIL}\nSecond line`,
+  features: ['Kangaroo pocket', 'Brushed inside'], materials: '80% cotton', sizeChart: 'https://example.test/size.png',
+  colors: [{ id: 'blk', name: 'Black', hex: '#000000', image: '' }, { id: 'wht', name: 'Off white', hex: '#FAFAFA', image: '/img/hood-white.jpg' }, { id: 'red', name: 'Red', hex: '#c00', image: '' }],
+  sizes: ['S', 'M'],
+  variants: ['blk', 'wht', 'red'].flatMap((c) => ['S', 'M'].map((size) => ({ colorId: c, colorName: c, size }))),
+};
+const richPage = (extra = {}, search = TOKEN) => makePage({ search, responses: [{ status: 200, body: { ...PERSONAL, products: [RICH], ...extra } }] });
+test('colour legend: round swatches always shown (no dropdown), names as label and title, selected ring, colour image swaps the product picture', async () => {
+  const page = richPage();
+  await flush();
+  const sw = page.get('productList').querySelectorAll('[data-sw]');
+  assert.equal(sw.length, 3, 'every colour is a swatch');
+  assert.deepEqual(sw.map((b) => b.getAttribute('title')), ['Black', 'Off white', 'Red']);
+  assert.deepEqual(sw.map((b) => b.getAttribute('aria-label')), ['Black', 'Off white', 'Red']);
+  assert.equal(page.get('productList').querySelectorAll('select').length, 0, 'no dropdown for colour or size');
+  assert.deepEqual(sw.map((b) => b.getAttribute('aria-checked')), ['true', 'false', 'false']);
+  assert.equal(text(page.q('[data-cname="0-0"]')), 'Black');
+  assert.ok(sw[1].querySelector('img'), 'a colour with its own picture shows a thumbnail');
+  assert.equal(sw[0].style.background, '#000000');
+  assert.match(sw[2].style.background, /#c00/);
+  click(sw[1]);
+  assert.deepEqual(page.get('productList').querySelectorAll('[data-sw]').map((b) => b.getAttribute('aria-checked')), ['false', 'true', 'false']);
+  assert.equal(text(page.q('[data-cname="0-0"]')), 'Off white');
+  assert.equal(page.q('[data-color="0-0"]').value, 'wht');
+  assert.equal(page.q('.phead img').getAttribute('src'), '/img/hood-white.jpg');
+  click(page.q('[data-sw="0-0:red"]'));
+  assert.equal(page.q('.phead img').getAttribute('src'), '/img/hood.jpg', 'a colour without a picture shows the product picture');
+  const pills = page.get('productList').querySelectorAll('[data-pill]');
+  assert.deepEqual(pills.map((b) => text(b)), ['S', 'M']);
+  click(pills[1]);
+  assert.equal(page.q('[data-size="0-0"]').value, 'M');
+  assert.equal(page.q('[data-pill="0-0:M"]').getAttribute('aria-checked'), 'true');
+});
+test('colour legend: two lines of one product keep their own colour and size', async () => {
+  const page = richPage();
+  await flush();
+  click(page.q('[data-sw="0-0:red"]'));
+  click(page.q('[data-add="0"]'));
+  assert.equal(page.get('productList').querySelectorAll('[data-sw]').length, 6);
+  click(page.q('[data-sw="0-1:wht"]')); click(page.q('[data-pill="0-1:M"]'));
+  assert.equal(page.q('[data-color="0-0"]').value, 'red');
+  assert.equal(page.q('[data-color="0-1"]').value, 'wht');
+  assert.equal(page.q('[data-size="0-1"]').value, 'M');
+});
+test('detail card: opens from the product, shows only existing fields as text, closes with Esc / Close / backdrop, returns focus', async () => {
+  const page = richPage();
+  await flush();
+  const opener = page.q('[data-detail="0"]');
+  assert.equal(page.q('[data-dialog]'), null);
+  click(opener);
+  const dlg = page.q('[data-dialog="0"]');
+  assert.ok(dlg);
+  assert.equal(dlg.getAttribute('role'), 'dialog');
+  assert.equal(dlg.getAttribute('aria-modal'), 'true');
+  assert.equal(page.doc.activeElement, page.q('[data-dclose]'), 'focus moves into the card');
+  const shown = text(dlg);
+  assert.match(shown, /Soft fleece <img src=x onerror=alert\(1\)> Second line/, 'description is text');
+  assert.equal(allNodes(dlg).filter((n) => 'onerror' in n.attrs).length, 0);
+  assert.match(shown, /Kangaroo pocket/); assert.match(shown, /Brushed inside/); assert.match(shown, /80% cotton/); assert.match(shown, /Size guide/);
+  assert.equal(page.q('[data-dmain]').getAttribute('src'), '/img/hood.jpg');
+  const srcs = allNodes(dlg).filter((n) => n.tag === 'img').map((n) => n.getAttribute('src'));
+  assert.ok(!srcs.some((u) => /javascript:/i.test(u || '')), 'an unsafe picture address never reaches the page');
+  assert.ok(srcs.includes('/img/hood-2.jpg'));
+  assert.doesNotMatch(shown, /\$|price|cost|stock|available/i);
+  click(page.q('[data-dialog="0"] [data-thumb="1"]'));
+  assert.equal(page.q('[data-dmain]').getAttribute('src'), '/img/hood-2.jpg');
+  fire(dlg, 'keydown', { key: 'Escape' });
+  assert.equal(page.q('[data-dialog]'), null);
+  assert.equal(page.doc.activeElement, opener, 'focus returns to the product');
+  click(opener); click(page.q('[data-dclose]'));
+  assert.equal(page.q('[data-dialog]'), null);
+  click(opener); click(page.q('[data-ddone]'));
+  assert.equal(page.q('[data-dialog]'), null);
+  click(opener); fire(page.q('[data-dialog-bg]'), 'click');
+  assert.equal(page.q('[data-dialog]'), null, 'a click on the backdrop closes');
+});
+test('detail card: Tab stays inside; the choices and quantity use the campaign limits and update the page', async () => {
+  const page = richPage();
+  await flush();
+  click(page.q('[data-detail="0"]'));
+  const dlg = page.q('[data-dialog="0"]');
+  const closeBtn = page.q('[data-dclose]'), done = page.q('[data-ddone]');
+  done.focus();
+  fire(dlg, 'keydown', { key: 'Tab' });
+  assert.equal(page.doc.activeElement, closeBtn, 'Tab from the last control wraps to the first');
+  fire(dlg, 'keydown', { key: 'Tab', shiftKey: true });
+  assert.equal(page.doc.activeElement, done, 'Shift+Tab from the first wraps to the last');
+  click(page.q('[data-dialog="0"] [data-sw="d0:wht"]'));
+  assert.equal(page.q('[data-color="0-0"]').value, 'wht', 'the line behind the card follows');
+  assert.equal(page.q('[data-dmain]').getAttribute('src'), '/img/hood-white.jpg', 'the colour picture shows in the card');
+  assert.equal(text(page.q('[data-dcname="0"]')), 'Off white');
+  click(page.q('[data-dialog="0"] [data-pill="d0:M"]'));
+  const q = page.q('[data-dqty="0"]');
+  q.value = '9'; fire(q, 'change');
+  assert.equal(q.value, '3', 'held at the smaller of the product maximum (4) and the per-person limit (3)');
+  assert.equal(page.q('[data-qty="0-0"]').value, '3');
+  assert.equal(page.get('summaryText').textContent, '3 items selected');
+});
+test('detail card: a product with no description, features, gallery or colours shows only what exists', async () => {
+  const bare = { id: 'p9', sku: 'X-1', name: 'Plain cap', image: '', maxQty: null, colors: [], sizes: [], variants: [{ colorId: '', colorName: '', size: 'OS' }], gallery: [], description: '', features: [], materials: '', sizeChart: '' };
+  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, products: [bare] } }] });
+  await flush();
+  assert.equal(page.get('productList').querySelectorAll('[data-sw]').length, 0, 'no swatches without colours');
+  click(page.q('[data-detail="0"]'));
+  const dlg = page.q('[data-dialog="0"]');
+  assert.equal(dlg.querySelectorAll('[data-sec]').length, 0);
+  assert.equal(page.q('[data-dmain]'), null);
+  assert.equal(text(page.q('[data-dialog] h2')), 'Plain cap');
+  assert.equal(allNodes(dlg).filter((n) => n.tag === 'img').length, 0);
+  assert.equal(dlg.querySelectorAll('[data-pill]').length, 1, 'OS');
+});
+test('detail card and swatches also work on a public link', async () => {
+  const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, products: [RICH] } }] });
+  await flush();
+  assert.equal(page.get('productList').querySelectorAll('[data-sw]').length, 3);
+  click(page.q('[data-detail="0"]'));
+  assert.ok(page.q('[data-dialog="0"]'));
+});
+test('the page script never writes server values with innerHTML', () => {
+  assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
 });

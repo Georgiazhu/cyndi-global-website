@@ -1063,24 +1063,33 @@ export async function getInviteTokens(db, customer, portalId) {
 
 async function portalItems(db, portalId) {
   // Hidden products are never offered. A database that has no `hidden` column yet has nothing hidden.
-  const sql = (hiddenFilter) => `
-    SELECT p.id, p.sku, p.name, p.image, p.colors_json, p.sizes_json,
+  // The customer-facing detail columns are optional: an older database without them still lists the products.
+  const sql = (extra, hiddenFilter) => `
+    SELECT p.id, p.sku, p.name, p.image, p.colors_json, p.sizes_json${extra},
            i.max_qty_per_order, i.sort_order
     FROM redemption_portal_items i JOIN showcase_products p ON p.id = i.product_id
     WHERE i.portal_id = ?1${hiddenFilter} ORDER BY i.sort_order ASC`;
-  let res;
-  try {
-    res = await db.prepare(sql(' AND COALESCE(p.hidden, 0) = 0')).bind(portalId).all();
-  } catch (e) {
-    if (!/no such column/i.test(e?.message || '')) throw e;
-    res = await db.prepare(sql('')).bind(portalId).all();
+  const DETAIL = ', p.description, p.features_json, p.materials, p.gallery_json, p.size_chart';
+  for (const [extra, hidden] of [[DETAIL, ' AND COALESCE(p.hidden, 0) = 0'], [DETAIL, ''], ['', ' AND COALESCE(p.hidden, 0) = 0'], ['', '']]) {
+    try {
+      return (await db.prepare(sql(extra, hidden)).bind(portalId).all()).results || [];
+    } catch (e) {
+      if (!/no such column/i.test(e?.message || '')) throw e;
+    }
   }
-  return res.results || [];
+  return [];
 }
 
 
 // The recipient page (personal and open links) gets no stock information at all: every variant is listed as selectable and the
 // server decides at submit.
+// Only what a recipient may see about a product. Every value is cut to size and every URL must be http(s) or a same-origin path.
+const safeUrl = (u) => {
+  const v = typeof u === 'string' ? u.trim() : '';
+  return v.length <= 1000 && (/^https?:\/\/[^\s]+$/i.test(v) || /^\/(?!\/)[^\s]*$/.test(v)) ? v : '';
+};
+const cutText = (v, max) => (typeof v === 'string' ? v.replace(/\r\n?/g, '\n').trim().slice(0, max) : '');
+const safeHex = (v) => (typeof v === 'string' && /^#[0-9a-f]{3,8}$/i.test(v.trim()) ? v.trim() : '');
 function publicProduct(r) {
   const colors = arrayOf(parseJson(r.colors_json, []));
   const sizes = arrayOf(parseJson(r.sizes_json, [])).filter((s) => typeof s === 'string');
@@ -1089,13 +1098,18 @@ function publicProduct(r) {
   for (const c of colors.length ? colors : [null]) {
     const colorId = c && typeof c.id === 'string' ? c.id : '';
     for (const size of sizes.length ? sizes : ['']) {
-      variants.push({ colorId, colorName: c?.name || '', colorHex: c?.hex || '', size: size || 'OS' });
+      variants.push({ colorId, colorName: c?.name || '', colorHex: safeHex(c?.hex), size: size || 'OS' });
     }
   }
   return {
     id: String(r.id), sku: r.sku || String(r.id), name: r.name || 'Product',
-    image: r.image || '',
-    colors: colors.filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id || ''), name: c.name || '', hex: c.hex || '' })),
+    image: safeUrl(r.image),
+    gallery: arrayOf(parseJson(r.gallery_json, [])).map(safeUrl).filter(Boolean).slice(0, 8),
+    description: cutText(r.description, 2000),
+    features: arrayOf(parseJson(r.features_json, [])).map((f) => cutText(f, 200)).filter(Boolean).slice(0, 12),
+    materials: cutText(r.materials, 300),
+    sizeChart: safeUrl(r.size_chart),
+    colors: colors.filter((c) => c && typeof c === 'object').map((c) => ({ id: String(c.id || ''), name: cutText(c.name, 60), hex: safeHex(c.hex), image: safeUrl(c.image) })),
     sizes, variants, maxQty,
   };
 }
