@@ -121,3 +121,9 @@ header{height:67px}.logo img{width:clamp(115px,36vw,160px)}.login{font-size:13px
  .tiles>video{position:absolute;inset:0 0 auto;z-index:1;display:block;max-height:none;width:100%;height:auto;aspect-ratio:1868/384;object-fit:fill;pointer-events:none;background:var(--paper)}
 }
 .tiles .pic video{max-height:none;background:var(--paper)}
+
+.tiles .networks{grid-template-columns:repeat(8,minmax(0,1fr));column-gap:0}
+.networks span{width:min(10cqi,40px)}
+.networks .facebook{background:#0866ff}
+.networks .youtube{background:#f00}
+.youtube img{width:73%}
