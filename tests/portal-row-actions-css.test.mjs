@@ -1,0 +1,55 @@
+// Regression: inline row action buttons (.pl-acts) must never be white text on a transparent background.
+// Run: node --test tests/portal-row-actions-css.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+const dir = new URL('../product-showcase/public/portal/dashboard/', import.meta.url);
+const css = readFileSync(new URL('tabs.css', dir), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+const js = readFileSync(new URL('personal-links-tab.js', dir), 'utf8');
+const html = readFileSync(new URL('index.html', dir), 'utf8');
+const all = [...css.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ sels: m[1].split(',').map((x) => x.trim()), body: m[2] }));
+const decl = (sel, prop, pseudo) => {
+  let v = null;
+  for (const r of all) if (r.sels.includes(sel)) { const m = r.body.match(new RegExp('(?:^|;)\\s*' + prop + ':\\s*([^;]+)')); if (m) v = m[1].trim(); }
+  return v;
+};
+const white = (c) => /^(#fff|#ffffff|white)$/i.test(c || '');
+const clear = (c) => c == null || /^(none|transparent)$/i.test(c);
+test('transparent inline row actions never keep white text', () => {
+  for (const [sel, hov] of [['#plRoot .pl-acts .btn.small', 0], ['#plRoot .pl-acts .btn.pl-approve', 0], ['#plRoot .pl-acts .btn.pl-revoke', 0], ['#plRoot .pl-acts .btn.small:hover', 1]]) {
+    const bg = decl(sel, 'background');
+    const col = decl(sel, 'color');
+    if (!hov) assert.ok(!(clear(bg) && white(col)), sel);
+  }
+  const base = '#plRoot .pl-acts .btn.small';
+  assert.ok(clear(decl(base, 'background')), 'row actions are text buttons');
+  assert.ok(decl(base, 'color') && !white(decl(base, 'color')), 'base colour set and not white');
+  assert.ok(!white(decl(base + ':hover', 'color')), 'hover text not white');
+  assert.ok(decl(base + ':focus-visible', 'outline'), 'focus ring');
+  assert.ok(decl(base + ':disabled', 'color'), 'disabled colour');
+  assert.ok(!white(decl('#plRoot .pl-acts .btn.pl-approve', 'color')));
+  assert.ok(Number(decl('#plRoot .pl-acts .btn.pl-approve', 'font-weight')) >= 600);
+  assert.equal(decl('#plRoot .pl-acts .btn.pl-revoke', 'color'), '#A15C5C');
+});
+test('public link row actions keep a filled or bordered background', () => {
+  for (const r of all) for (const s of r.sels) if (/pu-(approve|reject|acts)/.test(s)) assert.ok(!(clear((r.body.match(/background:\s*([^;]+)/) || [])[1]) && /background/.test(r.body)), s);
+});
+test('Approve is rendered for an Action needed row with canApprove', () => {
+  assert.match(js, /i\.word === 'Action needed' && canApprove\(\) && i\.order/);
+  assert.match(js, /btn\('Approve', 'small pl-approve'/);
+});
+test('tabs.css cache-buster is bumped', () => {
+  assert.match(html, /tabs\.css\?v=20270109a/);
+});
+test('action containers wrap and cannot escape the table or card', () => {
+  for (const sel of ['#plRoot .pl-acts', '#puRoot .pu-acts']) {
+    assert.equal(decl(sel, 'flex-wrap'), 'wrap', sel);
+    assert.equal(decl(sel, 'display'), 'flex', sel);
+    assert.notEqual(decl(sel, 'white-space'), 'nowrap', sel);
+    assert.ok(!/nowrap/.test(decl(sel, 'flex-wrap') || ''), sel);
+    assert.equal(decl(sel, 'max-width'), '100%', sel);
+    assert.equal(decl(sel, 'min-width'), '0', sel);
+  }
+  for (const sel of ['#plRoot .pl-table td', '#puRoot .pu-table td', '#shipRoot .ship-table td']) assert.equal(decl(sel, 'min-width'), '0', sel);
+  for (const sel of ['#plRoot .section .body.tight', '#puRoot .section .body.tight', '#shipRoot .section .body.tight']) assert.equal(decl(sel, 'overflow-x'), 'auto', sel);
+});

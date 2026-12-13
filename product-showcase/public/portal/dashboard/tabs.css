@@ -955,7 +955,14 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #plRoot .pl-fchip-amber.on{background:var(--amber-tx);border-color:var(--amber-tx);color:#fff}
 #plRoot .pl-fchip:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #plRoot .pl-acts .btn.small{background:none;border-color:transparent;padding:2px 6px}
+#plRoot .pl-acts .btn.small{color:#111418;box-shadow:none;transform:none}
+#plRoot .pl-acts .btn.small:hover{background:#F6F7F9;color:#111418;box-shadow:none;transform:none;text-decoration:underline}
+#plRoot .pl-acts .btn.small:focus-visible{outline:2px solid #111418;outline-offset:2px}
+#plRoot .pl-acts .btn.pl-approve{color:#1E7B34;font-weight:700}
+#plRoot .pl-acts .btn.pl-approve:hover{background:#EAF6EC;color:#1E7B34}
 #plRoot .pl-acts .btn.pl-revoke{color:#A15C5C}
+#plRoot .pl-acts .btn.pl-revoke:hover{background:#FBF1F1;color:#8A3F3F}
+#plRoot .pl-acts .btn.small:disabled{background:none;color:#9CA3AF;text-decoration:none;cursor:not-allowed}
 #plRoot .pl-pager{justify-content:space-between}
 /* Ordered items: the Shipped number opens the shipped orders of that row */
 .oi-table .oi-ship{background:none;border:0;padding:2px 4px;font:inherit;font-weight:600;color:var(--blue,#1d4ed8);cursor:pointer;font-variant-numeric:tabular-nums}
@@ -966,3 +973,10 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 .oi-sub-table .tb-num{text-align:right}
 .oi-links{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .oi-links .oi-export{margin-top:0}
+/* Row actions stay inside the table and its card: wrap between buttons, never inside a label; the card scrolls instead of clipping */
+#plRoot .pl-acts,#puRoot .pu-acts{display:flex;flex-wrap:wrap;gap:4px 6px;min-width:0;max-width:100%;white-space:normal}
+#plRoot .pl-acts .btn,#puRoot .pu-acts .btn{white-space:nowrap;max-width:100%}
+#plRoot .pl-table td,#puRoot .pu-table td,#shipRoot .ship-table td{min-width:0;vertical-align:top;overflow-wrap:anywhere}
+#plRoot .pl-table td:last-child,#puRoot .pu-table td:last-child{min-width:150px}
+#plRoot .section .body.tight,#puRoot .section .body.tight,#shipRoot .section .body.tight{overflow-x:auto}
+@media(max-width:700px){#plRoot .pl-table td:last-child,#puRoot .pu-table td:last-child{min-width:0}}
