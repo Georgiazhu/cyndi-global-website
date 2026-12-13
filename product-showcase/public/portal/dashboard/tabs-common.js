@@ -149,7 +149,9 @@
   var mePromise = null;
   function getMe() {
     if (!mePromise) {
-      mePromise = request('GET', '/api/client/me').then(function (r) {
+      // The page's access script already asked once (window.CyndiMeRaw); read its answer instead of a third request.
+      var shared = !preview && global.CyndiMeRaw && typeof global.CyndiMeRaw.then === 'function' ? global.CyndiMeRaw.then(function (x) { return result(x.status, x.status >= 200 && x.status < 300, x.data); }, function () { return result(0, false, null); }) : null;
+      mePromise = (shared || request('GET', '/api/client/me')).then(function (r) {
         if (r.kind === 'ok' && r.data && Array.isArray(r.data.capabilities)) {
           return { status: 'ok', caps: new Set(r.data.capabilities.map(String)), me: r.data };
         }

@@ -168,7 +168,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270107a" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270108a" />
 </head>
 <body>
 
@@ -261,7 +261,7 @@ tr:last-child td{border-bottom:0}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="/portal/portal-next.js?v=20270107a"></script>
+<script src="/portal/portal-next.js?v=20270108a"></script>
 <script>
 // Preview data is only used when the page is opened outside the portal (file:// or API unavailable).
 // Inside the portal every section below comes from GET /api/portal/dashboard/ (real D1 rows).
@@ -313,7 +313,12 @@ function apply(d){
   live=!!d.user;
   if(pendingOrder&&projects.some(x=>x.id===pendingOrder))openOrderForm(pendingOrder);
 }
+// The dashboard payload (35 KB, many D1 reads) is only needed by the order, requisition and stock screens. A project page
+// (?project=) does not fetch it on load; it is fetched the first time such a screen opens, and then refreshed as before.
+let dashLoaded=false;
+function ensureLoaded(){if(!dashLoaded)load();}
 async function load(){
+  dashLoaded=true;
   try{
     const r=await fetch('/api/portal/dashboard/',{cache:'no-store',signal:AbortSignal.timeout(25000)});
     if(r.status===403){
@@ -368,6 +373,7 @@ function setView(v,opts){
   const navView=navKeyOf(v,project);
   document.querySelectorAll('.mainnav [data-view]').forEach(x=>{const on=x.dataset.view===navView;x.classList.toggle('active',on);if(on)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');});
   document.body.classList.toggle('in-project',!!project);
+  if(!project&&typeof ensureLoaded==='function')ensureLoaded();
   if(!project&&window.CyndiPortal)window.CyndiPortal.leaveProject();
   syncViewUrl(v,project,step);
   window.scrollTo(0,0);
@@ -408,7 +414,7 @@ function openOrderForm(id){
   setView('orderform',{project:id,step:'order'});
   const p=projects.find(x=>x.id===id);
   // The dashboard payload may still be on its way when the project page asks for this screen: draw it as soon as it arrives (apply()).
-  if(!p){pendingOrder=id;$('ofMeta').textContent='Loading…';$('ofNote').textContent='';$('ofConfirm').disabled=true;$('ofRows').textContent='';return;}
+  if(!p){ensureLoaded();pendingOrder=id;$('ofMeta').textContent='Loading…';$('ofNote').textContent='';$('ofConfirm').disabled=true;$('ofRows').textContent='';return;}
   pendingOrder=null;
   $('ofMeta').innerHTML='<b>'+esc(p.name)+'</b> · '+esc(p.id)+' · this will be order #'+esc((Number(p.orderCount)||0)+1);
   // ready = every design approved: the project phase says so (the legacy stage number is only a fallback)
@@ -428,7 +434,7 @@ function confirmOrder(){
 }
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-load();
+if(!/[?&]project=/.test(location.search))load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
 const CLICK_ACTIONS={openOrderForm};
@@ -438,8 +444,8 @@ document.addEventListener('click',e=>{
   if(act&&Object.prototype.hasOwnProperty.call(CLICK_ACTIONS,act.dataset.act)){CLICK_ACTIONS[act.dataset.act](act.dataset.id,act.dataset.to);return;}
 });
 // Keep admin pushes visible without a manual refresh.
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)load()});
-setInterval(()=>{if(!document.hidden)load()},30000);
+document.addEventListener('visibilitychange',()=>{if(!document.hidden&&dashLoaded)load()});
+setInterval(()=>{if(!document.hidden&&dashLoaded)load()},30000);
 // Deep links: ?view=requisitions|inventory|team|projects (old portals still works; the old purchase-orders / orders links open Projects, see project-views.js). A project page (?project=) and the
 // old ?view=tab-shortlist|tab-mockups|showcase links are opened by project-views.js (route()); here the project screen only replaces the Dashboard
 // so nothing flashes.
@@ -463,20 +469,20 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace(PortalNext.loginUrl());});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20270107a"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20270107a"></script>
-<script src="/portal/dashboard/thumb-common.js?v=20270107a"></script>
-<script src="/portal/dashboard/project-views.js?v=20270107a"></script>
-<script src="/portal/dashboard/item-views.js?v=20270107a"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/team-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/shipping-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/ordered-items.js?v=20270107a"></script>
-<script src="/portal/dashboard/personal-links-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/public-link-tab.js?v=20270107a"></script>
-<script src="/portal/dashboard/requisitions-switch.js?v=20270107a"></script>
-<script src="/portal/dashboard/user-menu.js?v=20270107a"></script>
+<script src="/portal/dashboard/access.js?v=20270108a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20270108a"></script>
+<script src="/portal/dashboard/thumb-common.js?v=20270108a"></script>
+<script src="/portal/dashboard/project-views.js?v=20270108a"></script>
+<script src="/portal/dashboard/item-views.js?v=20270108a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/ordered-items.js?v=20270108a"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/public-link-tab.js?v=20270108a"></script>
+<script src="/portal/dashboard/requisitions-switch.js?v=20270108a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20270108a"></script>
 </body>
 </html>

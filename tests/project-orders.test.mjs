@@ -136,7 +136,7 @@ test('project list and detail carry orderProgress (status only, no amounts) for 
   const out = await listClientProjects(empty.db, { clientId: CLIENT_A, caps: capsForRole('client_admin'), companyName: 'A' });
   assert.equal(out.projects[0].orderProgress, undefined);
   let n = 0;
-  const counting = { prepare: (sql) => { n += 1; return w.db.prepare(sql); } };
+  const counting = { prepare: (sql) => { n += 1; return w.db.prepare(sql); }, batch: (s) => w.db.batch(s) };
   await listClientProjects(counting, { clientId: CLIENT_A, caps: capsForRole('client_admin'), companyName: 'A' });
   n = 0;
   await listClientProjects(counting, { clientId: CLIENT_A, caps: capsForRole('client_admin'), companyName: 'A' });

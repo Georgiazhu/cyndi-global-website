@@ -1225,3 +1225,17 @@ test('everyone else is unchanged: a client admin and a viewer still open their p
     assert.notEqual(ctx.sandbox.CyndiMockupsOnly, true);
   }
 });
+test('opening a project address: the project read starts at once (before the who-am-I answer is used) and is asked once; a later refresh asks again', async () => {
+  const first = await page({ search: '?project=PRJ-26-003' });
+  assert.equal(first.store['cyndi.portal.projectAccess'], '1', 'the first visit saves the hint');
+  assert.equal(first.calls.find((c) => c.method === 'GET').url, '/api/client/me', 'no hint yet: nothing before the capabilities are known');
+  const ctx = await page({ search: '?project=PRJ-26-003', storage: { 'cyndi.portal.projectAccess': '1' } });
+  const detailUrl = '/api/client/projects/PRJ-26-003';
+  const firstGet = ctx.calls.find((c) => c.method === 'GET');
+  assert.equal(firstGet.url, detailUrl, 'the project read is the first request, not the one after /api/client/me');
+  assert.equal(ctx.calls.filter((c) => c.url === detailUrl).length, 1, 'the prefetch is used by the open, no second read');
+  assert.match(texts(ctx.header), /Kit three/);
+  await ctx.P.openProject('PRJ-26-003', 'overview'); // an explicit open later (not the first one) reads again: no stale answer
+  await flush();
+  assert.equal(ctx.calls.filter((c) => c.url === detailUrl).length, 2);
+});

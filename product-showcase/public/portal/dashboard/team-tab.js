@@ -182,8 +182,8 @@
   }
 
   // Show the tab only for users.manage; load lazily on first open.
-  fetch('/api/client/me', { cache: 'no-store', credentials: 'same-origin' })
-    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; }); })
+  (typeof window !== 'undefined' && window.CyndiMeRaw ? window.CyndiMeRaw : fetch('/api/client/me', { cache: 'no-store', credentials: 'same-origin' })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; }); }))
     .then(function (x) {
       var caps = x.status === 200 && Array.isArray(x.data.capabilities) ? x.data.capabilities : [];
       if (caps.indexOf('users.manage') === -1) return;

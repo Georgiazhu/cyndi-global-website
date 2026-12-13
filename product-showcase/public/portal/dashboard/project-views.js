@@ -740,6 +740,23 @@
       return r;
     });
   }
+  // The project request starts at once on load, in parallel with the "who am I" answer, and is used by the first openProject of that
+  // project (once, and only within 10 s). Every later open or refresh asks again, so nothing stale is shown after a write.
+  // Only for a browser that already knew it has project access (a hint saved by an earlier visit): the design team and a first visit
+  // make no project request before the capabilities are known.
+  var ACCESS_HINT = 'cyndi.portal.projectAccess';
+  function accessHint() { try { return !!global.localStorage && global.localStorage.getItem(ACCESS_HINT) === '1'; } catch { return false; } }
+  function saveAccessHint(on) { try { if (global.localStorage) global.localStorage.setItem(ACCESS_HINT, on ? '1' : '0'); } catch { /* storage may be off */ } }
+  function prefetchDetail() {
+    if (!accessHint()) return;
+    var no = new URLSearchParams(loc.search || '').get('project');
+    if (no && PROJECT_NO.test(no)) S.pre = { no: no, at: Date.now(), p: fetchDetail(no) };
+  }
+  function takeDetail(no) {
+    var pre = S.pre;
+    S.pre = null;
+    return pre && pre.no === no && Date.now() - pre.at < 10000 ? pre.p : fetchDetail(no);
+  }
   function openProject(no, step) {
     if (mockupsOnly()) { setView('mockups'); return; }
     // Brief is no longer a client step: an old ?step=brief address opens the project at the step it is at (and the address is rewritten).
@@ -758,7 +775,7 @@
     if (cached) draw(cached);
     else { fillProjectView([T.skeleton(3)]); T.show(nodeOf('projectHeader'), false); }
     var my = ++S.seq;
-    return fetchDetail(no).then(function (r) {
+    return takeDetail(no).then(function (r) {
       if (my !== S.seq || !S.cur || S.cur.no !== no) return;
       if (r.kind === 'ok') { draw(S.detail[no]); return; }
       if (r.kind === 'notfound' || r.kind === 'forbidden') { delete S.detail[no]; notFoundPanel(); return; }
@@ -976,9 +993,11 @@
   function start() {
     if (started || !nodeOf('view-projects')) return;
     started = true;
+    prefetchDetail();
     T.getMe().then(function (me) {
       S.known = me.status === 'ok';
       S.caps = me.caps;
+      if (S.known) saveAccessHint(me.caps.has('shortlist.view'));
       S.me = me.me || null;
       S.userKey = me.me && me.me.user && me.me.user.email ? String(me.me.user.email).toLowerCase() : '';
       observe('view-projects', function () { renderProjects(); refreshList(); });

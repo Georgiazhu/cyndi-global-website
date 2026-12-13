@@ -103,7 +103,8 @@
       var all = holder.querySelectorAll('button');
       for (var i = 0; i < all.length; i++) { all[i].disabled = true; all[i].setAttribute('title', 'This project is closed, so its Showcase cannot change.'); }
     }
-    function load() { return fetchInto(f, aurl(proj, '/showcase'), function (d) { render(d); lock(); }, load).then(function () { return loadRequests(); }); }
+    // the showcase and the pending requests are independent reads: asked together, not one after the other
+    function load() { return Promise.all([fetchInto(f, aurl(proj, '/showcase'), function (d) { render(d); lock(); }, load), loadRequests()]); }
     // "Ask Cyndi to add to a project" from the client's Catalog: pending requests of this project, oldest first.
     function loadRequests() {
       return T.request('GET', aurl(proj, '/product-requests')).then(function (r) {

@@ -281,17 +281,26 @@ export async function assertGate2(db, projectNo, opts = {}) {
  * Returns { ok, approved, total }; never throws for "closed".
  */
 export async function gate2Summary(db, projectNo) {
-  const g = await assertGate2(db, projectNo);
-  const sheet = typeof projectNo === 'string' && PROJECT_NO_RE.test(projectNo) ? await sheetOf(db, projectNo) : null;
+  await prep(db);
+  const valid = typeof projectNo === 'string' && PROJECT_NO_RE.test(projectNo);
+  const sheet = valid ? await sheetOf(db, projectNo) : null;
   const rev = sheet ? Number(sheet.revision) : 0;
   const hash = sheet ? sheet.content_hash : '';
-  const m = (await db.prepare(`SELECT COALESCE(SUM(status <> 'void'), 0) AS live,
+  const no = String(projectNo);
+  // The predicate, the approved count and the product count are independent reads: one round trip (db.batch) instead of three in a row.
+  const [gate, mRes, pRes] = await db.batch([
+    db.prepare(`SELECT 1 AS x WHERE ${gate2ConditionSql('?1', '?2', '?3')}`).bind(no, rev, hash),
+    db.prepare(`SELECT COALESCE(SUM(status <> 'void'), 0) AS live,
       COALESCE(SUM(status = 'approved' AND selection_revision = ?2 AND selection_hash = ?3
         AND (picked_option_id IS NOT NULL OR NOT EXISTS (SELECT 1 FROM mockup_options o WHERE o.mockup_id = mockups.id AND o.round = mockups.round))), 0) AS approved
-    FROM mockups WHERE project_no = ?1`).bind(String(projectNo), rev, hash).first()) || {};
-  const prod = await db.prepare('SELECT COUNT(DISTINCT product_id) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(String(projectNo)).first();
+    FROM mockups WHERE project_no = ?1`).bind(no, rev, hash),
+    db.prepare('SELECT COUNT(DISTINCT product_id) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(no),
+  ]);
+  const ok = valid && !!sheet && sheet.status === 'confirmed' && ((gate && gate.results) || []).length > 0;
+  const m = (mRes && mRes.results && mRes.results[0]) || {};
+  const prod = pRes && pRes.results && pRes.results[0];
   const live = Number(m.live) || 0;
-  return { ok: g.ok === true, approved: Number(m.approved) || 0, total: Math.max(live, Number(prod?.n) || 0) };
+  return { ok, approved: Number(m.approved) || 0, total: Math.max(live, Number(prod?.n) || 0) };
 }
 // ---- Cyndi's to do list ------------------------------------------------------------------------------------
 /**

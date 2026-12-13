@@ -97,7 +97,7 @@ test('list: closed projects are listed with waiting on Closed or Completed; the 
 test('list: a bounded number of statements, whatever the number of projects (no query per project)', async () => {
   const w = await selHttpWorld();
   let n = 0;
-  const counting = { prepare: (sql) => { n += 1; return w.db.prepare(sql); } };
+  const counting = { prepare: (sql) => { n += 1; return w.db.prepare(sql); }, batch: (s) => w.db.batch(s) };
   const caps = capsForRole('client_admin');
   await listClientProjects(counting, { clientId: CLIENT_A, caps, companyName: 'A' }); // warms the schema probe
   n = 0;

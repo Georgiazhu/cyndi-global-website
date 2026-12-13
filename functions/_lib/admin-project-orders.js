@@ -128,21 +128,24 @@ export async function getAdminProjectOrders(db, projectNo) {
   const p = await db.prepare(`SELECT p.project_no, p.title, p.phase, p.status, p.client_id, c.name AS client_name
     FROM client_projects p LEFT JOIN clients c ON c.id = p.client_id WHERE p.project_no = ?1`).bind(String(projectNo)).first();
   if (!p) return null;
-  let rows = [];
-  try {
-    rows = (await db.prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE project_no = ?1 AND order_no LIKE 'ORD-%'
-      ORDER BY created_at ASC, order_no ASC LIMIT ?2`).bind(p.project_no, MAX_ORDERS).all()).results || [];
-  } catch (e) {
-    if (!/no such table|no such column/i.test(String(e?.message))) throw e;
-  }
   const clientId = p.client_id == null ? null : Number(p.client_id);
+  const readRows = async () => {
+    try {
+      return (await db.prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE project_no = ?1 AND order_no LIKE 'ORD-%'
+        ORDER BY created_at ASC, order_no ASC LIMIT ?2`).bind(p.project_no, MAX_ORDERS).all()).results || [];
+    } catch (e) {
+      if (!/no such table|no such column/i.test(String(e?.message))) throw e;
+      return [];
+    }
+  };
+  // The order rows and the order gate only need the project: read them together.
+  const noClient = { ready: false, code: 'PROJECT_NO_CLIENT', message: 'This project has no client, so no order can be created.' };
+  const [rows, gate] = await Promise.all([readRows(), clientId === null ? noClient : adminOrderGate(db, p.project_no)]);
   const nos = rows.map((r) => r.order_no);
   const [behalf, offers, ships, receipts] = nos.length
     ? await Promise.all([clientId === null ? new Map() : onBehalfMarkers(db, clientId), offersByOrder(db, nos), shipmentSummaries(db, nos), receiptSummaries(db, rows)])
     : [new Map(), new Map(), new Map(), new Map()];
   const orders = rows.map((r) => shapeOrder(r, behalf, offers.get(r.order_no) || [], ships.get(r.order_no), receipts.get(r.order_no)));
-  let gate = { ready: false, code: 'PROJECT_NO_CLIENT', message: 'This project has no client, so no order can be created.' };
-  if (clientId !== null) gate = await adminOrderGate(db, p.project_no);
   const live = orders.some((o) => o.status !== 'cancelled');
   const phase = String(p.phase || '');
   return {

@@ -123,7 +123,7 @@ async function addReceiptStates(db, rows, orders) {
     o.receipt = st === 'partly' || st === 'received' ? st : null;
   });
 }
-async function orderingOf(db, p, caps, detail, orders) {
+async function orderingOf(p, caps, orders, gate2, products) {
   const phase = String(p.phase || '');
   const open = phase === 'MOCKUP_APPROVED' || phase === 'ORDER_CONFIRMED';
   const live = orders.some((o) => o.status !== 'cancelled');
@@ -131,12 +131,12 @@ async function orderingOf(db, p, caps, detail, orders) {
   const mayAct = caps.has('order.confirm');
   if (!open && phase !== 'COMPLETED') return out;
   // Gate 2 (every non-void mockup has a picked design at the confirmed Shortlist): the same check the server runs when the order is placed.
-  if (open) out.gate2 = await gate2Summary(db, p.project_no);
+  if (open) out.gate2 = gate2;
   out.canOrder = open && mayAct && out.gate2.ok;
   out.canComplete = phase === 'ORDER_CONFIRMED' && mayAct && live;
   // piece counts only (no amounts, no lines): every member sees "p pieces ordered"
   out.pieces = { ordered: orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.pieces, 0) };
-  if (detail && open) out.products = await orderableProducts(db, p.project_no, p.client_id, { withPrice: caps.has('price.view'), withDesign: caps.has('mockup.view') });
+  if (products) out.products = products;
   return out;
 }
 // "Price accepted on <date> by <name>": the id of the member who accepted becomes a display name (same company only).
@@ -177,27 +177,41 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   if (!p) return null;
   const detail = caps.has('order.view');
   const amounts = detail && caps.has('price.view');
-  let rows = [];
-  try {
-    const res = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE client_id = ?1 AND project_no = ?2 AND order_no LIKE 'ORD-%'
-      ORDER BY created_at ASC, order_no ASC LIMIT ?3`).bind(cid, p.project_no, MAX_ORDERS).all();
-    rows = res.results || [];
-  } catch (e) {
-    if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: the project has none
-  }
-  const behalf = rows.length ? await onBehalfMarkers(db, cid) : new Map();
-  const ships = await Promise.all(rows.map((r) => shpLoadForOrderSafe(db, r.order_no)));
-  const offers = await offersByOrder(db, rows.map((r) => r.order_no));
+  const open = p.phase === 'MOCKUP_APPROVED' || p.phase === 'ORDER_CONFIRMED';
+  const readOrders = async () => {
+    try {
+      const res = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE client_id = ?1 AND project_no = ?2 AND order_no LIKE 'ORD-%'
+        ORDER BY created_at ASC, order_no ASC LIMIT ?3`).bind(cid, p.project_no, MAX_ORDERS).all();
+      return res.results || [];
+    } catch (e) {
+      if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: the project has none
+      return [];
+    }
+  };
+  // The order rows, Gate 2 and the orderable products do not depend on each other: read them together.
+  const [rows, gate2, products] = await Promise.all([
+    readOrders(),
+    open ? gate2Summary(db, p.project_no) : null,
+    detail && open ? orderableProducts(db, p.project_no, p.client_id, { withPrice: caps.has('price.view'), withDesign: caps.has('mockup.view') }) : null,
+  ]);
+  const [behalf, ships, offers] = await Promise.all([
+    rows.length ? onBehalfMarkers(db, cid) : new Map(),
+    Promise.all(rows.map((r) => shpLoadForOrderSafe(db, r.order_no))),
+    offersByOrder(db, rows.map((r) => r.order_no)),
+  ]);
   const orders = rows.map((r, i) => shapeOrder(r, behalf, detail, amounts, detail ? ships[i] : [], shipmentBrief(ships[i]), offers.get(r.order_no) || [], caps));
-  await nameAcceptors(db, orders, cid);
-  await addReceiptStates(db, rows, orders);
-  if (detail) await addLineVisuals(db, p.project_no, cid, orders, caps.has('mockup.view'));
+  // acceptor names, receipt tags and line pictures fill separate keys of the orders: read together
+  await Promise.all([
+    nameAcceptors(db, orders, cid),
+    addReceiptStates(db, rows, orders),
+    detail ? addLineVisuals(db, p.project_no, cid, orders, caps.has('mockup.view')) : null,
+  ]);
   const byStatus = {};
   for (const o of orders) byStatus[o.stage.key] = (byStatus[o.stage.key] || 0) + 1;
   return {
     project: { projectNo: p.project_no, title: p.title },
     access: { lines: detail, money: amounts },
-    ordering: await orderingOf(db, p, caps, detail, orders),
+    ordering: await orderingOf(p, caps, orders, gate2, products),
     orders, progress: orderProgress(byStatus),
   };
 }

@@ -40,8 +40,11 @@
     if (nav) nav.classList.remove('nav-pending');
   }
   function has(caps, any) { return any.some(function (c) { return caps.indexOf(c) !== -1; }); }
-  fetch('/api/client/me', { cache: 'no-store', credentials: 'same-origin' })
-    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; }); })
+  // ONE request for the whole page: tabs-common.js (getMe) and team-tab.js read this same promise instead of asking again.
+  var meRaw = fetch('/api/client/me', { cache: 'no-store', credentials: 'same-origin' })
+    .then(function (r) { return r.json().catch(function () { return {}; }).then(function (d) { return { status: r.status, data: d || {} }; }); });
+  if (typeof window !== 'undefined') window.CyndiMeRaw = meRaw;
+  meRaw
     .then(function (x) {
       var code = x.data && x.data.code;
       if (x.status === 403 && (code === 'NO_MEMBERSHIP' || code === 'MEMBER_DISABLED')) {
