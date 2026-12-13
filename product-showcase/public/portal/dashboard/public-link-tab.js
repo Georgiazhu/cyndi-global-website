@@ -20,22 +20,19 @@
   var BULK_MAX = 10;
   // All wording in one place (a second language is a text change).
   var T = {
-    signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
     title: 'Public link', newCampaign: 'New public link campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to public links',
     none: 'No public links yet.', noRight: 'Your role cannot manage public links.', loadFail: 'Public links could not be loaded right now.',
     sub: 'One shared link. Anyone with it can ask; you approve each request before Cyndi ships.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
-    steps: ['Basics', 'Products and rules', 'Review'],
     words: ['Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed'],
     reasons: { OUT_OF_STOCK: 'Out of stock', NOT_ELIGIBLE: 'Not eligible', OVER_LIMIT: 'Over the limit', DUPLICATE: 'Duplicate request', OTHER: 'Other' },
     failures: { NOT_FOUND: 'not found', FORBIDDEN: 'not allowed', ALREADY_REVIEWED: 'already decided', ERROR: 'error' },
     states: { awaiting_approval: 'Waiting for your approval', preparing: 'Approved, preparing', shipped: 'Shipped', in_transit: 'In transit', delivered: 'Delivered', cancelled: 'Cancelled by requester', rejected: 'Not approved', expired: 'Expired' },
-    holds: [3, 7, 14],
   };
   function mount(root, view) {
     var doc = root.ownerDocument || document;
     var state = {
-      loaded: false, loading: false, data: null, error: '', mode: 'list', id: '', detail: null, form: null, formError: '', busy: '', message: '', messageErr: false,
+      loaded: false, loading: false, data: null, error: '', mode: 'list', id: '', detail: null, form: null, busy: '', message: '', messageErr: false,
       stateError: '', closing: false, reqs: { rows: [], total: 0, offset: 0, status: '', older: 0, q: '', loaded: false, loading: false, error: '' }, picked: {}, reason: '', summary: '', summaryErr: false,
     };
     function h(tag, attrs, kids) {
@@ -154,144 +151,55 @@
         h('div', { class: 'pu-card-acts' }, acts),
       ]);
     }
-    // ---------- create / edit: three steps ----------
+    // ---------- create / edit: three steps (the form itself is campaign-form.js, shared with the Personal links tab) ----------
+    function loadStock() {
+      // The client's own stock per product, only for members who may see the inventory (anyone else gets no numbers here).
+      return call('GET', '/api/client/inventory').then(function (x) { return x && x.ok && x.data && Array.isArray(x.data.stock) ? x.data.stock : null; });
+    }
     function startForm(p) {
       var items = {};
       ((p && p.items) || []).forEach(function (it) { items[it.productId] = it.maxQty == null ? '' : String(it.maxQty); });
-      state.form = {
-        step: 0, id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
-        hold: p && p.holdDays ? String(p.holdDays) : '7', perOrder: p && p.maxUnitsPerOrder ? String(p.maxUnitsPerOrder) : '5',
-        totalUnits: p && p.maxTotalUnits ? String(p.maxTotalUnits) : '', totalOrders: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '',
-        notify: p ? p.notifyOnRequest !== false : true, items: items, countries: (p && p.countries) || [],
-      };
-      state.formError = ''; state.fieldErr = null; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
-    }
-    function whole(v, min, max) { var s = String(v).trim(); return /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max; }
-    function checkStep(f, step) {
-      if (step >= 0 && !f.name.trim()) return 'Enter a name for this public link.';
-      if (step >= 1) {
-        if (!Object.keys(f.items).length) return 'Choose at least one product.';
-        if (!whole(f.perOrder, 1, 100)) return 'Items per order must be a whole number from 1 to 100.';
-        if (String(f.totalUnits).trim() !== '' && !whole(f.totalUnits, 1, 1000000)) return 'Total units must be a whole number, or empty for no cap.';
-        if (String(f.totalOrders).trim() !== '' && !whole(f.totalOrders, 1, 100000)) return 'Total orders must be a whole number, or empty for no cap.';
-      }
-      return '';
-    }
-    function formBody(f) {
-      var items = Object.keys(f.items).map(function (id) { return { productId: id, maxQty: String(f.items[id]).trim() === '' ? null : Number(f.items[id]) }; });
-      return {
-        name: f.name.trim(), customTitle: f.title.trim(), customDescription: f.desc.trim(), endsAt: f.endsOn.trim() || null, inviteNote: f.note, signoff: f.signoff,
-        holdDays: Number(f.hold), maxUnitsPerOrder: Number(f.perOrder), maxTotalUnits: String(f.totalUnits).trim() === '' ? null : Number(f.totalUnits),
-        maxTotalOrders: String(f.totalOrders).trim() === '' ? null : Number(f.totalOrders), notifyOnRequest: !!f.notify,
-        countries: f.countries.length ? f.countries : null, items: items,
-      };
-    }
-    function stepper(f) {
-      return h('ol', { class: 'pu-steps', 'aria-label': 'Steps' }, T.steps.map(function (label, i) {
-        var cls = 'pu-step' + (i === f.step ? ' on' : i < f.step ? ' done' : '');
-        return h('li', { class: cls, 'data-step': String(i), 'aria-current': i === f.step ? 'step' : null }, [h('span', { class: 'pu-stepno', text: String(i + 1) }), h('span', { text: label })]);
-      }));
-    }
-    function field(label, control, extra, cls) {
-      var k = control.getAttribute('data-k'), bad = state.fieldErr && state.fieldErr.k === k ? state.fieldErr.msg : '';
-      if (bad) control.setAttribute('aria-invalid', 'true');
-      return h('div', { class: 'field' + (cls ? ' ' + cls : '') }, [h('label', { for: 'pu-f-' + k, text: label }), control, bad ? h('small', { class: 'field-err', role: 'alert', text: bad }) : null, extra || null]);
-    }
-    function formStep0(f) {
-      function text(k, v, max, type) { var c = h('input', { id: 'pu-f-' + k, 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: v || '' }); on(c, 'input', function () { f[k] = c.value; }); return c; }
-      var note = h('textarea', { id: 'pu-f-note', 'data-k': 'note', maxlength: '300', value: f.note || '' });
-      var left = h('small', { class: 'pu-sub' });
-      function count() { left.textContent = (300 - note.value.length) + ' characters left. Plain text, no links.'; }
-      on(note, 'input', function () { f.note = note.value; count(); }); count();
-      var signoffIn = text('signoff', f.signoff, 80);
-      return h('div', { class: 'cfg-grid' }, [
-        field('Name (internal) *', text('name', f.name, 120)),
-        field('Page title (shown to visitors)', text('title', f.title, 200)),
-        field('Short text for visitors', text('desc', f.desc, 1000), null, 'full'),
-        field('Deadline: the last day the link works', text('endsOn', f.endsOn, 10, 'date'), h('small', { class: 'pu-sub', text: 'Until the end of that day (UTC). Empty = no deadline.' })),
-        field('Message on the page (optional)', note, left, 'full'),
-        field(T.signoffLabel, signoffIn, h('small', { class: 'pu-sub', text: T.signoffHelp }), 'full'),
-      ]);
-    }
-    function formStep1(f) {
       var data = state.data || {};
-      var hold = h('select', { id: 'pu-f-hold', 'data-k': 'hold' }, T.holds.map(function (d) { var o = h('option', { value: String(d), text: d + ' days' }); o.selected = String(d) === f.hold; return o; }));
-      on(hold, 'change', function () { f.hold = hold.value; });
-      function num(k, v, ph) { var c = h('input', { id: 'pu-f-' + k, 'data-k': k, type: 'number', min: '1', placeholder: ph || '', value: v || '' }); on(c, 'input', function () { f[k] = c.value; }); return c; }
-      var notify = h('input', { type: 'checkbox', id: 'pu-f-notify', 'data-k': 'notify' });
-      notify.checked = !!f.notify; on(notify, 'change', function () { f.notify = notify.checked; });
-      var sel = h('select', { id: 'pu-f-countries', 'data-k': 'countries', multiple: true, size: '5' }, (data.countries || []).map(function (c) {
-        var o = h('option', { value: c.code, text: c.name }); o.selected = f.countries.indexOf(c.code) !== -1; return o;
-      }));
-      on(sel, 'change', function () { f.countries = Array.prototype.slice.call(sel.children || []).filter(function (o) { return o.selected; }).map(function (o) { return o.value; }); });
-      var picker = h('div', { class: 'pu-products' }, (data.products || []).map(function (p) {
-        var box = h('input', { type: 'checkbox', 'data-product': p.id, 'aria-label': 'Include ' + p.name });
-        box.checked = Object.prototype.hasOwnProperty.call(f.items, p.id);
-        var max = h('input', { type: 'number', min: '1', class: 'pu-max', 'data-max': p.id, placeholder: 'max per person', 'aria-label': 'Most per person of ' + p.name, value: f.items[p.id] || '' });
-        on(box, 'change', function () { if (box.checked) f.items[p.id] = String(max.value || ''); else delete f.items[p.id]; });
-        on(max, 'input', function () { if (box.checked) f.items[p.id] = String(max.value || ''); });
-        return h('label', { class: 'pu-pick' }, [box, h('span', { class: 'pu-pname', text: p.name || p.id }), h('span', { class: 'pu-sub', text: p.sku || '' }), max]);
-      }));
-      if (!picker.children.length) picker.appendChild(h('div', { class: 'pu-empty', text: 'No products in your showcase yet.' }));
-      return h('div', null, [
-        h('div', { class: 'cfg-grid' }, [
-          field('Hold time: how long a request waits for you', hold, h('small', { class: 'pu-sub', text: 'After that the request expires and the stock is released.' })),
-          field('Most items per order *', num('perOrder', f.perOrder, '1 to 100'), h('small', { class: 'pu-sub', text: 'From 1 to 100.' })),
-          field('Most items in total (optional)', num('totalUnits', f.totalUnits, 'e.g. 500'), h('small', { class: 'pu-sub', text: 'Empty = no cap on units.' })),
-          field('Most orders in total (optional)', num('totalOrders', f.totalOrders, 'e.g. 200'), h('small', { class: 'pu-sub', text: 'Empty = no cap on orders.' })),
-          field('Allowed countries (none selected = all)', sel),
-          h('div', { class: 'field' }, [h('label', null, [notify, ' E-mail me when a request arrives'])]),
-        ]),
-        h('h3', { text: 'Products people can choose from' }), picker,
-      ]);
+      var F = window.CyndiCampaignForm;
+      state.form = { id: p ? p.id : '', name: p ? p.name : '', ctl: null };
+      state.form.ctl = F.create({
+        doc: doc, kind: 'public', prefix: 'pu', edit: !!p, statusWord: p ? (T.status[p.status] || p.status) : '', products: data.products || [], countries: data.countries || [], loadStock: loadStock,
+        values: {
+          name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
+          hold: p && p.holdDays ? String(p.holdDays) : '7', perOrder: p && p.maxUnitsPerOrder ? String(p.maxUnitsPerOrder) : '5',
+          totalUnits: p && p.maxTotalUnits ? String(p.maxTotalUnits) : '', totalOrders: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '',
+          notify: p ? p.notifyOnRequest !== false : true, items: items, countries: (p && p.countries) || [],
+        },
+        onSave: saveForm, onCancel: leaveForm,
+      });
+      if (state.mode === 'list') pushStep();
+      state.mode = 'form'; render();
     }
-    function formStep2(f) {
-      var body = formBody(f);
-      var names = {};
-      ((state.data && state.data.products) || []).forEach(function (p) { names[p.id] = p.name || p.id; });
-      var rows = [
-        ['Name', body.name], ['Deadline', body.endsAt || 'No deadline'], ['Hold time', body.holdDays + ' days'], ['Items per order', String(body.maxUnitsPerOrder)],
-        ['Items in total', body.maxTotalUnits ? fmt(body.maxTotalUnits) : 'No cap'], ['Orders in total', body.maxTotalOrders ? fmt(body.maxTotalOrders) : 'No cap'],
-        ['Countries', body.countries ? body.countries.join(', ') : 'All'], ['E-mail me on each request', body.notifyOnRequest ? 'Yes' : 'No'], ['E-mail sign-off', body.signoff || 'None'],
-        ['Products', body.items.map(function (it) { return (names[it.productId] || it.productId) + (it.maxQty ? ' (max ' + it.maxQty + ')' : ''); }).join(', ')],
-      ];
-      return h('div', null, [
-        h('dl', { class: 'pu-review' }, rows.map(function (r) { return h('div', { class: 'pu-review-row' }, [h('dt', { text: r[0] }), h('dd', { text: r[1] })]); })),
-        h('p', { class: 'pu-sub', text: 'The link starts as a draft. A public link needs the bot check (Turnstile) set up before it can go live.' }),
-      ]);
+    function leaveForm() {
+      var f = state.form;
+      state.mode = f && f.id ? 'campaign' : 'list'; state.form = null; render();
+    }
+    function saveForm(body) {
+      var f = state.form, ctl = f.ctl;
+      ctl.setBusy(true);
+      var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'OPEN_PORTAL' }, body);
+      post(req).then(function (x) {
+        ctl.setBusy(false);
+        if (x.status === 401) { location.replace(loginUrl()); return; }
+        var fp = !x.ok && fieldProblem(x);
+        if (fp) { ctl.fieldError(fp.k, fp.msg); return; }
+        if (!x.ok) { ctl.setError(errText(x, 'Could not save the public link.')); return; }
+        var id = f.id || (x.data && x.data.portalId);
+        say('Public link saved.', false);
+        state.form = null;
+        load(true).then(function () { if (id) openCampaign(id); });
+      });
     }
     function renderForm() {
       var f = state.form;
-      var last = f.step === 2;
-      var next = btn(last ? (state.busy === 'save' ? 'Saving\u2026' : 'Save public link') : 'Next', last ? 'pu-save' : 'pu-next', function () {
-        state.fieldErr = null;
-        var bad = checkStep(f, f.step);
-        if (bad) { state.formError = bad; render(); return; }
-        state.formError = '';
-        var over = [['name', 'Name', 120], ['title', 'Page title', 200], ['desc', 'Short text', 1000]].filter(function (r) { return String(f[r[0]] || '').trim().length > r[2]; })[0];
-        if (over) { f.step = 0; state.fieldErr = { k: over[0], msg: over[1] + ': at most ' + over[2] + ' characters (you entered ' + String(f[over[0]]).trim().length + ').' }; render(); return; }
-        if (!last) { f.step += 1; render(); return; }
-        var body = formBody(f);
-        state.busy = 'save'; render();
-        var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'OPEN_PORTAL' }, body);
-        post(req).then(function (x) {
-          state.busy = '';
-          if (x.status === 401) { location.replace(loginUrl()); return; }
-          var fp = !x.ok && fieldProblem(x);
-          if (fp) { f.step = 0; state.fieldErr = fp; state.formError = ''; render(); return; }
-          if (!x.ok) { state.formError = errText(x, 'Could not save the public link.'); render(); return; }
-          var id = f.id || (x.data && x.data.portalId);
-          say('Public link saved.', false);
-          load(true).then(function () { if (id) openCampaign(id); });
-        });
-      }, state.busy ? { disabled: true } : null);
-      var prev = f.step > 0 ? btn('Back', 'gray pu-prev', function () { f.step -= 1; state.formError = ''; render(); }) : null;
-      root.appendChild(h('div', { class: 'pu-bar' }, btn(T.back, 'gray pu-back', function () { state.mode = f.id ? 'campaign' : 'list'; state.formError = ''; render(); })));
-      root.appendChild(h('div', { class: 'section' }, [h('h2', { text: f.id ? 'Edit public link' : T.newCampaign }), h('div', { class: 'body' }, [
-        stepper(f), f.step === 0 ? formStep0(f) : f.step === 1 ? formStep1(f) : formStep2(f),
-        state.formError ? h('div', { class: 'np-error', role: 'alert', text: state.formError }) : null,
-        h('div', { class: 'footbar' }, [prev, next]),
-      ])]));
+      if (!f) { state.mode = 'list'; renderList(); return; }
+      root.appendChild(crumb('\u2039 ' + T.title, f.id ? 'Edit ' + (f.name || f.id) : T.newCampaign, function () { f.ctl.cancel(); }));
+      root.appendChild(f.ctl.el);
     }
     // ---------- campaign page ----------
     function stateButtons(p) {

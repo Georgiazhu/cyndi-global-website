@@ -28,7 +28,6 @@
   // All wording in one place (a second language is a text change).
   var T = {
     remindTip: 'Reminders go to recipients invited 3 or more days ago who have not ordered yet. At most 2 per recipient.',
-    signoffLabel: 'E-mail sign-off (optional)', signoffHelp: 'Shown at the end of every e-mail of this campaign. Plain text, up to 80 characters, no links. Leave empty for no sign-off.',
     title: 'Personal links', newCampaign: 'New personal links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
     none: 'No personal links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
     sub: 'One unique link per person. Each person chooses their items and address.',
@@ -37,7 +36,7 @@
     deadline: 'Deadline', noDeadline: 'No deadline', until: function (d) { return 'until the end of ' + d + ' (UTC)'; },
   };
   var state = {
-    loaded: false, loading: false, data: null, error: '', mode: 'list', id: '', detail: null, form: null, formError: '', busy: '', message: '', messageErr: false,
+    loaded: false, loading: false, data: null, error: '', mode: 'list', id: '', detail: null, form: null, busy: '', message: '', messageErr: false,
     offset: 0, q: '', filter: '', adding: false, check: null, paste: '', confirmed: false, closing: false, closeReject: true, replacing: '', stateError: '', approvals: {},
   };
   function h(tag, attrs, kids) {
@@ -142,98 +141,53 @@
       h('div', { class: 'pl-card-acts' }, open),
     ]);
   }
-  // ---------- create / edit ----------
+  // ---------- create / edit (the form itself is campaign-form.js, shared with the Public link tab) ----------
+  function loadStock() {
+    // The client's own stock per product, only for members who may see the inventory (anyone else gets no numbers here).
+    return call('GET', '/api/client/inventory').then(function (x) { return x && x.ok && x.data && Array.isArray(x.data.stock) ? x.data.stock : null; });
+  }
   function startForm(p) {
     var items = {};
     ((p && p.items) || []).forEach(function (it) { items[it.productId] = it.maxQty == null ? '' : String(it.maxQty); });
-    state.form = {
-      id: p ? p.id : '', name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
-      maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
-      items: items, countries: (p && p.countries) || [],
-    };
-    state.formError = ''; state.fieldErr = null; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
+    var data = state.data || {};
+    state.form = { id: p ? p.id : '', name: p ? p.name : '', ctl: null };
+    state.form.ctl = window.CyndiCampaignForm.create({
+      doc: doc, kind: 'personal', prefix: 'pl', edit: !!p, statusWord: p ? (T.status[p.status] || p.status) : '', products: data.products || [], countries: data.countries || [], loadStock: loadStock,
+      values: {
+        name: p ? p.name : '', title: p ? p.customTitle : '', desc: p ? p.customDescription : '', endsOn: p ? p.endsOn : '', note: p ? p.inviteNote : '', signoff: p ? p.signoff || '' : '',
+        maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
+        items: items, countries: (p && p.countries) || [],
+      },
+      onSave: saveForm, onCancel: leaveForm,
+    });
+    if (state.mode === 'list') pushStep();
+    state.mode = 'form'; render();
+  }
+  function leaveForm() {
+    var f = state.form;
+    state.mode = f && f.id ? 'campaign' : 'list'; state.form = null; render();
+  }
+  function saveForm(body) {
+    var f = state.form, ctl = f.ctl;
+    ctl.setBusy(true);
+    var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'PERSONAL_LINK' }, body);
+    post(req).then(function (x) {
+      ctl.setBusy(false);
+      if (x.status === 401) { location.replace(loginUrl()); return; }
+      var fp = !x.ok && fieldProblem(x);
+      if (fp) { ctl.fieldError(fp.k, fp.msg); return; }
+      if (!x.ok) { ctl.setError(errText(x, 'Could not save the campaign.')); return; }
+      var id = f.id || (x.data && x.data.portalId);
+      say('Campaign saved.', false);
+      state.form = null;
+      load(true).then(function () { if (id) openCampaign(id); });
+    });
   }
   function renderForm() {
     var f = state.form;
-    var inputs = {};
-    function field(label, control, extra, cls) {
-      var k = control.getAttribute('data-k'), bad = state.fieldErr && state.fieldErr.k === k ? state.fieldErr.msg : '';
-      if (bad) control.setAttribute('aria-invalid', 'true');
-      return h('div', { class: 'field' + (cls ? ' ' + cls : '') }, [h('label', { for: 'pl-f-' + k, text: label }), control, bad ? h('small', { class: 'field-err', role: 'alert', text: bad }) : null, extra || null]);
-    }
-    function text(k, v, max, type) { var c = h('input', { id: 'pl-f-' + k, 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: v || '' }); inputs[k] = c; return c; }
-    var note = h('textarea', { id: 'pl-f-note', 'data-k': 'note', maxlength: '300', value: f.note || '' });
-    inputs.note = note;
-    var signoff = h('input', { id: 'pl-f-signoff', 'data-k': 'signoff', type: 'text', maxlength: '80', value: f.signoff || '' });
-    inputs.signoff = signoff;
-    var left = h('small', { class: 'pl-sub' });
-    function count() { left.textContent = (300 - note.value.length) + ' characters left. Plain text, no links.'; }
-    on(note, 'input', count); count();
-    var approval = h('input', { type: 'checkbox', id: 'pl-f-approval', 'data-k': 'approval' });
-    approval.checked = !!f.approval; inputs.approval = approval;
-    var sel = h('select', { id: 'pl-f-countries', 'data-k': 'countries', multiple: true, size: '5' }, ((state.data && state.data.countries) || []).map(function (c) {
-      var o = h('option', { value: c.code, text: c.name }); o.selected = f.countries.indexOf(c.code) !== -1; return o;
-    }));
-    inputs.countries = sel;
-    var boxes = {}, maxes = {};
-    var picker = h('div', { class: 'pl-products' }, ((state.data && state.data.products) || []).map(function (p) {
-      var box = h('input', { type: 'checkbox', 'data-product': p.id, 'aria-label': 'Include ' + p.name });
-      box.checked = Object.prototype.hasOwnProperty.call(f.items, p.id);
-      var max = h('input', { type: 'number', min: '1', class: 'pl-max', 'data-max': p.id, placeholder: 'max per person', 'aria-label': 'Most per person of ' + p.name, value: f.items[p.id] || '' });
-      boxes[p.id] = box; maxes[p.id] = max;
-      return h('label', { class: 'pl-pick' }, [box, h('span', { class: 'pl-pname', text: p.name || p.id }), h('span', { class: 'pl-sub', text: p.sku || '' }), max]);
-    }));
-    if (!picker.children.length) picker.appendChild(h('div', { class: 'pl-empty', text: 'No products in your showcase yet.' }));
-    function collect() {
-      var items = [];
-      Object.keys(boxes).forEach(function (id) { if (boxes[id].checked) items.push({ productId: id, maxQty: String(maxes[id].value).trim() === '' ? null : Number(maxes[id].value) }); });
-      var countries = Array.prototype.slice.call(sel.children || []).filter(function (o) { return o.selected; }).map(function (o) { return o.value; });
-      var body = {
-        name: inputs.name.value.trim(), customTitle: inputs.title.value.trim(), customDescription: inputs.desc.value.trim(), endsAt: inputs.endsOn.value.trim() || null,
-        inviteNote: note.value, signoff: signoff.value, maxUnitsPerPerson: String(inputs.maxUnits.value).trim() === '' ? null : Number(inputs.maxUnits.value),
-        maxTotalOrders: String(inputs.cap.value).trim() === '' ? null : Number(inputs.cap.value), requiresApproval: approval.checked, countries: countries.length ? countries : null, items: items,
-      };
-      return body;
-    }
-    var save = btn(state.busy === 'save' ? 'Saving\u2026' : 'Save campaign', 'pl-save', function () {
-      var body = collect();
-      state.fieldErr = null;
-      if (!body.name) { state.formError = 'Enter a campaign name.'; render(); return; }
-      var over = [['name', 'Campaign name', 120, body.name], ['title', 'Campaign title', 200, body.customTitle], ['desc', 'Campaign description', 1000, body.customDescription]].filter(function (r) { return r[3].length > r[2]; })[0];
-      if (over) { state.fieldErr = { k: over[0], msg: over[1] + ': at most ' + over[2] + ' characters (you entered ' + over[3].length + ').' }; state.formError = ''; render(); return; }
-      state.form = { id: f.id, name: body.name, title: body.customTitle, desc: body.customDescription, endsOn: body.endsAt || '', note: body.inviteNote, signoff: body.signoff, maxUnits: body.maxUnitsPerPerson ? String(body.maxUnitsPerPerson) : '',
-        cap: body.maxTotalOrders ? String(body.maxTotalOrders) : '', approval: body.requiresApproval, items: Object.fromEntries(body.items.map(function (it) { return [it.productId, it.maxQty == null ? '' : String(it.maxQty)]; })), countries: body.countries || [] };
-      state.busy = 'save'; state.formError = ''; render();
-      var req = f.id ? Object.assign({ action: 'updatePortal', portalId: f.id }, body) : Object.assign({ action: 'createPortal', type: 'PERSONAL_LINK' }, body);
-      post(req).then(function (x) {
-        state.busy = '';
-        if (x.status === 401) { location.replace(loginUrl()); return; }
-        var fp = !x.ok && fieldProblem(x);
-        if (fp) { state.fieldErr = fp; state.formError = ''; render(); return; }
-        if (!x.ok) { state.formError = errText(x, 'Could not save the campaign.'); render(); return; }
-        var id = f.id || (x.data && x.data.portalId);
-        say('Campaign saved.', false);
-        load(true).then(function () { if (id) openCampaign(id); });
-      });
-    }, state.busy ? { disabled: true } : null);
-    root.appendChild(h('div', { class: 'pl-bar' }, btn(T.back, 'gray pl-back', function () { state.mode = f.id ? 'campaign' : 'list'; state.formError = ''; render(); })));
-    root.appendChild(h('div', { class: 'section' }, [h('h2', { text: f.id ? 'Edit campaign' : T.newCampaign }), h('div', { class: 'body' }, [
-      h('div', { class: 'cfg-grid' }, [
-        field('Campaign name (internal) *', text('name', f.name, 120)),
-        field('Page title (shown to the person)', text('title', f.title, 200)),
-        field('Short text for the person', text('desc', f.desc, 1000), null, 'full'),
-        field('Deadline: the last day the links work', text('endsOn', f.endsOn, 10, 'date'), h('small', { class: 'pl-sub', text: 'Until the end of that day (UTC). Empty = no deadline.' })),
-        field('Most items per person in total', text('maxUnits', f.maxUnits, 4, 'number'), h('small', { class: 'pl-sub', text: 'Empty = only the per-product limits below.' })),
-        field('Message in the invitation e-mail (optional)', note, left, 'full'),
-        field(T.signoffLabel, signoff, h('small', { class: 'pl-sub', text: T.signoffHelp }), 'full'),
-        h('div', { class: 'field full' }, [h('label', null, [approval, ' Require your approval before an order goes to Cyndi'])]),
-        field('Total order limit (optional)', text('cap', f.cap, 6, 'number')),
-        field('Allowed countries (none selected = all)', sel),
-      ]),
-      h('h3', { text: 'Products recipients can choose from' }), picker,
-      state.formError ? h('div', { class: 'np-error', role: 'alert', text: state.formError }) : null,
-      h('div', { class: 'footbar' }, [save]),
-    ])]));
+    if (!f) { state.mode = 'list'; renderList(); return; }
+    root.appendChild(crumb('\u2039 ' + T.title, f.id ? 'Edit ' + (f.name || f.id) : T.newCampaign, function () { f.ctl.cancel(); }));
+    root.appendChild(f.ctl.el);
   }
   // ---------- campaign page ----------
   function stateButtons(p) {

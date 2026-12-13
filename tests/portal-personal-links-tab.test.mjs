@@ -31,21 +31,22 @@ const PEOPLE = [
 const SUMMARY = { people: 5, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, shipped: 2, delivered: 0, closed: 0, ordered: 3, notOrdered: 2, canRemind: 1 };
 const PENDING = [{ orderNo: 'RDM-00021', portalId: 'PT-1', name: EVIL, created: '2026-12-02', expiresAt: '2026-12-16T10:00:00Z', shipping: { address1: `1 ${EVIL}`, city: 'Springfield', countryCode: 'US' },
   items: [{ name: 'Hoodie', color: 'Black', size: 'M', qty: 2 }] }];
-const LIST_BODY = (over = {}) => ({ portals: [CAMP, OTHER_TYPE], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '' }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '' }],
+const LIST_BODY = (over = {}) => ({ portals: [CAMP, OTHER_TYPE], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '', colors: [{ name: 'Black', hex: '#111111' }, { name: 'Sand', hex: '#d2b48c' }], sizes: ['S', 'M'] }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '', colors: [], sizes: [] }],
   countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: PENDING, canApprove: true, mailConfigured: true, invites: null, invitesTotal: 0, summary: null, portal: null, ...over });
 const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, invites: PEOPLE, invitesTotal: 5, summary: SUMMARY,
   stockCheck: [{ productId: 'p1', name: 'Hoodie', variants: 3, withStockRow: 3, inStock: 2, units: 480 }], ...over });
-async function open({ routes = {}, active = true, confirmAnswer = true, listBody, detailBody, clipboard } = {}) {
-  const calls = [];
+async function open({ routes = {}, active = true, confirmAnswer = true, listBody, detailBody, clipboard, inventory } = {}) {
+  const calls = [], confirms = [];
   const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), ...routes };
   const route = (url, method, body) => {
+    if (url.startsWith('/api/client/inventory')) return inventory ? J({ stock: inventory }) : J({ error: 'No access', code: 'NO_CAPABILITY' }, 403);
     if (!url.startsWith('/api/portal/portals')) return undefined;
     calls.push({ url, method, body });
     if (method === 'GET') return url.includes('portalId=') ? state.detail(url) : state.list(url);
     return (state[body && body.action] || (() => J({ ok: true })))(body);
   };
   const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
-  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: () => confirmAnswer, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: (m) => { confirms.push(m); return confirmAnswer; }, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'plRoot'); section.appendChild(root);
   const head = b.doc.createElement('div'); head.setAttribute('id', 'plHead'); section.appendChild(head);
@@ -54,10 +55,12 @@ async function open({ routes = {}, active = true, confirmAnswer = true, listBody
   b.sandbox.addEventListener = (t, f) => { if (t === 'popstate') pops.push(f); };
   b.sandbox.history = { pushState: () => { pushes.push(1); } };
   b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/thumb-common.js'), b.sandbox, { filename: 'thumb-common.js' });
+  vm.runInContext(src('portal/dashboard/campaign-form.js'), b.sandbox, { filename: 'campaign-form.js' });
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
   vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/personal-links-tab.js'), b.sandbox, { filename: 'personal-links-tab.js' });
-  Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls });
+  Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls, confirms });
   await flush();
   return b;
 }
@@ -390,49 +393,138 @@ test('paging: Next and Previous ask the server for the next page; search asks wi
   click(buttonsWithText(b.root, /^Previous$/)[0]); await flush();
   assert.match(b.api[b.api.length - 1].url, /offset=0&limit=50$/);
 });
-test('create and edit: the form posts the campaign settings; a server error stays on the form', async () => {
+const nextBtn = (b) => buttonsWithText(b.root, /^Next$/)[0];
+const stepOf = (b, i) => find(b.root, `.ps-stepper li[data-step="${i}"]`);
+const addP = (b, id = 'p1') => click(find(b.root, `[data-product="${id}"]`));
+test('create: the three-step form posts the campaign settings with the same payload as before', async () => {
   const b = await open({ routes: { createPortal: () => J({ ok: true, portalId: 'PT-9' }) } });
   click(b.newBtn); await flush();
+  assert.match(text(find(b.root, '.req-crumb')), /^\u2039 Personal links \u203a New personal links campaign$/);
+  assert.deepEqual(find(b.root, '.ps-stepper').querySelectorAll('li').map((li) => text(li)), ['1BasicsName, text, deadline (current step)', '2Products and rulesWhat people can choose (not yet)', '3ReviewCheck and save (not yet)']);
+  assert.equal(nextBtn(b).disabled, true);
   setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
   setValue(find(b.root, '#pl-f-title'), 'Pick a gift');
   setValue(find(b.root, '#pl-f-endsOn'), '2099-03-31');
-  setValue(find(b.root, '#pl-f-maxUnits'), '2');
   setValue(find(b.root, '#pl-f-note'), 'Thank you!');
   setValue(find(b.root, '#pl-f-signoff'), 'The HRT People Team');
   assert.match(text(b.root), /E-mail sign-off \(optional\)/);
   assert.match(text(b.root), /Shown at the end of every e-mail of this campaign\. Plain text, up to 80 characters, no links\. Leave empty for no sign-off\./);
   assert.equal(find(b.root, '#pl-f-signoff').getAttribute('maxlength'), '80');
-  assert.match(text(b.root), /290 characters left\. Plain text, no links\./);
-  const box = find(b.root, '[data-product="p1"]'); box.checked = true;
-  setValue(find(b.root, '[data-max="p1"]'), '2');
-  const approval = find(b.root, '#pl-f-approval'); approval.checked = true;
-  click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
+  assert.equal(text(find(b.root, '[data-count="note"]')), '10 / 300');
+  assert.match(text(b.root), /Approval step/);
+  const approval = find(b.root, '#pl-f-approval'); approval.checked = true; fire(approval, 'change');
+  assert.equal(text(find(b.root, '[data-sum="approval"]')), 'On');
+  click(nextBtn(b)); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="1"]'));
+  setValue(find(b.root, '#pl-f-maxUnits'), '2');
+  setValue(find(b.root, '#pl-f-cap'), '50');
+  addP(b); setValue(find(b.root, '[data-max="p1"]'), '2');
+  assert.equal(text(find(b.root, '[data-sum="limit"]')), '2 items');
+  click(nextBtn(b)); await flush();
+  assert.equal(posts(b, 'createPortal').length, 0, 'nothing is saved before Save');
+  const rows = Object.fromEntries(b.root.querySelectorAll('.cf-review-row').map((r) => [text(r.querySelector('dt')), text(r.querySelector('dd'))]));
+  assert.deepEqual(Object.keys(rows), ['Campaign name', 'Title on the request page', 'Short text under the title', 'Last day', 'E-mail sign-off', 'Message in the e-mails', 'Approval step', 'Products', 'Most items per person in total', 'Total orders cap', 'Countries']);
+  assert.equal(rows['Approval step'], 'On'); assert.equal(rows['Most items per person in total'], '2'); assert.equal(rows['Total orders cap'], '50'); assert.equal(rows['Message in the e-mails'], 'Thank you!');
+  assert.deepEqual(buttonsWithText(find(b.root, '.cf-foot'), /./).map((x) => text(x)), ['Cancel', 'Back', 'Save campaign']);
+  click(buttonsWithText(b.root, /^Save campaign$/)[0]); await flush();
   const create = posts(b, 'createPortal')[0].body;
-  assert.deepEqual({ ...create, items: undefined }, { action: 'createPortal', type: 'PERSONAL_LINK', name: 'Autumn gifts', customTitle: 'Pick a gift', customDescription: '', endsAt: '2099-03-31',
-    inviteNote: 'Thank you!', signoff: 'The HRT People Team', maxUnitsPerPerson: 2, maxTotalOrders: null, requiresApproval: true, countries: null, items: undefined });
-  assert.deepEqual(create.items, [{ productId: 'p1', maxQty: 2 }]);
+  assert.deepEqual(create, { action: 'createPortal', type: 'PERSONAL_LINK', name: 'Autumn gifts', customTitle: 'Pick a gift', customDescription: '', endsAt: '2099-03-31',
+    inviteNote: 'Thank you!', signoff: 'The HRT People Team', maxUnitsPerPerson: 2, maxTotalOrders: 50, requiresApproval: true, countries: null, items: [{ productId: 'p1', maxQty: 2 }] });
+  assert.match(text(b.root), /Campaign saved\./);
+});
+test('personal products need no choice to move on (as before); a server error stays on the form with what was typed', async () => {
   const bad = await open({ routes: { createPortal: () => J({ error: 'The message cannot contain links' }, 400) } });
   click(bad.newBtn); await flush();
   setValue(find(bad.root, '#pl-f-name'), 'X');
+  click(nextBtn(bad)); await flush();
+  assert.equal(nextBtn(bad).disabled, false, 'no product is required to go on');
+  click(nextBtn(bad)); await flush();
   click(buttonsWithText(bad.root, /Save campaign/)[0]); await flush();
   assert.match(text(find(bad.root, '[role="alert"]')), /cannot contain links/);
+  assert.ok(find(bad.root, '.ps-step.ps-current[data-step="2"]'));
+  click(buttonsWithText(bad.root, /^Back$/)[0]); await flush(); click(find(bad.root, '.ps-step.ps-done[data-step="0"]')); await flush();
   assert.equal(find(bad.root, '#pl-f-name').value, 'X', 'the form keeps what was typed');
   const noName = await open();
   click(noName.newBtn); await flush();
-  click(buttonsWithText(noName.root, /Save campaign/)[0]); await flush();
-  assert.match(text(find(noName.root, '[role="alert"]')), /Enter a campaign name/);
+  assert.equal(nextBtn(noName).disabled, true);
+  assert.match(text(find(noName.root, '.cf-hint')), /Enter a campaign name/);
+  assert.equal(stepOf(noName, 1).querySelectorAll('button').length, 0, 'later steps are not clickable');
   assert.equal(posts(noName).length, 0);
+});
+test('edit: starts from the saved values, says Save changes and sends updatePortal', async () => {
   const edit = await openCampaign();
   click(buttonsWithText(edit.root, /^Edit$/)[0]); await flush();
+  assert.match(text(find(edit.root, '.req-crumb')), /^\u2039 Personal links \u203a Edit Spring gifts$/);
   assert.equal(find(edit.root, '#pl-f-name').value, 'Spring gifts');
   assert.equal(find(edit.root, '#pl-f-endsOn').value, '2099-01-31');
+  assert.equal(find(edit.root, '#pl-f-approval').checked, true);
+  click(nextBtn(edit)); await flush();
   assert.equal(find(edit.root, '#pl-f-maxUnits').value, '3');
   assert.equal(find(edit.root, '[data-max="p1"]').value, '2');
-  assert.equal(find(edit.root, '[data-product="p1"]').checked, true);
-  click(buttonsWithText(edit.root, /Save campaign/)[0]); await flush();
+  assert.ok(find(edit.root, '[data-product-card="p1"]').hasClass('on'));
+  click(nextBtn(edit)); await flush();
+  assert.equal(buttonsWithText(edit.root, /^Save campaign$/).length, 0);
+  click(buttonsWithText(edit.root, /^Save changes$/)[0]); await flush();
   const upd = posts(edit, 'updatePortal')[0].body;
   assert.equal(upd.portalId, 'PT-1');
   assert.deepEqual(upd.countries, ['US']);
+  assert.deepEqual(upd.items, [{ productId: 'p1', maxQty: 2 }]);
+  assert.deepEqual(Object.keys(upd).sort(), ['action', 'portalId', 'name', 'customTitle', 'customDescription', 'endsAt', 'inviteNote', 'signoff', 'maxUnitsPerPerson', 'maxTotalOrders', 'requiresApproval', 'countries', 'items'].sort());
+});
+test('personal products are sent in showcase order; products cards: add, remove, Max per person, colours, stock note', async () => {
+  const stock = [{ productId: 'p1', colour: 'Black', inStock: 4 }, { productId: 'p1', colour: 'Sand', inStock: 0 }];
+  const b = await open({ inventory: stock, routes: { createPortal: () => J({ ok: true, portalId: 'PT-9' }) } });
+  click(b.newBtn); await flush();
+  setValue(find(b.root, '#pl-f-name'), 'Order test'); click(nextBtn(b)); await flush();
+  assert.equal(find(b.root, '[data-product-card="p1"]').querySelectorAll('.cf-sw').length, 2, 'every colour has a swatch');
+  assert.match(text(find(b.root, '[data-product-card="p1"] .cf-stock')), /^4 in stock$/);
+  assert.match(text(find(b.root, '[data-product-card="p1"] .cf-stocknote')), /^1 of 2 colours in stock \(the rest shows as unavailable\)$/);
+  addP(b, 'p2'); addP(b, 'p1');
+  assert.ok(find(b.root, '[data-product-card="p2"]').hasClass('on'));
+  addP(b, 'p2');
+  assert.ok(!find(b.root, '[data-product-card="p2"]').hasClass('on') && !find(b.root, '[data-max="p2"]'));
+  addP(b, 'p2'); setValue(find(b.root, '[data-max="p2"]'), '1');
+  click(nextBtn(b)); await flush(); click(buttonsWithText(b.root, /^Save campaign$/)[0]); await flush();
+  assert.deepEqual(posts(b, 'createPortal')[0].body.items, [{ productId: 'p1', maxQty: null }, { productId: 'p2', maxQty: 1 }]);
+  const none = await open();
+  click(none.newBtn); await flush(); setValue(find(none.root, '#pl-f-name'), 'X'); click(nextBtn(none)); await flush();
+  assert.ok(!/in stock/.test(text(none.root)), 'no stock numbers without the inventory right');
+});
+test('summary rows of personal links, live; Cancel asks only after a change', async () => {
+  const b = await open({ confirmAnswer: false });
+  click(b.newBtn); await flush();
+  assert.deepEqual(b.root.querySelectorAll('.cf-sum-row dt').map((x) => text(x)), ['Type', 'Name', 'Products', 'Per person', 'Approval', 'Deadline', 'Countries']);
+  assert.equal(text(find(b.root, '[data-sum="type"]')), 'Personal links');
+  assert.equal(text(find(b.root, '.cf-sumnote')), 'Saved as Draft. You can test it or make it live from the campaign page.');
+  click(buttonsWithText(b.root, /^Cancel$/)[0]); await flush();
+  assert.equal(b.confirms.length, 0); assert.ok(newShown(b));
+  click(b.newBtn); await flush();
+  setValue(find(b.root, '#pl-f-name'), 'Changed');
+  assert.equal(text(find(b.root, '[data-sum="name"]')), 'Changed');
+  click(buttonsWithText(b.root, /^Cancel$/)[0]); await flush();
+  assert.equal(b.confirms.length, 1); assert.ok(find(b.root, '.cf-form'), 'declined: stays');
+  const yes = await open({ confirmAnswer: true });
+  click(yes.newBtn); await flush(); setValue(find(yes.root, '#pl-f-name'), 'Changed');
+  click(find(yes.root, '.req-crumb-link')); await flush();
+  assert.equal(yes.confirms.length, 1); assert.ok(newShown(yes));
+  const ed = await openCampaign({ confirmAnswer: true });
+  click(buttonsWithText(ed.root, /^Edit$/)[0]); await flush();
+  click(buttonsWithText(ed.root, /^Cancel$/)[0]); await flush();
+  assert.equal(ed.confirms.length, 0); assert.ok(find(ed.root, '.pl-recipients') || buttonsWithText(ed.root, /^Edit$/).length === 1, 'back on the campaign page');
+});
+test('the form: type=button everywhere, counters and limits block Next, no jump when moving between steps', async () => {
+  const b = await open();
+  const calls = []; b.sandbox.pageYOffset = 600; b.sandbox.scrollTo = (x, y) => { calls.push([x, y]); };
+  click(b.newBtn); await flush();
+  const bad = () => allNodes(b.root).filter((n) => n.tag === 'button' && n.getAttribute('type') !== 'button').length;
+  setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
+  setValue(find(b.root, '#pl-f-note'), 'n'.repeat(301));
+  assert.ok(find(b.root, '[data-count="note"]').hasClass('over')); assert.equal(text(find(b.root, '[data-count="note"]')), '301 / 300'); assert.equal(nextBtn(b).disabled, true);
+  setValue(find(b.root, '#pl-f-note'), 'ok');
+  assert.equal(bad(), 0); click(nextBtn(b)); await flush(); assert.equal(bad(), 0); click(nextBtn(b)); await flush(); assert.equal(bad(), 0);
+  assert.ok(!calls.some(([x, y]) => x === 0 && y === 0), JSON.stringify(calls));
+  const code = readFileSync(new URL('../product-showcase/public/portal/dashboard/campaign-form.js', import.meta.url), 'utf8');
+  assert.doesNotMatch(code, /\.innerHTML\s*=|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function\(/);
 });
 test('the card button opens the new campaign form', async () => {
   const b = await open();
@@ -584,7 +676,9 @@ test('text limits: every text field carries the server limit as maxlength; a 400
   for (const [k, max] of Object.entries(limits)) assert.equal(find(b.root, `#pl-f-${k}`).getAttribute('maxlength'), max, k);
   setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
   setValue(find(b.root, '#pl-f-title'), 'T');
+  click(nextBtn(b)); await flush(); click(nextBtn(b)); await flush();
   click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
+  assert.ok(find(b.root, '.ps-step.ps-current[data-step="0"]'), 'back on the step that holds the field');
   const msg = find(b.root, '.field-err');
   assert.ok(msg, 'the message sits in the field block');
   assert.match(text(msg), /^Campaign title: at most 200 characters \(you entered 201\)\.$/);
@@ -594,9 +688,10 @@ test('text limits: every text field carries the server limit as maxlength; a 400
   // a value over the limit that got past maxlength (script, autofill) is stopped before any request
   const n = posts(b, 'createPortal').length;
   setValue(find(b.root, '#pl-f-desc'), 'd'.repeat(1001));
-  click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
+  assert.equal(nextBtn(b).disabled, true, 'Next is blocked');
+  assert.ok(find(b.root, '[data-count="desc"]').hasClass('over'));
   assert.equal(posts(b, 'createPortal').length, n, 'no request');
-  assert.match(text(find(b.root, '.field-err')), /^Campaign description: at most 1000 characters \(you entered 1001\)\.$/);
+  assert.match(text(find(b.root, '.cf-hint')), /^Campaign description: at most 1000 characters \(you entered 1001\)\.$/);
 });
 test('status pill renders as one text node and the e-mail cell carries the full address as a tooltip', async () => {
   const b = await openCampaign();
