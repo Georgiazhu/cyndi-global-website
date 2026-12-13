@@ -86,8 +86,9 @@ async function chooseOne(page, { size = 'S', qty = '1' } = {}) {
 test('personal link: client name, deadline, read-only e-mail, optional phone, privacy notice without a contact line, all as text', async () => {
   const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }] });
   await flush();
-  assert.equal(page.get('heroTitle').textContent, 'Example Corp <i>Ltd</i> sent you a gift', 'set as text, never as HTML');
-  assert.match(page.get('heroDesc').textContent, /Spring <b>gifts<\/b>\. Pick something nice/);
+  assert.equal(page.get('heroTitle').textContent, 'Gift from Example Corp <i>Ltd</i>', 'set as text, never as HTML');
+  assert.equal(page.get('heroCampaign').textContent, 'Spring <b>gifts</b>');
+  assert.match(page.get('heroDesc').textContent, /Pick something nice/);
   assert.match(text(page.get('heroDeadline')), /^Choose by 31 January/);
   assert.equal(page.get('heroDeadline').classList.contains('hidden'), false);
   assert.equal(page.get('fEmail').value, 'ann@example.test');
@@ -289,7 +290,7 @@ test('public link: intro shows the deadline, the note and the limits as text; th
   assert.match(page.get('limitNote').textContent, /Up to 5 items per request\. .* within 7 days is released/);
   assert.equal(page.get('stepVerify').classList.contains('hidden'), false);
   assert.equal(page.get('stepChoose').classList.contains('hidden'), true);
-  assert.deepEqual(['stepTab0', 'stepTab1', 'stepTab2', 'stepTab3'].map((id) => page.get(id).textContent), ['1 E-mail', '2 Choose', '3 Delivery', '4 Confirm']);
+  assert.deepEqual(['stepTab0', 'stepTab1', 'stepTab2', 'stepTab3', 'stepTab4'].map((id) => page.get(id).textContent), ['1 Verify e-mail', '2 Choose items', '3 Details', '4 Review', '5 Done']);
   assert.equal(page.get('submitBtn').textContent, 'Send code');
   assert.equal(page.get('backBtn').classList.contains('hidden'), true);
   assert.equal(page.headScripts.length, 1, 'the captcha is loaded for the code step');
