@@ -13,7 +13,7 @@ const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
 const API = '/api/portal/portals/';
 const CAMP = {
   id: 'PT-1', name: 'Spring gifts', type: 'PERSONAL_LINK', status: 'ACTIVE', customTitle: 'A gift', customDescription: '', requiresApproval: true, maxTotalOrders: null,
-  endsAt: '2099-01-31T23:59:59.999Z', endsOn: '2099-01-31', ended: false, inviteNote: 'Thanks', maxUnitsPerPerson: 3, countries: ['US'], inviteCount: 5, redeemedCount: 3, pendingCount: 1,
+  endsAt: '2099-01-31T23:59:59.999Z', endsOn: '2099-01-31', ended: false, inviteNote: 'Thanks', maxUnitsPerPerson: 3, countries: ['US'], inviteCount: 5, redeemedCount: 3, pendingCount: 1, sentCount: 4, failedCount: 2, shippedCount: 2, created: '2026-12-01',
   items: [{ productId: 'p1', maxQty: 2, sortOrder: 0 }],
 };
 const OTHER_TYPE = { ...CAMP, id: 'PT-OPEN', name: 'Public one', type: 'OPEN_PORTAL' };
@@ -68,13 +68,45 @@ const rowOf = (b, id) => b.root.querySelector(`tr[data-person="${id}"]`);
 test('the list reads once when the tab is active; only personal-links campaigns are listed, every server value is text', async () => {
   const b = await open({ listBody: LIST_BODY({ portals: [{ ...CAMP, name: EVIL }, OTHER_TYPE] }) });
   assert.equal(b.api.filter((c) => c.method === 'GET').length, 1);
-  const rows = b.root.querySelectorAll('tbody tr');
+  const rows = b.root.querySelectorAll('.pl-card');
   assert.equal(rows.length, 1, 'the public link is not listed here');
   assert.ok(text(rows[0]).includes(EVIL));
-  assert.match(text(rows[0]), /Live.*Until 2099-01-31.*5.*3.*1/);
+  assert.match(text(rows[0]), /Live/);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
-  assert.ok(buttonsWithText(b.root, /New personal-links campaign/).length === 1);
-  assert.match(text(b.root), /Only Cyndi can cancel an order after it was submitted/);
+  assert.equal(buttonsWithText(b.root, /New personal/).length, 0, 'the page header owns the New button');
+  assert.equal(buttonsWithText(b.root, /Refresh/).length, 0);
+});
+test('campaign cards: settings line, progress line, chips, newest first, closed last and greyed, Open only', async () => {
+  const mk = (id, over) => ({ ...CAMP, id, name: `C ${id}`, ...over });
+  const portals = [
+    mk('PT-OLD', { status: 'CLOSED', created: '2026-12-09', pendingCount: 0, failedCount: 0 }),
+    mk('PT-A', { status: 'PAUSED', created: '2026-11-01', endsOn: '', endsAt: null, maxUnitsPerPerson: null, requiresApproval: false, pendingCount: 0, failedCount: 0, inviteCount: 0, sentCount: 0, redeemedCount: 0, shippedCount: 0 }),
+    mk('PT-B', { status: 'DRAFT', created: '2026-12-05', pendingCount: 0, failedCount: 0 }),
+    mk('PT-C', { status: 'TEST', created: '2026-12-02', pendingCount: 0, failedCount: 0 }),
+    mk('PT-D', { created: '2026-12-03', name: EVIL }),
+    OTHER_TYPE,
+  ];
+  const b = await open({ listBody: LIST_BODY({ portals }) });
+  const cards = b.root.querySelectorAll('.pl-card');
+  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-B', 'PT-D', 'PT-C', 'PT-A', 'PT-OLD']);
+  const by = (id) => cards.find((c) => c.getAttribute('data-campaign') === id);
+  const live = text(by('PT-D'));
+  assert.match(live, /Live/);
+  assert.match(live, /Ends 2099-01-31 \u00b7 3 per person \u00b7 Approval on/);
+  assert.match(live, /People 5 \u00b7 Sent 4 \u00b7 Ordered 3 \u00b7 Shipped 2/);
+  assert.match(live, /1 waiting/);
+  assert.match(live, /2 not delivered/);
+  assert.ok(live.includes(EVIL));
+  assert.match(text(by('PT-A')), /Paused.*No end date \u00b7 Approval off/);
+  assert.ok(!/waiting|not delivered/.test(text(by('PT-A'))), 'no chips without counts');
+  assert.match(text(by('PT-B')), /Draft/); assert.match(text(by('PT-C')), /Test/);
+  assert.match(text(by('PT-OLD')), /Closed/);
+  assert.ok(by('PT-OLD').className.includes('pl-closed'));
+  assert.ok(!by('PT-D').className.includes('pl-closed'));
+  for (const c of cards) assert.deepEqual(buttonsWithText(c, /./).map((x) => x.textContent), ['Open']);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  click(buttonsWithText(by('PT-C'), /^Open$/)[0]); await flush();
+  assert.ok(b.api.some((c) => c.url.includes('portalId=PT-C')));
 });
 test('not read until the Requisitions tab opens', async () => {
   const b = await open({ active: false });
@@ -280,7 +312,7 @@ test('paging: Next and Previous ask the server for the next page; search asks wi
 });
 test('create and edit: the form posts the campaign settings; a server error stays on the form', async () => {
   const b = await open({ routes: { createPortal: () => J({ ok: true, portalId: 'PT-9' }) } });
-  click(buttonsWithText(b.root, /New personal-links campaign/)[0]); await flush();
+  click(b.newBtn); await flush();
   setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
   setValue(find(b.root, '#pl-f-title'), 'Pick a gift');
   setValue(find(b.root, '#pl-f-endsOn'), '2099-03-31');
@@ -296,13 +328,13 @@ test('create and edit: the form posts the campaign settings; a server error stay
     inviteNote: 'Thank you!', maxUnitsPerPerson: 2, maxTotalOrders: null, requiresApproval: true, countries: null, items: undefined });
   assert.deepEqual(create.items, [{ productId: 'p1', maxQty: 2 }]);
   const bad = await open({ routes: { createPortal: () => J({ error: 'The message cannot contain links' }, 400) } });
-  click(buttonsWithText(bad.root, /New personal-links campaign/)[0]); await flush();
+  click(bad.newBtn); await flush();
   setValue(find(bad.root, '#pl-f-name'), 'X');
   click(buttonsWithText(bad.root, /Save campaign/)[0]); await flush();
   assert.match(text(find(bad.root, '[role="alert"]')), /cannot contain links/);
   assert.equal(find(bad.root, '#pl-f-name').value, 'X', 'the form keeps what was typed');
   const noName = await open();
-  click(buttonsWithText(noName.root, /New personal-links campaign/)[0]); await flush();
+  click(noName.newBtn); await flush();
   click(buttonsWithText(noName.root, /Save campaign/)[0]); await flush();
   assert.match(text(find(noName.root, '[role="alert"]')), /Enter a campaign name/);
   assert.equal(posts(noName).length, 0);

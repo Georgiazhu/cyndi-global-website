@@ -118,7 +118,7 @@ test('three steps: products, destination, review; preview and create carry the l
   assert.match(text(b.root), /RDM-00008.*created.*pending cyndi/i);
   assert.equal(b.api.filter((c) => c.method === 'GET' && !c.url.includes('orderNo')).length, 2, 'the list was read again');
   assert.equal(buttonsWithText(b.root, /Create another/).length, 0, 'no repeat button');
-  assert.equal(buttonsWithText(b.root, /New shipping order/).length, 1, 'the list is shown');
+  assert.equal(buttonsWithText(b.root, /New shipping order|Refresh/).length, 0, 'the page header owns the New button');
 });
 
 test('a shortage on Generate lists the variants, nothing is created, and the quantities are kept', async () => {

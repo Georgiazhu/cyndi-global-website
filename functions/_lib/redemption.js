@@ -344,6 +344,13 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     pendingCount: int(counts.pending_count, 0),
     testOrderCount: int(counts.test_order_count, 0),
     liveOrderCount: int(counts.live_order_count, 0),
+    // Progress numbers for the campaign cards (test orders are not counted).
+    sentCount: int(counts.sent_count, 0),
+    failedCount: int(counts.failed_count, 0),
+    requestCount: int(counts.request_count, 0),
+    withCyndiCount: int(counts.with_cyndi_count, 0),
+    shippedCount: int(counts.shipped_count, 0),
+    unitsUsed: int(counts.units_used, 0),
   };
 }
 
@@ -352,7 +359,15 @@ const COUNT_COLUMNS = `
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_redeemed = 1) AS redeemed_count,
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.approval_status = 'PENDING') AS pending_count,
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 1) AS test_order_count,
-      (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = p.id AND c.counts = 1) AS live_order_count`;
+      (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = p.id AND c.counts = 1) AS live_order_count,
+      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.email_status = 'SENT') AS sent_count,
+      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'FAILED') AS failed_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0) AS request_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+        AND COALESCE(o.status, '') NOT IN ('cancelled', 'shipped', 'in_transit', 'delivered')) AS with_cyndi_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
+        AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')) AS shipped_count,
+      (SELECT COALESCE(SUM(o.item_count), 0) FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no WHERE c.portal_id = p.id AND c.counts = 1 AND o.is_test = 0) AS units_used`;
 
 // Client tier (P2): a caller that carries customer.clientId (taken from its client_users row by the endpoint) is
 // scoped to its company: redemption_portals.client_id, so every member sees the channels of every colleague and a

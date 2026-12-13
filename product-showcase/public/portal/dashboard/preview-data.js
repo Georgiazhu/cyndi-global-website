@@ -175,11 +175,13 @@
       if (!has('redemption.manage')) return forbid();
       var camp = { id: 'PT-sample01', customerId: '1', name: 'Spring thank-you gifts', type: 'PERSONAL_LINK', status: 'ACTIVE', customTitle: 'A gift for you', customDescription: '', requiresApproval: true,
         maxTotalOrders: null, endsAt: '2026-12-31T23:59:59.999Z', endsOn: '2026-12-31', ended: false, inviteNote: 'Thank you for a great year.', maxUnitsPerPerson: 3, countries: null,
-        inviteCount: 5, redeemedCount: 3, pendingCount: 1, created: '2026-11-20', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
+        inviteCount: 5, redeemedCount: 3, pendingCount: 1, sentCount: 4, failedCount: 1, shippedCount: 2, created: '2026-11-20', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
       // public link campaign (sample data): the real shapes of listPortals / getPortal / campaignCounters / listRequestsPage
       var openCamp = { id: 'PT-sample02', customerId: '1', name: 'Open day swag', type: 'OPEN_PORTAL', status: 'ACTIVE', customTitle: 'Pick your gift', customDescription: '', requiresApproval: true,
         captchaRequired: true, maxTotalOrders: 200, maxTotalUnits: 500, maxUnitsPerOrder: 5, holdDays: 7, notifyOnRequest: true, endsAt: '2026-12-31T23:59:59.999Z', endsOn: '2026-12-31', ended: false,
-        inviteNote: '', maxUnitsPerPerson: 5, countries: null, inviteCount: 0, redeemedCount: 0, pendingCount: 2, created: '2026-11-25', openLink: '/redeem/?open=sampletoken0001', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
+        inviteNote: '', maxUnitsPerPerson: 5, countries: null, inviteCount: 0, redeemedCount: 0, pendingCount: 2, requestCount: 5, withCyndiCount: 1, shippedCount: 1, unitsUsed: 9, created: '2026-11-25', openLink: '/redeem/?open=sampletoken0001', items: [{ productId: 'hoodie', maxQty: 2, sortOrder: 0 }] };
+      var oldCamp = Object.assign({}, camp, { id: 'PT-sample03', name: 'Summer pilot', status: 'CLOSED', endsAt: null, endsOn: '', requiresApproval: false, maxUnitsPerPerson: null, inviteCount: 8, sentCount: 8, redeemedCount: 6, pendingCount: 0, failedCount: 0, shippedCount: 6, created: '2026-06-01' });
+      var oldOpen = Object.assign({}, openCamp, { id: 'PT-sample04', name: 'Launch event', status: 'CLOSED', endsAt: null, endsOn: '', maxTotalUnits: null, pendingCount: 0, requestCount: 12, withCyndiCount: 0, shippedCount: 11, unitsUsed: 30, created: '2026-05-10', openLink: undefined });
       var openCounters = { received: 5, actionNeeded: 2, pendingCyndi: 1, completed: 1, closed: 1, notApproved: 0, expired: 1, cancelled: 0, ordersUsed: 4, maxTotalOrders: 200, unitsUsed: 9, maxTotalUnits: 500, daysLeft: 30 };
       var openRequests = [
         { orderNo: 'RDM-00031', created: '2026-12-01', name: 'Eli Sample', email: 'eli@example.test', statusWord: 'Action needed', state: 'awaiting_approval', expiresAt: '2026-12-08T10:00:00Z', shipping: { address1: '2 Sample Road', city: 'Springfield', countryCode: 'US', postalCode: '12345' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] },
@@ -194,7 +196,7 @@
       ];
       if (method === 'GET') {
         var qp = q.get('portalId');
-        var out = { portals: [camp, openCamp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
+        var out = { portals: [oldCamp, camp, oldOpen, openCamp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
           pending: has('redemption.approve') ? [{ orderNo: 'RDM-00021', portalId: camp.id, name: 'Ann Sample', created: '2026-11-22', expiresAt: '2026-12-06T10:00:00Z', shipping: { city: 'Springfield', countryCode: 'US', address1: '1 Sample Street' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] }] : [],
           canApprove: has('redemption.approve'), mailConfigured: true, captchaConfigured: false, invites: null, invitesTotal: 0, summary: null, portal: null };
         var orderedSample = { approvalRequired: true, totals: { waiting: 1, approved: 3, shipped: 2, total: 6 }, products: [{ productId: 'hoodie', name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', image: '', totals: { waiting: 1, approved: 3, shipped: 2, total: 6 }, rows: [{ colorName: 'Black', colorHex: '#000000', size: 'M', waiting: 1, approved: 2, shipped: 2, total: 5 }, { colorName: 'Black', colorHex: '#000000', size: 'L', waiting: 0, approved: 1, shipped: 0, total: 1 }] }] };

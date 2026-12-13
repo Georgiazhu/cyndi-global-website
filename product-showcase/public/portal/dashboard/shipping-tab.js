@@ -97,11 +97,6 @@
   // ---------- list ----------
   function renderList() {
     var d = state.data;
-    var bar = h('div', { class: 'ship-bar' }, [
-      btn('New shipping order', 'ship-new', startNew),
-      btn(state.loading ? 'Loading\u2026' : 'Refresh', 'gray ship-refresh', function () { load(true); }, state.loading ? { disabled: true } : null),
-    ]);
-    root.appendChild(bar);
     if (state.done) {
       root.appendChild(h('div', { class: 'info ship-done', role: 'status', 'data-state': 'done' }, [
         h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '.',

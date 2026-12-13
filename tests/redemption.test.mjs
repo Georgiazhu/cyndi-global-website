@@ -273,3 +273,18 @@ test('the dashboard no longer nets stock from orders (stock has its own endpoint
   assert.equal(req.length, 1);
   assert.equal(Object.hasOwn(dash, 'inventory'), false, 'no stock view is built from the order rows any more');
 });
+
+test('list payload: progress counts for the campaign cards come with the list query', async () => {
+  const { db, customer } = await fixture();
+  const { portalId, invites } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', name: 'Cards', items: [{ productId: 'p1', maxQty: 1 }] });
+  await db.prepare("UPDATE redemption_invites SET email_status = 'SENT' WHERE id = ?1").bind(invites[0].id).run();
+  await db.prepare("UPDATE redemption_invites SET email_status = 'FAILED' WHERE id = ?1").bind(invites[1].id).run();
+  const p = (await listPortals(db, customer)).find((x) => x.id === portalId);
+  assert.equal(p.inviteCount, 2);
+  assert.equal(p.sentCount, 1);
+  assert.equal(p.failedCount, 1);
+  assert.equal(p.requestCount, 0);
+  assert.equal(p.withCyndiCount, 0);
+  assert.equal(p.shippedCount, 0);
+  assert.equal(p.unitsUsed, 0);
+});

@@ -21,7 +21,7 @@
   var T = {
     title: 'Public link', newCampaign: 'New public link', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to public links',
     none: 'No public links yet.', noRight: 'Your role cannot manage public links.', loadFail: 'Public links could not be loaded right now.',
-    sub: 'One shared link. Visitors verify their e-mail, then every request waits for your approval and reserves stock until it is decided.',
+    sub: 'One shared link. Anyone with it can ask; you approve each request before Cyndi ships.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
     steps: ['Basics', 'Products and rules', 'Review'],
     words: ['Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
@@ -95,24 +95,46 @@
     }
     // ---------- list ----------
     function renderList() {
-      root.appendChild(h('div', { class: 'pu-bar' }, [
-        btn(T.newCampaign, 'pu-new', function () { startForm(null); }),
-        btn(state.loading ? T.loading : T.refresh, 'gray pu-refresh', function () { load(true); }, state.loading ? { disabled: true } : null),
-      ]));
       put(notice());
-      var rows = campaigns().map(function (p) {
-        var open = btn('Open', 'gray small', function () { openCampaign(p.id); });
-        open.setAttribute('data-campaign', p.id);
-        return h('tr', { 'data-campaign': p.id }, [
-          h('td', null, h('b', { text: p.name || p.id })), h('td', null, h('span', { class: 'badge ' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })),
-          h('td', { class: 'pu-limits', text: limitsText(p) }), h('td', { class: 'pu-num', text: fmt(p.pendingCount) }), h('td', null, open),
-        ]);
-      });
-      if (!rows.length) rows = [h('tr', null, h('td', { colspan: 5, class: 'pu-empty', text: T.none }))];
-      root.appendChild(h('div', { class: 'section' }, [h('h2', { text: T.title }), h('div', { class: 'body tight' }, [
-        h('p', { class: 'pu-sub pu-pad', text: T.sub }),
-        h('table', { class: 'pu-table' }, [h('thead', null, h('tr', null, ['Public link', 'Status', 'Limits', 'Waiting for approval', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows)]),
-      ])]));
+      var cards = sortedCampaigns().map(campaignCard);
+      if (!cards.length) cards = [h('div', { class: 'pu-empty', text: T.none })];
+      root.appendChild(h('div', { class: 'pu-cards' }, cards));
+    }
+    // Newest first, closed campaigns last (the server already returns newest first; the sort keeps that order inside each group).
+    function sortedCampaigns() {
+      return campaigns().map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) {
+        var ca = a.p.status === 'CLOSED' ? 1 : 0, cb = b.p.status === 'CLOSED' ? 1 : 0;
+        if (ca !== cb) return ca - cb;
+        var da = String(a.p.created || ''), db = String(b.p.created || '');
+        return da === db ? a.i - b.i : da < db ? 1 : -1;
+      }).map(function (x) { return x.p; });
+    }
+    function settingsLine(p) {
+      return [
+        p.endsOn ? 'Ends ' + p.endsOn : 'No end date', (p.maxUnitsPerOrder || 5) + ' per order', (p.holdDays || 7) + '-day hold',
+        p.maxTotalUnits ? fmt(p.maxTotalUnits) + ' unit cap' : 'no unit cap',
+      ].join(' \u00b7 ');
+    }
+    function progressLine(p) {
+      return 'Requests ' + fmt(p.requestCount) + ' \u00b7 Waiting ' + fmt(p.pendingCount) + ' \u00b7 With Cyndi ' + fmt(p.withCyndiCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount)
+        + (p.maxTotalUnits ? ' \u00b7 Units used ' + fmt(p.unitsUsed) + ' of ' + fmt(p.maxTotalUnits) : '');
+    }
+    function campaignCard(p) {
+      var closed = p.status === 'CLOSED';
+      var acts = [];
+      if (p.status === 'ACTIVE' && p.openLink) acts.push(btn('Copy link', 'line pu-copy', function () { copyLink(location.origin + p.openLink); }));
+      var open = btn('Open', 'pu-open', function () { openCampaign(p.id); });
+      open.setAttribute('data-campaign', p.id);
+      acts.push(open);
+      return h('div', { class: 'pu-card' + (closed ? ' pu-closed' : ''), 'data-campaign': p.id }, [
+        h('div', { class: 'pu-card-main' }, [
+          h('div', { class: 'pu-card-head' }, [h('b', { class: 'pu-card-name', text: p.name || p.id }), h('span', { class: 'pu-st pu-st-' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })]),
+          h('div', { class: 'pu-sub pu-card-set', text: settingsLine(p) }),
+          h('div', { class: 'pu-card-prog', text: progressLine(p) }),
+          n(p.pendingCount) > 0 ? h('div', { class: 'pu-card-chips' }, h('span', { class: 'pill orange pu-chip pu-chip-wait', text: fmt(p.pendingCount) + ' waiting' })) : null,
+        ]),
+        h('div', { class: 'pu-card-acts' }, acts),
+      ]);
     }
     // ---------- create / edit: three steps ----------
     function startForm(p) {

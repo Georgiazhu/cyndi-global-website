@@ -27,7 +27,7 @@
   function store(s) { try { if (win.localStorage) win.localStorage.setItem(KEY, s); } catch (e) { /* private mode: not remembered */ } }
   function urlSub() { try { var v = new URLSearchParams(win.location.search).get('sub'); return valid(v) ? v : ''; } catch (e) { return ''; } }
 
-  // Counts from the data the tabs hold: public = requests waiting for approval; personal = requests waiting for approval.
+  // Counts from the data the tabs hold: public = requests waiting for approval; personal = requests waiting for approval plus invitations not delivered.
   function counts() {
     var pu = win.CyndiPortalPublicLink, pl = win.CyndiPortalPersonalLinks;
     var puData = pu && pu.state && pu.state.data, plData = pl && pl.state && pl.state.data;
@@ -39,6 +39,8 @@
       (Array.isArray(plData.portals) ? plData.portals : []).forEach(function (p) { if (p && p.type === 'PERSONAL_LINK') personalIds[p.id] = true; });
       plData.pending.forEach(function (o) { if (o && personalIds[o.portalId] === true) per += 1; });
     }
+    // Invitations that could not be delivered also need the client's attention (counted per open campaign, from the list payload).
+    if (plData && Array.isArray(plData.portals)) plData.portals.forEach(function (p) { if (p && p.type === 'PERSONAL_LINK' && p.status !== 'CLOSED') per += n(p.failedCount); });
     return { shipping: 0, personal: per, public: pub };
   }
   function defaultSub(c) { for (var i = 0; i < SUBS.length; i++) if (c[SUBS[i]] > 0) return SUBS[i]; return 'shipping'; }
@@ -50,7 +52,7 @@
       var k = c[s];
       b.textContent = k > 0 ? String(k) : '';
       b.classList.toggle('hidden', !(k > 0));
-      if (k > 0) b.setAttribute('aria-label', k + ' to approve'); else b.removeAttribute('aria-label');
+      if (k > 0) b.setAttribute('aria-label', k + ' need attention'); else b.removeAttribute('aria-label');
     });
     return c;
   }

@@ -13,6 +13,7 @@ const text = (n) => n.textContent.replace(/\s+/g, ' ').trim();
 const CAMP = {
   id: 'PT-9', name: 'Open day swag', type: 'OPEN_PORTAL', status: 'ACTIVE', customTitle: 'Pick', customDescription: '', requiresApproval: true, maxTotalOrders: 200, maxTotalUnits: 500,
   maxUnitsPerOrder: 4, holdDays: 7, notifyOnRequest: true, endsAt: '2099-01-31T23:59:59.999Z', endsOn: '2099-01-31', ended: false, inviteNote: 'Hello', countries: ['US'], pendingCount: 2,
+  requestCount: 6, withCyndiCount: 1, shippedCount: 1, unitsUsed: 9, created: '2026-12-01',
   openLink: '/redeem/?open=tok123', items: [{ productId: 'p1', maxQty: 2, sortOrder: 0 }],
 };
 const PERSONAL = { ...CAMP, id: 'PT-1', name: 'Personal one', type: 'PERSONAL_LINK' };
@@ -57,12 +58,47 @@ const tick = (el, on = true) => { el.checked = on; fire(el, 'change'); };
 test('the list reads once when the tab is active; only public links are listed with their limits; every server value is text', async () => {
   const b = await open({ listBody: LIST_BODY({ portals: [{ ...CAMP, name: EVIL }, PERSONAL] }) });
   assert.equal(b.api.filter((c) => c.method === 'GET').length, 1);
-  const rows = b.root.querySelectorAll('tbody tr');
+  const rows = b.root.querySelectorAll('.pu-card');
   assert.equal(rows.length, 1, 'personal links are not listed here');
   assert.ok(text(rows[0]).includes(EVIL));
-  assert.match(text(rows[0]), /Live.*4 per order.*7-day hold.*500 units in total.*200 orders in total.*until 2099-01-31.*2/);
+  assert.match(text(rows[0]), /Live.*Ends 2099-01-31 \u00b7 4 per order \u00b7 7-day hold \u00b7 500 unit cap/);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
-  assert.equal(buttonsWithText(b.root, /New public link/).length, 1);
+  assert.equal(buttonsWithText(b.root, /New public link|Refresh/).length, 0, 'the page header owns the New button');
+});
+test('campaign cards: progress line, waiting chip, Copy link only on live campaigns, newest first, closed last and greyed', async () => {
+  const mk = (id, over) => ({ ...CAMP, id, name: `C ${id}`, ...over });
+  const portals = [
+    mk('PT-OLD', { status: 'CLOSED', created: '2026-12-09', pendingCount: 0, openLink: undefined }),
+    mk('PT-P', { status: 'PAUSED', created: '2026-11-01', pendingCount: 0 }),
+    mk('PT-DR', { status: 'DRAFT', created: '2026-12-05', pendingCount: 0 }),
+    mk('PT-T', { status: 'TEST', created: '2026-12-04', pendingCount: 0 }),
+    mk('PT-NOCAP', { created: '2026-12-02', pendingCount: 0, maxTotalUnits: null, endsOn: '', endsAt: null, name: EVIL }),
+    mk('PT-LIVE', { created: '2026-12-03' }),
+    PERSONAL,
+  ];
+  const b = await open({ listBody: LIST_BODY({ portals }) });
+  const cards = b.root.querySelectorAll('.pu-card');
+  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-DR', 'PT-T', 'PT-LIVE', 'PT-NOCAP', 'PT-P', 'PT-OLD']);
+  const by = (id) => cards.find((c) => c.getAttribute('data-campaign') === id);
+  const live = text(by('PT-LIVE'));
+  assert.match(live, /Live/);
+  assert.match(live, /Requests 6 \u00b7 Waiting 2 \u00b7 With Cyndi 1 \u00b7 Shipped 1 \u00b7 Units used 9 of 500/);
+  assert.match(live, /2 waiting/);
+  const nocap = text(by('PT-NOCAP'));
+  assert.match(nocap, /No end date \u00b7 4 per order \u00b7 7-day hold \u00b7 no unit cap/);
+  assert.ok(!/Units used/.test(nocap), 'no units figure without a cap');
+  assert.ok(nocap.includes(EVIL));
+  assert.match(text(by('PT-P')), /Paused/); assert.match(text(by('PT-DR')), /Draft/); assert.match(text(by('PT-T')), /Test/); assert.match(text(by('PT-OLD')), /Closed/);
+  assert.ok(!/waiting/.test(text(by('PT-P'))), 'no chip when nothing waits');
+  assert.ok(by('PT-OLD').className.includes('pu-closed') && !by('PT-LIVE').className.includes('pu-closed'));
+  const labels = (id) => buttonsWithText(by(id), /./).map((x) => x.textContent);
+  assert.deepEqual(labels('PT-LIVE'), ['Copy link', 'Open']);
+  for (const id of ['PT-P', 'PT-DR', 'PT-T', 'PT-OLD']) assert.deepEqual(labels(id), ['Open'], id);
+  assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
+  const copied = [];
+  const c2 = await open({ clipboard: copied });
+  click(buttonsWithText(c2.root, /^Copy link$/)[0]); await flush();
+  assert.deepEqual(copied, ['https://app.example.com/redeem/?open=tok123']);
 });
 test('not read until the Requisitions tab opens; the card button opens the form', async () => {
   const b = await open({ active: false });
@@ -79,7 +115,7 @@ test('a role without redemption.manage gets a message and no controls', async ()
 });
 test('the form is a three-step stepper: Basics, Products and rules, Review; the choices go out in one createPortal', async () => {
   const b = await open();
-  click(buttonsWithText(b.root, /New public link/)[0]); await flush();
+  click(b.newBtn); await flush();
   const steps = () => find(b.root, '.pu-steps').querySelectorAll('li').map((li) => text(li));
   assert.deepEqual(steps(), ['1Basics', '2Products and rules', '3Review']);
   assert.ok(find(b.root, '.pu-steps li[data-step="0"]').hasClass('on'));

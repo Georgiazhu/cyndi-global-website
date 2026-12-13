@@ -119,6 +119,20 @@ test('re-entering the page (the view turns active again) restores the remembered
   t.observers.forEach((o) => o.fn());
   assert.deepEqual(t.visible(), ['public']);
 });
+test('each tab has exactly one New button, in the page header; the tab scripts draw none', () => {
+  for (const [id, label] of [['shipNewBtn', 'New shipping order'], ['plNewBtn', 'New personal links campaign'], ['puNewBtn', 'New public link']]) {
+    assert.equal(PAGE.split(`id="${id}"`).length - 1, 1, id);
+    assert.ok(PAGE.includes(`>+ ${label}</button>`), label);
+  }
+  assert.equal((PAGE.match(/>\+ New [^<]*<\/button>/g) || []).length, 3);
+  for (const f of ['shipping-tab.js', 'personal-links-tab.js', 'public-link-tab.js']) assert.ok(!/btn\((T\.newCampaign|'New shipping order')/.test(src('portal/dashboard/' + f)), f);
+});
+test('badge: Personal links also counts invitations not delivered, from open personal campaigns only', () => {
+  const t = setup({ puPending: [0], plPending: [{}] }); t.run();
+  t.b.sandbox.CyndiPortalPersonalLinks.state.data.portals = [{ id: 'PT-2', type: 'PERSONAL_LINK', failedCount: 2 }, { id: 'PT-9', type: 'PERSONAL_LINK', status: 'CLOSED', failedCount: 5 }, { id: 'PT-1', type: 'OPEN_PORTAL', failedCount: 7 }];
+  t.dataArrived();
+  assert.equal(t.badge('personal').textContent, '3');
+});
 test('badges: Public link shows requests waiting for approval (personal-link rows excluded), Personal links the waiting requests, Shipping orders none; zero hides the badge', () => {
   const t = setup({ puPending: [2, 3], plPending: [{}, {}, {}, {}] }); t.run();
   assert.equal(t.badge('public').textContent, '5'); assert.ok(!t.badge('public').hasClass('hidden'));

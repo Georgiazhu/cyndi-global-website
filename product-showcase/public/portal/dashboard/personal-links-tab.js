@@ -28,7 +28,7 @@
   var T = {
     title: 'Personal links', newCampaign: 'New personal-links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
     none: 'No personal-links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
-    sub: 'One unique link per person. Units are reserved when a person submits. Only Cyndi can cancel an order after it was submitted.',
+    sub: 'One unique link per person. Each person chooses their items and address.',
     status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
     words: ['Not sent', 'Waiting for person', 'Action needed', 'Pending Cyndi', 'Completed', 'Closed'],
     deadline: 'Deadline', noDeadline: 'No deadline', until: function (d) { return 'until the end of ' + d + ' (UTC)'; },
@@ -92,26 +92,45 @@
   }
   // ---------- list ----------
   function renderList() {
-    root.appendChild(h('div', { class: 'pl-bar' }, [
-      btn(T.newCampaign, 'pl-new', function () { startForm(null); }),
-      btn(state.loading ? T.loading : T.refresh, 'gray pl-refresh', function () { load(true); }, state.loading ? { disabled: true } : null),
-    ]));
     put(notice());
-    var rows = campaigns().map(function (p) {
-      var open = btn('Open', 'gray small', function () { openCampaign(p.id); });
-      open.setAttribute('data-campaign', p.id);
-      return h('tr', { 'data-campaign': p.id }, [
-        h('td', null, h('b', { text: p.name || p.id })), h('td', null, h('span', { class: 'badge ' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })),
-        h('td', { text: p.endsOn ? 'Until ' + p.endsOn : T.noDeadline }),
-        h('td', { class: 'pl-num', text: fmt(p.inviteCount) }), h('td', { class: 'pl-num', text: fmt(p.redeemedCount) }), h('td', { class: 'pl-num', text: fmt(p.pendingCount) }),
-        h('td', null, open),
-      ]);
-    });
-    if (!rows.length) rows = [h('tr', null, h('td', { colspan: 7, class: 'pl-empty', text: T.none }))];
-    root.appendChild(h('div', { class: 'section' }, [h('h2', { text: T.title }), h('div', { class: 'body tight' }, [
-      h('p', { class: 'pl-sub pl-pad', text: T.sub }),
-      h('table', { class: 'pl-table' }, [h('thead', null, h('tr', null, ['Campaign', 'Status', 'Deadline', 'People', 'Redeemed', 'Waiting for approval', ''].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows)]),
-    ])]));
+    var cards = sortedCampaigns().map(campaignCard);
+    if (!cards.length) cards = [h('div', { class: 'pl-empty', text: T.none })];
+    root.appendChild(h('div', { class: 'pl-cards' }, cards));
+  }
+  // Newest first, closed campaigns last (the server already returns newest first; the sort keeps that order inside each group).
+  function sortedCampaigns() {
+    return campaigns().map(function (p, i) { return { p: p, i: i }; }).sort(function (a, b) {
+      var ca = a.p.status === 'CLOSED' ? 1 : 0, cb = b.p.status === 'CLOSED' ? 1 : 0;
+      if (ca !== cb) return ca - cb;
+      var da = String(a.p.created || ''), db = String(b.p.created || '');
+      return da === db ? a.i - b.i : da < db ? 1 : -1;
+    }).map(function (x) { return x.p; });
+  }
+  function settingsLine(p) {
+    var parts = [p.endsOn ? 'Ends ' + p.endsOn : 'No end date'];
+    if (p.maxUnitsPerPerson) parts.push(p.maxUnitsPerPerson + ' per person');
+    parts.push(p.requiresApproval ? 'Approval on' : 'Approval off');
+    return parts.join(' \u00b7 ');
+  }
+  function progressLine(p) {
+    return 'People ' + fmt(p.inviteCount) + ' \u00b7 Sent ' + fmt(p.sentCount) + ' \u00b7 Ordered ' + fmt(p.redeemedCount) + ' \u00b7 Shipped ' + fmt(p.shippedCount);
+  }
+  function campaignCard(p) {
+    var closed = p.status === 'CLOSED';
+    var open = btn('Open', 'pl-open', function () { openCampaign(p.id); });
+    open.setAttribute('data-campaign', p.id);
+    var chips = [];
+    if (n(p.pendingCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-wait', text: fmt(p.pendingCount) + ' waiting' }));
+    if (n(p.failedCount) > 0) chips.push(h('span', { class: 'pill orange pl-chip pl-chip-failed', text: fmt(p.failedCount) + ' not delivered' }));
+    return h('div', { class: 'pl-card' + (closed ? ' pl-closed' : ''), 'data-campaign': p.id }, [
+      h('div', { class: 'pl-card-main' }, [
+        h('div', { class: 'pl-card-head' }, [h('b', { class: 'pl-card-name', text: p.name || p.id }), h('span', { class: 'pl-st pl-st-' + String(p.status || '').toLowerCase(), text: T.status[p.status] || p.status })]),
+        h('div', { class: 'pl-sub pl-card-set', text: settingsLine(p) }),
+        h('div', { class: 'pl-card-prog', text: progressLine(p) }),
+        chips.length ? h('div', { class: 'pl-card-chips' }, chips) : null,
+      ]),
+      h('div', { class: 'pl-card-acts' }, open),
+    ]);
   }
   // ---------- create / edit ----------
   function startForm(p) {
