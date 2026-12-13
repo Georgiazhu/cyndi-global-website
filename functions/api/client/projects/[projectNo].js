@@ -6,20 +6,23 @@ import { json } from '../../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../../_lib/client-auth.js';
 import { getClientProject } from '../../../_lib/project-overview.js';
 import { notFoundResponse, projectNoFrom } from '../../../_lib/selection-http.js';
-export async function onRequestGet({ request, env, params }) {
-  let ctx;
-  try {
-    ctx = await requireClientCapability(request, env, 'shortlist.view');
-  } catch (e) {
-    return authErrorResponse(e);
-  }
-  const projectNo = projectNoFrom(params);
-  if (!projectNo) return notFoundResponse();
-  try {
-    const out = await getClientProject(env.DB, { clientId: ctx.clientId, caps: ctx.caps, companyName: ctx.membership?.clientName, projectNo });
-    return out ? json(out, 200, CLIENT_NO_STORE) : notFoundResponse();
-  } catch (e) {
-    console.error('client project detail:', String(e?.message || e).slice(0, 160));
-    return json({ error: 'Could not load this project', code: 'SERVER_ERROR' }, 500, CLIENT_NO_STORE);
-  }
+import { withDbTiming } from '../../../_lib/db-timing.js';
+export async function onRequestGet(reqCtx) {
+  return withDbTiming(reqCtx, async ({ request, env, params }) => {
+    let ctx;
+    try {
+      ctx = await requireClientCapability(request, env, 'shortlist.view');
+    } catch (e) {
+      return authErrorResponse(e);
+    }
+    const projectNo = projectNoFrom(params);
+    if (!projectNo) return notFoundResponse();
+    try {
+      const out = await getClientProject(env.DB, { clientId: ctx.clientId, caps: ctx.caps, companyName: ctx.membership?.clientName, projectNo });
+      return out ? json(out, 200, CLIENT_NO_STORE) : notFoundResponse();
+    } catch (e) {
+      console.error('client project detail:', String(e?.message || e).slice(0, 160));
+      return json({ error: 'Could not load this project', code: 'SERVER_ERROR' }, 500, CLIENT_NO_STORE);
+    }
+  });
 }
