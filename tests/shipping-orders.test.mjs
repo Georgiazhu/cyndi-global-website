@@ -573,3 +573,24 @@ test('without the migration the run-time schema adds the columns and the index (
   assert.equal(w.order(orderNo).client_ref, 'GIFT-7');
   assert.equal(w.sqlite.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE name = 'ux_orders_request_key'").get().n, 1);
 });
+test('F-10: an order-number collision is retried with a fresh number; when every try collides the answer is 409 "Please try again", never 500, and nothing is reserved', async () => {
+  const w = await shippingWorld();
+  const db = w.env.DB;
+  const realBatch = db.batch.bind(db);
+  const collide = () => Object.assign(new Error('D1_ERROR: UNIQUE constraint failed: orders.order_no: SQLITE_CONSTRAINT'), {});
+  let calls = 0;
+  db.batch = async (stmts) => { if (++calls <= 8) throw collide(); return realBatch(stmts); };
+  const ok = await w.create([L(HOODIE_S, 1)]);
+  assert.equal(ok.status, 200, 'eight collisions in a row are still absorbed');
+  assert.equal(calls, 9);
+  assert.deepEqual(w.stock('HD-01-BLK-S'), { available: 49, reserved: 1 });
+  db.batch = async () => { throw collide(); };
+  const before = snapshot(w);
+  const res = await w.create([L(HOODIE_S, 1)]);
+  const body = await jsonOf(res);
+  assert.equal(res.status, 409);
+  assert.equal(body.code, 'TRY_AGAIN');
+  assert.match(body.error, /try again/i);
+  db.batch = realBatch;
+  assert.equal(snapshot(w), before, 'nothing reserved, no order, no audit row');
+});

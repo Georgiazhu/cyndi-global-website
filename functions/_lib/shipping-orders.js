@@ -14,7 +14,7 @@
 // Names use a `shp` prefix where they could clash (Pages bundles _lib modules into one namespace).
 import { auditStatement } from './audit.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
-import { INV_ORDER_NO_ATTEMPTS, invClassifyError, invLoadForProducts, invReserveStatements, invTransitionStatements } from './inventory.js';
+import { INV_ORDER_NO_BURST_ATTEMPTS, invClassifyError, invOrderNoPause, invLoadForProducts, invReserveStatements, invTransitionStatements } from './inventory.js';
 import { CHANNELS } from './order-channels.js';
 import { IDEM_KEY_RE, throttleHit } from './public-guard.js';
 import { notifyShippingCreated, runAfterResponse } from './redemption-mail.js';
@@ -307,7 +307,10 @@ export async function createShippingOrder(db, env, ctx, body, params = {}) {
         const again = await findReplay(db, ctx.clientId, key);
         if (again) return created(again, true);
       }
-      if (kind === 'order_no_taken' && attempt < INV_ORDER_NO_ATTEMPTS) continue;
+      if (kind === 'order_no_taken') {
+        if (attempt < INV_ORDER_NO_BURST_ATTEMPTS) { await invOrderNoPause(attempt); continue; }
+        throw fail(409, 'TRY_AGAIN', 'Please try again.');
+      }
       if (kind === 'insufficient') {
         const fresh = await resolveShippingLines(db, ctx.clientId, rows.map(({ n, productId, colorId, size, quantity }) => ({ n, productId, colorId, size, quantity }))).catch(() => rows);
         throw fail(409, 'INSUFFICIENT_STOCK', 'Stock just changed. Please review the quantities.', { shortages: shortageList(fresh) });

@@ -40,17 +40,34 @@ tc('AUTH-07', 'logout clears the session', async (c) => {
   assert.equal(old, '');
 });
 
-tc('AUTH-07b', 'a cookie copied before logout still works after logout (stateless token)', async (c) => {
-  const cl = await as('viewerA');
+tc('AUTH-07b', 'a cookie copied before logout is dead after logout (server-side revocation), also on another device; other accounts are not touched', async (c) => {
+  const cl = await as('viewerA', { fresh: true });
+  const other = await as('viewerB');
   const copied = cl.cookieHeader();
   await cl.post('/api/logout', {});
   const replay = new Client('replay');
   const r = await replay.req('GET', '/api/client/me', { headers: { Cookie: copied }, noCookie: true });
-  c.ev(`replay of pre-logout cookie -> ${r.status}`);
-  // Expected by the plan: logout ends the session. Observed value is recorded either way; a 200 is a finding.
+  const bystander = await other.get('/api/client/me');
+  c.ev(`replay of pre-logout cookie -> ${r.status}; another account's session -> ${bystander.status}`);
   assert.equal(r.status, 401, 'copied session cookie is still accepted after logout (no server-side revocation)');
+  assert.equal(bystander.status, 200);
 });
-
+tc('AUTH-07c', 'a sign-in right after logout works at once (the new token is not older than the revocation time); logout with no or a forged cookie changes nothing', async (c) => {
+  const cl = await as('viewerA', { fresh: true });
+  const out = await cl.post('/api/logout', {});
+  const back = await cl.post('/api/login', { email: SEED.users.viewerA.email, password: PASSWORD });
+  const me = await cl.get('/api/client/me');
+  const none = await new Client('nobody').post('/api/logout', {});
+  const forged = await new Client('forger').req('POST', '/api/logout', { body: {}, headers: { Cookie: 'customer_session=abc.def' }, noCookie: true });
+  const still = await cl.get('/api/client/me');
+  c.ev(`logout ${out.status}; login right after ${back.status}; /api/client/me ${me.status}; logout without cookie ${none.status}, forged ${forged.status}; session after those ${still.status}`);
+  assert.equal(out.status, 200);
+  assert.equal(back.status, 200);
+  assert.equal(me.status, 200);
+  assert.equal(none.status, 200);
+  assert.equal(forged.status, 200);
+  assert.equal(still.status, 200);
+});
 tc('AUTH-09', 'forged or tampered cookie is refused everywhere', async (c) => {
   const good = await as('adminA');
   const tok = good.jar.customer_session;

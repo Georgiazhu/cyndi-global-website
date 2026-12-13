@@ -301,6 +301,22 @@ export async function readCustomerSession(request, env, { withMembership = false
 export function revokeSessionsStatement(db, customerId, atMs = Date.now()) {
   return db.prepare('UPDATE customers SET sessions_valid_after = ?2 WHERE id = ?1').bind(Number(customerId), Number(atMs));
 }
+/**
+ * Logout: ends the session carried by this request on the server, and with it every other session of the same account
+ * (signed out on all devices). Does nothing when the cookie is missing, forged, expired or already revoked.
+ * sessions_valid_after is set strictly after this token's iat and never lowered, so a sign-in made right after the
+ * logout (its iat is the current time, >= the stored value) is valid.
+ */
+export async function revokeCurrentSession(request, env) {
+  if (!env?.DB) return false;
+  const session = await readCustomerSession(request, env);
+  if (!session.customer) return false;
+  const token = await readCustomerToken(request, env);
+  const atMs = Math.max(Date.now(), (token?.iat || 0) + 1);
+  await env.DB.prepare('UPDATE customers SET sessions_valid_after = MAX(COALESCE(sessions_valid_after, 0), ?2) WHERE id = ?1')
+    .bind(Number(session.customer.id), atMs).run();
+  return true;
+}
 const isHttps = (request) => new URL(request.url).protocol === 'https:';
 
 // Set-Cookie 头（https 下加 Secure）

@@ -48,6 +48,7 @@ import { onRequestGet as ordersMineGet } from '../functions/api/orders/mine.js';
 import { onRequestGet as photoGet } from '../functions/api/orders/shipment-photo.js';
 import { onRequestGet as meLegacyGet } from '../functions/api/me.js';
 import { onRequestPost as loginPost } from '../functions/api/login.js';
+import { onRequestPost as logoutPost } from '../functions/api/logout.js';
 import { onRequestPost as registerPost } from '../functions/api/register.js';
 import { onRequestPost as setPasswordPost } from '../functions/api/set-initial-password.js';
 import { onRequestPost as resetRequestPost } from '../functions/api/password-reset/request.js';
@@ -284,6 +285,34 @@ test('T16: new sessions carry iat; a bump of sessions_valid_after kills older co
   assert.equal(await status(env, fresh, ANY_MEMBER), 200, 'a cookie issued after the bump works');
   // other accounts are untouched
   assert.equal(await status(env, await customerCookie(env, 8), ANY_MEMBER), 200);
+});
+test('F-08: logout ends the session on the server (a copied cookie is dead, other devices too); a sign-in right after works; no cookie or a forged cookie changes nothing', async () => {
+  const { env, sqlite } = await world();
+  const logout = (cookie) => logoutPost({ request: req('/api/logout', { method: 'POST', cookie, body: {} }), env, waitUntil: () => {} });
+  const copied = await customerCookie(env, 7);
+  const otherDevice = await customerCookie(env, 7);
+  const bystander = await customerCookie(env, 8);
+  assert.equal(await status(env, copied, ANY_MEMBER), 200);
+  const none = await logout('');
+  assert.equal(none.status, 200);
+  assert.equal(sqlite.prepare('SELECT sessions_valid_after v FROM customers WHERE id = 7').get().v, null, 'no cookie: nothing moves');
+  const forged = await logout(copied.slice(0, -3) + 'xxx');
+  assert.equal(forged.status, 200);
+  assert.equal(sqlite.prepare('SELECT sessions_valid_after v FROM customers WHERE id = 7').get().v, null, 'forged cookie: nothing moves');
+  const out = await logout(copied);
+  assert.equal(out.status, 200);
+  assert.match(out.headers.get('Set-Cookie') || '', /customer_session=;[^,]*Max-Age=0/);
+  assert.equal(await status(env, copied, ANY_MEMBER), '401 UNAUTHENTICATED', 'the copied cookie is dead');
+  assert.equal(await status(env, otherDevice, ANY_MEMBER), '401 UNAUTHENTICATED', 'signed out on all devices');
+  assert.equal(await status(env, bystander, ANY_MEMBER), 200, 'other accounts are untouched');
+  const again = await logout(copied);
+  assert.equal(again.status, 200, 'a second logout with the dead cookie is harmless');
+  // a sign-in in the same millisecond or second as the logout works (the token is not older than sessions_valid_after)
+  const fresh = await customerCookie(env, 7);
+  assert.equal(await status(env, fresh, ANY_MEMBER), 200, 'fresh sign-in right after logout is valid');
+  const v = sqlite.prepare('SELECT sessions_valid_after v FROM customers WHERE id = 7').get().v;
+  await logout(fresh);
+  assert.ok(sqlite.prepare('SELECT sessions_valid_after v FROM customers WHERE id = 7').get().v > v, 'a later logout moves the value forward, never back');
 });
 test('T16: a token without iat counts as iat 0: valid while sessions_valid_after is empty, dead once it is set', async () => {
   const { env, sqlite } = await world();
@@ -2104,7 +2133,7 @@ test('T11: the accept batch is all or nothing too: a failing audit row means no 
 }));
 
 // ---- access reset ----------------------------------------------------------------------------------------------------
-test('reset access: a reset link goes to the user\'s own address, the old password works until it is used, then every old session and the old password are dead; membership is unchanged; single use', () => withMail(async (w, mb) => {
+test('reset access: a reset link goes to the user\'s own address, the current sessions end at once, the old password works until the link is used, then it is dead too; membership is unchanged; single use', () => withMail(async (w, mb) => {
   const rec = await hashPassword('Old-viewer-pass-1', w.env);
   w.sqlite.prepare('UPDATE customers SET password_hash = ?, password_salt = ? WHERE id = 8').run(rec.hash, rec.salt);
   const res = await clientPost(w, 'admin', { action: 'resetAccess', customerId: 8 });
@@ -2114,13 +2143,17 @@ test('reset access: a reset link goes to the user\'s own address, the old passwo
   assert.ok(token);
   const row = w.sqlite.prepare('SELECT * FROM client_user_invites').get();
   assert.deepEqual([row.kind, row.customer_id, row.role, row.client_id, row.token_hash], ['reset', 8, 'client_viewer', 7, await sha(token)]);
-  assert.equal((await callOf(meGet, w.env)('/api/client/me', { cookie: w.cookies.viewer })).status, 200, 'nothing changes until the link is used');
+  assert.equal((await callOf(meGet, w.env)('/api/client/me', { cookie: w.cookies.viewer })).status, 401, 'F-03: the member\'s current session ends at once, not when the link is used');
+  assert.equal((await callOf(meGet, w.env)('/api/client/me', { cookie: w.cookies.admin })).status, 200, 'other members keep their sessions');
+  const sva1 = w.sqlite.prepare('SELECT sessions_valid_after v FROM customers WHERE id = 8').get().v;
+  assert.ok(sva1 > 0);
   assert.equal((await callOf(loginPost, w.env)('/api/login', { method: 'POST', body: { identifier: 'viewer-a@example.com', password: 'Old-viewer-pass-1' }, ip: '198.51.100.140' })).status, 200);
   const pre = await (await callOf(inviteGet, w.env)(`/api/public/invite?t=${token}`, { ip: IP })).json();
   assert.deepEqual([pre.kind, pre.company, pre.email], ['reset', 'HRT', 'v***@example.com']);
   // asking again while pending re-sends (one pending reset per user, the old link dies)
   const again = await clientPost(w, 'admin', { action: 'resetAccess', customerId: 8 });
   assert.equal(again.status, 200);
+  assert.ok(w.sqlite.prepare('SELECT sessions_valid_after v FROM customers WHERE id = 8').get().v >= sva1, 'asking again also ends the current sessions');
   assert.equal(count(w.sqlite, 'client_user_invites', "kind = 'reset'"), 1);
   const newToken = mb.linkOf(mb.last());
   assert.notEqual(newToken, token);

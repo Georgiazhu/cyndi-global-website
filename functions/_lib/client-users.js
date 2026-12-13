@@ -488,7 +488,12 @@ export async function resetAccess(env, caller, input) {
   const ts = nowIso();
   const pending = await db.prepare(`SELECT id FROM client_user_invites WHERE client_id = ?1 AND email_norm = ?2 AND kind = 'reset' AND status = 'pending' AND expires_at > ?3`)
     .bind(member.client_id, email, ts).first();
-  if (pending) return resendInvite(env, caller, { inviteId: pending.id });
+  if (pending) {
+    // A second click while a link is pending: the current sessions must still end now.
+    const resent = await resendInvite(env, caller, { inviteId: pending.id });
+    await revokeSessionsStatement(db, customerId, Date.now()).run();
+    return resent;
+  }
   await inviteQuota(env, member.client_id, email);
   const token = randomHex(32);
   const hash = await sha256Hex(token);
@@ -500,6 +505,7 @@ export async function resetAccess(env, caller, input) {
           created_by_kind, created_by_id, created_at, send_count)
         VALUES (?1, 'reset', ?2, ?3, ?4, NULL, ?5, 'pending', ?6, ?7, ?8, ?9, 1)`,
       [member.client_id, email, customerId, member.role, hash, nowIso(Date.now() + INVITE_TTL_MS), caller.createdBy[0], caller.createdBy[1], ts]),
+      revokeSessionsStatement(db, customerId, Date.now()), // the member's current sessions end now, not when the link is used
       userAuditStatement(db, { actor: caller.actor, clientId: member.client_id, customerId, action: 'access.reset', before: { role: member.role, status: 'active' },
         after: { kind: 'reset' }, ipHash, note: 'reset link requested' }),
     ]);

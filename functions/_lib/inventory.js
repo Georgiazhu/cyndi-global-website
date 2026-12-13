@@ -21,6 +21,10 @@ import { DISPATCHED_STATUSES } from './order-status.js';
 export const INV_COLOUR_ID_RE = /^[a-z0-9_]{1,24}$/;
 export const INV_SKU_RE = /^[A-Z0-9-]{1,64}$/;
 export const INV_ORDER_NO_ATTEMPTS = 5;
+// Order creators that pick the next RDM- number themselves (shipping orders, Personal / Public link orders): a burst of parallel
+// creates collides on the number, so they retry more often, each time after a short random pause and with a fresh read of the maximum.
+export const INV_ORDER_NO_BURST_ATTEMPTS = 12;
+export const invOrderNoPause = (attempt) => new Promise((resolve) => { setTimeout(resolve, 5 + Math.floor(Math.random() * 20 * attempt)); });
 const INV_ID_CHARS = 'abcdefghijklmnopqrstuvwxyz0123456789';
 const INV_LOAD_CHUNK = 90;
 

@@ -12,9 +12,10 @@
 
 import { runOnce } from './ready-once.js';
 import {
-  INV_ORDER_NO_ATTEMPTS,
+  INV_ORDER_NO_BURST_ATTEMPTS,
   invClassifyError,
   invLoadForProducts,
+  invOrderNoPause,
   invProductMatrix,
   invResolveOrderLines,
   invReserveStatements,
@@ -1437,8 +1438,10 @@ export async function submitRedemption(db, env, params) {
     const productId = String(l?.productId || '').trim().slice(0, 80);
     const src = allowedById.get(productId);
     if (!src) throw err(`Line ${i + 1}: product is not available in this portal`, 403);
-    const qty = Math.max(1, int(l?.qty, 0));
-    if (!Number.isFinite(qty) || qty > 10000) throw err(`Line ${i + 1}: invalid quantity`, 400);
+    // The quantity is validated, not clamped: 0, negative, decimal, text or missing is refused (nothing reserved, link not used up).
+    const qty = l?.qty;
+    if (!Number.isSafeInteger(qty) || qty < 1) throw err(`Line ${i + 1}: quantity must be a whole number of at least 1`, 400);
+    if (qty > 10000) throw err(`Line ${i + 1}: invalid quantity`, 400);
     const colors = arrayOf(parseJson(src.colors_json, []));
     const sizes = arrayOf(parseJson(src.sizes_json, [])).filter((s) => typeof s === 'string');
     const colorId = text(l?.colorId, 24);
@@ -1576,7 +1579,10 @@ export async function submitRedemption(db, env, params) {
     } catch (e) {
       const kind = invClassifyError(e);
       const claimKind = classifyClaimError(e);
-      if ((kind === 'order_no_taken' || claimKind === 'order_no') && attempt < INV_ORDER_NO_ATTEMPTS) continue;
+      if (kind === 'order_no_taken' || claimKind === 'order_no') {
+        if (attempt < INV_ORDER_NO_BURST_ATTEMPTS) { await invOrderNoPause(attempt); continue; }
+        throw err('Please try again.', 409, { code: 'TRY_AGAIN' });
+      }
       if (kind === 'insufficient') {
         throw err('Some items are not available right now. Please review your choice.', 409, { code: 'UNAVAILABLE' });
       }

@@ -288,3 +288,39 @@ test('list payload: progress counts for the campaign cards come with the list qu
   assert.equal(p.shippedCount, 0);
   assert.equal(p.unitsUsed, 0);
 });
+test('F-04: a line quantity that is not a whole number of at least 1 is refused with 400 and a per-line message; nothing is reserved and the link is not used up', async () => {
+  const { db, customer } = await fixture();
+  const { invites } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', name: 'Qty', items: [{ productId: 'p1', maxQty: 5 }] });
+  const jane = invites.find((t) => t.name === 'Jane');
+  const before = await stockOf(db, 'HD-01-BLK-S');
+  const send = (qty, extra = {}) => submitRedemption(db, {}, {
+    token: jane.token, contact: { name: 'Jane', email: 'jane@example.com' }, shipping: addr(),
+    items: [{ productId: 'p1', colorId: 'blk', size: 'S', ...(qty === undefined ? {} : { qty }) }, ...(extra.more || [])],
+  });
+  for (const bad of [0, -4, 1.5, 'two', '2', null, undefined, NaN, Infinity, 1e9, true, [2]]) {
+    await assert.rejects(() => send(bad), (e) => e.status === 400 && /Line 1: (quantity must be a whole number of at least 1|invalid quantity)/.test(e.message), String(bad));
+  }
+  await assert.rejects(() => send(1, { more: [{ productId: 'p1', colorId: 'blk', size: 'M', qty: 0 }] }), (e) => e.status === 400 && /Line 2: quantity/.test(e.message), 'the bad line is named');
+  assert.deepEqual(await stockOf(db, 'HD-01-BLK-S'), before, 'nothing reserved');
+  assert.equal((await db.prepare('SELECT COUNT(*) n FROM orders WHERE portal_id IS NOT NULL').first()).n, 0);
+  assert.equal((await getPublicRedemption(db, { token: jane.token })).redeemed, false, 'the link is not used up');
+  const ok = await send(2);
+  assert.equal(ok.approvalStatus, 'NOT_REQUIRED');
+  assert.equal((await stockOf(db, 'HD-01-BLK-S')).reserved, before.reserved + 2);
+});
+test('F-10: Personal / Public link orders retry an order-number collision with a fresh number, and answer 409 TRY_AGAIN when every try collides', async () => {
+  const { db, customer } = await fixture();
+  const { invites } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', name: 'Burst', items: [{ productId: 'p1', maxQty: 5 }] });
+  const realBatch = db.batch.bind(db);
+  const collide = () => new Error('D1_ERROR: UNIQUE constraint failed: orders.order_no: SQLITE_CONSTRAINT');
+  const input = (t) => ({ token: t.token, contact: { name: t.name, email: `${t.name}@example.com` }, shipping: addr(), items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }] });
+  let calls = 0;
+  db.batch = async (stmts) => { if (++calls <= 8) throw collide(); return realBatch(stmts); };
+  const ok = await submitRedemption(db, {}, input(invites[0]));
+  assert.ok(ok.orderNo);
+  assert.equal(calls, 9);
+  db.batch = async () => { throw collide(); };
+  await assert.rejects(() => submitRedemption(db, {}, input(invites[1])), (e) => e.status === 409 && e.code === 'TRY_AGAIN');
+  db.batch = realBatch;
+  assert.equal((await getPublicRedemption(db, { token: invites[1].token })).redeemed, false, 'the link is still usable');
+});
