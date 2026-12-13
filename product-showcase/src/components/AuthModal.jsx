@@ -82,6 +82,7 @@ export default function AuthModal({ isOpen, onClose }) {
               type={mode === 'login' ? 'text' : 'email'}
               autoComplete={mode === 'login' ? 'username' : 'email'}
               required
+              maxLength={254}
               value={email}
               onChange={e => setEmail(e.target.value)}
               className="w-full border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900"

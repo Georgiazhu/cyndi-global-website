@@ -80,7 +80,7 @@ const post=b=>api(API,{method:'POST',headers:{'Content-Type':'application/json'}
 function stageCell(p,key){
   const st=(p.stages&&p.stages[key])||{pct:0,note:''};
   const num=el('input',{type:'number',min:'0',max:'100',value:String(st.pct),'data-k':key,'aria-label':key+' percent'});
-  const note=el('input',{type:'text',value:st.note||'',placeholder:'note (optional)','data-n':key,'aria-label':key+' note'});
+  const note=el('input',{type:'text',maxlength:'500',value:st.note||'',placeholder:'note (optional)','data-n':key,'aria-label':key+' note'});
   const bar=el('div',{class:'bar'},el('i',{html:'',style:`width:${st.pct}%`}));
   const lbl=el('div',{class:'lbl'},el('span',{text:key}),num);
   return el('td',{class:'stg'},lbl,bar,note);
@@ -91,7 +91,7 @@ function render(){
   for(const p of projects){
     const row=el('tr',{'data-id':String(p.customerId)});
     row.appendChild(el('td',{class:'email'},el('div',{text:p.email}),el('span',{class:'badge '+(p.customerStatus==='active'?'sr':''),text:(p.displayName||p.clientName||p.customerStatus||'')})));
-    const title=el('input',{type:'text',value:p.title||'My SWAG Program','data-title':'1','aria-label':'Project title'});
+    const title=el('input',{type:'text',maxlength:'120',value:p.title||'My SWAG Program','data-title':'1','aria-label':'Project title'});
     row.appendChild(el('td',null,title));
     row.appendChild(stageCell(p,'showcase'));
     row.appendChild(stageCell(p,'mockup'));

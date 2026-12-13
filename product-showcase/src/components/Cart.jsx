@@ -95,7 +95,7 @@ export default function Cart() {
                   <input
                     type="text"
                     required
-                    value={formData.name}
+                    value={formData.name} maxLength={120}
                     onChange={e => setFormData({ ...formData, name: e.target.value })}
                     className="w-full border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900"
                   />
@@ -105,7 +105,7 @@ export default function Cart() {
                   <input
                     type="email"
                     required
-                    value={formData.email}
+                    value={formData.email} maxLength={254}
                     onChange={e => setFormData({ ...formData, email: e.target.value })}
                     className="w-full border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900"
                   />
@@ -116,7 +116,7 @@ export default function Cart() {
               <label className="block text-xs font-medium uppercase tracking-wide text-stone-500 mb-1.5">Phone</label>
               <input
                 type="tel"
-                value={formData.phone}
+                value={formData.phone} maxLength={40}
                 onChange={e => setFormData({ ...formData, phone: e.target.value })}
                 className="w-full border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900"
               />
@@ -125,7 +125,7 @@ export default function Cart() {
               <label className="block text-xs font-medium uppercase tracking-wide text-stone-500 mb-1.5">Company</label>
               <input
                 type="text"
-                value={formData.company}
+                value={formData.company} maxLength={160}
                 onChange={e => setFormData({ ...formData, company: e.target.value })}
                 className="w-full border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900"
               />
@@ -134,7 +134,7 @@ export default function Cart() {
               <label className="block text-xs font-medium uppercase tracking-wide text-stone-500 mb-1.5">Notes</label>
               <textarea
                 rows={3}
-                value={formData.notes}
+                value={formData.notes} maxLength={2000}
                 onChange={e => setFormData({ ...formData, notes: e.target.value })}
                 className="w-full border border-stone-300 bg-white px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900 resize-none"
                 placeholder="Any special requirements..."

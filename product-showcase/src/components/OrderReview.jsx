@@ -148,13 +148,13 @@ export default function OrderReview() {
                   <>
                     <div>
                       <label className="block text-[11px] font-medium uppercase tracking-wide text-stone-500 mb-1">Name *</label>
-                      <input type="text" required value={form.name}
+                      <input type="text" required value={form.name} maxLength={120}
                         onChange={e => setForm({ ...form, name: e.target.value })}
                         className="w-full border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900" />
                     </div>
                     <div>
                       <label className="block text-[11px] font-medium uppercase tracking-wide text-stone-500 mb-1">Email *</label>
-                      <input type="email" required value={form.email}
+                      <input type="email" required value={form.email} maxLength={254}
                         onChange={e => setForm({ ...form, email: e.target.value })}
                         className="w-full border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900" />
                     </div>
@@ -162,19 +162,19 @@ export default function OrderReview() {
                 )}
                 <div>
                   <label className="block text-[11px] font-medium uppercase tracking-wide text-stone-500 mb-1">Phone</label>
-                  <input type="tel" value={form.phone}
+                  <input type="tel" value={form.phone} maxLength={40}
                     onChange={e => setForm({ ...form, phone: e.target.value })}
                     className="w-full border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900" />
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium uppercase tracking-wide text-stone-500 mb-1">Company</label>
-                  <input type="text" value={form.company}
+                  <input type="text" value={form.company} maxLength={160}
                     onChange={e => setForm({ ...form, company: e.target.value })}
                     className="w-full border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900" />
                 </div>
                 <div>
                   <label className="block text-[11px] font-medium uppercase tracking-wide text-stone-500 mb-1">Notes</label>
-                  <textarea rows={2} value={form.notes}
+                  <textarea rows={2} value={form.notes} maxLength={2000}
                     onChange={e => setForm({ ...form, notes: e.target.value })}
                     className="w-full border border-stone-300 px-3 py-2 text-sm text-stone-800 focus:outline-none focus:border-stone-900 resize-none" />
                 </div>

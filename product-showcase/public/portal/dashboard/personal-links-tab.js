@@ -84,6 +84,12 @@
     }, function () { return { status: 0, ok: false, data: null, code: '', message: '' }; });
   }
   function post(body) { return call('POST', API, body); }
+  // A 400 TOO_LONG carries the server field name; show its message next to the field it belongs to.
+  var FIELD_KEY = { name: 'name', customTitle: 'title', customDescription: 'desc' };
+  function fieldProblem(x) {
+    var d = x && x.data;
+    return d && d.code === 'TOO_LONG' && FIELD_KEY[d.field] ? { k: FIELD_KEY[d.field], msg: d.error } : null;
+  }
   function errText(x, fallback) { return (x && (x.message || (x.data && x.data.error))) || fallback; }
   function say(text, err) { state.message = text || ''; state.messageErr = !!err; }
   function canApprove() { return !!(state.data && state.data.canApprove); }
@@ -144,12 +150,16 @@
       maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
       items: items, countries: (p && p.countries) || [],
     };
-    state.formError = ''; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
+    state.formError = ''; state.fieldErr = null; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
   }
   function renderForm() {
     var f = state.form;
     var inputs = {};
-    function field(label, control, extra, cls) { return h('div', { class: 'field' + (cls ? ' ' + cls : '') }, [h('label', { for: 'pl-f-' + control.getAttribute('data-k'), text: label }), control, extra || null]); }
+    function field(label, control, extra, cls) {
+      var k = control.getAttribute('data-k'), bad = state.fieldErr && state.fieldErr.k === k ? state.fieldErr.msg : '';
+      if (bad) control.setAttribute('aria-invalid', 'true');
+      return h('div', { class: 'field' + (cls ? ' ' + cls : '') }, [h('label', { for: 'pl-f-' + k, text: label }), control, bad ? h('small', { class: 'field-err', role: 'alert', text: bad }) : null, extra || null]);
+    }
     function text(k, v, max, type) { var c = h('input', { id: 'pl-f-' + k, 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: v || '' }); inputs[k] = c; return c; }
     var note = h('textarea', { id: 'pl-f-note', 'data-k': 'note', maxlength: '300', value: f.note || '' });
     inputs.note = note;
@@ -186,7 +196,10 @@
     }
     var save = btn(state.busy === 'save' ? 'Saving\u2026' : 'Save campaign', 'pl-save', function () {
       var body = collect();
+      state.fieldErr = null;
       if (!body.name) { state.formError = 'Enter a campaign name.'; render(); return; }
+      var over = [['name', 'Campaign name', 120, body.name], ['title', 'Campaign title', 200, body.customTitle], ['desc', 'Campaign description', 1000, body.customDescription]].filter(function (r) { return r[3].length > r[2]; })[0];
+      if (over) { state.fieldErr = { k: over[0], msg: over[1] + ': at most ' + over[2] + ' characters (you entered ' + over[3].length + ').' }; state.formError = ''; render(); return; }
       state.form = { id: f.id, name: body.name, title: body.customTitle, desc: body.customDescription, endsOn: body.endsAt || '', note: body.inviteNote, signoff: body.signoff, maxUnits: body.maxUnitsPerPerson ? String(body.maxUnitsPerPerson) : '',
         cap: body.maxTotalOrders ? String(body.maxTotalOrders) : '', approval: body.requiresApproval, items: Object.fromEntries(body.items.map(function (it) { return [it.productId, it.maxQty == null ? '' : String(it.maxQty)]; })), countries: body.countries || [] };
       state.busy = 'save'; state.formError = ''; render();
@@ -194,6 +207,8 @@
       post(req).then(function (x) {
         state.busy = '';
         if (x.status === 401) { location.replace(loginUrl()); return; }
+        var fp = !x.ok && fieldProblem(x);
+        if (fp) { state.fieldErr = fp; state.formError = ''; render(); return; }
         if (!x.ok) { state.formError = errText(x, 'Could not save the campaign.'); render(); return; }
         var id = f.id || (x.data && x.data.portalId);
         say('Campaign saved.', false);

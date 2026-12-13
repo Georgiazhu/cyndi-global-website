@@ -147,9 +147,18 @@ tc('VAL-07', 'text length boundaries on the server: campaign name, title, descri
   const r = await mk({ name: 'n'.repeat(120), customTitle: 't'.repeat(200), customDescription: 'd'.repeat(1000), inviteNote: 'i'.repeat(300), signoff: 's'.repeat(80) });
   const p = (await a.get(`${PORTALS}?portalId=${r.json.portalId}`)).json.portal;
   out.atMax = `${r.status} name ${p.name.length} title ${(p.customTitle || '').length} description ${(p.customDescription || '').length}`;
-  const over = await mk({ name: 'n'.repeat(121), customTitle: 't'.repeat(201), customDescription: 'd'.repeat(1001) });
-  const p2 = (await a.get(`${PORTALS}?portalId=${over.json.portalId}`)).json.portal;
-  out.overMax = `${over.status} name ${p2.name.length} title ${(p2.customTitle || '').length} description ${(p2.customDescription || '').length} (cut silently, not refused)`;
+  // limit + 1 is refused with a message that names the field and the limit; nothing is written
+  const before = one("SELECT COUNT(*) AS n FROM redemption_portals").n;
+  for (const [key, label, max] of [['name', 'Campaign name', 120], ['customTitle', 'Campaign title', 200], ['customDescription', 'Campaign description', 1000]]) {
+    const over = await mk({ [key]: 'x'.repeat(max + 1) });
+    out[`${key}Over`] = over.status;
+    assert.equal(over.status, 400, `${key} over the limit is refused`);
+    assert.equal(over.json.error, `${label}: at most ${max} characters (you entered ${max + 1}).`);
+    assert.equal(over.json.field, key);
+  }
+  assert.equal(one("SELECT COUNT(*) AS n FROM redemption_portals").n, before, 'nothing was written by the refused requests');
+  assert.equal(r.status, 200);
+  assert.deepEqual([p.name.length, (p.customTitle || '').length, (p.customDescription || '').length], [120, 200, 1000], 'the values at the limit are stored whole');
   out.note301 = (await mk({ inviteNote: 'i'.repeat(301) })).status;
   out.signoff81 = (await mk({ signoff: 's'.repeat(81) })).status;
   const mockId = one('SELECT id FROM mockups LIMIT 1').id;
@@ -159,9 +168,7 @@ tc('VAL-07', 'text length boundaries on the server: campaign name, title, descri
   assert.equal(out.note301, 400);
   assert.equal(out.signoff81, 400);
   assert.ok(out.reason601 >= 400 && out.comment >= 400);
-  if (over.status === 200) c.ev('name/title/description over the maximum are cut to the maximum without an error (the page counters promise a limit; the server does not refuse)');
 });
-
 function parseCsvLine(line) {
   const out = []; let cur = ''; let q = false;
   for (let i = 0; i < line.length; i++) {

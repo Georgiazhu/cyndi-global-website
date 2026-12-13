@@ -138,6 +138,8 @@ tr:last-child td{border-bottom:0}
 .info{background:var(--band);border-radius:10px;padding:10px 14px;font-size:11.6px;color:var(--ink2);margin-bottom:14px}
 .footbar{display:flex;gap:10px;align-items:center;margin-top:18px}
 .footbar .note{font-size:11.6px;color:var(--muted)}
+.field-err{display:block;margin-top:3px;color:#B42318;font-size:10.5px}
+[aria-invalid="true"]{border-color:#B42318}
 .np-error{margin-top:9px;padding:7px 11px;border:1px solid #F3C6BE;border-radius:8px;background:#FFF4F1;color:#B42318;font-size:10.5px}
 .field label{display:block;font-size:10.5px;color:var(--muted);margin-bottom:4px}
 .field select,.field input,.field textarea{width:100%;padding:7px 9px;border:1px solid var(--line);border-radius:6px;background:#fff;outline:none}
@@ -166,7 +168,7 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270106b" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270107a" />
 </head>
 <body>
 
@@ -259,7 +261,7 @@ tr:last-child td{border-bottom:0}
 </div>
 <div class="toast" id="toast"></div>
 
-<script src="/portal/portal-next.js?v=20270106b"></script>
+<script src="/portal/portal-next.js?v=20270107a"></script>
 <script>
 // Preview data is only used when the page is opened outside the portal (file:// or API unavailable).
 // Inside the portal every section below comes from GET /api/portal/dashboard/ (real D1 rows).
@@ -461,20 +463,20 @@ setInterval(()=>{if(!document.hidden)load()},30000);
   }).catch(function(){location.replace(PortalNext.loginUrl());});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20270106b"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20270106b"></script>
-<script src="/portal/dashboard/thumb-common.js?v=20270106b"></script>
-<script src="/portal/dashboard/project-views.js?v=20270106b"></script>
-<script src="/portal/dashboard/item-views.js?v=20270106b"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/team-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/shipping-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/ordered-items.js?v=20270106b"></script>
-<script src="/portal/dashboard/personal-links-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/public-link-tab.js?v=20270106b"></script>
-<script src="/portal/dashboard/requisitions-switch.js?v=20270106b"></script>
-<script src="/portal/dashboard/user-menu.js?v=20270106b"></script>
+<script src="/portal/dashboard/access.js?v=20270107a"></script>
+<script src="/portal/dashboard/tabs-common.js?v=20270107a"></script>
+<script src="/portal/dashboard/thumb-common.js?v=20270107a"></script>
+<script src="/portal/dashboard/project-views.js?v=20270107a"></script>
+<script src="/portal/dashboard/item-views.js?v=20270107a"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/team-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/ordered-items.js?v=20270107a"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/public-link-tab.js?v=20270107a"></script>
+<script src="/portal/dashboard/requisitions-switch.js?v=20270107a"></script>
+<script src="/portal/dashboard/user-menu.js?v=20270107a"></script>
 </body>
 </html>

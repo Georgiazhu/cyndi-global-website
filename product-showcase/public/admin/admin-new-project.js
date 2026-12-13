@@ -33,7 +33,7 @@
     var account = el('select', { id: 'np-account', 'aria-label': 'Client account' }, [el('option', { value: '' }, 'Loading accounts…')]);
     var fields = {
       title: el('input', { id: 'np-title', type: 'text', maxlength: '160' }),
-      brief: el('textarea', { id: 'np-brief', rows: '4', maxlength: '600' }),
+      brief: el('textarea', { id: 'np-brief', rows: '4', maxlength: '2000' }),
       deliveryCity: el('input', { id: 'np-city', type: 'text', maxlength: '120' }),
       qtyEstimate: el('input', { id: 'np-qty', type: 'number', min: '1', max: '1000000' }),
       neededBy: el('input', { id: 'np-date', type: 'date' }),

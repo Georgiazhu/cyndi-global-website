@@ -832,6 +832,10 @@ function validateChoose(){
   return true;
 }
 const EMAIL_RE=/^[^@\s]+@[^@\s]+\.[^@\s]+$/;
+const FIELD_LIMITS={fName:[120,'Name'],fEmail:[254,'Email'],fPhone:[40,'Phone'],fState:[80,'State / province'],fAddress1:[200,'Address line 1'],fAddress2:[200,'Address line 2'],fCity:[120,'City'],fPostal:[40,'Postal code']};
+// Server field name -> input id, for the message the server sends with a 400 TOO_LONG.
+const SERVER_FIELD={name:'fName','shipping.name':'fName',email:'fEmail','shipping.email':'fEmail','shipping.phone':'fPhone','shipping.state':'fState','shipping.city':'fCity','shipping.postalCode':'fPostal','shipping.address1':'fAddress1','shipping.address2':'fAddress2'};
+function tooLong(label,max,n){return label+': at most '+max+' characters (you entered '+n+').';}
 function validateDelivery(){
   const v=id=>$(id).value.trim();
   const locked=isPersonal()||isPublic();
@@ -848,6 +852,8 @@ function validateDelivery(){
   ];
   let first=null;
   rules.forEach(([id,bad,msg])=>{setErr(id,bad?msg:'');if(bad&&!first)first=id;});
+  // The same limits as the server: a value that is too long is refused here too (the fields also carry maxlength).
+  Object.keys(FIELD_LIMITS).forEach(id=>{const n=v(id).length,max=FIELD_LIMITS[id][0];if(n>max){setErr(id,tooLong(FIELD_LIMITS[id][1],max,n));if(!first)first=id;}});
   if(first){const el=$(first);if(el&&el.focus)el.focus();toast(T.checkForm);return false;}
   return true;
 }
@@ -900,7 +906,7 @@ $('redeemForm').addEventListener('submit',async e=>{
     const d=await r.json().catch(()=>({}));
     // 2xx and 409 are final answers: the key is spent. Network errors, 429 and 5xx keep it, so a retry replays.
     if(r.ok||r.status===409)clearIdemKey();
-    if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.code=d.code;throw e;}
+    if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.code=d.code;e.field=d.field;throw e;}
     lastItems=items;
     $('content').classList.add('hidden');
     const waiting=d.approvalStatus==='PENDING';
@@ -916,6 +922,7 @@ $('redeemForm').addEventListener('submit',async e=>{
     window.scrollTo({top:0,behavior:'smooth'});
   }catch(err){
     toast(err.message||T.couldNot);resetCaptcha();
+    if(err.code==='TOO_LONG'&&SERVER_FIELD[err.field]){const at=flow.indexOf('stepDelivery');if(at>=0)go(at);setErr(SERVER_FIELD[err.field],err.message);const el=$(SERVER_FIELD[err.field]);if(el&&el.focus)el.focus();}
     if(err.code==='TICKET_INVALID'){resetVerify();go(0);toast(T.ticketLost);}
   }
   finally{submitting=false;btn.disabled=false;btn.textContent=nextLabel();}

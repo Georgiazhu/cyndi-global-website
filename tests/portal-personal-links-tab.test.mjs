@@ -576,3 +576,24 @@ test('campaign page order: header and counters, Recipients, Stock check, Ordered
   const iOi = at((k) => k.getAttribute && k.getAttribute('data-ordered-items'));
   assert.ok(iHead >= 0 && iRec > iHead && iStock > iRec && iOi > iStock, JSON.stringify([iHead, iRec, iStock, iOi]));
 });
+test('text limits: every text field carries the server limit as maxlength; a 400 TOO_LONG shows its message next to the field and keeps what was typed', async () => {
+  const b = await open({ routes: { createPortal: () => J({ error: 'Campaign title: at most 200 characters (you entered 201).', code: 'TOO_LONG', field: 'customTitle' }, 400) } });
+  click(b.newBtn); await flush();
+  const limits = { name: '120', title: '200', desc: '1000', note: '300', signoff: '80' };
+  for (const [k, max] of Object.entries(limits)) assert.equal(find(b.root, `#pl-f-${k}`).getAttribute('maxlength'), max, k);
+  setValue(find(b.root, '#pl-f-name'), 'Autumn gifts');
+  setValue(find(b.root, '#pl-f-title'), 'T');
+  click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
+  const msg = find(b.root, '.field-err');
+  assert.ok(msg, 'the message sits in the field block');
+  assert.match(text(msg), /^Campaign title: at most 200 characters \(you entered 201\)\.$/);
+  assert.equal(find(b.root, '#pl-f-title').getAttribute('aria-invalid'), 'true');
+  assert.equal(find(b.root, '#pl-f-name').getAttribute('aria-invalid'), null);
+  assert.equal(find(b.root, '#pl-f-name').value, 'Autumn gifts');
+  // a value over the limit that got past maxlength (script, autofill) is stopped before any request
+  const n = posts(b, 'createPortal').length;
+  setValue(find(b.root, '#pl-f-desc'), 'd'.repeat(1001));
+  click(buttonsWithText(b.root, /Save campaign/)[0]); await flush();
+  assert.equal(posts(b, 'createPortal').length, n, 'no request');
+  assert.match(text(find(b.root, '.field-err')), /^Campaign description: at most 1000 characters \(you entered 1001\)\.$/);
+});

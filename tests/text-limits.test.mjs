@@ -146,3 +146,24 @@ test('team names (invite, accept, edit) 60; project and shortlist fields keep th
   assert.throws(() => validateProjectFields({ title: 'T', deliveryCity: X(121) }), (e) => tooLong('Delivery city', 120, 121).test(e.message));
   assert.equal(validateProjectFields({ title: X(160), brief: X(2000), deliveryCity: X(120) }).brief.length, 2000);
 });
+test('forms outside the Requisitions tabs carry the server limit as maxlength (page source)', async () => {
+  const { readFileSync } = await import('node:fs');
+  const rd = (p) => readFileSync(new URL(`../product-showcase/${p}`, import.meta.url), 'utf8');
+  const need = (src, re, what) => assert.match(src, re, what);
+  const np = rd('public/admin/admin-new-project.js');
+  need(np, /id: 'np-title'[^}]*maxlength: '160'/, 'new project title 160');
+  need(np, /id: 'np-brief'[^}]*maxlength: '2000'/, 'new project brief 2000');
+  need(np, /id: 'np-city'[^}]*maxlength: '120'/, 'new project city 120');
+  const pp = rd('public/admin/portal-projects.html');
+  need(pp, /maxlength:'500'[^}]*'data-n':key/, 'progress note 500');
+  need(pp, /maxlength:'120'[^}]*'data-title':'1'/, 'progress title 120');
+  for (const f of ['Cart', 'OrderReview']) {
+    const src = rd(`src/components/${f}.jsx`);
+    for (const [k, max] of [['name', 120], ['email', 254], ['phone', 40], ['company', 160], ['notes', 2000]]) {
+      need(src, new RegExp(`value=\\{\\w+\\.${k}\\} maxLength=\\{${max}\\}`), `${f} ${k} ${max}`);
+    }
+  }
+  for (const page of ['register', 'forgot-password', 'reset-password']) need(rd(`public/portal/${page}/index.html`), /id="email"[^>]*maxlength="254"/, page);
+  need(rd('public/portal/register/index.html'), /id="displayName"[^>]*maxlength="60"/, 'sign-up name 60');
+  need(rd('public/portal/accept-invite/index.html'), /id="name"[^>]*maxlength="60"/, 'invite name 60');
+});

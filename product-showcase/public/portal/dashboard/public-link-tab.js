@@ -76,6 +76,12 @@
       }, function () { return { status: 0, ok: false, data: null, code: '', message: '' }; });
     }
     function post(body) { return call('POST', API, body); }
+    // A 400 TOO_LONG carries the server field name; show its message next to the field it belongs to (all three sit on step 1).
+    var FIELD_KEY = { name: 'name', customTitle: 'title', customDescription: 'desc' };
+    function fieldProblem(x) {
+      var d = x && x.data;
+      return d && d.code === 'TOO_LONG' && FIELD_KEY[d.field] ? { k: FIELD_KEY[d.field], msg: d.error } : null;
+    }
     function errText(x, fallback) { return (x && (x.message || (x.data && x.data.error))) || fallback; }
     function say(text, err) { state.message = text || ''; state.messageErr = !!err; }
     function canApprove() { return !!(state.data && state.data.canApprove); }
@@ -148,7 +154,7 @@
         totalUnits: p && p.maxTotalUnits ? String(p.maxTotalUnits) : '', totalOrders: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '',
         notify: p ? p.notifyOnRequest !== false : true, items: items, countries: (p && p.countries) || [],
       };
-      state.formError = ''; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
+      state.formError = ''; state.fieldErr = null; if (state.mode === 'list') pushStep(); state.mode = 'form'; render();
     }
     function whole(v, min, max) { var s = String(v).trim(); return /^\d+$/.test(s) && Number(s) >= min && Number(s) <= max; }
     function checkStep(f, step) {
@@ -176,7 +182,11 @@
         return h('li', { class: cls, 'data-step': String(i), 'aria-current': i === f.step ? 'step' : null }, [h('span', { class: 'pu-stepno', text: String(i + 1) }), h('span', { text: label })]);
       }));
     }
-    function field(label, control, extra, cls) { return h('div', { class: 'field' + (cls ? ' ' + cls : '') }, [h('label', { for: 'pu-f-' + control.getAttribute('data-k'), text: label }), control, extra || null]); }
+    function field(label, control, extra, cls) {
+      var k = control.getAttribute('data-k'), bad = state.fieldErr && state.fieldErr.k === k ? state.fieldErr.msg : '';
+      if (bad) control.setAttribute('aria-invalid', 'true');
+      return h('div', { class: 'field' + (cls ? ' ' + cls : '') }, [h('label', { for: 'pu-f-' + k, text: label }), control, bad ? h('small', { class: 'field-err', role: 'alert', text: bad }) : null, extra || null]);
+    }
     function formStep0(f) {
       function text(k, v, max, type) { var c = h('input', { id: 'pu-f-' + k, 'data-k': k, type: type || 'text', maxlength: max ? String(max) : null, value: v || '' }); on(c, 'input', function () { f[k] = c.value; }); return c; }
       var note = h('textarea', { id: 'pu-f-note', 'data-k': 'note', maxlength: '300', value: f.note || '' });
@@ -244,9 +254,12 @@
       var f = state.form;
       var last = f.step === 2;
       var next = btn(last ? (state.busy === 'save' ? 'Saving\u2026' : 'Save public link') : 'Next', last ? 'pu-save' : 'pu-next', function () {
+        state.fieldErr = null;
         var bad = checkStep(f, f.step);
         if (bad) { state.formError = bad; render(); return; }
         state.formError = '';
+        var over = [['name', 'Name', 120], ['title', 'Page title', 200], ['desc', 'Short text', 1000]].filter(function (r) { return String(f[r[0]] || '').trim().length > r[2]; })[0];
+        if (over) { f.step = 0; state.fieldErr = { k: over[0], msg: over[1] + ': at most ' + over[2] + ' characters (you entered ' + String(f[over[0]]).trim().length + ').' }; render(); return; }
         if (!last) { f.step += 1; render(); return; }
         var body = formBody(f);
         state.busy = 'save'; render();
@@ -254,6 +267,8 @@
         post(req).then(function (x) {
           state.busy = '';
           if (x.status === 401) { location.replace(loginUrl()); return; }
+          var fp = !x.ok && fieldProblem(x);
+          if (fp) { f.step = 0; state.fieldErr = fp; state.formError = ''; render(); return; }
           if (!x.ok) { state.formError = errText(x, 'Could not save the public link.'); render(); return; }
           var id = f.id || (x.data && x.data.portalId);
           say('Public link saved.', false);

@@ -235,6 +235,23 @@ test('field errors: required fields are named, focus moves to the first one, the
   page.get('fCountry').value = 'NL'; fire(page.get('fCountry'), 'change');
   assert.equal(page.get('stateLabel').textContent, 'State / province');
 });
+test('text limits: the delivery inputs carry the server limits as maxlength; a value over a limit is named next to its field and goes nowhere', async () => {
+  const limits = { vName: 120, vEmail: 254, fName: 120, fEmail: 254, fPhone: 40, fState: 80, fAddress1: 200, fAddress2: 200, fCity: 120, fPostal: 40 };
+  for (const [id, max] of Object.entries(limits)) {
+    assert.match(html, new RegExp(`id="${id}"[^>]*maxlength="${max}"`), `${id} maxlength ${max}`);
+  }
+  const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }] });
+  await flush();
+  await chooseOne(page, { size: 'S', qty: '1' });
+  await page.next();
+  await fillDelivery(page, { fName: 'Ann Person', fCountry: 'US', fState: 'CA', fAddress1: 'a'.repeat(201), fCity: 'c'.repeat(121), fPostal: '90001' });
+  await page.next();
+  assert.equal(page.get('stepDelivery').classList.contains('hidden'), false, 'not on to the review');
+  assert.equal(page.get('err-fAddress1').textContent, 'Address line 1: at most 200 characters (you entered 201).');
+  assert.equal(page.get('err-fCity').textContent, 'City: at most 120 characters (you entered 121).');
+  assert.equal(page.get('err-fName').textContent, '');
+  assert.equal(page.doc.activeElement, page.get('fAddress1'));
+});
 // ---------------- Public link mode ----------------
 const SITE_KEY = '1x00000000000000000000AA';
 const PUB_PAGE = {

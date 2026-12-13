@@ -390,3 +390,19 @@ test('Ordered items: a Shipped number above zero is a blue button that opens tha
   noJump(calls); assert.equal(calls.length, 0);
   assert.match(find(card, '.oi-export-shipped').getAttribute('href'), /\?portalId=PT-\d&export=shipped$/);
 });
+test('text limits: the Basics fields carry the server limit as maxlength; a 400 TOO_LONG returns to step 1 with the message next to the field', async () => {
+  const b = await open({ routes: { createPortal: () => J({ error: 'Page title: at most 200 characters (you entered 201).', code: 'TOO_LONG', field: 'customTitle' }, 400) } });
+  click(b.newBtn); await flush();
+  for (const [k, max] of Object.entries({ name: '120', title: '200', desc: '1000', note: '300', signoff: '80' })) assert.equal(find(b.root, `#pu-f-${k}`).getAttribute('maxlength'), max, k);
+  setValue(find(b.root, '#pu-f-name'), 'Autumn event');
+  setValue(find(b.root, '#pu-f-endsOn'), '2099-02-01');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  tick(find(b.root, '[data-product="p1"]'));
+  setValue(find(b.root, '[data-max="p1"]'), '2');
+  click(buttonsWithText(b.root, /^Next$/)[0]); await flush();
+  click(buttonsWithText(b.root, /Save public link/)[0]); await flush();
+  assert.ok(find(b.root, '.pu-steps li[data-step="0"]').hasClass('on'), 'the form goes back to the step that holds the field');
+  assert.match(text(find(b.root, '.field-err')), /^Page title: at most 200 characters \(you entered 201\)\.$/);
+  assert.equal(find(b.root, '#pu-f-title').getAttribute('aria-invalid'), 'true');
+  assert.equal(find(b.root, '#pu-f-name').value, 'Autumn event');
+});
