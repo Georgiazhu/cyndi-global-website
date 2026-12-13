@@ -58,8 +58,12 @@ test('UI-05: no "Back to Projects" bar in the Requisitions or Inventory screens;
   assert.equal(buttonsWithText(p.root, /^Back to/).length, 0);
   assert.equal(buttonsWithText(u.root, /^Back to/).length, 0);
   click(buttonsWithText(p.root, /^Open$/)[0]); click(buttonsWithText(u.root, /^Open$/)[0]); await flush();
-  assert.equal(buttonsWithText(p.root, /^Back to campaigns$/).length, 1);
-  assert.equal(buttonsWithText(u.root, /^Back to public links$/).length, 1);
+  for (const r of [p.root, u.root]) {
+    assert.equal(buttonsWithText(r, /^Back to|^Refresh$/).length, 0, 'no back or Refresh button on a campaign page');
+    assert.equal(r.querySelectorAll('.req-crumb-link').length, 1, 'the breadcrumb is the way back');
+    assert.match(r.querySelector('[data-reload]').textContent, /^\u21bb Updated \d\d:\d\d$/);
+    assert.equal(r.querySelector('[data-reload]').getAttribute('aria-label'), 'Reload');
+  }
   assert.equal(buttonsWithText(p.root, /Back to Projects/).length + buttonsWithText(u.root, /Back to Projects/).length, 0);
 });
 
@@ -94,7 +98,7 @@ test('UI-08 (markers): campaign card has name, status pill, settings line, progr
   assert.match(css, /\.pu-card[^{]*\{[^}]*\}/, 'public card styled');
 });
 
-test('UI-01: in-page actions (filter chip, Refresh, Copy link, Resend) keep the scroll position and do not scroll to the top', async () => {
+test('UI-01: in-page actions (filter chip, Refresh, Copy link, Resend) keep the scroll position and do not scroll to the top (Refresh is now the Reload control)', async () => {
   const people = Array.from({ length: 4 }, (_, k) => ({ id: 'IN-' + k, name: 'P' + k, email: `p${k}@example.invalid`, word: 'Waiting for recipient', linkState: 'sent', emailStatus: 'SENT', emailSentAt: '2026-12-01T09:00:00Z', sendCount: 1, remindCount: 0, redeemed: false, orderId: '', order: null, isTest: false }));
   const detail = { ...PL_DETAIL, invites: people, invitesTotal: 80 };
   const b = await mountTab('personal', { routes: (u, m, body) => (m === 'GET' ? J(u.includes('portalId=') ? detail : PL_LIST) : J({ ok: true, sent: 1, results: [], message: 'ok' })) });
@@ -103,7 +107,7 @@ test('UI-01: in-page actions (filter chip, Refresh, Copy link, Resend) keep the 
   b.sandbox.pageYOffset = 700; b.scroll.y = 700; b.scroll.to.length = 0; b.scroll.into = 0;
   const steps = [
     ['filter chip', () => click(b.root.querySelector('[data-filter="notordered"]'))],
-    ['Refresh', () => click(buttonsWithText(b.root, /^Refresh$/)[0])],
+    ['Reload', () => click(b.root.querySelector('[data-reload]'))],
     ['Copy link', () => click(buttonsWithText(b.root, /^Copy link$/)[0])],
     ['Resend', () => click(buttonsWithText(b.root, /^Resend$/)[0])],
   ];
@@ -132,8 +136,8 @@ test('UI-02: entering a campaign page or a form scrolls to the top of the tab co
     click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
     assert.ok(b.scroll.into >= 1, kind + ': campaign page scrolls into view');
     const before = b.scroll.into;
-    click(buttonsWithText(b.root, /^Refresh$/)[0]); await flush();
-    assert.equal(b.scroll.into, before, kind + ': Refresh on the same page does not scroll again');
+    click(b.root.querySelector('[data-reload]')); await flush();
+    assert.equal(b.scroll.into, before, kind + ': Reload on the same page does not scroll again');
   }
   const s = await mount('shipping');
   s.scroll.into = 0;

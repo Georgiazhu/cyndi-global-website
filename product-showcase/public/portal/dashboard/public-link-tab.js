@@ -393,9 +393,7 @@
     }
     function renderCampaign() {
       var p = state.detail && state.detail.portal;
-      root.appendChild(crumb(T.title, p ? p.name : state.id, toList));
-      root.appendChild(h('div', { class: 'pu-bar' }, [btn(T.back, 'gray pu-back', toList),
-        btn(state.loading ? T.loading : T.refresh, 'gray pu-refresh', function () { openCampaign(state.id, true); }, state.loading ? { disabled: true } : null)]));
+      root.appendChild(crumb(T.title, p ? p.name : state.id, toList, { at: state.updatedAt, busy: state.loading, fn: function () { openCampaign(state.id, true); } }));
       if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
       var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'TEST' || p.status === 'PAUSED');
       root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase(), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
@@ -480,9 +478,13 @@
     // ---------- load and render ----------
     // Tab header (heading, one-line explanation, "+ New" button) is only for the list view; other views show a breadcrumb instead.
     function setHead(on) { var e = doc.getElementById('puHead'); if (e) e.classList[on ? 'remove' : 'add']('hidden'); }
-    function crumb(first, last, back) {
-      return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })]);
+    function crumb(first, last, back, reload) {
+      var kids = [btn(first, 'req-crumb-link', back), h('span', { class: 'req-crumb-sep', 'aria-hidden': 'true', text: ' \u203a ' }), h('span', { class: 'req-crumb-last', 'aria-current': 'page', text: last })];
+      if (reload) kids.push(btn(reload.busy ? '\u21bb Updating\u2026' : '\u21bb Updated ' + clock(reload.at), 'req-crumb-reload', reload.fn, { 'aria-label': 'Reload', 'data-reload': '1', disabled: !!reload.busy }));
+      return h('nav', { class: 'req-crumb', 'aria-label': 'Breadcrumb', 'data-state': 'crumb' }, kids);
     }
+    // Local time HH:MM of the last successful load.
+    function clock(ms) { var d = new Date(ms || Date.now()); return ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2); }
     // One history entry per step away from the list, so the browser Back button returns to the list.
     function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch { /* the page still works */ } }
     if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
@@ -566,7 +568,7 @@
         if (x.ok && x.data && x.data.portal) {
           state.detail = { portal: x.data.portal, counters: x.data.counters, orderedItems: x.data.orderedItems };
           state.data = Object.assign({}, state.data, { portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, captchaConfigured: x.data.captchaConfigured });
-          state.error = '';
+          state.error = ''; state.updatedAt = Date.now();
           return loadRequests(id);
         }
         state.error = 'This public link could not be loaded.';

@@ -282,8 +282,8 @@ test('the New button is shown only on the list: not on an order detail nor in th
   click(buttonsWithText(b.root, /^View$/)[0]); await flush();
   assert.ok(!newShown(b));
   let c = crumbOf(b); assert.equal(c.length, 1);
-  assert.equal(text(c[0]), 'Shipping orders \u203a ' + DETAIL.orderNo);
-  click(c[0].querySelector('button')); await flush();
+  assert.match(text(c[0]), new RegExp('^Shipping orders \u203a ' + DETAIL.orderNo + '\\s*\u21bb Updated \\d\\d:\\d\\d$'));
+  click(c[0].querySelector('.req-crumb-link')); await flush();
   assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
   click(b.newBtn); await flush();
   assert.ok(!newShown(b));
@@ -302,7 +302,9 @@ test('the list, detail and New order flow have typed buttons, no <a href="#">, a
   everyButtonTyped(b.root); noHashLinks(b.root);
   click(buttonsWithText(b.root, /^View$/)[0]); await flush();
   everyButtonTyped(b.root); noHashLinks(b.root);
-  click(buttonsWithText(b.root, /^Back to the list$/)[0]); await flush();
+  assert.equal(buttonsWithText(b.root, /^Back to|Refresh/).length, 0);
+  assert.match(find(b.root, '[data-reload]').textContent, /^\u21bb Updated \d\d:\d\d$/);
+  click(find(b.root, '.req-crumb-link')); await flush();
   click(b.newBtn); await flush();
   const q = qtyInputs(b.root)[0]; q.focus(); setValue(q, '2');
   setValue(find(b.root, 'input.ship-search'), 'cp-02');

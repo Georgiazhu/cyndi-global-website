@@ -492,9 +492,9 @@ test('the New button is shown only on the list: not on a campaign page nor in th
   click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
   assert.ok(!newShown(b), 'hidden on the campaign page');
   const c = crumbOf(b); assert.equal(c.length, 1);
-  assert.equal(text(c[0]), 'Personal links \u203a ' + CAMP.name);
+  assert.match(text(c[0]), /^Personal links \u203a Spring gifts\s*\u21bb Updated \d\d:\d\d$/);
   assert.equal(b.pushes.length, 1);
-  click(c[0].querySelector('button')); await flush();
+  click(c[0].querySelector('.req-crumb-link')); await flush();
   assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
   click(b.newBtn); await flush();
   assert.ok(!newShown(b), 'hidden while the form is open');
@@ -610,4 +610,18 @@ test('status pills use the shipping styles: Shipped is blue, Delivered is green,
   const b = await openCampaign();
   assert.ok(rowOf(b, 'IN-2').querySelector('.pill').hasClass('company'));
   assert.ok(!/Completed/.test(text(b.root)));
+});
+test('campaign page: no back or Refresh button; the breadcrumb goes back; the reload control shows the time, reloads, and does not scroll', async () => {
+  const b = await openCampaign();
+  assert.equal(buttonsWithText(b.root, /Back to campaigns|Refresh/).length, 0);
+  const reload = find(b.root, '[data-reload]');
+  assert.match(reload.textContent, /^\u21bb Updated \d\d:\d\d$/);
+  assert.equal(reload.getAttribute('aria-label'), 'Reload');
+  assert.equal(reload.getAttribute('type'), 'button');
+  const before = b.api.filter((c) => c.url.includes('portalId=PT-1')).length;
+  click(reload); await flush();
+  assert.equal(b.api.filter((c) => c.url.includes('portalId=PT-1')).length, before + 1);
+  assert.match(find(b.root, '[data-reload]').textContent, /^\u21bb Updated \d\d:\d\d$/);
+  click(find(b.root, '.req-crumb-link')); await flush();
+  assert.ok(buttonsWithText(b.root, /^Open$/).length > 0, 'the breadcrumb returns to the list');
 });

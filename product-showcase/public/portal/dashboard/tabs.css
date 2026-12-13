@@ -992,3 +992,8 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #plRoot .pl-counter span,#puRoot .pu-counter span{white-space:nowrap}
 #plRoot .pl-counters,#puRoot .pu-counters{grid-template-columns:repeat(auto-fit,minmax(130px,1fr))}
 @media(max-width:700px){#plRoot .pl-email,#puRoot .pu-email{max-width:none;white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere}#plRoot .pl-people td.pl-status,#puRoot .pu-requests td.pu-status{min-width:0}}
+/* Campaign / order pages: the breadcrumb is the way back; a small grey reload control sits at its right end */
+.req-crumb .req-crumb-reload{margin-left:auto;background:none;border:0;padding:2px 4px;color:var(--muted,#6B7280);font:inherit;font-size:12px;cursor:pointer;white-space:nowrap}
+.req-crumb .req-crumb-reload:hover{color:var(--ink,#111418);text-decoration:underline}
+.req-crumb .req-crumb-reload:focus-visible{outline:2px solid var(--ink,#111418);outline-offset:2px;border-radius:4px}
+.req-crumb .req-crumb-reload:disabled{cursor:default;text-decoration:none}

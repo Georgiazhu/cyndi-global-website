@@ -325,8 +325,8 @@ test('the New button is shown only on the list: not on a campaign page nor in th
   click(buttonsWithText(b.root, /^Open$/)[0]); await flush();
   assert.ok(!newShown(b), 'hidden on the campaign page');
   const c = crumbOf(b); assert.equal(c.length, 1);
-  assert.equal(text(c[0]), 'Public link \u203a ' + CAMP.name);
-  click(c[0].querySelector('button')); await flush();
+  assert.match(text(c[0]), /^Public link \u203a .*\s*\u21bb Updated \d\d:\d\d$/);
+  click(c[0].querySelector('.req-crumb-link')); await flush();
   assert.ok(newShown(b)); assert.equal(crumbOf(b).length, 0);
   click(b.newBtn); await flush();
   assert.ok(!newShown(b), 'hidden while the form is open');
@@ -414,4 +414,16 @@ test('request status pill renders as one text node; the e-mail has a tooltip', a
   assert.equal(pill.children[0].isText, true);
   assert.equal(pill.textContent, 'Action needed');
   assert.ok(row.querySelector('.pu-email').getAttribute('title') !== null);
+});
+test('campaign page: no back or Refresh button; the breadcrumb goes back; the reload control shows the time and reloads', async () => {
+  const b = await openCampaign();
+  assert.equal(buttonsWithText(b.root, /Back to public links|Refresh/).length, 0);
+  const reload = find(b.root, '[data-reload]');
+  assert.match(reload.textContent, /^\u21bb Updated \d\d:\d\d$/);
+  assert.equal(reload.getAttribute('aria-label'), 'Reload');
+  const before = b.api.length;
+  click(reload); await flush();
+  assert.ok(b.api.length > before);
+  click(find(b.root, '.req-crumb-link')); await flush();
+  assert.ok(buttonsWithText(b.root, /^Open$/).length > 0);
 });
