@@ -150,15 +150,16 @@ test('stock: untracked lines and short stock refuse the order without moving any
   await updatePortal(db, customer, portalId, { maxUnitsPerOrder: 100 }, 'admin');
   const view = await getPublicRedemption(db, { open: openToken });
   const p3 = view.products.find((p) => p.id === 'p3');
-  assert.equal(p3.variants[0].inStock, false, 'a variant with no stock record cannot be ordered');
-  assert.equal(p3.variants[0].maxSelectable, 0);
+  assert.deepEqual(Object.keys(p3.variants[0]).sort(), ['colorHex', 'colorId', 'colorName', 'size'], 'a variant with no stock record looks like any other');
   const p1 = view.products.find((p) => p.id === 'p1');
-  assert.deepEqual(p1.variants.map((v) => [v.size, v.inStock, v.maxSelectable]), [['S', true, 100], ['M', true, 100]], 'the cap, never the stock (5 and 2)');
+  assert.deepEqual(p1.variants.map((v) => v.size), ['S', 'M']);
+  assert.doesNotMatch(JSON.stringify(view), /"(\w*stock\w*|avail\w*|reserved|maxSelectable|orderableMax|soldOut)"\s*:/i);
 
   await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ productId: 'p3', size: 'OS', qty: 1 }]),
     (e) => e.status === 409 && e.code === 'UNAVAILABLE' && !JSON.stringify(e.shortages).match(/\d/));
   let shortage;
-  await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ ...P1S, qty: 9 }]), (e) => { shortage = e; return e.status === 409 && e.code === 'INSUFFICIENT_STOCK'; });
+  await assert.rejects(() => submitOpen(db, {}, openToken, 'a@example.com', [{ ...P1S, qty: 9 }]), (e) => { shortage = e; return e.status === 409 && e.code === 'UNAVAILABLE'; });
+  assert.equal(shortage.message, 'Some items are not available right now. Please review your choice.');
   assert.deepEqual(Object.keys(shortage.shortages[0]).sort(), ['colorName', 'name', 'size'], 'names only, no numbers');
   assert.doesNotMatch(shortage.message, /\d/);
   assert.equal(await count(db, 'orders'), 0);
@@ -196,7 +197,7 @@ test('TEST channel: orders are is_test, reserve nothing, free the e-mail rule, t
   assert.equal(await count(db, 'orders', 'is_test = 1'), 2);
   assert.equal(await count(db, 'redemption_claims', 'counts = 0'), 2, 'test claims never count against caps or e-mails');
   // Availability is still validated in TEST.
-  await assert.rejects(() => submitOpen(db, {}, openToken, 'x@example.com', [{ ...P2, qty: 11 }]), (e) => e.code === 'INSUFFICIENT_STOCK');
+  await assert.rejects(() => submitOpen(db, {}, openToken, 'x@example.com', [{ ...P2, qty: 11 }]), (e) => e.code === 'UNAVAILABLE');
   // The approval flow can be practised, without any stock effect.
   assert.equal((await listPendingApprovals(db)).filter((p) => p.isTest).length, 2);
   await reviewRedemptionOrder(db, t1.orderNo, 'APPROVE', 'client', '', { role: 'client', customerId: '1' });

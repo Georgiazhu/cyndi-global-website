@@ -1078,28 +1078,18 @@ async function portalItems(db, portalId) {
   return res.results || [];
 }
 
-const ORDERABLE_CAP = 100;
 
-// No prices, no stock numbers: a variant is in stock or not, plus the configured most the person may pick.
-function publicProduct(r, stockRows, unitCap = ORDERABLE_CAP) {
+// The recipient page (personal and open links) gets no stock information at all: every variant is listed as selectable and the
+// server decides at submit.
+function publicProduct(r) {
   const colors = arrayOf(parseJson(r.colors_json, []));
   const sizes = arrayOf(parseJson(r.sizes_json, [])).filter((s) => typeof s === 'string');
-  const byVariant = new Map();
-  for (const s of stockRows) if (s.product_id === r.id) byVariant.set(JSON.stringify([s.color_id, s.size]), s);
   const maxQty = r.max_qty_per_order === null || r.max_qty_per_order === undefined ? null : int(r.max_qty_per_order, 1);
   const variants = [];
   for (const c of colors.length ? colors : [null]) {
     const colorId = c && typeof c.id === 'string' ? c.id : '';
     for (const size of sizes.length ? sizes : ['']) {
-      const row = byVariant.get(JSON.stringify([colorId, size]));
-      const available = row ? int(row.available, 0) : 0; // a variant without a stock row cannot be ordered
-      variants.push({
-        colorId, colorName: c?.name || '', colorHex: c?.hex || '',
-        size: size || 'OS',
-        inStock: available > 0,
-        // The configured limit only. The real stock is never sent; the server decides at submit.
-        maxSelectable: available > 0 ? Math.min(maxQty ?? ORDERABLE_CAP, ORDERABLE_CAP, unitCap) : 0,
-      });
+      variants.push({ colorId, colorName: c?.name || '', colorHex: c?.hex || '', size: size || 'OS' });
     }
   }
   return {
@@ -1237,11 +1227,9 @@ export async function getPublicRedemption(db, { token, open }, env = {}, ctx = {
       .bind(invite.id, now()).run().catch(() => {});
   }
   const items = await portalItems(db, portal.id);
-  let stockRows = [];
-  try { stockRows = await invLoadForProducts(db, items.map((r) => String(r.id))); } catch { /* shown as out of stock */ }
   // The captcha is mandatory for every Public link, whatever the stored flag says (old campaigns included).
   const captcha = isOpen && turnstileConfigured(env) ? { siteKey: env.TURNSTILE_SITE_KEY } : null;
-  const products = items.map((r) => publicProduct(r, stockRows, isOpen ? unitsPerOrderOf(portal) : ORDERABLE_CAP));
+  const products = items.map((r) => publicProduct(r));
   return {
     portal: header,
     redeemed: false,
@@ -1252,7 +1240,6 @@ export async function getPublicRedemption(db, { token, open }, env = {}, ctx = {
     ...(isOpen ? {
       captchaUnavailable: !captcha,
       emailCheck: true,
-      soldOut: products.length > 0 && products.every((pr) => pr.variants.every((v) => !v.inStock)),
     } : {}),
     privacy,
   };
@@ -1429,17 +1416,13 @@ export async function submitRedemption(db, env, params) {
   })), stockRows);
   if (stock.error) throw err(stock.error, 400);
   const shortageBody = (list) => list.map((s) => ({ name: s.name || '', colorName: s.colorName || '', size: s.size || '' }));
-  if (stock.shortages.length) {
-    throw err('Some items are out of stock. Please reduce the quantity or choose something else.', 409,
-      { code: 'INSUFFICIENT_STOCK', shortages: shortageBody(stock.shortages) });
-  }
+  // Every recipient page answers a shortage the same way: no counts, no reason, the names of the affected variants only.
+  const shortage = (list) => err('Some items are not available right now. Please review your choice.', 409, { code: 'UNAVAILABLE', shortages: shortageBody(list) });
+  if (stock.shortages.length) throw shortage(stock.shortages);
   // A line with no stock record cannot be reserved, so it cannot be ordered (also in TEST).
   const untracked = parsedLines.filter((_, i) => !stock.lineSkus[i]);
   if (untracked.length) {
-    throw err('Some items are not available right now.', 409, {
-      code: 'UNAVAILABLE',
-      shortages: untracked.map((l) => ({ name: l.src.name || '', colorName: l.colorName || '', size: l.size || '' })),
-    });
+    throw shortage(untracked.map((l) => ({ name: l.src.name || '', colorName: l.colorName || '', size: l.size || '' })));
   }
 
   // No prices are shown or stored: the purchase order already covered the goods (D11, owner to confirm).
@@ -1539,7 +1522,7 @@ export async function submitRedemption(db, env, params) {
       const claimKind = classifyClaimError(e);
       if ((kind === 'order_no_taken' || claimKind === 'order_no') && attempt < INV_ORDER_NO_ATTEMPTS) continue;
       if (kind === 'insufficient') {
-        throw err('Stock just changed. Please review your selection and try again.', 409, { code: 'INSUFFICIENT_STOCK' });
+        throw err('Some items are not available right now. Please review your choice.', 409, { code: 'UNAVAILABLE' });
       }
       if (claimKind === 'claim') {
         const again = await findReplay(db, portal.id, idem);

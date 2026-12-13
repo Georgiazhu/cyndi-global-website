@@ -71,16 +71,23 @@ test('create and update: hold time 3, 7 or 14 days (default 7), items per order 
   const pl = await createPortal(db, customer, { type: 'PERSONAL_LINK', name: 'P', holdDays: 14, maxTotalUnits: 9 }, 'x');
   assert.equal((await getPortal(db, customer, pl.portalId)).holdDays, undefined);
 });
+// Walks a payload and lists every key that could reveal stock or availability.
+const STOCK_KEY = /^(\w*stock\w*|avail\w*|onhand|reserved|orderablemax|maxselectable|soldout)$/i;
+function stockKeysIn(v, path = '$', out = []) {
+  if (Array.isArray(v)) v.forEach((x, i) => stockKeysIn(x, `${path}[${i}]`, out));
+  else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { if (STOCK_KEY.test(k)) out.push(`${path}.${k}`); stockKeysIn(x, `${path}.${k}`, out); }
+  return out;
+}
 test('the public page shows the creator\'s limits and never stock numbers', async () => {
   const w = await world();
   await updatePortal(w.db, w.customer, w.portalId, { holdDays: 14, maxUnitsPerOrder: 3, inviteNote: 'Hello' }, 'x');
   const view = await getPublicRedemption(w.db, { open: w.openToken }, ENV);
   assert.deepEqual({ ...view.portal }, { ...view.portal, maxUnitsPerOrder: 3, holdDays: 14, note: 'Hello' });
-  assert.equal(view.products[0].variants[0].maxSelectable, 3, 'the limit, never the stock (100)');
-  assert.doesNotMatch(JSON.stringify(view), /"available"|"reserved"|"stock"/);
-  assert.equal(view.soldOut, false);
+  assert.equal(view.portal.maxUnitsPerOrder, 3, 'the creator\'s limit is the only quantity limit');
+  assert.deepEqual(stockKeysIn(view), [], 'no stock, availability, in-stock, limit-per-variant or sold-out field anywhere');
   w.sqlite.exec('UPDATE inventory SET available = 0');
-  assert.equal((await getPublicRedemption(w.db, { open: w.openToken }, ENV)).soldOut, true);
+  const empty = await getPublicRedemption(w.db, { open: w.openToken }, ENV);
+  assert.deepEqual(empty, view, 'the page is identical with or without stock');
 });
 test('items per order: the default of 5 holds a sixth unit back; one request, one order, no reservation', async () => {
   const w = await world();

@@ -192,8 +192,8 @@ test('public: the page data has the limits, the note and the deadline, never a s
     assert.equal(d.emailCheck, true);
     assert.ok(d.captcha?.siteKey);
     const text = JSON.stringify(d.products);
-    assert.doesNotMatch(text, /"(available|reserved|stock|onHand|quantity)"/i);
-    assert.ok(d.products.every((p) => p.variants.every((v) => typeof v.inStock === 'boolean')));
+    assert.doesNotMatch(JSON.stringify(d), /"(\w*stock\w*|avail\w*|onHand|reserved|orderableMax|maxSelectable|soldOut|quantity)"\s*:/i);
+    assert.ok(d.products.every((p) => p.variants.length > 0 && p.variants.every((v) => !('inStock' in v))));
   } finally { w.restore(); }
   const bare = await world({ keys: false });
   try {

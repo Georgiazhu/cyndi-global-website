@@ -58,9 +58,9 @@ const PRODUCT = {
   id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', maxQty: 4,
   colors: [{ id: 'blk', name: 'Black' }], sizes: ['S', 'M', 'L'],
   variants: [
-    { colorId: 'blk', colorName: 'Black', size: 'S', inStock: true, maxSelectable: 4 },
-    { colorId: 'blk', colorName: 'Black', size: 'M', inStock: true, maxSelectable: 4 },
-    { colorId: 'blk', colorName: 'Black', size: 'L', inStock: false, maxSelectable: 0 },
+    { colorId: 'blk', colorName: 'Black', size: 'S' },
+    { colorId: 'blk', colorName: 'Black', size: 'M' },
+    { colorId: 'blk', colorName: 'Black', size: 'L' },
   ],
 };
 const COUNTRIES = [{ code: 'US', name: 'United "States"' }, { code: 'NL', name: 'Netherlands' }, { code: 'X"><img src=x onerror=alert(1)>', name: 'Evil' }];
@@ -117,27 +117,16 @@ test('privacy contact line appears only when the server sends the configured add
   const link = allNodes(box).find((n) => n.tag === 'a');
   assert.equal(link.getAttribute('href'), 'mailto:privacy@example.test');
 });
-test('availability: only Available or Out of stock, no stock numbers, quantity limited by the configured cap', async () => {
+test('no availability anywhere on the recipient page: no markers, no sold-out state, quantity limited only by the campaign rules', async () => {
   const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }] });
   await flush();
-  const avail = () => text(page.q('[data-avail="0-0"]'));
-  assert.equal(avail(), 'Available');
+  assert.equal(page.q('[data-avail]'), null);
+  assert.equal(page.q('[data-role="all-out"]'), null);
   page.q('[data-size="0-0"]').value = 'L'; fire(page.q('[data-size="0-0"]'), 'change');
-  assert.equal(avail(), 'Out of stock');
-  assert.equal(page.q('[data-qty="0-0"]').value, '0');
-  assert.equal(page.q('[data-qty="0-0"]').max, 0);
-  page.q('[data-size="0-0"]').value = 'M'; fire(page.q('[data-size="0-0"]'), 'change');
-  assert.equal(page.q('[data-qty="0-0"]').max, 4, 'the configured limit, not the stock');
+  assert.equal(page.q('[data-qty="0-0"]').max, 3, 'the smaller of the product maximum (4) and the per-person limit (3)');
   const shown = text(page.get('productList'));
-  assert.doesNotMatch(shown.replace(EVIL, '').replace(/HD-01|Max \d+ per person/g, ''), /\d/, 'no number except the quantity box: no stock count, no price');
-  assert.doesNotMatch(shown, /\$|price|in stock \(/i);
-  assert.ok(!html.includes('orderableMax'), 'the page no longer reads the old stock field');
-});
-test('everything out of stock: the person is told to contact the sender', async () => {
-  const body = { ...PERSONAL, products: [{ ...PRODUCT, variants: PRODUCT.variants.map((v) => ({ ...v, inStock: false, maxSelectable: 0 })) }] };
-  const page = makePage({ search: TOKEN, responses: [{ status: 200, body }] });
-  await flush();
-  assert.match(text(page.q('[data-role="all-out"]')), /out of stock at the moment.*contact the person who sent you this link/);
+  assert.doesNotMatch(shown, /available|out of stock|sold out|in stock|\$|price/i);
+  for (const word of ['orderableMax', 'inStock', 'maxSelectable', 'Out of stock', 'data-avail']) assert.ok(!html.includes(word), word);
 });
 test('two sizes of one shirt: a second line, three steps, phone left empty, one request with both lines', async () => {
   const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }, OK_ORDER] });
@@ -206,8 +195,13 @@ test('limits on the page: per product, in total, and out of stock; the first pro
   assert.equal(page.get('stepChoose').classList.contains('hidden'), false, 'stays on step 1');
   assert.equal(page.doc.activeElement, page.q('[data-qty="0-0"]'), 'focus goes to the quantity');
   await chooseOne(page, { size: 'S', qty: '4' });
+  assert.equal(page.q('[data-qty="0-0"]').value, '3', 'the box is held at the campaign limit');
+  click(page.q('[data-add="0"]'));
+  page.q('[data-size="0-1"]').value = 'M'; fire(page.q('[data-size="0-1"]'), 'change');
+  page.q('[data-qty="0-1"]').value = '1'; fire(page.q('[data-qty="0-1"]'), 'input'); fire(page.q('[data-qty="0-1"]'), 'change');
   await page.next();
   assert.match(page.get('chooseMsg').textContent, /at most 3 items in total|up to 3 item/);
+  click(page.q('[data-remove="0-1"]'));
   await chooseOne(page, { size: 'S', qty: '3' });
   await page.next();
   assert.equal(page.get('chooseMsg').textContent, '');
@@ -246,7 +240,9 @@ const SITE_KEY = '1x00000000000000000000AA';
 const PUB_PAGE = {
   ...PERSONAL, portal: { ...PERSONAL.portal, type: 'OPEN_PORTAL', clientName: '', endsAt: '2099-01-31T23:59:59.999Z', maxUnitsPerPerson: null, requiresApproval: true,
     maxUnitsPerOrder: 5, holdDays: 7, note: 'Please choose one size <b>only</b>' },
-  recipient: null, captcha: { siteKey: SITE_KEY }, captchaUnavailable: false, emailCheck: true, soldOut: false,
+  recipient: null, captcha: { siteKey: SITE_KEY }, captchaUnavailable: false, emailCheck: true,
+  // A Public link payload has no availability of any kind.
+  products: [{ ...PRODUCT, variants: PRODUCT.variants.map(({ colorId, colorName, size }) => ({ colorId, colorName, size })) }],
 };
 const SENT = { status: 200, body: { ok: true, resendAfter: 60 } };
 const VERIFIED = { status: 200, body: { ok: true, ticket: `EC-${'a'.repeat(24)}.${'b'.repeat(48)}`, expiresInMinutes: 60 } };
@@ -281,7 +277,7 @@ test('public link: intro shows the deadline, the note and the limits as text; th
   assert.equal(page.get('backBtn').classList.contains('hidden'), true);
   assert.equal(page.headScripts.length, 1, 'the captcha is loaded for the code step');
   assert.equal(page.get('captchaBox').classList.contains('hidden'), false);
-  assert.doesNotMatch(JSON.stringify(PUB_PAGE.products), /available"?:\s*\d|stock":\s*\d/);
+  assert.doesNotMatch(JSON.stringify(PUB_PAGE), /"(\w*stock\w*|avail\w*|maxSelectable|soldOut)"\s*:/i);
 });
 test('public link: no code is sent without a name, a valid e-mail and a solved captcha', async () => {
   const page = makePublic([SENT]);
@@ -368,16 +364,17 @@ test('public link: delivery has an optional phone, a required postal code only w
   assert.equal(page.get('stepReview').classList.contains('hidden'), false);
 });
 test('public link: the per-order limit is enforced on the page and no stock numbers are drawn', async () => {
-  const free = { ...PRODUCT, maxQty: null, variants: PRODUCT.variants.map((v) => ({ ...v, maxSelectable: v.inStock ? 5 : 0 })) };
+  const free = { ...PUB_PAGE.products[0], maxQty: null };
   const page = makePage({ search: OPEN, responses: [{ status: 200, body: { ...PUB_PAGE, products: [free] } }, SENT, VERIFIED] });
   await flush();
   await checkEmail(page);
   await chooseOne(page, { size: 'S', qty: '4' });
-  const avail = text(page.get('productList'));
-  assert.match(avail, /Available/);
   page.q('[data-size="0-0"]').value = 'L'; fire(page.q('[data-size="0-0"]'), 'change');
-  assert.match(text(page.get('productList')), /Out of stock/);
-  assert.doesNotMatch(avail + text(page.get('productList')), /\b\d+ (left|in stock|available)\b/i);
+  const drawn = text(page.get('productList'));
+  assert.equal(page.q('[data-avail]'), null, 'no availability marker in Public link mode');
+  assert.doesNotMatch(drawn, /available|out of stock|sold out|in stock|\bleft\b/i);
+  assert.equal(page.q('[data-role="all-out"]'), null);
+  assert.equal(page.q('[data-size="0-0"]').children.length, 3, 'every size is selectable');
   page.q('[data-size="0-0"]').value = 'S'; fire(page.q('[data-size="0-0"]'), 'change');
   page.q('[data-qty="0-0"]').value = '4'; fire(page.q('[data-qty="0-0"]'), 'input'); fire(page.q('[data-qty="0-0"]'), 'change');
   const second = page.q('[data-add="0"]');
@@ -396,6 +393,17 @@ async function placePublic(page) {
   await page.next();
   await page.next();
 }
+test('public link: a shortage found at submit shows the friendly answer without numbers and keeps the person\'s choices', async () => {
+  const msg = 'Some items are not available right now. Please review your choice.';
+  const page = makePublic([SENT, VERIFIED, { status: 409, body: { error: msg, code: 'UNAVAILABLE', shortages: [{ name: 'Hoodie', colorName: 'Black', size: 'S' }] } }]);
+  await flush();
+  await placePublic(page);
+  assert.equal(page.get('toast').textContent, msg);
+  assert.doesNotMatch(page.get('toast').textContent, /\d/);
+  assert.equal(page.get('receipt').classList.contains('hidden'), true);
+  assert.equal(page.get('stepReview').classList.contains('hidden'), false, 'the form stays as it was');
+  assert.notEqual(page.get('fAddress1').value, '', 'the delivery fields keep their values');
+});
 test('public link: submit carries the ticket and no captcha token; the confirmation offers Cancel only while waiting, with two clicks', async () => {
   const page = makePublic([SENT, VERIFIED, WAITING, { status: 200, body: { ok: true, state: 'cancelled' } }]);
   await flush();

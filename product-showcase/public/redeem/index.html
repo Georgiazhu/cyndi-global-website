@@ -59,11 +59,8 @@ button{cursor:pointer}
 .line{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:end;padding:10px;border:1px solid var(--line);border-radius:12px;margin-bottom:8px;background:#FEFCFA}
 .line .field{margin:0}
 .line .qty{grid-column:1}
-.line .avail{grid-column:2;align-self:center;font-size:14px;font-weight:600}
 .line .rm{grid-column:1/-1;justify-self:end}
-@media(min-width:640px){.line{grid-template-columns:1.2fr 1fr 90px 120px auto}.line .qty,.line .avail,.line .rm{grid-column:auto}}
-.avail{color:var(--green)}
-.avail.out{color:var(--red)}
+@media(min-width:640px){.line{grid-template-columns:1.2fr 1fr 90px 120px auto}.line .qty,.line .rm{grid-column:auto}}
 .empty{padding:14px;border-radius:10px;background:var(--band);color:var(--ink2)}
 .msg{font-size:14px;color:var(--red);margin:4px 0 0}
 .err{padding:12px 16px;border:1px solid #F3C6BE;background:#FFF4F1;color:var(--red);border-radius:10px;margin-bottom:16px;font-size:15px}
@@ -229,15 +226,12 @@ const T={
   summaryNone:'Choose your items',
   summaryCount:n=>n+' item'+(n===1?'':'s')+' selected',
   noProducts:'No products are available yet.',
-  allOut:'Everything is out of stock at the moment. Please contact the person who sent you this link.',
   perPerson:n=>'Max '+n+' per person',
   totalLimit:n=>'You can choose up to '+n+' item'+(n===1?'':'s')+' in total.',
   sku:s=>'SKU '+s,
   colour:'Colour',size:'Size',quantity:'Quantity',
-  available:'Available',out:'Out of stock',
   addLine:'Add another size or colour',removeLine:'Remove',
   chooseOne:'Choose at least one item.',
-  lineOut:n=>n+' is out of stock. Choose another size or colour.',
   lineMax:(n,m)=>n+': you can choose up to '+m+' of this size.',
   productMax:(n,m)=>n+': you can choose up to '+m+' in total.',
   totalMax:m=>'You can choose up to '+m+' item'+(m===1?'':'s')+' in total.',
@@ -463,13 +457,13 @@ function newLine(p){
   return {colorId:colors.length?String(colors[0].id||''):'',size:(p.sizes||[]).length?p.sizes[0]:'OS',qty:0};
 }
 function buildLines(){lines=(state.products||[]).map(p=>[newLine(p)]);}
+// The only per-line limits are the campaign rules: the per-product maximum and the items per order / per person.
+function maxPerLine(p){const a=p.maxQty==null?null:Number(p.maxQty),b=unitCap();return Math.min(a==null?100:a,b==null?100:b,100);}
 function variantOf(pi,line){return ((state.products[pi]||{}).variants||[]).find(x=>x.colorId===line.colorId&&x.size===line.size);}
 function renderProducts(){
   const box=clear($('productList'));
   const products=state.products||[];
   if(!products.length){box.appendChild(h('div',{class:'empty',text:T.noProducts}));return;}
-  const anyStock=products.some(p=>(p.variants||[]).some(v=>v.inStock));
-  if(!anyStock)box.appendChild(h('div',{class:'empty',text:T.allOut,'data-role':'all-out'}));
   products.forEach((p,pi)=>{
     const card=h('div',{class:'product','data-product':pi});
     const head=h('div',{class:'phead'},[p.image?h('img',{src:p.image,alt:''}):null,
@@ -503,23 +497,13 @@ function drawLines(pi){
     const qty=h('input',{type:'number','data-qty':pi+'-'+li,id:'q-'+pi+'-'+li,min:'0',inputmode:'numeric'});
     qty.value=String(line.qty);
     row.appendChild(h('div',{class:'field qty'},[h('label',{for:'q-'+pi+'-'+li,text:T.quantity}),qty]));
-    const avail=h('span',{class:'avail','data-avail':pi+'-'+li});
-    row.appendChild(avail);
     if(lines[pi].length>1){
       const rm=h('button',{type:'button',class:'link rm','data-remove':pi+'-'+li,text:T.removeLine});
       rm.addEventListener('click',()=>{lines[pi].splice(li,1);drawLines(pi);recalc();});
       row.appendChild(rm);
     }
-    const refresh=()=>{
-      const v=variantOf(pi,line);
-      const ok=!!(v&&v.inStock);
-      avail.textContent=ok?T.available:T.out;
-      avail.className=ok?'avail':'avail out';
-      qty.max=ok?v.maxSelectable:0;
-      qty.setAttribute('max',String(ok?v.maxSelectable:0));
-      if(!ok){line.qty=0;qty.value='0';}
-      else if(line.qty>v.maxSelectable){line.qty=v.maxSelectable;qty.value=String(line.qty);}
-    };
+    // The page shows no stock or availability. Only the campaign rules limit the quantity; the server decides at submit.
+    const refresh=()=>{const cap=maxPerLine(p);qty.max=cap;qty.setAttribute('max',String(cap));if(line.qty>cap){line.qty=cap;qty.value=String(cap);}};
     if(colorSel)colorSel.addEventListener('change',()=>{line.colorId=colorSel.value;refresh();recalc();});
     sizeSel.addEventListener('change',()=>{line.size=sizeSel.value;refresh();recalc();});
     qty.addEventListener('input',()=>{line.qty=Math.max(0,Math.floor(Number(qty.value))||0);recalc();});
@@ -539,8 +523,8 @@ function selectedItems(){
       if(qty<1)return;
       const v=variantOf(pi,line);
       const label=p.name+(line.colorId?' / '+((p.colors||[]).find(c=>String(c.id)===line.colorId)||{}).name:'')+' / '+line.size;
-      if(!v||!v.inStock){problems.push({msg:T.lineOut(label),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
-      if(qty>v.maxSelectable){problems.push({msg:T.lineMax(label,v.maxSelectable),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
+      const cap=maxPerLine(p);
+      if(!v||qty>cap){problems.push({msg:T.lineMax(label,cap),at:'[data-qty="'+pi+'-'+lines[pi].indexOf(line)+'"]'});return;}
       productTotal+=qty;
       const key=JSON.stringify([p.id,line.colorId,line.size]);
       const m=merged.get(key);

@@ -156,13 +156,14 @@ test('activation: one variant with a stock row is enough; none is refused; an op
   await assert.rejects(() => updatePortal(w.db, cust, open.portalId, { status: 'ACTIVE' }, 'admin-a', { TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' }),
     (e) => e.code === 'MISSING_STOCK_ROWS');
 });
-test('recipient payload: Available or Out of stock only (variants without a row or without stock are out), no stock numbers, e-mail and deadline shown', async () => {
+test('recipient payload: no availability of any kind, no stock numbers, e-mail and deadline shown', async () => {
   const w = await campaignWorld({ people: [{ name: 'Ann', email: 'ann@example.test' }], items: [{ productId: 'pa1', maxQty: 3 }], endsAt: '2099-01-31', maxUnitsPerPerson: 2 });
   w.sqlite.exec("UPDATE inventory SET available = 0 WHERE sku = 'HD-01-BLK-M'");
   const token = w.tokens[0].token;
   const view = await getPublicRedemption(w.db, { token }, { PRIVACY_CONTACT_EMAIL: 'privacy@example.test' });
   const variants = view.products[0].variants;
-  assert.deepEqual(variants.map((v) => [v.size, v.inStock, v.maxSelectable]), [['S', true, 3], ['M', false, 0]]);
+  assert.deepEqual(variants.map((v) => v.size), ['S', 'M'], 'a variant without stock is listed like any other');
+  assert.ok(variants.every((v) => !('inStock' in v) && !('maxSelectable' in v)));
   const json = JSON.stringify(view);
   assert.ok(!/orderableMax|"available"|"reserved"|"stock"/.test(json), 'no stock fields');
   assert.ok(!json.includes('"50"') && !json.includes(':50,') && !json.includes(':20,'), 'neither 50 nor 20 units of stock appear');
