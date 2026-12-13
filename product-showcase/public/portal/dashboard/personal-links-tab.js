@@ -399,6 +399,7 @@
     ])]));
     put(approvals(p));
     put(stockCard(state.detail.stockCheck));
+    if (state.detail.orderedItems && window.CyndiOrderedItems) put(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items'));
     if (p.status === 'CLOSED') {
       root.appendChild(h('div', { class: 'section' }, h('div', { class: 'body' }, peopleTable(p))));
       return;
@@ -528,7 +529,7 @@
       state.loading = false;
       if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
       if (x.ok && x.data && x.data.portal) {
-        state.detail = { portal: x.data.portal, invites: x.data.invites || [], total: n(x.data.invitesTotal), summary: x.data.summary, stockCheck: x.data.stockCheck };
+        state.detail = { portal: x.data.portal, invites: x.data.invites || [], total: n(x.data.invitesTotal), summary: x.data.summary, stockCheck: x.data.stockCheck, orderedItems: x.data.orderedItems };
         state.data = Object.assign({}, state.data, { pending: x.data.pending || [], portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, mailConfigured: x.data.mailConfigured });
         state.error = '';
       } else state.error = 'This campaign could not be loaded.';

@@ -1,0 +1,120 @@
+// "Ordered items" of a campaign: the aggregate (status mix, exclusions, scoping, speed), the CSV and the HTTP payload.
+// Every name below is made up. Run: node --test tests/ordered-items.test.mjs
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { createCustomerSession } from '../functions/_lib/customer-auth.js';
+import { onRequestGet as portalsGet } from '../functions/api/portal/portals.js';
+import { exportOrderedItemsCsv, orderedItemsSummary } from '../functions/_lib/redemption.js';
+import { fixture, makeChannel, withTenancy } from './helpers/redemption-fixture.mjs';
+const line = (over = {}) => ({ productId: 'p1', sku: 'HD-01', name: 'Hoodie', colorName: 'Black', colorHex: '#000000', size: 'S', quantity: 1, image: '/img/h.jpg', unitPrice: 0, stockSku: 'HD-01-BLK-S', ...over });
+let seq = 0;
+function addOrder(sqlite, portalId, { status = 'processing', approval = 'APPROVED', isTest = 0, items = [line()], reviewedBy = '' } = {}) {
+  const no = `T-${++seq}`;
+  sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, portal_id, is_test, approval_status, reviewed_by)
+    VALUES (?, 1, 'Pat Person', 'pat@example.test', ?, ?, 0, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?, ?, ?, ?)`)
+    .run(no, JSON.stringify(items), items.reduce((n, i) => n + i.quantity, 0), status, portalId, isTest, approval, reviewedBy);
+  return no;
+}
+async function world() {
+  const fx = await withTenancy(await fixture());
+  const ch = await makeChannel(fx.db, fx.customer, { type: 'PERSONAL_LINK', invites: [{ name: 'Ann', email: 'ann@example.test' }] });
+  const open = await makeChannel(fx.db, fx.customer, { items: [{ productId: 'p1', maxQty: null }] });
+  const foreign = await makeChannel(fx.db, fx.other, { items: [{ productId: 'p9', maxQty: null }] });
+  return { ...fx, ch, open, foreign };
+}
+test('each status counts in exactly one column; rejected, cancelled, expired, test orders and people who have not asked are left out', async () => {
+  const w = await world();
+  const id = w.open.portalId;
+  addOrder(w.sqlite, id, { approval: 'PENDING', status: 'processing', items: [line({ quantity: 2 })] });             // waiting
+  addOrder(w.sqlite, id, { approval: 'APPROVED', status: 'processing', items: [line({ quantity: 3 })] });           // approved
+  addOrder(w.sqlite, id, { approval: 'APPROVED', status: 'shipped', items: [line({ quantity: 4 })] });              // shipped
+  addOrder(w.sqlite, id, { approval: 'APPROVED', status: 'in_transit', items: [line({ quantity: 5 })] });           // shipped
+  addOrder(w.sqlite, id, { approval: 'APPROVED', status: 'delivered', items: [line({ quantity: 6 })] });            // shipped
+  addOrder(w.sqlite, id, { approval: 'NOT_REQUIRED', status: 'processing', items: [line({ quantity: 7 })] });       // approved (no approval step)
+  addOrder(w.sqlite, id, { approval: 'REJECTED', status: 'cancelled', items: [line({ quantity: 100 })] });          // not counted
+  addOrder(w.sqlite, id, { approval: 'REJECTED', status: 'processing', reviewedBy: 'system (expired)', items: [line({ quantity: 100 })] });
+  addOrder(w.sqlite, id, { approval: 'APPROVED', status: 'cancelled', items: [line({ quantity: 100 })] });          // cancelled / revoked
+  addOrder(w.sqlite, id, { approval: 'PENDING', status: 'processing', isTest: 1, items: [line({ quantity: 100 })] }); // test
+  const s = await orderedItemsSummary(w.db, w.customer, id);
+  assert.deepEqual(s.totals, { waiting: 2, approved: 10, shipped: 15, total: 27 });
+  assert.equal(s.approvalRequired, true);
+  assert.equal(s.products.length, 1);
+  assert.deepEqual(s.products[0].rows, [{ colorName: 'Black', colorHex: '#000000', size: 'S', waiting: 2, approved: 10, shipped: 15, total: 27 }]);
+});
+test('grouped by product, colour and size; one order with several lines counts every line; empty campaign is empty', async () => {
+  const w = await world();
+  const id = w.ch.portalId;
+  assert.deepEqual((await orderedItemsSummary(w.db, w.customer, id)).products, []);
+  addOrder(w.sqlite, id, { items: [line({ size: 'S' }), line({ size: 'M', quantity: 2 }), line({ colorName: 'Red', colorHex: '#cc0000', size: 'S' }), line({ productId: 'p2', sku: 'CP-02', name: 'Cap', colorName: '', colorHex: '', size: 'OS', quantity: 4 })] });
+  addOrder(w.sqlite, id, { items: [line({ size: 'S', quantity: 2 })] });
+  const s = await orderedItemsSummary(w.db, w.customer, id);
+  assert.deepEqual(s.products.map((p) => p.name), ['Cap', 'Hoodie']);
+  assert.deepEqual(s.products[1].rows.map((r) => [r.colorName, r.size, r.total]), [['Black', 'M', 2], ['Black', 'S', 3], ['Red', 'S', 1]]);
+  assert.deepEqual(s.products[1].totals, { waiting: 0, approved: 6, shipped: 0, total: 6 });
+  assert.equal(s.totals.total, 10);
+  assert.equal(s.approvalRequired, false, 'a personal link without approval has no waiting column');
+});
+test('scoping: another client\'s campaign is a 404 and its orders never leak into ours', async () => {
+  const w = await world();
+  addOrder(w.sqlite, w.foreign.portalId, { items: [line({ productId: 'p9', name: 'Other cap', quantity: 50 })] });
+  await assert.rejects(() => orderedItemsSummary(w.db, w.customer, w.foreign.portalId), (e) => e.status === 404);
+  await assert.rejects(() => exportOrderedItemsCsv(w.db, w.customer, w.foreign.portalId), (e) => e.status === 404);
+  assert.equal((await orderedItemsSummary(w.db, w.customer, w.open.portalId)).totals.total, 0);
+});
+test('2000 orders aggregate in one query and stay fast', async () => {
+  const w = await world();
+  const id = w.open.portalId;
+  w.sqlite.exec('BEGIN');
+  for (let i = 0; i < 2000; i++) addOrder(w.sqlite, id, { approval: i % 3 === 0 ? 'PENDING' : 'APPROVED', status: i % 5 === 0 ? 'shipped' : 'processing', items: [line({ size: ['S', 'M', 'L'][i % 3] })] });
+  w.sqlite.exec('COMMIT');
+  let queries = 0;
+  const real = w.db.prepare.bind(w.db);
+  w.db.prepare = (sql) => { if (/json_each/.test(sql)) queries++; return real(sql); };
+  const t0 = Date.now();
+  const s = await orderedItemsSummary(w.db, w.customer, id);
+  w.db.prepare = real;
+  assert.equal(queries, 1, 'one aggregation, no per-order query');
+  assert.equal(s.totals.total, 2000);
+  assert.equal(s.products[0].rows.length, 3);
+  assert.ok(Date.now() - t0 < 1500, 'fast');
+});
+test('payload has no stock, price, person or address keys', async () => {
+  const w = await world();
+  addOrder(w.sqlite, w.open.portalId, { items: [line({ unitPrice: 9.5, lineTotal: 9.5 })] });
+  const s = await orderedItemsSummary(w.db, w.customer, w.open.portalId);
+  const keys = [];
+  (function walk(v) { if (Array.isArray(v)) v.forEach(walk); else if (v && typeof v === 'object') for (const [k, x] of Object.entries(v)) { keys.push(k); walk(x); } })(s);
+  assert.deepEqual(keys.filter((k) => /stock|avail|price|cost|total$/i.test(k) && k !== 'total'), []);
+  assert.doesNotMatch(JSON.stringify(s), /Pat Person|pat@example|9\.5|HD-01-BLK-S|stockSku/);
+});
+test('CSV: English columns, BOM, CRLF, all quoted, formulas defused, grand total row, no stock or price', async () => {
+  const w = await world();
+  addOrder(w.sqlite, w.open.portalId, { approval: 'PENDING', items: [line({ productId: 'pX', name: '=HYPERLINK("x")', colorName: '@evil', quantity: 2 })] });
+  addOrder(w.sqlite, w.open.portalId, { status: 'shipped', items: [line({ productId: 'pY', name: 'Hoodie, "big"', quantity: 3 })] });
+  const csv = await exportOrderedItemsCsv(w.db, w.customer, w.open.portalId);
+  assert.ok(csv.startsWith('\uFEFF"product","sku","colour","size","waiting_for_approval","approved","shipped","total"\r\n'));
+  const lines = csv.slice(1).split('\r\n');
+  assert.equal(lines.at(-1), '');
+  assert.ok(lines.slice(0, -1).every((l) => /^"/.test(l) && /"$/.test(l)), 'every field quoted');
+  assert.ok(lines.includes('"\'=HYPERLINK(""x"")","HD-01","\'@evil","S","2","0","0","2"'));
+  assert.ok(lines.includes('"Hoodie, ""big""","HD-01","Black","S","0","0","3","3"'));
+  assert.equal(lines.at(-2), '"Total","","","","2","0","3","5"');
+  assert.doesNotMatch(csv, /stock|price|unitPrice/i);
+});
+test('HTTP: the campaign GET carries orderedItems; export=items downloads the CSV; another client gets 404; the people export is unchanged', async () => {
+  const w = await world();
+  addOrder(w.sqlite, w.open.portalId, { items: [line({ quantity: 2 })] });
+  const env = { DB: w.db, CUSTOMER_SESSION_SECRET: 'unit-test-session-secret' };
+  const get = async (qs, who = 1) => portalsGet({ request: new Request(`https://app.example.com/api/portal/portals/${qs}`, { headers: { Cookie: `customer_session=${await createCustomerSession(env, who)}` } }), env, waitUntil() {} });
+  const detail = await (await get(`?portalId=${w.open.portalId}`)).json();
+  assert.equal(detail.orderedItems.totals.total, 2);
+  const csv = await get(`?portalId=${w.open.portalId}&export=items`);
+  assert.equal(csv.status, 200);
+  assert.match(csv.headers.get('Content-Type'), /^text\/csv/);
+  assert.match(csv.headers.get('Content-Disposition'), /ordered-items-/);
+  assert.match(await csv.text(), /"Total"/);
+  assert.equal((await get(`?portalId=${w.foreign.portalId}&export=items`)).status, 404);
+  const people = await get(`?portalId=${w.ch.portalId}&export=csv`);
+  assert.equal(people.status, 200);
+  assert.match(await people.text(), /Name/);
+});

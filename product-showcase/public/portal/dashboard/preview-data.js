@@ -197,8 +197,9 @@
         var out = { portals: [camp, openCamp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
           pending: has('redemption.approve') ? [{ orderNo: 'RDM-00021', portalId: camp.id, name: 'Ann Sample', created: '2026-11-22', expiresAt: '2026-12-06T10:00:00Z', shipping: { city: 'Springfield', countryCode: 'US', address1: '1 Sample Street' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] }] : [],
           canApprove: has('redemption.approve'), mailConfigured: true, captchaConfigured: false, invites: null, invitesTotal: 0, summary: null, portal: null };
-        if (qp === openCamp.id) { out.portal = openCamp; out.counters = openCounters; return ok(out); }
-        if (qp) { out.portal = camp; out.invites = people; out.invitesTotal = people.length; out.summary = { people: 4, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, completed: 1, closed: 0, canRemind: 0 };
+        var orderedSample = { approvalRequired: true, totals: { waiting: 1, approved: 3, shipped: 2, total: 6 }, products: [{ productId: 'hoodie', name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', image: '', totals: { waiting: 1, approved: 3, shipped: 2, total: 6 }, rows: [{ colorName: 'Black', colorHex: '#000000', size: 'M', waiting: 1, approved: 2, shipped: 2, total: 5 }, { colorName: 'Black', colorHex: '#000000', size: 'L', waiting: 0, approved: 1, shipped: 0, total: 1 }] }] };
+        if (qp === openCamp.id) { out.portal = openCamp; out.counters = openCounters; out.orderedItems = orderedSample; return ok(out); }
+        if (qp) { out.portal = camp; out.invites = people; out.invitesTotal = people.length; out.orderedItems = orderedSample; out.summary = { people: 4, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, completed: 1, closed: 0, canRemind: 0 };
           out.stockCheck = has('inventory.view') ? [{ productId: 'hoodie', name: 'Heavyweight Hoodie', variants: 3, withStockRow: 3, inStock: 2, units: 480 }] : null; }
         return ok(out);
       }

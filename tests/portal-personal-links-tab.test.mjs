@@ -50,6 +50,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true, listBody
   const root = b.doc.createElement('div'); root.setAttribute('id', 'plRoot'); section.appendChild(root);
   const newBtn = b.doc.createElement('button'); newBtn.setAttribute('id', 'plNewBtn'); section.appendChild(newBtn);
   b.doc.body.appendChild(section);
+  vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
   vm.runInContext(src('portal/dashboard/personal-links-tab.js'), b.sandbox, { filename: 'personal-links-tab.js' });
   Object.assign(b, { state, root, section, newBtn, api: calls });
   await flush();
@@ -338,4 +339,26 @@ test('static: no innerHTML, no inline handlers, text only; page wiring, old invi
   for (const sel of ['#plRoot .pl-table', '#plRoot .pl-counters', '#plRoot .pl-closebox']) assert.ok(css.includes(sel), sel);
   const preview = readFileSync(new URL('preview-data.js', dir), 'utf8');
   assert.match(preview, /path === '\/api\/portal\/portals\/'/);
+});
+
+const OI = { approvalRequired: true, totals: { waiting: 2, approved: 3, shipped: 4, total: 9 }, products: [
+  { productId: 'p1', name: EVIL, sku: 'HD-01', image: '', totals: { waiting: 2, approved: 3, shipped: 4, total: 9 }, rows: [
+    { colorName: 'Black', colorHex: '#000000', size: 'S', waiting: 2, approved: 0, shipped: 4, total: 6 },
+    { colorName: EVIL, colorHex: '', size: 'M', waiting: 0, approved: 3, shipped: 0, total: 3 }] }] };
+test('personal campaign page: Ordered items table with the three columns, totals, text only, CSV link; empty state'
+, async () => {
+  const b = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: OI }) });
+  const card = find(b.root, '[data-ordered-items]');
+  assert.ok(card, 'the card is on the campaign page');
+  assert.deepEqual(card.querySelectorAll('th').map((t) => text(t)), ['Product / colour', 'Size', 'Waiting for approval', 'Approved / with Cyndi', 'Shipped', 'Total']);
+  assert.deepEqual(card.querySelectorAll('[data-oi-row]').map((r) => r.querySelectorAll('td').map((c) => text(c))), [['Black', 'S', '2', '0', '4', '6'], [EVIL, 'M', '0', '3', '0', '3']]);
+  assert.deepEqual(find(card, '[data-oi-total]').querySelectorAll('td').map((c) => text(c)), ['All products', '2', '3', '4', '9']);
+  assert.equal(allNodes(card).filter((n) => n.tag === 'img').length, 0, 'a picture is only ever an image element, never markup');
+  assert.equal(allNodes(card).filter((n) => 'onerror' in n.attrs).length, 0);
+  assert.match(find(card, '.oi-export').getAttribute('href'), /\?portalId=PT-\d&export=items$/);
+  assert.doesNotMatch(text(card), /stock|price|\$/i);
+  const noApproval = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: { ...OI, approvalRequired: false } }) });
+  assert.deepEqual(find(noApproval.root, '[data-ordered-items]').querySelectorAll('th').map((t) => text(t)).slice(2), ['Approved / with Cyndi', 'Shipped', 'Total'], 'no waiting column without approval');
+  const empty = await openCampaign({ detailBody: DETAIL_BODY({ orderedItems: { approvalRequired: true, products: [], totals: { waiting: 0, approved: 0, shipped: 0, total: 0 } } }) });
+  assert.equal(text(find(empty.root, '[data-ordered-items] [data-empty]')), 'No orders yet');
 });

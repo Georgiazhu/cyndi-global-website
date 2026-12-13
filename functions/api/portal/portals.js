@@ -46,7 +46,7 @@ import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
-  exportInvitesCsv, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
+  exportInvitesCsv, exportOrderedItemsCsv, orderedItemsSummary, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
   listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
@@ -91,6 +91,18 @@ export async function onRequestGet(reqCtx) {
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil, clientId: ctx0.clientId };
     // once here, not once per branch below (the branches ran the same schema work side by side)
     await ensureRedemptionSchema(env.DB);
+    if (portalId && url.searchParams.get('export') === 'items') {
+      let csv;
+      try { csv = await exportOrderedItemsCsv(env.DB, s.customer, portalId); } catch (e) {
+        if (e?.status === 404) return json({ error: 'Portal not found' }, 404, s.cors);
+        throw e;
+      }
+      return new Response(csv, { status: 200, headers: {
+        ...CLIENT_NO_STORE, 'Content-Type': 'text/csv; charset=utf-8',
+        'Content-Disposition': `attachment; filename="ordered-items-${portalId.replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40)}.csv"`,
+        'X-Content-Type-Options': 'nosniff',
+      } });
+    }
     if (portalId && url.searchParams.get('export') === 'csv') {
       let csv;
       const requests = url.searchParams.get('kind') === 'requests';
@@ -104,7 +116,7 @@ export async function onRequestGet(reqCtx) {
         'X-Content-Type-Options': 'nosniff',
       } });
     }
-    const [portals, products, page, pending, one, summary, stockCheck, counters] = await Promise.all([
+    const [portals, products, page, pending, one, summary, stockCheck, counters, orderedItems] = await Promise.all([
       listPortals(env.DB, s.customer, ctx),
       catalog(env.DB, ctx0),
       portalId ? listInvitesPage(env.DB, s.customer, portalId, {
@@ -118,9 +130,11 @@ export async function onRequestGet(reqCtx) {
       portalId && ctx0.caps.has('inventory.view') ? campaignStockCheck(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
       // Public link progress (counts only; no personal data).
       portalId ? campaignCounters(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
+      // Ordered items per product, colour and size (counts only, no personal data).
+      portalId ? orderedItemsSummary(env.DB, s.customer, portalId).catch(() => null) : Promise.resolve(null),
     ]);
     return json({
-      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, stockCheck, counters, portal: one, pending,
+      portals, products, invites: page ? page.invites : null, invitesTotal: page ? page.total : 0, summary, stockCheck, counters, orderedItems, portal: one, pending,
       canApprove: ctx0.caps.has('redemption.approve'),
       countries: shippingCountries(),
       captchaConfigured: turnstileConfigured(env),

@@ -1940,6 +1940,64 @@ export async function exportRequestsCsv(db, customer, portalId) {
 }
 
 /**
+ * "Ordered items" of one campaign (personal links and Public link): what has been asked for, per product, colour and size,
+ * in three columns. One SQL aggregation over the order lines (json_each), scoped by the owned portal, no personal data.
+ *   waiting  = still waiting for the client's approval (Action needed)
+ *   approved = approved, with Cyndi (Pending Cyndi)
+ *   shipped  = shipped, in transit or delivered
+ * Rejected, cancelled and expired requests and test orders are not counted; people who have not asked are not in the table.
+ */
+export async function orderedItemsSummary(db, customer, portalId) {
+  await ensureRedemptionSchema(db);
+  const portal = await ownedPortal(db, customer, portalId);
+  const rows = (await db.prepare(`SELECT
+      COALESCE(json_extract(j.value, '$.productId'), '') AS product_id,
+      COALESCE(json_extract(j.value, '$.colorName'), '') AS color_name,
+      COALESCE(json_extract(j.value, '$.colorHex'), '') AS color_hex,
+      COALESCE(json_extract(j.value, '$.size'), '') AS size,
+      MAX(COALESCE(json_extract(j.value, '$.name'), '')) AS name,
+      MAX(COALESCE(json_extract(j.value, '$.sku'), '')) AS sku,
+      MAX(COALESCE(json_extract(j.value, '$.image'), '')) AS image,
+      COALESCE(SUM(CASE WHEN o.approval_status = 'PENDING' THEN CAST(json_extract(j.value, '$.quantity') AS INTEGER) END), 0) AS waiting,
+      COALESCE(SUM(CASE WHEN COALESCE(o.approval_status, '') <> 'PENDING' AND COALESCE(o.status, '') NOT IN ('shipped', 'in_transit', 'delivered')
+        THEN CAST(json_extract(j.value, '$.quantity') AS INTEGER) END), 0) AS approved,
+      COALESCE(SUM(CASE WHEN COALESCE(o.approval_status, '') <> 'PENDING' AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')
+        THEN CAST(json_extract(j.value, '$.quantity') AS INTEGER) END), 0) AS shipped
+    FROM orders o, json_each(o.items_json) j
+    WHERE o.portal_id = ?1 AND o.is_test = 0 AND COALESCE(o.approval_status, '') <> 'REJECTED' AND COALESCE(o.status, '') <> 'cancelled'
+    GROUP BY product_id, color_name, color_hex, size
+    ORDER BY name COLLATE NOCASE, product_id, color_name COLLATE NOCASE, size`).bind(portal.id).all()).results || [];
+  const products = [];
+  const byId = new Map();
+  const totals = { waiting: 0, approved: 0, shipped: 0, total: 0 };
+  for (const r of rows) {
+    let p = byId.get(r.product_id);
+    if (!p) {
+      p = { productId: String(r.product_id), name: r.name || 'Product', sku: r.sku || '', image: r.image || '', rows: [], totals: { waiting: 0, approved: 0, shipped: 0, total: 0 } };
+      byId.set(r.product_id, p);
+      products.push(p);
+    }
+    const row = { colorName: r.color_name || '', colorHex: /^#[0-9a-f]{3,8}$/i.test(r.color_hex || '') ? r.color_hex : '', size: r.size || 'OS',
+      waiting: int(r.waiting, 0), approved: int(r.approved, 0), shipped: int(r.shipped, 0) };
+    row.total = row.waiting + row.approved + row.shipped;
+    p.rows.push(row);
+    for (const k of ['waiting', 'approved', 'shipped', 'total']) { p.totals[k] += row[k]; totals[k] += row[k]; }
+  }
+  return { approvalRequired: approvalRequired(portal), products, totals };
+}
+/** The same summary as CSV: one row per product, colour and size. No stock, no price; every cell quoted, formulas defused. */
+export async function exportOrderedItemsCsv(db, customer, portalId) {
+  const sum = await orderedItemsSummary(db, customer, portalId);
+  const head = ['product', 'sku', 'colour', 'size', 'waiting_for_approval', 'approved', 'shipped', 'total'];
+  const lines = [head.map(csvCell).join(',')];
+  for (const p of sum.products) {
+    for (const r of p.rows) lines.push([p.name, p.sku, r.colorName, r.size, r.waiting, r.approved, r.shipped, r.total].map(csvCell).join(','));
+  }
+  const t = sum.totals;
+  lines.push(['Total', '', '', '', t.waiting, t.approved, t.shipped, t.total].map(csvCell).join(','));
+  return `\uFEFF${lines.join('\r\n')}\r\n`;
+}
+/**
  * Progress counters of one Public link: every request is in exactly one of the four client states, plus what is used of the caps
  * and the days left. Test orders are not counted.
  */

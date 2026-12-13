@@ -3,6 +3,7 @@
  *   GET  /api/portal/portals/                          -> { portals[], products[], countries[], canApprove, captchaConfigured }
  *   GET  /api/portal/portals/?portalId=                -> the same plus { portal (with openLink and items), counters }
  *   GET  /api/portal/portals/?portalId=&export=csv&kind=requests  -> the requests as a CSV file (no street, phone or postal code)
+ *   GET  /api/portal/portals/?portalId=&export=items  -> the ordered items (product, colour, size by status) as a CSV file
  *   POST /api/portal/portals/ { action: createPortal | updatePortal | rotateOpenToken | closeCampaign | clearTestData |
  *                               listRequests | reviewBulk | approveOrder }
  * Needs redemption.manage for the campaign; the request list and the decisions need redemption.approve (without it only the counters show).
@@ -359,6 +360,7 @@
         closePanel(p), notice(), counters(state.detail.counters),
       ])]));
       root.appendChild(h('div', { class: 'section' }, h('div', { class: 'body' }, requestsBlock(p))));
+      if (state.detail.orderedItems && window.CyndiOrderedItems) root.appendChild(window.CyndiOrderedItems.card(state.detail.orderedItems, API + '?portalId=' + encodeURIComponent(p.id) + '&export=items'));
     }
     // ---------- actions ----------
     function refreshCampaign() { return load(true).then(function () { return openCampaign(state.id, true); }); }
@@ -474,7 +476,7 @@
         state.loading = false;
         if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/'); return; }
         if (x.ok && x.data && x.data.portal) {
-          state.detail = { portal: x.data.portal, counters: x.data.counters };
+          state.detail = { portal: x.data.portal, counters: x.data.counters, orderedItems: x.data.orderedItems };
           state.data = Object.assign({}, state.data, { portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, captchaConfigured: x.data.captchaConfigured });
           state.error = '';
           return loadRequests(id);
