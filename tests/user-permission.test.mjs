@@ -997,7 +997,7 @@ test('T2: cross-client matrix: client B (admin and viewer) against client A proj
   const sc = await jsonOf(await callOf(showcaseGet, w.env)('/api/showcase', { cookie: w.cookies.adminB }));
   assert.deepEqual(sc.categories.flatMap((c) => c.products.map((p) => p.id)), ['pb1']);
   // Channels: A's portal id in every management action is a 404; B's list holds only B's.
-  for (const action of ['updatePortal', 'deletePortal', 'clearTestData', 'rotateOpenToken', 'setItems', 'importInvites', 'listInvites', 'getInviteTokens', 'markSent', 'sendInvites']) {
+  for (const action of ['updatePortal', 'deletePortal', 'issuePreview', 'sendPreview', 'rotateOpenToken', 'setItems', 'importInvites', 'listInvites', 'getInviteTokens', 'markSent', 'sendInvites']) {
     assert.equal((await portals('adminB', { action, portalId: w.portalA, status: 'CLOSED', items: [], invites: [], ids: [] })).status, 404, action);
   }
   assert.equal((await portals('adminB', { action: 'approveOrder', orderNo: 'RDM-00001' })).status, 404);

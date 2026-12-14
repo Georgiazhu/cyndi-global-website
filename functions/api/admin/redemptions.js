@@ -30,8 +30,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
       SELECT p.*, c.email AS customer_email, c.display_name AS customer_name, cl.name AS client_name,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id) AS invite_count,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id AND i.is_redeemed=1) AS redeemed_count,
-        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.approval_status='PENDING') AS pending_count,
-        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.is_test=1) AS test_order_count
+        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.approval_status='PENDING') AS pending_count
       FROM redemption_portals p LEFT JOIN customers c ON CAST(c.id AS TEXT)=p.customer_id
       LEFT JOIN clients cl ON cl.id = p.client_id
       ORDER BY p.created_at DESC LIMIT 500`).all();
@@ -40,7 +39,6 @@ export async function onRequestGet({ request, env, waitUntil }) {
       requiresApproval: r.type === 'OPEN_PORTAL' || Number(r.requires_approval) === 1,
       captchaRequired: Number(r.captcha_required) === 1,
       maxTotalOrders: r.max_total_orders == null ? null : Number(r.max_total_orders),
-      testOrderCount: Number(r.test_order_count) || 0,
       customerEmail: r.customer_email || '', customerName: r.customer_name || '', clientName: r.client_name || '',
       endsAt: r.ends_at || null, maxUnitsPerPerson: r.max_units_per_person == null ? null : Number(r.max_units_per_person),
       customTitle: r.custom_title || '', customDescription: r.custom_description || '',

@@ -53,34 +53,27 @@ tc('REQ-80', 'create a Public link campaign: DRAFT with open token; validation o
   assert.ok(page.status >= 400, 'a DRAFT campaign must not be open to recipients');
 });
 
-tc('REQ-82/PRV-12', 'test mode: request marked test, never touches stock, never in real counts; clearTestData; cannot go live with test data', async (c) => {
+tc('REQ-82/PRV-12', 'preview: a draft is previewed by token only; a preview submit needs no ticket and writes nothing; then the campaign goes live', async (c) => {
   const a = await as('adminA');
-  const t = await px(a, { action: 'updatePortal', portalId: ctx.pu, status: 'TEST' });
-  assert.equal(t.status, 200, t.text);
-  const page = await new Client().get(`/api/public/redeem?open=${ctx.open}`);
-  const before = stockOf('HD-01-BLK-M');
-  const r = await request(ctx.open, emailOf('test'));
-  const after = stockOf('HD-01-BLK-M');
-  const row = r.submit?.json?.orderNo ? one('SELECT is_test, approval_status FROM orders WHERE order_no = ?', r.submit.json.orderNo) : null;
-  c.ev(`TEST page ${page.status} test flag ${page.json?.portal?.test}; send ${r.send.status}, verify ${r.verify?.status}, submit ${r.submit?.status} ${r.submit?.json?.orderNo}; order is_test=${row?.is_test}; reserved ${before.reserved}->${after.reserved}`);
-  assert.equal(r.submit.status, 201, r.submit?.text);
-  assert.equal(row.is_test, 1);
-  assert.equal(after.reserved, before.reserved);
+  const issued = await px(a, { action: 'issuePreview', portalId: ctx.pu });
+  assert.equal(issued.status, 200, issued.text);
+  const token = /preview=([a-f0-9]{64})/.exec(issued.json.previewLink)[1];
+  const real = await new Client().get(`/api/public/redeem?open=${ctx.open}`);
+  const page = await new Client().get(`/api/public/redeem?preview=${token}`);
+  const before = { stock: stockOf('HD-01-BLK-M'), orders: one('SELECT COUNT(*) n FROM orders WHERE portal_id = ?', ctx.pu).n, claims: one('SELECT COUNT(*) n FROM redemption_claims WHERE portal_id = ?', ctx.pu).n };
+  const sub = await new Client().post('/api/public/redeem', { preview: token, contact: { name: 'Pat Preview', email: emailOf('preview') }, shipping: ship(), items: [item()], idemKey: newKey() });
+  const after = { stock: stockOf('HD-01-BLK-M'), orders: one('SELECT COUNT(*) n FROM orders WHERE portal_id = ?', ctx.pu).n, claims: one('SELECT COUNT(*) n FROM redemption_claims WHERE portal_id = ?', ctx.pu).n };
+  c.ev(`real link of a DRAFT -> ${real.status}; preview page ${page.status} preview=${page.json?.preview}; preview submit ${sub.status} preview=${sub.json?.preview}; reserved ${before.stock.reserved}->${after.stock.reserved}; orders ${before.orders}->${after.orders}`);
+  assert.ok(real.status >= 400);
+  assert.equal(page.status, 200);
+  assert.equal(page.json.preview, true);
+  assert.equal(sub.status, 200, sub.text);
+  assert.equal(sub.json.preview, true);
+  assert.deepEqual(after, before);
   const live = await px(a, { action: 'updatePortal', portalId: ctx.pu, status: 'ACTIVE' });
-  const g = await a.get(`${PORTALS}?portalId=${ctx.pu}`);
-  const counters = JSON.stringify(g.json.counters);
-  c.ev(`go live with test data -> ${live.status} ${live.json?.code}; counters while in TEST: ${counters.slice(0, 160)}`);
-  assert.equal(live.status, 409);
-  const staffView = await (await staff()).get('/api/admin/shipping-orders?type=open&status=all');
-  assert.ok(!staffView.text.includes(r.submit.json.orderNo), 'a test order shows in Cyndi\'s ship list');
-  const clear = await px(a, { action: 'clearTestData', portalId: ctx.pu });
-  const live2 = await px(a, { action: 'updatePortal', portalId: ctx.pu, status: 'ACTIVE' });
-  c.ev(`clearTestData -> ${clear.status}; go live -> ${live2.status}; clearTestData while ACTIVE -> ${(await px(a, { action: 'clearTestData', portalId: ctx.pu })).status}`);
-  assert.equal(clear.status, 200);
-  assert.equal(live2.status, 200, live2.text);
-  assert.notEqual((await px(a, { action: 'clearTestData', portalId: ctx.pu })).status, 200);
+  assert.equal(live.status, 200, live.text);
+  assert.equal((await px(a, { action: 'clearTestData', portalId: ctx.pu })).status, 400, 'the clear-test-data action is gone');
 });
-
 tc('RDM-12/24/25', 'public page: intro data, captcha site key, no stock, no prices, nothing about other companies', async (c) => {
   const r = await new Client().get(`/api/public/redeem?open=${ctx.open}`);
   const t = r.text;

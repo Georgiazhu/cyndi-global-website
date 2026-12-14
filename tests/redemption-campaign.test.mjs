@@ -150,7 +150,7 @@ test('activation: one variant with a stock row is enough; none is refused; an op
   await setPortalItems(w.db, cust, none.portalId, [{ productId: 'pa1', maxQty: null }]);
   w.sqlite.exec("DELETE FROM inventory WHERE product_id = 'pa1'");
   await assert.rejects(() => updatePortal(w.db, cust, none.portalId, { status: 'ACTIVE' }, 'admin-a', {}), (e) => e.status === 409 && e.code === 'NO_STOCK_ROWS');
-  await assert.rejects(() => updatePortal(w.db, cust, none.portalId, { status: 'TEST' }, 'admin-a', {}), (e) => e.code === 'NO_STOCK_ROWS');
+  await assert.rejects(() => updatePortal(w.db, cust, none.portalId, { status: 'TEST' }, 'admin-a', {}), (e) => e.status === 400, 'the retired TEST status is refused');
   const open = await createPortal(w.db, cust, { type: 'OPEN_PORTAL', name: 'Open' }, 'admin-a');
   await setPortalItems(w.db, cust, open.portalId, [{ productId: 'pa1', maxQty: null }, { productId: 'pa2', maxQty: null }]);
   await assert.rejects(() => updatePortal(w.db, cust, open.portalId, { status: 'ACTIVE' }, 'admin-a', { TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' }),

@@ -113,7 +113,7 @@ tc('ISO-06/07', 'campaign and request actions with company B ids from a company 
     listInvites: { action: 'listInvites', portalId: ctx.plB }, getInviteTokens: { action: 'getInviteTokens', portalId: ctx.plB }, sendInvites: { action: 'sendInvites', portalId: ctx.plB },
     resendInvite: { action: 'resendInvite', portalId: ctx.plB, inviteId: 'IN-x' }, remindInvites: { action: 'remindInvites', portalId: ctx.plB }, revokeInvite: { action: 'revokeInvite', portalId: ctx.plB, inviteId: 'IN-x' },
     replaceInviteEmail: { action: 'replaceInviteEmail', portalId: ctx.plB, inviteId: 'IN-x', email: 'z@example.invalid' }, markSent: { action: 'markSent', portalId: ctx.plB, ids: ['IN-x'] },
-    closeCampaign: { action: 'closeCampaign', portalId: ctx.plB }, rotateOpenToken: { action: 'rotateOpenToken', portalId: ctx.puB }, clearTestData: { action: 'clearTestData', portalId: ctx.puB },
+    closeCampaign: { action: 'closeCampaign', portalId: ctx.plB }, rotateOpenToken: { action: 'rotateOpenToken', portalId: ctx.puB }, issuePreview: { action: 'issuePreview', portalId: ctx.puB }, sendPreview: { action: 'sendPreview', portalId: ctx.puB },
     listRequests: { action: 'listRequests', portalId: ctx.puB },
   };
   const out = {};

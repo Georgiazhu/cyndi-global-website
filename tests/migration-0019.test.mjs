@@ -205,11 +205,8 @@ test('0019 D vs code: the engine and the triggers agree on captcha and approval 
     (e) => e.code === 'CAPTCHA_NOT_CONFIGURED' && e.status === 409);
   assert.equal(sqlite.prepare('SELECT status FROM redemption_portals WHERE id=?').get(created.portalId).status, 'DRAFT');
   const keys = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
-  await updatePortal(db, customer, created.portalId, { status: 'TEST' }, 'admin', keys);
-  assert.equal(sqlite.prepare('SELECT captcha_required FROM redemption_portals WHERE id=?').get(created.portalId).captcha_required, 1);
-  // TEST -> ACTIVE needs the keys too: a Public link never goes live without its captcha configured (changed with the e-mail check).
-  await assert.rejects(() => updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', {}), (e) => e.code === 'CAPTCHA_NOT_CONFIGURED');
   await updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', keys);
+  assert.equal(sqlite.prepare('SELECT captcha_required FROM redemption_portals WHERE id=?').get(created.portalId).captcha_required, 1);
   await updatePortal(db, customer, created.portalId, { status: 'PAUSED' }, 'admin', {});
   await updatePortal(db, customer, created.portalId, { status: 'ACTIVE' }, 'admin', {}); // resume needs no keys
   await updatePortal(db, customer, created.portalId, { requiresApproval: false }, 'admin', {}); // ignored, never reaches the trigger

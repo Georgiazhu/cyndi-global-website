@@ -5,10 +5,10 @@
 //                         countries?, maxTotalOrders?, items? }   -> starts as DRAFT
 //     updatePortal      { portalId, name?, customTitle?, customDescription?, status?, requiresApproval? (M3 only),
 //                         countries?, maxTotalOrders?, items? }
-//                       status: DRAFT -> TEST | ACTIVE | CLOSED, TEST -> ACTIVE | CLOSED,
-//                               ACTIVE <-> PAUSED, any -> CLOSED
+//                       status: DRAFT -> ACTIVE | CLOSED, ACTIVE <-> PAUSED, any -> CLOSED
 //     deletePortal      { portalId }                                -> CLOSED
-//     clearTestData     { portalId }                                -> only while TEST or DRAFT
+//     issuePreview      { portalId }                                -> { previewLink, expiresAt }  a new preview link (7 days; DRAFT, ACTIVE or PAUSED)
+//     sendPreview       { portalId }                                -> one preview e-mail to the signed-in member's own address (5 per hour per campaign)
 //     rotateOpenToken   { portalId }                                -> new secret open link (M4)
 //     setItems          { portalId, items:[{productId,maxQty}] }
 //     importInvites     { portalId, invites:[{name,email,line?}], dedupe?, dryRun?, confirmed? }   dryRun checks only (up to 1000 per call, 2000 per campaign)
@@ -41,13 +41,13 @@ import { ANY_MEMBER } from '../../_lib/capabilities.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { loadClientCatalog, priceOnly } from '../../_lib/client-scope.js';
 import { mailConfigured } from '../../_lib/mailer.js';
-import { mailBaseUrl, sendPortalInvites } from '../../_lib/redemption-mail.js';
+import { mailBaseUrl, sendPortalInvites, sendPreviewMail } from '../../_lib/redemption-mail.js';
 import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
   createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
   exportInvitesCsv, exportOrderedItemsCsv, exportShippedItemsCsv, shippedItemLines, orderedItemsSummary, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
-  listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, clearTestData, ensureRedemptionSchema,
+  listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, issuePreviewLink, ensureRedemptionSchema,
 } from '../../_lib/redemption.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
 // What the Portal needs about the signed-in member: the account row plus the company (clientId) from the membership.
@@ -74,7 +74,7 @@ async function catalog(db, ctx) {
 }
 // Actions that approve or reject recipients' orders need redemption.approve; every other action manage.
 const APPROVE_ACTIONS = new Set(['approveOrder', 'rejectOrder', 'pendingApprovals', 'reviewBulk', 'listRequests']);
-const MANAGE_ACTIONS = new Set(['createPortal', 'updatePortal', 'deletePortal', 'clearTestData', 'rotateOpenToken', 'setItems',
+const MANAGE_ACTIONS = new Set(['createPortal', 'updatePortal', 'deletePortal', 'issuePreview', 'sendPreview', 'rotateOpenToken', 'setItems',
   'importInvites', 'listInvites', 'getInviteTokens', 'markSent', 'sendInvites', 'resendInvite', 'remindInvites', 'revokeInvite',
   'replaceInviteEmail', 'closeCampaign']);
 
@@ -161,6 +161,8 @@ export async function onRequestGet(reqCtx) {
       countries: shippingCountries(),
       captchaConfigured: turnstileConfigured(env),
       mailConfigured: mailConfigured(env),
+      // The signed-in member's own address: where "Send me a preview" goes (shown in the hint; never taken from a request).
+      memberEmail: String(s.customer.email || ''),
     }, 200, s.cors);
   } catch (e) {
     console.error('portal portals GET:', String(e?.message || e).slice(0, 160));
@@ -218,8 +220,11 @@ export async function onRequestPost(reqCtx) {
       case 'deletePortal':
         result = await updatePortal(env.DB, s.customer, body.portalId, { status: 'CLOSED' }, actor, env);
         break;
-      case 'clearTestData':
-        result = await clearTestData(env.DB, s.customer, body.portalId, actor);
+      case 'issuePreview':
+        result = await issuePreviewLink(env.DB, s.customer, body.portalId);
+        break;
+      case 'sendPreview':
+        result = await sendPreviewMail(env.DB, env, s.customer, body.portalId, { requestUrl: request.url });
         break;
       case 'rotateOpenToken':
         result = await rotateOpenToken(env.DB, s.customer, body.portalId, actor);

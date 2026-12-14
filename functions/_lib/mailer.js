@@ -138,7 +138,11 @@ export async function mailSend(env, msg, fetchImpl = fetch) {
 // Personal-link invitation email (M3 redemption portal). The link is unique per recipient.
 // All wording of this mail lives in INVITE_TEXT so a second language is a text change.
 export const INVITE_TEXT = {
-  subject: (o) => `${o.test ? '[TEST] ' : ''}${o.reminder ? 'Reminder: ' : ''}Your personal gift link \u2014 ${o.title}`,
+  subject: (o) => `${o.preview ? '[Preview] ' : ''}${o.reminder ? 'Reminder: ' : ''}${o.publicLink ? 'Public link' : 'Your personal gift link'} \u2014 ${o.title}`,
+  previewNote: 'Preview only. Recipients get this e-mail after you activate the campaign.',
+  previewFoot: 'This preview link works for 7 days. Nothing is ordered and no recipient is e-mailed when you use it.',
+  publicIntro: (o) => `This is the public link for ${o.title}. Anyone who has it can open it, confirm their e-mail address, choose items and enter a delivery address. Open the preview to see what they will see:`,
+  previewButton: 'Open the preview',
   intro: (o) => (o.clientName
     ? `${o.clientName} has a personal gift link for you for ${o.title}. Open it to choose your items and enter your delivery address:`
     : `You have a personal gift link for ${o.title}. Open it to choose your items and enter your delivery address:`),
@@ -158,46 +162,49 @@ const longDate = (iso) => {
 export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle, options = {}) {
   const title = portalTitle || 'Your Cyndi Global gift portal';
   const o = {
-    title, test: !!options.test, reminder: !!options.reminder, clientName: String(options.clientName || '').trim(),
+    title, preview: !!options.preview, publicLink: !!options.publicLink, reminder: !!options.reminder, clientName: String(options.clientName || '').trim(),
   };
+  const intro = o.publicLink ? INVITE_TEXT.publicIntro(o) : INVITE_TEXT.intro(o);
+  const buttonText = o.preview ? INVITE_TEXT.previewButton : INVITE_TEXT.button;
   const until = longDate(options.endsAt);
   const note = String(options.note || '').trim();
   const signoff = String(options.signoff || '').trim();
   const privacyEmail = String(options.privacyEmail || '').trim();
   const subject = INVITE_TEXT.subject(o);
   const text = [
+    ...(o.preview ? [INVITE_TEXT.previewNote, ''] : []),
     `Hi ${recipientName || 'there'},`,
     '',
     ...(o.reminder ? [INVITE_TEXT.reminderLine, ''] : []),
-    INVITE_TEXT.intro(o),
+    intro,
     link,
     ...(until ? ['', INVITE_TEXT.deadline(until)] : []),
     ...(note ? ['', INVITE_TEXT.noteHead(o.clientName), note] : []),
     ...(signoff ? ['', signoff] : []),
     '',
-    INVITE_TEXT.unique,
-    '',
-    INVITE_TEXT.privacy,
-    ...(privacyEmail ? [INVITE_TEXT.privacyContact(privacyEmail)] : []),
+    ...(o.preview ? [INVITE_TEXT.previewFoot] : [INVITE_TEXT.unique, '', INVITE_TEXT.privacy, ...(privacyEmail ? [INVITE_TEXT.privacyContact(privacyEmail)] : [])]),
     '',
     'Sent via Cyndi Global',
   ].join('\n');
   const html = `
     <div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
+      ${o.preview ? `<p style="background:#FFF4DE;border:1px solid #F5D8A8;color:#A15C00;padding:9px 14px;border-radius:8px;font-weight:bold">${escapeHtml(INVITE_TEXT.previewNote)}</p>` : ''}
       <p>Hi ${escapeHtml(recipientName || 'there')},</p>
       ${o.reminder ? `<p><b>${escapeHtml(INVITE_TEXT.reminderLine)}</b></p>` : ''}
-      <p>${escapeHtml(INVITE_TEXT.intro(o))}</p>
-      <p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(INVITE_TEXT.button)}</a></p>
+      <p>${escapeHtml(intro)}</p>
+      <p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(buttonText)}</a></p>
       <p style="font-size:12px;color:#8C7B66">Or copy this URL: ${escapeHtml(link)}</p>
       ${until ? `<p>${escapeHtml(INVITE_TEXT.deadline(until))}</p>` : ''}
       ${note ? `<p style="margin-bottom:0">${escapeHtml(INVITE_TEXT.noteHead(o.clientName))}</p><div style="${NOTE_QUOTE_STYLE}">${escapeHtml(note)}</div>` : ''}
       ${signoff ? `<p><b>${escapeHtml(signoff)}</b></p>` : ''}
-      <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.unique)}</p>
-      <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}</p>
+      ${o.preview
+    ? `<p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.previewFoot)}</p>`
+    : `<p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.unique)}</p>
+      <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}</p>`}
       <p style="color:#8C7B66;font-size:12px">Sent via Cyndi Global</p>
     </div>`;
   return mailSend(env, {
-    to, subject, text, html, kind: o.reminder ? 'redeem.remind' : 'redeem.invite', idempotencyKey: options.idempotencyKey,
+    to, subject, text, html, kind: o.preview ? 'redeem.preview' : (o.reminder ? 'redeem.remind' : 'redeem.invite'), idempotencyKey: options.idempotencyKey,
   }, options.fetchImpl || fetch);
 }
 function escapeHtml(s) {

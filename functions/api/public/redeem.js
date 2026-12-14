@@ -2,8 +2,8 @@
 // (HRT spec §5.2). Anonymous by design (do NOT add login); hardened instead:
 //   same-origin POST only, JSON only, 16 KB cap, D1 throttles (per IP burst + hour, failed lookups,
 //   page loads, per portal), Turnstile for open portals, idempotency key, no prices, no stock numbers.
-//  GET  ?token=<64 hex> | ?open=<48 hex> | ?track=<32 hex>
-//  POST { token | open, contact:{name,email}, shipping:{...}, items:[{productId,colorId,size,qty}],
+//  GET  ?token=<64 hex> | ?open=<48 hex> | ?track=<32 hex> | ?preview=<64 hex>   (preview: a member's 7-day preview link; writes nothing)
+//  POST { token | open | preview, contact:{name,email}, shipping:{...}, items:[{productId,colorId,size,qty}],
 //         idemKey, ticket? }                      submit (a Public link needs the ticket from verifyCode)
 //  POST { action:'sendCode', open, email, captchaToken }     e-mail a 6-digit code (same reply for any address)
 //  POST { action:'verifyCode', open, email, code }           -> { ticket } (single use, tied to the address and campaign)
@@ -17,6 +17,7 @@ import {
   clientIp, ipAuditHash, ipKey, readCappedJson, sameOriginOk, throttleHit, throttlePeek,
 } from '../../_lib/public-guard.js';
 import { mailBaseUrl } from '../../_lib/redemption-mail.js';
+import { PREVIEW_TOKEN_RE } from '../../_lib/redemption-preview.js';
 
 const HEADERS = {
   'Cache-Control': 'no-store',
@@ -51,7 +52,9 @@ export async function onRequestGet({ request, env, waitUntil }) {
   const token = String(url.searchParams.get('token') || '');
   const open = String(url.searchParams.get('open') || '');
   const track = String(url.searchParams.get('track') || '');
-  if (!token && !open && !track) return reply({ error: 'A link is required' }, 400);
+  const preview = String(url.searchParams.get('preview') || '');
+  if (!token && !open && !track && !preview) return reply({ error: 'A link is required' }, 400);
+  if ([token, open, track, preview].filter(Boolean).length > 1) return reply({ error: 'Invalid request' }, 400);
   try {
     await ensureRedemptionSchema(env.DB);
     const key = await ipKey(env, ip);
@@ -69,9 +72,10 @@ export async function onRequestGet({ request, env, waitUntil }) {
         if (!TRACK_TOKEN_RE.test(track)) throw Object.assign(new Error('This tracking link is invalid'), { status: 404, lookupFailed: true });
         return reply(await trackRedemption(env.DB, track));
       }
+      if (preview && !PREVIEW_TOKEN_RE.test(preview)) throw Object.assign(new Error('This page is not available.'), { status: 404, lookupFailed: true });
       if (token && !INVITE_TOKEN_RE.test(token)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
-      if (!token && !OPEN_TOKEN_RE.test(open)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
-      return reply(await getPublicRedemption(env.DB, { token, open }, env, { waitUntil, baseUrl: mailBaseUrl(env, request.url) }));
+      if (!token && !preview && !OPEN_TOKEN_RE.test(open)) throw Object.assign(new Error('This link is invalid'), { status: 404, lookupFailed: true });
+      return reply(await getPublicRedemption(env.DB, { token, open, preview }, env, { waitUntil, baseUrl: mailBaseUrl(env, request.url) }));
     } catch (e) {
       if (e?.lookupFailed) await throttleHit(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup).catch(() => {});
       throw e;
@@ -130,7 +134,10 @@ export async function onRequestPost({ request, env, waitUntil }) {
     }
     const token = typeof body.token === 'string' ? body.token : '';
     const open = typeof body.open === 'string' ? body.open : '';
-    if (!token && !open) return reply({ error: 'A link is required' }, 400);
+    if (body.preview != null && typeof body.preview !== 'string') return reply({ error: 'Invalid request' }, 400);
+    const preview = typeof body.preview === 'string' ? body.preview : '';
+    if (!token && !open && !preview) return reply({ error: 'A link is required' }, 400);
+    if ([token, open, preview].filter(Boolean).length > 1) return reply({ error: 'Invalid request' }, 400);
     const notObject = (v) => v != null && (typeof v !== 'object' || Array.isArray(v));
     if (notObject(body.contact) || notObject(body.shipping)) return reply({ error: 'Invalid request' }, 400);
     if (body.items != null && !Array.isArray(body.items)) return reply({ error: 'Invalid request' }, 400);
@@ -139,7 +146,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
     if (body.ticket != null && typeof body.ticket !== 'string') return reply({ error: 'Invalid request' }, 400);
     try {
       const result = await submitRedemption(env.DB, env, {
-        token, open,
+        token, open, preview,
         contact: body.contact,
         shipping: body.shipping,
         items: body.items,
@@ -151,7 +158,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
         waitUntil,
         baseUrl: mailBaseUrl(env, request.url),
       });
-      return reply(result, result.replayed ? 200 : 201);
+      return reply(result, result.preview ? 200 : (result.replayed ? 200 : 201));
     } catch (e) {
       if (e?.lookupFailed) await throttleHit(env.DB, `fail:${key}`, THROTTLE_LIMITS.failedLookup).catch(() => {});
       throw e;

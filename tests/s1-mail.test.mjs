@@ -128,17 +128,14 @@ test('invites: only ACTIVE personal-link channels of the caller; selected ids on
   await assert.rejects(() => sendPortalInvites(db, RESEND, customer, live.portalId, { requestUrl: REQ }), (e) => e.status === 409);
 });
 
-test('invites in TEST: nobody on the list is mailed; at most 5 [TEST] mails go to the acting user; no state changes', async () => {
+test('invites on a draft campaign: nothing is mailed to anybody (preview e-mails are a separate action to the member)', async () => {
   const { db, customer } = await fixture();
-  const { portalId } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', invites: names(8), status: 'TEST' });
+  const { portalId } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', invites: names(8), status: 'DRAFT' });
   const { calls, fetchImpl } = recorder();
-  const res = await sendPortalInvites(db, RESEND, customer, portalId, { requestUrl: REQ, fetchImpl });
-  assert.equal(res.reason, 'test_mode');
-  assert.equal(calls.length, 5);
-  assert.ok(calls.every((c) => c.body.to[0] === 'hrt@example.com' && c.body.subject.startsWith('[TEST]')));
+  await assert.rejects(() => sendPortalInvites(db, RESEND, customer, portalId, { requestUrl: REQ, fetchImpl }), (e) => e.status === 409 && /Activate/.test(e.message));
+  assert.equal(calls.length, 0);
   assert.deepEqual(await statusOf(db, portalId), { PENDING: 8 });
 });
-
 test('mailSend: Resend headers, escaped HTML, CR/LF stripped from the subject, bad recipients refused, log mode prints the domain only', async () => {
   const { calls, fetchImpl } = recorder();
   const res = await sendRedemptionInviteEmail(RESEND, 'jane@example.com', '<img src=x onerror=alert(1)>', 'https://app.example.com/redeem/?token=abc"onmouseover="x', 'Title\r\nBcc: evil@example.com',
@@ -209,7 +206,7 @@ test('recipient mail content: fixed text, no prices, no address, escaped, with t
   assert.match(renderRecipientMail('redeem.shipped', { orderNo: 'RDM-1', carrier: 'DHL', trackingNo: 'JD01' }).text, /Tracking number: JD01/);
 });
 
-test('order notices: M3 mail goes to the invite address (not the typed one); M4 to the typed address; TEST orders send nothing', async () => {
+test('order notices: M3 mail goes to the invite address (not the typed one); M4 to the typed address; old test orders send nothing', async () => {
   const { db, customer } = await fixture();
   const { calls, fetchImpl } = recorder();
   const m3 = await makeChannel(db, customer, { type: 'PERSONAL_LINK', items: [{ productId: 'p2', maxQty: null }], invites: [{ name: 'Jane', email: 'jane@example.com' }] });
@@ -240,13 +237,12 @@ test('order notices: M3 mail goes to the invite address (not the typed one); M4 
   assert.equal(queued.length, 2, 'the requester receipt and the approver notice');
   await Promise.all(queued);
   assert.ok(lastTo('bo@example.com'));
-  // TEST orders never mail anyone.
-  const t = await makeChannel(db, customer, { name: 'T', status: 'TEST', items: [{ productId: 'p2', maxQty: null }] });
-  const before = calls.length;
+  // An old test order (is_test = 1, a row of the retired test mode) never mails anyone.
+  const t = await makeChannel(db, customer, { name: 'T', items: [{ productId: 'p2', maxQty: null }] });
   const ot = await submitRedemption(db, RESEND, {
-    open: t.openToken, contact: { name: 'T', email: 't@example.com' }, shipping: addr(), items: [{ productId: 'p2', size: 'OS', qty: 1 }], fetchImpl,
+    open: t.openToken, contact: { name: 'T', email: 't@example.com' }, shipping: addr(), items: [{ productId: 'p2', size: 'OS', qty: 1 }], fetchImpl: async () => ({ ok: true }),
   });
-  assert.equal(calls.length, before);
+  await db.prepare('UPDATE orders SET is_test = 1 WHERE order_no = ?1').bind(ot.orderNo).run();
   assert.equal((await notifyOrder(db, RESEND, ot.orderNo, 'redeem.approved', { fetchImpl })).status, 'skipped');
   assert.equal((await notifyOrder(db, RESEND, 'RDM-NOPE', 'redeem.approved', { fetchImpl })).status, 'skipped');
 });

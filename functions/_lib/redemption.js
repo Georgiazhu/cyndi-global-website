@@ -1,7 +1,7 @@
 // Redemption portals data layer — M3 Personal links and M4 Open portal.
 // Shared engine: per-recipient high-entropy tokens (M3), a random open_token link (M4), a claims table
 // with partial unique indexes (one order per link / per e-mail / idempotency / total cap), atomic stock
-// reserve on submit, release on reject / cancel / expiry, TEST channels, approval and audit.
+// reserve on submit, release on reject / cancel / expiry, campaign preview links, approval and audit.
 //
 // Atomicity rule (workflow-redesign.md §3): every batch writes its preconditions into SQL (guardStmt or a
 // conditional INSERT/UPDATE); nothing is checked after the commit.
@@ -39,6 +39,9 @@ import {
   runAfterResponse, sendDueReminders,
 } from './redemption-mail.js';
 import { checkTicket, normaliseEmailKey, sendCode, ticketStatements, verifyCode } from './redemption-verify.js';
+import {
+  PREVIEW_PORTAL_STATUSES, PREVIEW_SAMPLE_EMAIL, createPreviewToken, findPreviewPortal, previewGreetingName, previewPath,
+} from './redemption-preview.js';
 import { boundedText, tooLongMessage } from './text-limits.js';
 export { PRESET_REASONS, normaliseEmailKey };
 
@@ -46,12 +49,12 @@ export const PORTAL_TYPES = ['BULK_SHIPMENT', 'REWARDS_STORE', 'PERSONAL_LINK', 
 // Only these two can be created for now (M1/M2 shells closed; workflow-redesign §16 S0a).
 export const CREATABLE_PORTAL_TYPES = ['PERSONAL_LINK', 'OPEN_PORTAL'];
 // ARCHIVED (old value) is read as CLOSED; no data rewrite, so a code rollback stays safe.
-export const PORTAL_STATUSES = ['DRAFT', 'TEST', 'ACTIVE', 'PAUSED', 'CLOSED'];
-// Allowed edges. DRAFT -> PAUSED and TEST -> PAUSED are deliberately absent: either would let a channel
-// reach ACTIVE through "resume" without the first-activation checks. CLOSED is terminal.
+// A leftover 'TEST' value of the retired test mode is read as DRAFT (migration 0033 rewrites it).
+export const PORTAL_STATUSES = ['DRAFT', 'ACTIVE', 'PAUSED', 'CLOSED'];
+// Allowed edges. DRAFT -> PAUSED is deliberately absent: it would let a channel reach ACTIVE through "resume"
+// without the first-activation checks. CLOSED is terminal.
 export const PORTAL_TRANSITIONS = {
-  DRAFT: ['TEST', 'ACTIVE', 'CLOSED'],
-  TEST: ['ACTIVE', 'CLOSED'],
+  DRAFT: ['ACTIVE', 'CLOSED'],
   ACTIVE: ['PAUSED', 'CLOSED'],
   PAUSED: ['ACTIVE', 'CLOSED'],
   CLOSED: [],
@@ -107,7 +110,8 @@ const arrayOf = (v) => (Array.isArray(v) ? v : []);
 const err = (message, status, extra = {}) => Object.assign(new Error(message), { status }, extra);
 const normStatus = (s) => {
   const v = String(s || '').toUpperCase();
-  return v === 'ARCHIVED' ? 'CLOSED' : v;
+  if (v === 'ARCHIVED') return 'CLOSED';
+  return v === 'TEST' ? 'DRAFT' : v;
 };
 const approvalRequired = (portal) => portal?.type === 'OPEN_PORTAL' || int(portal?.requires_approval, 0) === 1;
 const oneOrderPerEmail = (env) => String(env?.REDEEM_ONE_ORDER_PER_EMAIL ?? '1').trim() !== '0';
@@ -359,9 +363,8 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
     inviteCount: int(counts.invite_count, 0),
     redeemedCount: int(counts.redeemed_count, 0),
     pendingCount: int(counts.pending_count, 0),
-    testOrderCount: int(counts.test_order_count, 0),
     liveOrderCount: int(counts.live_order_count, 0),
-    // Progress numbers for the campaign cards (test orders are not counted).
+    // Progress numbers for the campaign cards (old test orders, is_test = 1, are not counted).
     sentCount: int(counts.sent_count, 0),
     failedCount: int(counts.failed_count, 0),
     requestCount: int(counts.request_count, 0),
@@ -376,7 +379,6 @@ const COUNT_COLUMNS = `
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id) AS invite_count,
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_redeemed = 1) AS redeemed_count,
       (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.approval_status = 'PENDING') AS pending_count,
-      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 1) AS test_order_count,
       (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = p.id AND c.counts = 1) AS live_order_count,
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.email_status = 'SENT') AS sent_count,
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'FAILED') AS failed_count,
@@ -567,14 +569,7 @@ export async function campaignStockCheck(db, customer, portalId) {
   });
 }
 
-async function testDataCounts(db, portalId) {
-  const o = await db.prepare('SELECT COUNT(*) AS n FROM orders WHERE portal_id = ?1 AND is_test = 1').bind(portalId).first();
-  const i = await db.prepare('SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_test = 1').bind(portalId).first();
-  return { orders: int(o?.n, 0), invites: int(i?.n, 0) };
-}
-
-// DRAFT -> TEST/ACTIVE, TEST -> ACTIVE, PAUSED -> ACTIVE need stock rows; first activation of an open
-// portal also needs Turnstile keys; TEST -> ACTIVE needs the test data cleared.
+// DRAFT -> ACTIVE and PAUSED -> ACTIVE need stock rows; first activation of an open portal also needs Turnstile keys.
 async function changePortalStatus(db, customer, current, to, actor, env) {
   const from = normStatus(current.status);
   if (to === from) return;
@@ -583,7 +578,7 @@ async function changePortalStatus(db, customer, current, to, actor, env) {
     throw err(`A ${from.toLowerCase()} channel cannot be changed to ${to.toLowerCase()}`, 409, { code: 'INVALID_TRANSITION' });
   }
   let captcha = false;
-  if (to === 'TEST' || to === 'ACTIVE') {
+  if (to === 'ACTIVE') {
     const stock = await missingStockRows(db, current.id);
     if (!stock.itemCount) throw err('Add at least one product first', 409, { code: 'NO_ITEMS' });
     if (current.type === 'PERSONAL_LINK') {
@@ -596,26 +591,17 @@ async function changePortalStatus(db, customer, current, to, actor, env) {
       throw err('Some products have no stock record yet. Ask Cyndi to add stock rows for them first.', 409,
         { code: 'MISSING_STOCK_ROWS', details: stock.missing.slice(0, 20) });
     }
-    if ((from === 'DRAFT' || from === 'TEST') && current.type === 'OPEN_PORTAL') {
+    if (from === 'DRAFT' && current.type === 'OPEN_PORTAL') {
       if (!turnstileConfigured(env)) {
         throw err('The captcha keys are not configured yet, so this open link cannot go live.', 409, { code: 'CAPTCHA_NOT_CONFIGURED' });
       }
       captcha = true;
     }
-    if (from === 'TEST' && to === 'ACTIVE') {
-      const t = await testDataCounts(db, current.id);
-      if (t.orders || t.invites) {
-        throw err('Clear the test data before going live.', 409, { code: 'TEST_DATA_PRESENT', details: t });
-      }
-    }
   }
   const ts = now();
-  const testGuard = from === 'TEST' && to === 'ACTIVE'
-    ? ` AND NOT EXISTS (SELECT 1 FROM orders o WHERE o.portal_id = ?1 AND o.is_test = 1)
-        AND NOT EXISTS (SELECT 1 FROM redemption_invites i WHERE i.portal_id = ?1 AND i.is_test = 1)` : '';
   const update = rdxBind(db, `UPDATE redemption_portals
     SET status = ?3, updated_at = ?4${captcha ? ', captcha_required = 1' : ''}
-    WHERE id = ?1 AND customer_id = ?2 AND status = ?5${testGuard}`,
+    WHERE id = ?1 AND customer_id = ?2 AND status = ?5`,
   [current.id, String(current.customer_id ?? ''), to, ts, current.status]);
   const clientId = (customer?.clientId ?? await auditClientIdForCustomer(db, customer?.id));
   const audit = auditStatement(db, {
@@ -698,6 +684,8 @@ export async function updatePortal(db, customer, portalId, data, actor, env = {}
     if (Object.keys(audited).length) await portalAudit(db, customer, current, 'channel.settings', null, audited);
   }
   if (data?.status !== undefined) {
+    // The retired TEST status is refused like any unknown value (a leftover TEST row is only ever READ as DRAFT).
+    if (trimmed(data.status).toUpperCase() === 'TEST') throw err('Unknown status', 400);
     const to = normStatus(trimmed(data.status));
     if (!PORTAL_STATUSES.includes(to)) throw err('Unknown status', 400);
     await changePortalStatus(db, customer, current, to, actor, env);
@@ -720,42 +708,18 @@ export async function rotateOpenToken(db, customer, portalId, actor) {
 }
 
 /**
- * Remove everything created while testing: test claims, test orders and test invites; non-test invites
- * a test order redeemed get a NEW token and are reset (a token used in a test is never reused).
- * One guarded batch; only runs while the channel is TEST or DRAFT and belongs to the caller.
+ * A new preview link for one campaign of the caller's company (DRAFT, ACTIVE or PAUSED). Each call makes a new token valid for 7 days.
+ * The campaign is found through the session member (client scope), never through a value of the request: another company's id is a 404.
  */
-export async function clearTestData(db, customer, portalId, actor) {
+export async function issuePreviewLink(db, customer, portalId) {
   await ensureRedemptionSchema(db);
-  const current = await ownedPortal(db, customer, portalId);
-  const status = normStatus(current.status);
-  if (!['TEST', 'DRAFT'].includes(status)) throw err('Test data can only be cleared while the channel is in test or draft', 409, { code: 'NOT_IN_TEST' });
-  const guard = `EXISTS (SELECT 1 FROM redemption_portals p WHERE p.id = ?1 AND p.customer_id = ?2 AND p.status IN ('TEST','DRAFT'))`;
-  const ids = [current.id, String(current.customer_id ?? '')];
-  const ts = now();
-  const clientId = (customer?.clientId ?? await auditClientIdForCustomer(db, customer?.id));
-  const results = await db.batch([
-    rdxBind(db, `DELETE FROM redemption_claims WHERE portal_id = ?1 AND ${guard}
-      AND order_no IN (SELECT order_no FROM orders WHERE portal_id = ?1 AND is_test = 1)`, ids),
-    // Non-test invites that a test order redeemed: new random token, back to "not sent".
-    rdxBind(db, `UPDATE redemption_invites SET token = lower(hex(randomblob(32))), is_redeemed = 0, order_id = NULL,
-        redeemed_at = NULL, email_status = 'PENDING', email_sent_at = NULL, email_error = NULL, sending_at = NULL,
-        first_opened_at = NULL, send_count = 0
-      WHERE portal_id = ?1 AND is_test = 0 AND ${guard}
-        AND order_id IN (SELECT order_no FROM orders WHERE portal_id = ?1 AND is_test = 1)`, ids),
-    rdxBind(db, `DELETE FROM redemption_invites WHERE portal_id = ?1 AND is_test = 1 AND ${guard}`, ids),
-    rdxBind(db, `DELETE FROM orders WHERE portal_id = ?1 AND is_test = 1 AND ${guard}`, ids),
-    auditStatement(db, {
-      at: ts, actorKind: 'client_user', actorId: String(customer?.id ?? ''), clientId, entity: 'channel', entityId: current.id,
-      action: 'channel.clear_test', note: 'test orders, claims and invites removed',
-    }, `EXISTS (SELECT 1 FROM redemption_portals p WHERE p.id = ?12 AND p.customer_id = ?13 AND p.status IN ('TEST','DRAFT'))`, ids),
-  ]);
-  return {
-    ok: true,
-    removedClaims: int(results[0]?.meta?.changes, 0),
-    resetInvites: int(results[1]?.meta?.changes, 0),
-    removedInvites: int(results[2]?.meta?.changes, 0),
-    removedOrders: int(results[3]?.meta?.changes, 0),
-  };
+  const portal = await ownedPortal(db, customer, portalId);
+  if (!PREVIEW_PORTAL_STATUSES.includes(normStatus(portal.status))) {
+    throw err('A closed campaign has no preview.', 409, { code: 'NOT_PREVIEWABLE' });
+  }
+  const { token, expiresAt } = await createPreviewToken(db, portal, customer?.id);
+  await portalAudit(db, customer, portal, 'campaign.preview_link', null, null);
+  return { ok: true, previewLink: previewPath(token), expiresAt };
 }
 
 export async function setPortalItems(db, customer, portalId, items, actor) {
@@ -849,7 +813,6 @@ export async function importInvites(db, customer, portalId, invites, actor, dedu
     throw err(`A paste or file can hold at most ${MAX_PEOPLE_PER_IMPORT} recipients. Split it into smaller parts.`, 400, { code: 'IMPORT_TOO_LARGE' });
   }
   const dryRun = options?.dryRun === true;
-  const isTest = normStatus(portal.status) === 'TEST' ? 1 : 0;
   const rows = (await db.prepare('SELECT recipient_email FROM redemption_invites WHERE portal_id = ?1').bind(portalId).all()).results || [];
   const existing = new Set(rows.map((r) => normEmail(r.recipient_email)));
   const checked = checkPeople(list, existing, dedupe);
@@ -867,8 +830,8 @@ export async function importInvites(db, customer, portalId, invites, actor, dedu
   const ts = now();
   const stmts = checked.ready.map((p) => db.prepare(`INSERT INTO redemption_invites
       (id,portal_id,recipient_name,recipient_email,token,email_status,created_at,email_norm,is_test${withClient ? ',client_id' : ''})
-      VALUES (?1,?2,?3,?4,?5,'PENDING',?6,?7,?8${withClient ? ',?9' : ''})`).bind(
-    randomId('IN-'), portalId, p.name, p.email, inviteToken(), ts, p.email, isTest, ...(withClient ? [Number(portal.client_id)] : [])));
+      VALUES (?1,?2,?3,?4,?5,'PENDING',?6,?7,0${withClient ? ',?8' : ''})`).bind(
+    randomId('IN-'), portalId, p.name, p.email, inviteToken(), ts, p.email, ...(withClient ? [Number(portal.client_id)] : [])));
   for (let i = 0; i < stmts.length; i += IMPORT_CHUNK) await db.batch(stmts.slice(i, i + IMPORT_CHUNK));
   const added = stmts.length;
   await portalAudit(db, customer, portal, 'invites.import', null,
@@ -1184,9 +1147,17 @@ function lookupFailed(message) {
   return err(message, 404, { lookupFailed: true });
 }
 
-async function loadPublicPortal(db, { token, open }) {
+async function loadPublicPortal(db, { token, open, preview }) {
   await ensureRedemptionSchema(db);
   let invite = null, portal;
+  if (preview) {
+    // A preview token is resolved by its hash. Unknown, malformed and expired tokens get the same answer; a closed campaign has no preview.
+    portal = await findPreviewPortal(db, String(preview));
+    if (!portal) throw lookupFailed('This page is not available.');
+    const pStatus = normStatus(portal.status);
+    if (!PREVIEW_PORTAL_STATUSES.includes(pStatus)) throw lookupFailed('This page is not available.');
+    return { portal, invite: null, status: pStatus, preview: true };
+  }
   if (token) {
     if (!INVITE_TOKEN_RE.test(String(token))) throw lookupFailed('This link is invalid');
     invite = await db.prepare('SELECT * FROM redemption_invites WHERE token = ?1').bind(token).first();
@@ -1205,7 +1176,7 @@ async function loadPublicPortal(db, { token, open }) {
     if (portal.type === 'OPEN_PORTAL') throw err('This offer has ended.', 410, { code: 'ENDED' });
     throw err('This portal is closed', 410);
   }
-  if (status === 'DRAFT') throw err('This portal is not available', 404);
+  if (status !== 'ACTIVE') throw err('This portal is not available', 404); // DRAFT, or an unknown value: never live
   if (invite?.revoked_at && Number(invite.is_redeemed) !== 1) {
     throw err('This link is no longer valid. Please ask the person who sent it to you.', 410, { code: 'REVOKED' });
   }
@@ -1213,7 +1184,7 @@ async function loadPublicPortal(db, { token, open }) {
   if (portalEnded(portal) && !(invite && Number(invite.is_redeemed) === 1)) {
     throw err('This offer has ended.', 410, { code: 'ENDED' });
   }
-  return { portal, invite, status };
+  return { portal, invite, status, preview: false };
 }
 
 const TRACK_LABELS = {
@@ -1260,10 +1231,10 @@ export async function trackRedemption(db, trackToken) {
   return view;
 }
 
-export async function getPublicRedemption(db, { token, open }, env = {}, ctx = {}) {
-  const { portal, invite, status } = await loadPublicPortal(db, { token, open });
-  // No scheduler exists: a visit to the page of a Public link also releases its overdue requests.
-  if (portal.type === 'OPEN_PORTAL') {
+export async function getPublicRedemption(db, { token, open, preview }, env = {}, ctx = {}) {
+  const { portal, invite, preview: isPreview } = await loadPublicPortal(db, { token, open, preview });
+  // No scheduler exists: a visit to the page of a Public link also releases its overdue requests. A preview writes nothing.
+  if (portal.type === 'OPEN_PORTAL' && !isPreview) {
     try { await expirePending(db, env, { portalId: portal.id, limit: 25, ...ctx }); } catch (e) {
       console.error('page expiry:', String(e?.message || e).slice(0, 120));
     }
@@ -1273,7 +1244,6 @@ export async function getPublicRedemption(db, { token, open }, env = {}, ctx = {
     title: portal.custom_title || portal.name,
     description: portal.custom_description || '',
     type: portal.type,
-    test: status === 'TEST',
     requiresApproval: approvalRequired(portal),
     clientName: await clientNameOf(db, portal),
     endsAt: portal.ends_at || null,
@@ -1281,6 +1251,17 @@ export async function getPublicRedemption(db, { token, open }, env = {}, ctx = {
     ...(isOpen ? { maxUnitsPerOrder: unitsPerOrderOf(portal), holdDays: Math.round(holdHoursOf(portal, env) / 24), note: portal.invite_note || '' } : {}),
   };
   const privacy = { contactEmail: privacyContact(env) };
+  if (isPreview) {
+    // Same payload as the real page. The greeting is the first name of the first recipient (or a sample name); no e-mail, no list.
+    const products = (await portalItems(db, portal.id)).map((r) => publicProduct(r));
+    return {
+      portal: header, redeemed: false, preview: true,
+      recipient: portal.type === 'PERSONAL_LINK' ? { name: await previewGreetingName(db, portal), email: PREVIEW_SAMPLE_EMAIL } : null,
+      products, countries: allowedCountries(portal), captcha: null,
+      ...(isOpen ? { captchaUnavailable: false, emailCheck: false } : {}),
+      privacy,
+    };
+  }
   if (invite && Number(invite.is_redeemed) === 1) {
     // Privacy: redeemed links only return a redacted status, never the address.
     const track = invite.order_id ? await orderTrackView(db, invite.order_id) : null;
@@ -1378,24 +1359,24 @@ function classifyClaimError(e) {
 /**
  * Submit an external redemption. Returns {ok, orderNo, status, approvalStatus, trackToken, ...}.
  * Throws errors with .status (and .code) for the API layer.
- * params: { token | open, contact, shipping, items, idemKey, captchaToken, ip, ipHash, fetchImpl, waitUntil, baseUrl }
+ * params: { token | open | preview, contact, shipping, items, idemKey, captchaToken, ip, ipHash, fetchImpl, waitUntil, baseUrl }
+ * A preview token goes through the same checks, then returns { ok, preview: true } and writes nothing at all.
  */
 export async function submitRedemption(db, env, params) {
   const {
-    token, open, contact, shipping, items, idemKey, captchaToken, ticket, ip, ipHash, fetchImpl, waitUntil, baseUrl,
+    token, open, preview, contact, shipping, items, idemKey, captchaToken, ticket, ip, ipHash, fetchImpl, waitUntil, baseUrl,
   } = params || {};
   await ensureRedemptionSchema(db);
-  const { portal, invite, status: portalStatus } = await loadPublicPortal(db, { token, open });
-  const isPersonal = portal.type === 'PERSONAL_LINK' && !!invite;
-  const isTest = portalStatus === 'TEST';
+  const { portal, invite, status: portalStatus, preview: isPreview } = await loadPublicPortal(db, { token, open, preview });
+  const isPersonal = portal.type === 'PERSONAL_LINK' && (!!invite || isPreview);
   const idem = idemKey && IDEM_KEY_RE.test(String(idemKey)) ? String(idemKey) : null;
   if (idemKey && !idem) throw err('Invalid request key', 400);
 
   // Overdue approvals release their stock first, so a freed unit can be ordered right away.
-  if (approvalRequired(portal)) await expirePending(db, env, { portalId: portal.id, limit: 25, baseUrl, fetchImpl, waitUntil });
+  if (approvalRequired(portal) && !isPreview) await expirePending(db, env, { portalId: portal.id, limit: 25, baseUrl, fetchImpl, waitUntil });
 
   // A retry of the same submission (double click, lost response) returns the first result.
-  const replay = await findReplay(db, portal.id, idem);
+  const replay = isPreview ? null : await findReplay(db, portal.id, idem);
   if (replay) return replayResult(replay);
 
   if (invite && Number(invite.is_redeemed) === 1) throw err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
@@ -1403,7 +1384,7 @@ export async function submitRedemption(db, env, params) {
   // Public link: the e-mail check comes first. No unused ticket for this address and campaign, no request, no reservation.
   // (The captcha is solved at the code step, which is the only way to get a ticket.) Then the per-portal throttle.
   let ticketInfo = null;
-  if (portal.type === 'OPEN_PORTAL') {
+  if (portal.type === 'OPEN_PORTAL' && !isPreview) {
     ticketInfo = await checkTicket(db, env, { portal, email: normEmail(textMax(contact?.email, 254, 'Email', 'email')), ticket });
     let hit;
     try { hit = await throttleHit(db, `portal:${portal.id}`, THROTTLE_LIMITS.portalHour); } catch {
@@ -1415,7 +1396,7 @@ export async function submitRedemption(db, env, params) {
   const EMAIL_RE = /^[^@\s]+@[^@\s]+\.[^@\s]+$/;
   const name = textMax(contact?.name, 120, 'Name', 'name');
   // A personal link always uses the invited address (the field is read-only on the page); an open link takes the typed one.
-  const email = isPersonal ? normEmail(invite.recipient_email) : normEmail(textMax(contact?.email, 254, 'Email', 'email'));
+  const email = isPersonal ? normEmail(invite ? invite.recipient_email : PREVIEW_SAMPLE_EMAIL) : normEmail(textMax(contact?.email, 254, 'Email', 'email'));
   if (!name || !EMAIL_RE.test(email)) throw err('A valid name and email are required', 400);
   const ship = {
     name: textMax(shipping?.name, 120, 'Delivery name', 'shipping.name') || name,
@@ -1488,10 +1469,20 @@ export async function submitRedemption(db, env, params) {
   // Every recipient page answers a shortage the same way: no counts, no reason, the names of the affected variants only.
   const shortage = (list) => err('Some items are not available right now. Please review your choice.', 409, { code: 'UNAVAILABLE', shortages: shortageBody(list) });
   if (stock.shortages.length) throw shortage(stock.shortages);
-  // A line with no stock record cannot be reserved, so it cannot be ordered (also in TEST).
+  // A line with no stock record cannot be reserved, so it cannot be ordered.
   const untracked = parsedLines.filter((_, i) => !stock.lineSkus[i]);
   if (untracked.length) {
     throw shortage(untracked.map((l) => ({ name: l.src.name || '', colorName: l.colorName || '', size: l.size || '' })));
+  }
+
+  // A preview stops here: every check above ran exactly as for a real request, and nothing was written, reserved or mailed.
+  if (isPreview) {
+    const waitingPreview = approvalRequired(portal);
+    return {
+      ok: true, preview: true, orderNo: '', status: 'preview', approvalStatus: waitingPreview ? 'PENDING' : 'NOT_REQUIRED',
+      fulfilmentStatus: '', trackToken: '',
+      message: 'Preview: this request was not saved. No stock was used, nothing will be shipped.',
+    };
   }
 
   // No prices are shown or stored: the purchase order already covered the goods (D11, owner to confirm).
@@ -1516,7 +1507,7 @@ export async function submitRedemption(db, env, params) {
   const emailNorm = oneOrderPerEmail(env) ? email : null;
   // Public link: one active request per normalised address (no +tag, no gmail dots), checked by the unique index ux_claims_email_key.
   const emailKey = ticketInfo && emailNorm ? normaliseEmailKey(email) : null;
-  const counts = isTest ? 0 : 1;
+  const counts = 1;
   const cap = portal.max_total_orders == null ? null : int(portal.max_total_orders, 0);
   const unitCap = portal.max_total_units == null ? null : int(portal.max_total_units, 0);
   const expires = needsApproval ? new Date(Date.now() + holdHoursOf(portal, env) * 3600000).toISOString() : null;
@@ -1564,12 +1555,12 @@ export async function submitRedemption(db, env, params) {
           orderStatus, createdAt, ch.sourceType, portal.id, invite?.id || null, approvalStatus, fulfilmentStatus,
           channel, ch.origin,
           ship.name, ship.email, ship.phone, ship.countryCode, ship.state, ship.city,
-          ship.postalCode, ship.address1, ship.address2, isTest ? 1 : 0, expires,
+          ship.postalCode, ship.address1, ship.address2, 0, expires,
           ...(orderClient != null ? [orderClient] : [])
         ),
       ];
-      // TEST orders never touch stock; real orders reserve it in the same batch.
-      if (!isTest && needs.size) batch.push(...invReserveStatements(db, { orderNo, now: createdAt, actor, needs }));
+      // Real orders reserve stock in the same batch.
+      if (needs.size) batch.push(...invReserveStatements(db, { orderNo, now: createdAt, actor, needs }));
       if (invite) {
         batch.push(rdxBind(db, `UPDATE redemption_invites SET is_redeemed = 1, redeemed_at = ?2, order_id = ?3
           WHERE id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL`, [invite.id, createdAt, orderNo]));
@@ -1577,7 +1568,7 @@ export async function submitRedemption(db, env, params) {
       batch.push(auditStatement(db, {
         at: createdAt, actorKind: 'recipient', actorId: invite ? invite.id : null, clientId, entity: 'redemption_order',
         entityId: orderNo, action: 'order.submit', ipHash,
-        after: { channel, approval: approvalStatus, test: isTest, lines: parsedLines.length, units: itemCount },
+        after: { channel, approval: approvalStatus, lines: parsedLines.length, units: itemCount },
       }, 'EXISTS (SELECT 1 FROM orders WHERE order_no = ?12)', [orderNo]));
       // Final sentinel: claim and order exist and the invite really points at this order.
       batch.push(guardStmt(db, `EXISTS (SELECT 1 FROM redemption_claims WHERE order_no = ?1)
@@ -1615,16 +1606,16 @@ export async function submitRedemption(db, env, params) {
     baseUrl, extra: { approval: needsApproval }, fetchImpl,
   }));
   // A personal-links request that waits for approval: one notice per campaign and day to the campaign owner.
-  if (needsApproval && isPersonal && !isTest) {
+  if (needsApproval && isPersonal) {
     await runAfterResponse(waitUntil, notifyClientPending(db, env, portal, orderNo, { baseUrl, fetchImpl }));
   }
   // A verified Public-link request: one notice per order to every member who may approve (the campaign switch decides).
-  if (ticketInfo && !isTest) {
+  if (ticketInfo) {
     await runAfterResponse(waitUntil, notifyClientRequest(db, env, portal, orderNo, { baseUrl, fetchImpl }));
   }
 
   return {
-    ok: true, orderNo, status: orderStatus, approvalStatus, fulfilmentStatus, trackToken, isTest,
+    ok: true, orderNo, status: orderStatus, approvalStatus, fulfilmentStatus, trackToken, isTest: false,
     message: needsApproval
       ? 'Your request is submitted and waiting for admin approval.'
       : 'Your order is submitted and will be prepared for dispatch.',

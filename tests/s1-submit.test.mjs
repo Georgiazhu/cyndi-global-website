@@ -1,11 +1,11 @@
-// S1 engine behaviour: claims, races, idempotency, one order per e-mail, cap, TEST channels, expiry,
+// S1 engine behaviour: claims, races, idempotency, one order per e-mail, cap, old test rows, expiry,
 // captcha, throttle, state machine, activation checks, ownership. Run: node --test tests/s1-submit.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  clearTestData, createPortal, requestEmailCode, expirePending, getPortal, getPublicRedemption, importInvites, getInviteTokens,
+  createPortal, issuePreviewLink, requestEmailCode, expirePending, getPortal, getPublicRedemption, importInvites, getInviteTokens,
   listInvites, listPendingApprovals, markInvitesSent, reviewRedemptionOrder, rotateOpenToken, setPortalItems,
-  trackRedemption, updatePortal, PORTAL_TRANSITIONS, adminSetPortalStatus,
+  trackRedemption, updatePortal, PORTAL_STATUSES, PORTAL_TRANSITIONS, adminSetPortalStatus,
 } from '../functions/_lib/redemption.js';
 import { throttleHit, THROTTLE_LIMITS } from '../functions/_lib/public-guard.js';
 import { addr, count, fixture, idem, makeChannel, stockOf, submitRedemption } from './helpers/redemption-fixture.mjs';
@@ -179,77 +179,34 @@ test('no prices anywhere in the public payloads; order total is 0', async () => 
   assert.ok(pending[0].items.every((i) => i.unitPrice === 0 && i.lineTotal === 0));
 });
 
-// ---------------- TEST channel ----------------
-
-test('TEST channel: orders are is_test, reserve nothing, free the e-mail rule, then clear-test-data and go live', async () => {
+// ---------------- the retired TEST status ----------------
+test('a channel left in the retired TEST status is read as DRAFT, is never live, and goes live through the normal activation', async () => {
   const { db, sqlite, customer } = await fixture();
-  const { portalId, openToken } = await makeChannel(db, customer, { status: 'TEST', items: [{ productId: 'p2', maxQty: null }] });
+  const { portalId, openToken } = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });
   await updatePortal(db, customer, portalId, { maxUnitsPerOrder: 100 }, 'admin');
-  const view = await getPublicRedemption(db, { open: openToken });
-  assert.equal(view.portal.test, true);
-  const before = await stockOf(db, 'CP-02-OS');
-  const t1 = await submitOpen(db, {}, openToken, 'tester@example.com');
-  const t2 = await submitOpen(db, {}, openToken, 'tester@example.com'); // testers can reuse an address
-  assert.equal(t1.isTest, true);
-  assert.deepEqual(await stockOf(db, 'CP-02-OS'), before, 'TEST never touches stock');
-  assert.equal(await count(db, 'order_stock_lines'), 0);
-  assert.equal(await count(db, 'inventory_movements', "type = 'reserve'"), 0);
-  assert.equal(await count(db, 'orders', 'is_test = 1'), 2);
-  assert.equal(await count(db, 'redemption_claims', 'counts = 0'), 2, 'test claims never count against caps or e-mails');
-  // Availability is still validated in TEST.
-  await assert.rejects(() => submitOpen(db, {}, openToken, 'x@example.com', [{ ...P2, qty: 11 }]), (e) => e.code === 'UNAVAILABLE');
-  // The approval flow can be practised, without any stock effect.
-  assert.equal((await listPendingApprovals(db)).filter((p) => p.isTest).length, 2);
-  await reviewRedemptionOrder(db, t1.orderNo, 'APPROVE', 'client', '', { role: 'client', customerId: '1' });
-  await reviewRedemptionOrder(db, t2.orderNo, 'REJECT', 'client', '', { role: 'client', customerId: '1' });
-  assert.deepEqual(await stockOf(db, 'CP-02-OS'), before);
-
-  // Going live is blocked until the test data is gone.
-  await assert.rejects(() => updatePortal(db, customer, portalId, { status: 'ACTIVE' }, 'admin', KEYS), (e) => e.code === 'TEST_DATA_PRESENT');
-  const cleared = await clearTestData(db, customer, portalId, 'admin');
-  assert.equal(cleared.removedOrders, 2);
-  assert.equal(cleared.removedClaims, 2);
+  sqlite.prepare("UPDATE redemption_portals SET status = 'TEST' WHERE id = ?1").run(portalId);
+  assert.equal((await getPortal(db, customer, portalId)).status, 'DRAFT', 'read as DRAFT before the migration is pasted');
+  await assert.rejects(() => getPublicRedemption(db, { open: openToken }), (e) => e.status === 404, 'the public page is not live');
+  await assert.rejects(() => submitOpen(db, {}, openToken, 'tester@example.com'), (e) => e.status === 404);
   assert.equal(await count(db, 'orders'), 0);
-  assert.equal(await count(db, 'redemption_claims'), 0);
   await updatePortal(db, customer, portalId, { status: 'ACTIVE' }, 'admin', KEYS);
   assert.equal((await getPortal(db, customer, portalId)).status, 'ACTIVE');
-  // Once live, test data can no longer be cleared (nothing to protect it from a real-order wipe).
-  await assert.rejects(() => clearTestData(db, customer, portalId, 'admin'), (e) => e.code === 'NOT_IN_TEST');
   const real = await submitOpen(db, {}, openToken, 'tester@example.com');
   assert.equal(real.isTest, false);
   assert.equal((await stockOf(db, 'CP-02-OS')).reserved, 1);
-  assert.ok(sqlite);
 });
-
-test('clear test data: only test rows go; real orders stay; a link used in a test gets a NEW token', async () => {
+test('no new test rows: a recipient added to a draft is not a test invite, and old test rows still stay out of the counts', async () => {
   const { db, sqlite, customer } = await fixture();
-  const { portalId, invites } = await makeChannel(db, customer, {
-    type: 'PERSONAL_LINK', status: 'TEST', items: [{ productId: 'p1', maxQty: null }],
-    invites: [{ name: 'Jane', email: 'jane@example.com' }, { name: 'John', email: 'john@example.com' }],
-  });
-  const oldToken = invites[0].token;
-  await submitLink(db, oldToken);
-  // A test invite added while TEST.
-  await importInvites(db, customer, portalId, [{ name: 'Tess', email: 'tess@example.com' }], 'admin');
-  assert.equal((await listInvites(db, customer, portalId)).filter((i) => i.isTest).length, 1);
-  // A real order on the same portal (forced by SQL: the channel went live and back is impossible, so simulate).
+  const { portalId } = await makeChannel(db, customer, { type: 'PERSONAL_LINK', status: 'DRAFT', items: [{ productId: 'p1', maxQty: null }], invites: [{ name: 'Jane', email: 'jane@example.com' }] });
+  assert.equal((await listInvites(db, customer, portalId)).filter((i) => i.isTest).length, 0);
+  assert.equal(await count(db, 'redemption_invites', 'is_test = 1'), 0);
+  // An old test order (a row from the retired mode) is never counted as a request.
   sqlite.prepare(`INSERT INTO orders (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,portal_id,is_test)
-    VALUES ('RDM-99999',1,'Real','real@example.com','[]',1,0,'processing','2026-01-01','2026-01-01',?1,0)`.replace('?1', `'${portalId}'`)).run();
-  const res = await clearTestData(db, customer, portalId, 'admin');
-  assert.equal(res.removedOrders, 1);
-  assert.equal(res.resetInvites, 1);
-  assert.equal(res.removedInvites, 1);
-  assert.equal(await count(db, 'orders', "order_no = 'RDM-99999'"), 1, 'the real order is untouched');
-  const tokens = await getInviteTokens(db, customer, portalId);
-  assert.equal(tokens.length, 2);
-  assert.ok(!tokens.some((t) => t.token === oldToken), 'the token used in the test is never reused');
-  assert.ok(tokens.every((t) => !t.redeemed));
-  await assert.rejects(() => getPublicRedemption(db, { token: oldToken }), (e) => e.status === 404);
-  const reset = (await listInvites(db, customer, portalId)).find((i) => i.name === 'Jane');
-  assert.equal(reset.emailStatus, 'PENDING');
-  assert.equal(reset.orderId, '');
+    VALUES ('RDM-99998',1,'Old test','t@example.com','[]',1,0,'processing','2026-01-01','2026-01-01',?1,1)`.replace('?1', `'${portalId}'`)).run();
+  const card = (await db.prepare('SELECT COUNT(*) AS n FROM orders WHERE portal_id = ?1 AND is_test = 0').bind(portalId).first()).n;
+  assert.equal(card, 0);
+  assert.equal('testOrderCount' in (await getPortal(db, customer, portalId)), false, 'the test order counter is gone');
 });
-
 // ---------------- expiry ----------------
 
 test('expiry: an overdue approval is rejected by the sweep, stock released, e-mail freed; NULL never expires', async () => {
@@ -357,19 +314,22 @@ test('countries: a per-portal subset is enforced on submit and listed on the pag
 // ---------------- state machine, activation, rotation, ownership ----------------
 
 test('channel state machine: allowed edges only, each a conditional update; CLOSED is final; ARCHIVED reads as CLOSED', async () => {
-  assert.deepEqual(PORTAL_TRANSITIONS.DRAFT, ['TEST', 'ACTIVE', 'CLOSED']);
-  assert.ok(!PORTAL_TRANSITIONS.DRAFT.includes('PAUSED'));
-  assert.ok(!PORTAL_TRANSITIONS.TEST.includes('PAUSED'));
+  assert.deepEqual(PORTAL_TRANSITIONS.DRAFT, ['ACTIVE', 'CLOSED']);
+  assert.deepEqual(PORTAL_TRANSITIONS.ACTIVE, ['PAUSED', 'CLOSED']);
+  assert.deepEqual(PORTAL_TRANSITIONS.PAUSED, ['ACTIVE', 'CLOSED']);
+  assert.deepEqual(PORTAL_TRANSITIONS.CLOSED, []);
+  assert.equal(PORTAL_TRANSITIONS.TEST, undefined, 'there is no TEST state any more');
+  assert.deepEqual(PORTAL_STATUSES, ['DRAFT', 'ACTIVE', 'PAUSED', 'CLOSED']);
   const { db, customer } = await fixture();
   const m3 = await createPortal(db, customer, { type: 'PERSONAL_LINK', name: 'm3' }, 'admin');
   await setPortalItems(db, customer, m3.portalId, [{ productId: 'p2', maxQty: null }]);
   const go = (to) => updatePortal(db, customer, m3.portalId, { status: to }, 'admin', {});
   const status = async () => (await getPortal(db, customer, m3.portalId)).status;
   await assert.rejects(() => go('PAUSED'), (e) => e.status === 409 && e.code === 'INVALID_TRANSITION', 'DRAFT -> PAUSED would skip the first-activation checks');
-  await go('TEST');
-  await assert.rejects(() => go('PAUSED'), (e) => e.code === 'INVALID_TRANSITION');
-  await assert.rejects(() => go('DRAFT'), (e) => e.code === 'INVALID_TRANSITION');
+  await assert.rejects(() => go('TEST'), (e) => e.status === 400, 'TEST is refused like any unknown value');
+  assert.equal(await status(), 'DRAFT');
   await go('ACTIVE');
+  await assert.rejects(() => go('DRAFT'), (e) => e.code === 'INVALID_TRANSITION');
   await go('PAUSED');
   await go('ACTIVE');
   await go('ACTIVE'); // same state: no-op
@@ -391,7 +351,7 @@ test('activation checks: items, a stock row for every variant (listed), captcha 
   const { db, sqlite, customer } = await fixture();
   const m4 = await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'Open' }, 'admin');
   const go = (to, env = {}) => updatePortal(db, customer, m4.portalId, { status: to }, 'admin', env);
-  await assert.rejects(() => go('TEST', KEYS), (e) => e.code === 'NO_ITEMS');
+  await assert.rejects(() => go('ACTIVE', KEYS), (e) => e.code === 'NO_ITEMS');
   await setPortalItems(db, customer, m4.portalId, [{ productId: 'p1', maxQty: null }, { productId: 'p3', maxQty: null }]);
   await assert.rejects(() => go('ACTIVE', KEYS), (e) => {
     assert.equal(e.status, 409);
@@ -399,7 +359,6 @@ test('activation checks: items, a stock row for every variant (listed), captcha 
     assert.deepEqual(e.details.map((d) => d.name), ['Tote (no stock row)']);
     return true;
   });
-  await assert.rejects(() => go('TEST', KEYS), (e) => e.code === 'MISSING_STOCK_ROWS', 'TEST needs them too');
   sqlite.prepare("INSERT INTO inventory VALUES ('TB-03-OS','p3','','OS',3,0,0,0,NULL,'admin','2026-01-01','2026-01-01')").run();
   await assert.rejects(() => go('ACTIVE', {}), (e) => e.code === 'CAPTCHA_NOT_CONFIGURED');
   await assert.rejects(() => go('ACTIVE', { TURNSTILE_SITE_KEY: 'only-site-key' }), (e) => e.code === 'CAPTCHA_NOT_CONFIGURED');
@@ -467,7 +426,7 @@ test('ownership: another customer gets 404 from every management function, in bo
     await assert.rejects(() => getInviteTokens(db, who, pid), nf);
     await assert.rejects(() => markInvitesSent(db, who, pid, ['IN-1']), nf);
     await assert.rejects(() => rotateOpenToken(db, who, pid, 'admin'), nf);
-    await assert.rejects(() => clearTestData(db, who, pid, 'admin'), nf);
+    await assert.rejects(() => issuePreviewLink(db, who, pid), nf);
   }
   await assert.rejects(() => reviewRedemptionOrder(db, sub.orderNo, 'APPROVE', 'x', '', { role: 'client', customerId: '2' }), nf);
   await assert.rejects(() => reviewRedemptionOrder(db, sub.orderNo, 'REJECT', 'x', '', { role: 'client', customerId: '2' }), nf);

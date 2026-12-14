@@ -46,7 +46,9 @@ test('the list holds all three kinds, the Type filter narrows it, the Client col
   const personal = (await personalOrder(w)).orderNo;
   const open = await openOrder(w);
   const waiting = (await personalOrder(w, { approval: true, person: { name: 'Wanda Wait', email: 'wanda@example.test' } })).orderNo;
-  const test = (await personalOrder(w, { person: { name: 'Tess Test', email: 'tess@example.test' }, status: 'TEST' })).orderNo;
+  // An old test order (a row from the retired test mode: nothing creates these any more).
+  const test = (await personalOrder(w, { person: { name: 'Tess Test', email: 'tess@example.test' } })).orderNo;
+  w.sqlite.prepare('UPDATE orders SET is_test = 1 WHERE order_no = ?').run(test);
   assert.equal(w.order(waiting).approval_status, 'PENDING');
   assert.equal(w.order(test).is_test, 1);
   const all = await jsonOf(await w.adminList('?type=all'));

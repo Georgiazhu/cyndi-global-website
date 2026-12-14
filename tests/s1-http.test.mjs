@@ -229,10 +229,11 @@ test('portal endpoint: activation errors carry a code and details the page can s
   assert.equal(r2.json.code, 'CAPTCHA_NOT_CONFIGURED');
   env.TURNSTILE_SITE_KEY = '1x00000000000000000000AA';
   env.TURNSTILE_SECRET_KEY = '1x0000000000000000000000000000000AA';
-  assert.equal((await call({ action: 'updatePortal', portalId: id, status: 'TEST' })).status, 200);
+  assert.equal((await call({ action: 'updatePortal', portalId: id, status: 'TEST' })).status, 400, 'the retired TEST status is refused');
+  assert.equal((await call({ action: 'updatePortal', portalId: id, status: 'ACTIVE' })).status, 200);
   const state = (await call(null, { method: 'GET' })).json.portals[0];
-  assert.deepEqual({ s: state.status, c: state.captchaRequired }, { s: 'TEST', c: true });
-  assert.equal((await call({ action: 'updatePortal', portalId: id, status: 'PAUSED' })).json.code, 'INVALID_TRANSITION');
+  assert.deepEqual({ s: state.status, c: state.captchaRequired }, { s: 'ACTIVE', c: true });
+  assert.equal((await call({ action: 'updatePortal', portalId: id, status: 'DRAFT' })).json.code, 'INVALID_TRANSITION');
 });
 
 test('portal endpoint: client A cannot approve, reject, clear, rotate or send for client B (and the reverse)', async () => {
@@ -242,7 +243,7 @@ test('portal endpoint: client A cannot approve, reject, clear, rotate or send fo
   const pub1 = pub(db);
   const sub = await (await pub1.post(orderBody(mine.openToken))).json();
   for (const [who, pid, order] of [[2, mine.portalId, sub.orderNo], [1, theirs.portalId, 'RDM-00099']]) {
-    for (const a of ['clearTestData', 'rotateOpenToken', 'sendInvites', 'listInvites', 'getInviteTokens', 'importInvites']) {
+    for (const a of ['issuePreview', 'sendPreview', 'rotateOpenToken', 'sendInvites', 'listInvites', 'getInviteTokens', 'importInvites']) {
       const r = await call({ action: a, portalId: pid, invites: [{ name: 'A', email: 'a@example.com' }] }, { who });
       assert.equal(r.status, 404, `${a} as ${who}`);
     }

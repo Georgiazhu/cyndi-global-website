@@ -204,11 +204,11 @@ test('the captcha switch cannot be turned off and a link cannot go live without 
   await setPortalItems(db, customer, (await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'x' }, 'x')).portalId, []);
   const made = await createPortal(db, customer, { type: 'OPEN_PORTAL', name: 'Live' }, 'x');
   await setPortalItems(db, customer, made.portalId, [{ productId: 'p2', maxQty: null }]);
-  await assert.rejects(() => updatePortal(db, customer, made.portalId, { status: 'TEST' }, 'x', {}), (e) => e.code === 'CAPTCHA_NOT_CONFIGURED');
-  await updatePortal(db, customer, made.portalId, { status: 'TEST' }, 'x', { TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' });
   await assert.rejects(() => updatePortal(db, customer, made.portalId, { status: 'ACTIVE' }, 'x', {}), (e) => e.code === 'CAPTCHA_NOT_CONFIGURED');
+  await assert.rejects(() => updatePortal(db, customer, made.portalId, { status: 'TEST' }, 'x', { TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' }), (e) => e.status === 400, 'the retired TEST status is refused');
+  await updatePortal(db, customer, made.portalId, { status: 'ACTIVE' }, 'x', { TURNSTILE_SITE_KEY: 'a', TURNSTILE_SECRET_KEY: 'b' });
+  assert.equal((await db.prepare('SELECT captcha_required AS c FROM redemption_portals WHERE id = ?1').bind(made.portalId).first()).c, 1);
 });
-
 // ---------------- requester cancel ----------------
 test('requester cancel: only before approval; stock and the address are released; Cyndi and the audit trail know', async () => {
   const w = await world();

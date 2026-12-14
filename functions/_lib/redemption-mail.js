@@ -6,6 +6,9 @@ import { sha256Hex, throttleAdd, throttleHit, throttlePeek } from './public-guar
 import { auditClientIdForCustomer, auditWrite } from './audit.js';
 import { rdxBind } from './batch-guard.js';
 import { capsForRole, ROLES } from './capabilities.js';
+import {
+  PREVIEW_MAIL_LIMIT, PREVIEW_PORTAL_STATUSES, createPreviewToken, previewGreetingName, previewPath,
+} from './redemption-preview.js';
 
 export const MAIL_DAILY_LIMIT_DEFAULT = 500;
 export const MAIL_PER_ADDRESS_DAILY = 3;
@@ -461,8 +464,8 @@ export async function sendPortalInvites(db, env, customer, portalId, {
       .bind(String(portalId || ''), customerId).first();
   if (!portal) throw Object.assign(new Error('Portal not found'), { status: 404 });
   if (portal.type !== 'PERSONAL_LINK') throw Object.assign(new Error('Invitations are only for Personal links'), { status: 409 });
-  if (!['ACTIVE', 'TEST'].includes(portal.status)) {
-    throw Object.assign(new Error('Start the test or activate this channel before sending invitations'), { status: 409 });
+  if (portal.status !== 'ACTIVE') {
+    throw Object.assign(new Error('Activate this campaign before sending invitations'), { status: 409 });
   }
   if (!['send', 'resend', 'remind'].includes(mode)) throw Object.assign(new Error('Unknown mail mode'), { status: 400 });
   if (portal.ends_at && Date.parse(portal.ends_at) < Date.now()) {
@@ -470,9 +473,6 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   }
   const idList = Array.isArray(ids) && ids.length ? ids.slice(0, 1000).map(String) : null;
   if (mode === 'resend' && (!idList || idList.length !== 1)) throw Object.assign(new Error('Choose one person to resend to'), { status: 400 });
-  if (mode !== 'send' && portal.status === 'TEST') {
-    throw Object.assign(new Error('Resend and reminders work on a live campaign only'), { status: 409 });
-  }
   const base = mailBaseUrl(env, requestUrl);
   const title = portal.custom_title || portal.name;
   const clientName = await clientNameFor(db, portal);
@@ -486,19 +486,6 @@ export async function sendPortalInvites(db, env, customer, portalId, {
 
   if (!mailConfigured(env)) {
     return { ok: true, sent: 0, failed: 0, remaining: await remaining(), reason: 'not_configured' };
-  }
-
-  if (portal.status === 'TEST') {
-    // TEST: no recipient is ever mailed. At most 5 [TEST] mails go to the acting user's own address.
-    const rows = (await db.prepare(`SELECT id, recipient_name, token FROM redemption_invites
-      WHERE portal_id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL ORDER BY rowid LIMIT 5`).bind(portal.id).all()).results || [];
-    let sent = 0, failed = 0;
-    for (const r of rows) {
-      const res = await sendRedemptionInviteEmail(env, customer.email, r.recipient_name,
-        `${base}/redeem/?token=${r.token}`, title, { test: true, fetchImpl, ...mailOptions });
-      if (res.sent) sent++; else failed++;
-    }
-    return { ok: true, sent, failed, remaining: 0, reason: 'test_mode' };
   }
 
   const clientId = customer?.clientId ?? await auditClientIdForCustomer(db, customerId);
@@ -571,3 +558,55 @@ const privacyEmailOf = (env) => {
   const v = String(env?.PRIVACY_CONTACT_EMAIL || '').trim();
   return v.length <= 254 && /^[^@\s<>,;"'\\]+@[^@\s<>,;"'\\]+\.[^@\s<>,;"'\\]+$/.test(v) ? v : '';
 };
+
+// ---------------- Campaign preview e-mail ----------------
+
+const PREVIEW_ADDR_RE = /^[^@\s<>,;"'\r\n]+@[^@\s<>,;"'\r\n]+\.[^@\s<>,;"'\r\n]+$/;
+
+/**
+ * One preview e-mail to the signed-in member's OWN address (the session address; no address is ever taken from the request).
+ * The campaign is found through the member's company. At most 5 preview e-mails per member and campaign per hour.
+ * Each mail carries a new preview link (7 days). Nothing is sent to any recipient and nothing is ordered.
+ */
+export async function sendPreviewMail(db, env, customer, portalId, { requestUrl = '', fetchImpl } = {}) {
+  const customerId = String(customer?.id ?? '');
+  const portal = customer?.clientId != null
+    ? await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND client_id = ?2')
+      .bind(String(portalId || ''), Number(customer.clientId)).first()
+    : await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND customer_id = ?2')
+      .bind(String(portalId || ''), customerId).first();
+  if (!portal) throw Object.assign(new Error('Portal not found'), { status: 404 });
+  const status = String(portal.status || '').toUpperCase() === 'TEST' ? 'DRAFT' : String(portal.status || '').toUpperCase();
+  if (!PREVIEW_PORTAL_STATUSES.includes(status)) {
+    throw Object.assign(new Error('A closed campaign has no preview.'), { status: 409, code: 'NOT_PREVIEWABLE' });
+  }
+  const to = String(customer?.email || '').trim().toLowerCase();
+  if (!to || to.length > 254 || !PREVIEW_ADDR_RE.test(to)) {
+    throw Object.assign(new Error('Your account has no valid e-mail address.'), { status: 409, code: 'NO_OWN_EMAIL' });
+  }
+  if (!mailConfigured(env)) {
+    throw Object.assign(new Error('The mail service is not configured yet, so the preview cannot be e-mailed. Use Open preview instead.'), { status: 503, code: 'MAIL_UNAVAILABLE' });
+  }
+  let hit;
+  try { hit = await throttleHit(db, `preview-mail:${portal.id}:${customerId}`, PREVIEW_MAIL_LIMIT); } catch {
+    throw Object.assign(new Error('Service temporarily unavailable'), { status: 503, code: 'THROTTLE_UNAVAILABLE' }); // fail closed
+  }
+  if (hit.limited) {
+    const mins = Math.max(1, Math.ceil((Number(hit.retryAfter) || 60) / 60));
+    throw Object.assign(new Error(`You can send 5 preview e-mails per campaign per hour. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`),
+      { status: 429, code: 'PREVIEW_MAIL_LIMIT', retryAfter: hit.retryAfter });
+  }
+  const { token } = await createPreviewToken(db, portal, customerId);
+  const link = `${mailBaseUrl(env, requestUrl)}${previewPath(token)}`;
+  const isPublic = portal.type === 'OPEN_PORTAL';
+  const res = await sendRedemptionInviteEmail(env, to, await previewGreetingName(db, portal), link, portal.custom_title || portal.name, {
+    preview: true, publicLink: isPublic, fetchImpl, clientName: await clientNameFor(db, portal),
+    endsAt: portal.ends_at, note: portal.invite_note, signoff: portal.signoff,
+  });
+  if (!res.sent) throw Object.assign(new Error('The preview e-mail could not be sent. Please try again later.'), { status: 502, code: 'MAIL_FAILED' });
+  await auditWrite(db, {
+    actorKind: 'client_user', actorId: customerId, clientId: customer?.clientId ?? await auditClientIdForCustomer(db, customerId),
+    entity: 'channel', entityId: portal.id, action: 'campaign.preview_mail', after: { sent: 1 },
+  });
+  return { ok: true, sent: true, sentTo: to };
+}

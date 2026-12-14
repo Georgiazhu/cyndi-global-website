@@ -59,14 +59,14 @@ tc('REQ-43', 'items: own products with max quantity; other company product and b
   await px(a, { action: 'setItems', portalId: ctx.pl, items: [{ productId: 'a-p1', maxQty: 2 }, { productId: 'a-p2', maxQty: 1 }] });
 });
 
-tc('REQ-42', 'status transitions: DRAFT->TEST->ACTIVE needs clearing test data; invalid transitions refused', async (c) => {
+tc('REQ-42', 'status transitions: DRAFT->ACTIVE, ACTIVE<->PAUSED; TEST is gone; invalid transitions refused', async (c) => {
   const a = await as('adminA');
   const t = async (status) => (await px(a, { action: 'updatePortal', portalId: ctx.pl, status })).status;
   const seq = {};
   seq.draftToPaused = await t('PAUSED');
   seq.draftToTest = await t('TEST');
-  seq.testToDraft = await t('DRAFT');
-  seq.testToActive = await t('ACTIVE');
+  seq.draftToActive = await t('ACTIVE');
+  seq.activeToDraft = await t('DRAFT');
   seq.activeToPaused = await t('PAUSED');
   seq.pausedToActive = await t('ACTIVE');
   const probe = await px(a, { action: 'createPortal', type: 'PERSONAL_LINK', name: 'closed one' });
@@ -76,9 +76,9 @@ tc('REQ-42', 'status transitions: DRAFT->TEST->ACTIVE needs clearing test data; 
   seq.unknown = (await px(a, { action: 'updatePortal', portalId: ctx.pl, status: 'BOGUS' })).status;
   c.ev(JSON.stringify(seq));
   assert.equal(seq.draftToPaused, 409);
-  assert.equal(seq.draftToTest, 200);
-  assert.equal(seq.testToDraft, 409);
-  assert.equal(seq.testToActive, 200);
+  assert.equal(seq.draftToTest, 400, 'the retired TEST status is refused');
+  assert.equal(seq.draftToActive, 200);
+  assert.equal(seq.activeToDraft, 409);
   assert.equal(seq.activeToPaused, 200);
   assert.equal(seq.pausedToActive, 200);
   assert.equal(seq.closedToActive, 409);
