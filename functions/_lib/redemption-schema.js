@@ -84,6 +84,17 @@ export const RDX_TABLES_DDL = [
     created_at        TEXT NOT NULL
   )`,
   'CREATE INDEX IF NOT EXISTS idx_email_checks_portal_key ON redemption_email_checks(portal_id, email_key)',
+  // Migration 0033 (campaign preview): preview links. Only a SHA-256 hash of the token is stored.
+  `CREATE TABLE IF NOT EXISTS redemption_previews (
+    id         TEXT PRIMARY KEY,
+    portal_id  TEXT NOT NULL,
+    token_hash TEXT NOT NULL UNIQUE,
+    issued_by  TEXT NOT NULL,
+    client_id  INTEGER,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+  )`,
+  'CREATE INDEX IF NOT EXISTS idx_previews_portal ON redemption_previews(portal_id, expires_at)',
 ];
 
 // Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).

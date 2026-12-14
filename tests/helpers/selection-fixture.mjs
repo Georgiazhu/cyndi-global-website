@@ -106,6 +106,8 @@ export function applyNewFlow(sqlite, { F = true, G = true } = {}) {
   applyWhole(sqlite, MIGRATIONS_0031.A);
   applyOneByOne(sqlite, MIGRATIONS_0031.B);
   applyWhole(sqlite, MIGRATIONS_0031.C);
+  // 0033 (campaign preview: preview link table; retired TEST status back to DRAFT)
+  applyWhole(sqlite, '0033_campaign_preview.sql');
 }
 export function selWorld(opts) {
   const sqlite = selSqlite(opts);
