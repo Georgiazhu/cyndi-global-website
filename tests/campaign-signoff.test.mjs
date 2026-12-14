@@ -56,7 +56,7 @@ test('recipient mails: the sign-off line sits before the footer, bold and escape
     assert.ok(n.text.includes(nasty), kind);
     for (const none of [undefined, '', '   ']) {
       const e = renderRecipientMail(kind, { ...p, signoff: none });
-      assert.ok(!/<p><b>/.test(e.html), `${kind}: no bold sign-off line`);
+      assert.ok(!/<b>/.test(e.html.replace(/<b>(RDM-1)<\/b>/, '')), `${kind}: no bold sign-off line`);
       assert.equal(e.text.split('\n').filter((l) => l === SO).length, 0);
     }
     const plain = renderRecipientMail(kind, p);
@@ -68,7 +68,7 @@ test('"Sent via Cyndi Global" ends every recipient mail, in HTML and text, and t
     const m = renderRecipientMail(kind, { orderNo: 'RDM-1', name: 'Eve', portalTitle: 'Gift', code: '1', units: 1 });
     assert.equal(m.text.split('\n').at(-1), 'Sent via Cyndi Global', kind);
     assert.ok(m.text.split('\n').every((l) => l !== 'Cyndi Global'), kind);
-    assert.match(m.html, /<p style="color:#8C7B66;font-size:12px">Sent via Cyndi Global<\/p><\/div>$/, kind);
+    assert.match(m.html, />Sent via Cyndi Global<\/td><\/tr><\/table>\s*<\/td><\/tr><\/table>\s*<\/body><\/html>$/, kind);
   }
 });
 test('internal mails to approvers never carry a campaign sign-off', () => {
@@ -86,14 +86,14 @@ test('invite and reminder: sign-off after the client message, before the "unique
     const [withSo, without] = calls.map((c) => c.body);
     const line = 'A <b>&</b> "Team"';
     assert.ok(withSo.text.indexOf('Enjoy') < withSo.text.indexOf(line) && withSo.text.indexOf(line) < withSo.text.indexOf('This link is unique'));
-    assert.ok(withSo.html.includes('<p><b>A &lt;b&gt;&amp;&lt;/b&gt; &quot;Team&quot;</b></p>'));
+    assert.ok(withSo.html.includes('<b>A &lt;b&gt;&amp;&lt;/b&gt; &quot;Team&quot;</b></p>'));
     assert.ok(withSo.html.indexOf('<b>A &lt;b&gt;') < withSo.html.indexOf('This link is unique'));
-    assert.equal(without.html.split('<p><b>').length - 1, reminder ? 1 : 0, 'only the reminder line is bold');
-    assert.equal(withSo.html.split('<p><b>').length - 1, reminder ? 2 : 1);
+    assert.equal(without.html.split('<b>').length - 1, reminder ? 1 : 0, 'only the reminder line is bold');
+    assert.equal(withSo.html.split('<b>').length - 1, reminder ? 2 : 1);
     assert.equal(without.text.split('\n').length + 2, withSo.text.split('\n').length);
     for (const m of [withSo, without]) {
       assert.equal(m.text.split('\n').at(-1), 'Sent via Cyndi Global');
-      assert.ok(m.html.includes('>Sent via Cyndi Global</p>'));
+      assert.ok(m.html.includes('>Sent via Cyndi Global</td>'));
       assert.ok(m.text.split('\n').every((l) => l !== 'Cyndi Global'));
     }
   }

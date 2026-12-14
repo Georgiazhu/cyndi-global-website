@@ -1,6 +1,7 @@
 // Redemption e-mail: M3 invite state machine and the recipient notice outbox.
 // Mail text is fixed (no prices, no address, no free text from users); every variable is escaped.
 // Nothing here logs addresses, names, links or tokens: only counts and reason codes.
+import { emailBox, emailButton, emailLayout, emailParagraph, emailSmall, emailStatus, escapeHtml, EMAIL_COLORS } from './email-layout.js';
 import { mailConfigured, mailSend, renderRedemptionInviteEmail, sendRedemptionInviteEmail } from './mailer.js';
 import { sha256Hex, throttleAdd, throttleHit, throttlePeek } from './public-guard.js';
 import { auditClientIdForCustomer, auditWrite } from './audit.js';
@@ -26,9 +27,6 @@ export const REMIND_ELIGIBLE_SQL = `i.is_test = 0 AND i.is_redeemed = 0 AND i.re
   AND i.email_sent_at < ?2 AND COALESCE(i.remind_count, 0) < ?3`;
 
 const DAY_SEC = 86400;
-const escapeHtml = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
-  { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-));
 const randHex = (n) => Array.from(crypto.getRandomValues(new Uint8Array(n)), (b) => b.toString(16).padStart(2, '0')).join('');
 const dayKey = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
 
@@ -127,6 +125,20 @@ WORDING['client.expiring'] = {
     'Open the Requisitions tab of your Portal to approve or reject it.'],
 };
 const SENT_VIA = 'Sent via Cyndi Global';
+// Status label at the top of each notice: [word the site uses, tone].
+const STATUS_LABEL = {
+  'redeem.receipt': (p) => (p.approval ? ['Waiting for approval', 'grey'] : ['Received', 'grey']),
+  'redeem.approved': ['Approved', 'green'],
+  'redeem.rejected': ['Not approved', 'red'],
+  'redeem.cancelled': ['Cancelled', 'grey'],
+  'redeem.shipped': ['Shipped', 'blue'],
+  'shipping.shipped': ['Shipped', 'blue'],
+  'shipping.created': ['Received', 'grey'],
+  'client.pending': ['Action needed', 'orange'],
+  'client.request': ['Action needed', 'orange'],
+  'client.reminder': ['Action needed', 'orange'],
+  'client.expiring': ['Action needed', 'orange'],
+};
 export const RECIPIENT_MAIL_KINDS = Object.keys(WORDING);
 
 export function renderRecipientMail(kind, p) {
@@ -138,15 +150,21 @@ export function renderRecipientMail(kind, p) {
   const signoff = String(p.signoff || '').trim();
   const text = [`Hi ${p.name || 'there'},`, '', ...lines, ...(p.orderNo ? ['', `Order number: ${p.orderNo}`] : []),
     ...(p.trackUrl ? ['', `Check the status here: ${p.trackUrl}`] : []), ...(signoff ? ['', signoff] : []), ...(privacy ? ['', privacy] : []), '', title, SENT_VIA].join('\n');
-  const html = `<div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
-    <p>Hi ${escapeHtml(p.name || 'there')},</p>
-    ${lines.map((l) => `<p>${escapeHtml(l)}</p>`).join('')}
-    ${p.orderNo ? `<p>Order number: <b>${escapeHtml(p.orderNo)}</b></p>` : ''}
-    ${p.trackUrl ? `<p><a href="${escapeHtml(p.trackUrl)}" style="color:#C4763B">Check the status of your order</a></p>` : ''}
-    ${signoff ? `<p><b>${escapeHtml(signoff)}</b></p>` : ''}
-    ${privacy ? `<p style="color:#8C7B66;font-size:12px">${escapeHtml(privacy)}</p>` : ''}
-    <p style="color:#8C7B66;font-size:12px">${escapeHtml(title)}</p>
-    <p style="color:#8C7B66;font-size:12px">${SENT_VIA}</p></div>`;
+  const st = STATUS_LABEL[kind];
+  const label = typeof st === 'function' ? st(p) : st;
+  const codeBox = kind === 'redeem.code' && p.code
+    ? emailBox(`<span style="display:block;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:${EMAIL_COLORS.heading}">${escapeHtml(p.code)}</span>`) : '';
+  const html = emailLayout([
+    label ? emailStatus(label[0], label[1]) : '',
+    emailParagraph(`Hi ${escapeHtml(p.name || 'there')},`),
+    lines.map((l) => emailParagraph(escapeHtml(l))).join(''),
+    codeBox,
+    p.orderNo ? emailParagraph(`Order number: <b>${escapeHtml(p.orderNo)}</b>`) : '',
+    p.trackUrl ? emailButton(p.trackUrl, 'Check the status of your order') : '',
+    signoff ? emailParagraph(`<b>${escapeHtml(signoff)}</b>`, `color:${EMAIL_COLORS.heading}`) : '',
+    privacy ? emailSmall(escapeHtml(privacy)) : '',
+    emailSmall(escapeHtml(title)),
+  ].join(''));
   return { subject: w.subject(p), text, html };
 }
 

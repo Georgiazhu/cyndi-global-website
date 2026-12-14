@@ -4,6 +4,7 @@
 // If neither is configured, the code is never exposed in production; set
 // ALLOW_RESET_CODE_IN_RESPONSE=1 only for local/staging testing.
 
+import { emailBox, emailButton, emailDivider, emailHeading, emailLayout, emailParagraph, emailSmall, escapeHtml, EMAIL_COLORS } from './email-layout.js';
 const DEFAULT_FROM = 'Cyndi Global <no-reply@cyndiglobal.com>';
 
 function buildMessage(to, code, purpose) {
@@ -19,13 +20,12 @@ function buildMessage(to, code, purpose) {
     '',
     'Cyndi Global',
   ].join('\n');
-  const html = `
-    <div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6">
-      <p>Your Cyndi Global portal verification code is:</p>
-      <p style="font-size:32px;font-weight:700;letter-spacing:6px;margin:18px 0">${code}</p>
-      <p>Use this code to ${action}. It expires in 15 minutes. If you did not request this, you can ignore this email.</p>
-      <p style="color:#8C7B66;font-size:12px">Cyndi Global</p>
-    </div>`;
+  const html = emailLayout([
+    emailParagraph('Your Cyndi Global portal verification code is:'),
+    emailBox(`<span style="display:block;text-align:center;font-size:32px;font-weight:700;letter-spacing:8px;color:${EMAIL_COLORS.heading}">${escapeHtml(code)}</span>`),
+    emailParagraph(escapeHtml(`Use this code to ${action}. It expires in 15 minutes. If you did not request this, you can ignore this email.`)),
+    emailSmall('Cyndi Global'),
+  ].join(''));
   return { to, subject, text, html };
 }
 
@@ -154,7 +154,6 @@ export const INVITE_TEXT = {
   privacyContact: (a) => `Questions or requests about your data: ${a}`,
   button: 'Open my gift link',
 };
-const NOTE_QUOTE_STYLE = 'margin:14px 0;padding:8px 14px;border-left:3px solid #e07a3a;color:#44403c;white-space:pre-wrap';
 const longDate = (iso) => {
   const d = iso ? new Date(iso) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
@@ -192,31 +191,29 @@ export function renderRedemptionInviteEmail(recipientName, link, portalTitle, op
     '',
     'Sent via Cyndi Global',
   ].join('\n');
-  const html = `
-    <div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
-      ${o.preview ? `<p style="background:#FFF4DE;border:1px solid #F5D8A8;color:#A15C00;padding:9px 14px;border-radius:8px;font-weight:bold">${escapeHtml(INVITE_TEXT.previewNote)}</p>` : ''}
-      <p>Hi ${escapeHtml(recipientName || 'there')},</p>
-      ${o.reminder ? `<p><b>${escapeHtml(INVITE_TEXT.reminderLine)}</b></p>` : ''}
-      <p>${escapeHtml(intro)}</p>
-      <p style="margin:22px 0"><a href="${escapeHtml(href)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(buttonText)}</a></p>
-      ${inert ? '' : `<p style="font-size:12px;color:#8C7B66">Or copy this URL: ${escapeHtml(link)}</p>`}
-      ${until ? `<p>${escapeHtml(INVITE_TEXT.deadline(until))}</p>` : ''}
-      ${note ? `<p style="margin-bottom:0">${escapeHtml(INVITE_TEXT.noteHead(o.clientName))}</p><div style="${NOTE_QUOTE_STYLE}">${escapeHtml(note)}</div>` : ''}
-      ${signoff ? `<p><b>${escapeHtml(signoff)}</b></p>` : ''}
-      ${o.preview
-    ? `<p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.previewFoot)}</p>`
-    : `<p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.unique)}</p>
-      <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}</p>`}
-      <p style="color:#8C7B66;font-size:12px">Sent via Cyndi Global</p>
-    </div>`;
+  const noteHeading = INVITE_TEXT.noteHead(o.clientName).replace(/:$/, '');
+  const top = o.preview
+    ? `<p style="margin:0 0 18px;background:#FFF4DE;border:1px solid #F5D8A8;color:#A15C00;padding:9px 14px;border-radius:8px;font-size:14px;font-weight:700;line-height:1.5">${escapeHtml(INVITE_TEXT.previewNote)}</p>`
+    : '';
+  const html = emailLayout([
+    o.clientName ? `<p style="margin:0 0 8px;font-size:12px;font-weight:700;letter-spacing:1px;text-transform:uppercase;color:${EMAIL_COLORS.green}">${escapeHtml(`Gift from ${o.clientName}`)}</p>` : '',
+    emailHeading(title),
+    emailParagraph(`Hi ${escapeHtml(recipientName || 'there')},`),
+    o.reminder ? emailParagraph(`<b>${escapeHtml(INVITE_TEXT.reminderLine)}</b>`) : '',
+    emailParagraph(escapeHtml(intro)),
+    note ? emailBox(`<div style="font-size:13px;font-weight:700;color:${EMAIL_COLORS.heading};margin:0 0 6px">${escapeHtml(noteHeading)}</div><div style="white-space:pre-wrap">${escapeHtml(note)}</div>`) : '',
+    emailButton(href, buttonText),
+    until ? emailParagraph(escapeHtml(INVITE_TEXT.deadline(until)), 'font-size:13px;color:#6b7280;margin:0 0 14px') : '',
+    signoff ? emailParagraph(`<b>${escapeHtml(signoff)}</b>`, `color:${EMAIL_COLORS.heading}`) : '',
+    emailDivider(),
+    o.preview
+      ? emailSmall(escapeHtml(INVITE_TEXT.previewFoot))
+      : `${emailSmall(escapeHtml(INVITE_TEXT.unique))}${emailSmall(`${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}`)}`,
+    inert ? '' : emailSmall(`Or copy this URL: ${escapeHtml(link)}`, 'word-break:break-all'),
+  ].join(''), { top });
   return { subject, text, html, kind: o.preview ? 'redeem.preview' : (o.reminder ? 'redeem.remind' : 'redeem.invite') };
 }
 export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle, options = {}) {
   const { subject, text, html, kind } = renderRedemptionInviteEmail(recipientName, link, portalTitle, options);
   return mailSend(env, { to, subject, text, html, kind, idempotencyKey: options.idempotencyKey }, options.fetchImpl || fetch);
-}
-function escapeHtml(s) {
-  return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (
-    { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]
-  ));
 }

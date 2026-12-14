@@ -665,11 +665,11 @@ test('form preview: the HTML and text are the same render as a real send of the 
     });
     assert.equal(sent.length, 1);
     const unlink = (x) => x.split(link).join('#');
-    const strip = (html) => html.replace(/\s*<p style="font-size:12px;color:#8C7B66">Or copy this URL: [^<]*<\/p>/, '');
+    const strip = (html) => html.replace(/\s*<p [^>]*>Or copy this URL: [^<]*<\/p>/, '');
     // Compare after taking out the one thing a preview must not have: the personal link.
     const norm = (html) => strip(unlink(html)).replace(/\s+/g, ' ');
-    const clientName = (await (await w.as(1, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).json()).html.match(/A message from ([^:]*):/)[1];
-    assert.equal(norm(pv.html.replace(/Hi Rita,/, 'Hi Rita,')), norm(sent[0].html).replace(`A message from HRT:`, `A message from ${clientName}:`));
+    const clientName = (await (await w.as(1, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).json()).html.match(/A message from ([^<]*)</)[1];
+    assert.equal(norm(pv.html.replace(/Hi Rita,/, 'Hi Rita,')), norm(sent[0].html).replace(`A message from HRT<`, `A message from ${clientName}<`));
     assert.equal(pv.subject, sent[0].subject);
     assert.equal(pv.text.replace(/\s+/g, ' '), unlink(sent[0].text).split('\n').filter((l) => l !== '#').join('\n').replace('HRT', clientName).replace(/\s+/g, ' '));
     // And it is literally the function the sender calls.

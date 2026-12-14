@@ -18,6 +18,7 @@
 //   - client_id of every query comes from the caller's membership (client callers) and a row of another client
 //     is NOT_FOUND (404), never 403.
 //   - No personal data in audit rows (ids, roles, states only; invitations only as ids).
+import { emailButton, emailLayout, emailParagraph, emailSmall, escapeHtml as esc } from './email-layout.js';
 import { runOnce } from './ready-once.js';
 import { ddlObjectNames, schemaPresent } from './schema-probe.js';
 import { AUTH_LIMITS, authThrottle } from './auth-throttle.js';
@@ -133,8 +134,7 @@ export function inviteBaseUrl(env, request) {
     return LOOPBACK.has(u.hostname) ? u.origin : null;
   } catch { return null; }
 }
-const esc = (s) => String(s == null ? '' : s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-function inviteMessage(kind, company, link) {
+export function inviteMessage(kind, company, link) {
   const reset = kind === 'reset';
   const subject = reset ? `Reset your access to ${company}` : `You are invited to ${company} on Cyndi Global`;
   const intro = reset
@@ -144,11 +144,12 @@ function inviteMessage(kind, company, link) {
     intro, '', 'Open this link to choose a password. It works once and expires in 7 days:', link, '',
     'If you were not expecting this, ignore this e-mail: nothing changes until the link is used.', '', 'Cyndi Global',
   ].join('\n');
-  const html = `<div style="font-family:Arial,sans-serif;color:#1c1917;line-height:1.6;max-width:560px">
-    <p>${esc(intro)}</p>
-    <p style="margin:22px 0"><a href="${esc(link)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">Choose my password</a></p>
-    <p style="font-size:12px;color:#8C7B66">The link works once and expires in 7 days. If you were not expecting this, ignore this e-mail: nothing changes until the link is used.</p>
-    <p style="color:#8C7B66;font-size:12px">Cyndi Global</p></div>`;
+  const html = emailLayout([
+    emailParagraph(esc(intro)),
+    emailButton(link, 'Choose my password'),
+    emailSmall('The link works once and expires in 7 days. If you were not expecting this, ignore this e-mail: nothing changes until the link is used.'),
+    emailSmall('Cyndi Global'),
+  ].join(''));
   return { subject, text, html };
 }
 /** Sends the invitation mail. Returns true when handed to the provider (or the local log mode). Never throws. */
@@ -162,6 +163,11 @@ async function deliverInvite(env, { to, kind, company, token, base }) {
     return !!res.sent;
   } catch { return false; }
 }
+export const adminAddedHtml = (company) => emailLayout([
+  emailParagraph(esc(`A new administrator was added to ${company} on the Cyndi Global client portal.`)),
+  emailParagraph('If you did not expect this, contact Cyndi Global.'),
+  emailSmall('Cyndi Global'),
+].join(''));
 /** Tells every active client_admin of the company that another administrator was added (spec U2). Best effort. */
 async function notifyAdminAdded(env, db, clientId, company) {
   try {
@@ -170,7 +176,7 @@ async function notifyAdminAdded(env, db, clientId, company) {
     const text = `A new administrator was added to ${company} on the Cyndi Global client portal.\n\nIf you did not expect this, contact Cyndi Global.\n\nCyndi Global`;
     await Promise.allSettled(rows.map((r) => mailSend(env, {
       to: r.email, subject: `A new administrator was added to ${company}`, text,
-      html: `<p>${esc(text).replace(/\n/g, '<br>')}</p>`, kind: 'client.admin_added',
+      html: adminAddedHtml(company), kind: 'client.admin_added',
     })));
   } catch { /* a missing notice must not undo the change */ }
 }
