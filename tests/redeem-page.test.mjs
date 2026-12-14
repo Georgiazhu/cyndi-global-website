@@ -65,7 +65,7 @@ const PRODUCT = {
 };
 const COUNTRIES = [{ code: 'US', name: 'United "States"' }, { code: 'NL', name: 'Netherlands' }, { code: 'X"><img src=x onerror=alert(1)>', name: 'Evil' }];
 const PERSONAL = {
-  portal: { title: 'Spring <b>gifts</b>', description: 'Pick something nice', type: 'PERSONAL_LINK', test: false, requiresApproval: false, clientName: 'Example Corp <i>Ltd</i>', endsAt: '2099-01-31T23:59:59.999Z', maxUnitsPerPerson: 3 },
+  portal: { title: 'Spring <b>gifts</b>', description: 'Pick something nice', type: 'PERSONAL_LINK', requiresApproval: false, clientName: 'Example Corp <i>Ltd</i>', endsAt: '2099-01-31T23:59:59.999Z', maxUnitsPerPerson: 3 },
   redeemed: false, recipient: { name: 'Ann Person', email: 'ann@example.test' }, captcha: null, countries: COUNTRIES, products: [PRODUCT],
   privacy: { contactEmail: '' },
 };
@@ -102,7 +102,7 @@ test('personal link: client name, deadline, read-only e-mail, optional phone, pr
   assert.equal(page.get('privacyContact').classList.contains('hidden'), true, 'no contact line when the address is not configured');
   assert.equal(page.get('privacyContact').children.length, 0);
   assert.equal(page.get('content').classList.contains('hidden'), false);
-  assert.equal(page.get('testBar').classList.contains('hidden'), true);
+  assert.equal(page.get('previewBar').classList.contains('hidden'), true, 'no preview banner on a real link');
   assert.equal(allNodes(page.get('productList')).filter((n) => n.tag === 'img').length, 0, 'hostile names stay text');
   assert.ok(text(page.get('productList')).includes(EVIL));
   const opts = allNodes(page.get('fCountry')).filter((n) => n.tag === 'option');
@@ -598,13 +598,13 @@ test('a redeemed personal link shows a status timeline and no address; ?track= s
   assert.match(text(items[2]), /Shipped.*DHL · JD01 · ETA 2026-12-01.*UPS · Z9/);
   const links = allNodes(items[2]).filter((n) => n.tag === 'a');
   assert.deepEqual(links.map((a) => a.getAttribute('href')), ['https://track.example.test/Z9'], 'a javascript: link is not a link');
-  const t = makePage({ search: `?track=${'c'.repeat(32)}`, responses: [{ status: 200, body: { orderNo: 'RDM-00009', state: 'awaiting_approval', label: 'Waiting for approval', isTest: true, shipments: [] } }] });
+  const t = makePage({ search: `?track=${'c'.repeat(32)}`, responses: [{ status: 200, body: { orderNo: 'RDM-00009', state: 'awaiting_approval', label: 'Waiting for approval', shipments: [] } }] });
   await flush();
   assert.equal(t.fetchCalls[0].url, `/api/public/redeem?track=${'c'.repeat(32)}`);
   assert.equal(t.get('trackOrder').textContent, 'RDM-00009');
   assert.deepEqual(t.get('trackTimeline').querySelectorAll('li').map((li) => text(li)), ['Order received', 'Waiting for approval', 'Shipped']);
   assert.equal(t.get('tracking').classList.contains('hidden'), false);
-  assert.equal(t.get('testBar').classList.contains('hidden'), false);
+  assert.equal(t.get('previewBar').classList.contains('hidden'), true);
   assert.equal(t.get('content').classList.contains('hidden'), true, 'no order form in tracking mode');
   const done = makePage({ search: `?track=${'d'.repeat(32)}`, responses: [{ status: 200, body: { orderNo: 'RDM-00010', state: 'delivered', shipments: [] } }] });
   await flush();
@@ -745,4 +745,67 @@ test('detail card and swatches also work on a public link', async () => {
 });
 test('the page script never writes server values with innerHTML', () => {
   assert.doesNotMatch(script, /innerHTML|outerHTML|insertAdjacentHTML|document\.write/);
+});
+// ---------------- campaign preview (?preview=) ----------------
+const PREVIEW = `?preview=${'c'.repeat(64)}`;
+const PV_DONE = { status: 200, body: { ok: true, preview: true, orderNo: '', status: 'preview', approvalStatus: 'NOT_REQUIRED', trackToken: '', message: 'Preview: this request was not saved. No stock was used, nothing will be shipped.' } };
+test('preview (personal): yellow banner, the same steps, greeting name from the server, the request carries the preview token and no ticket', async () => {
+  const body = { ...PERSONAL, preview: true, recipient: { name: 'Ann', email: 'preview@example.com' }, portal: { ...PERSONAL.portal, endsAt: null } };
+  const page = makePage({ search: PREVIEW, responses: [{ status: 200, body }, PV_DONE] });
+  await flush();
+  assert.equal(page.fetchCalls[0].url, `/api/public/redeem?preview=${'c'.repeat(64)}`);
+  const bar = page.get('previewBar');
+  assert.equal(bar.classList.contains('hidden'), false);
+  assert.match(html, /<div id="previewBar"[^>]*>Preview &middot; nothing is ordered or sent &middot; link works for 7 days<\/div>/);
+  assert.equal(page.get('stepChoose').classList.contains('hidden'), false);
+  assert.equal(page.get('fName').value, 'Ann');
+  await chooseOne(page, { size: 'S', qty: '1' });
+  await page.next();
+  await fillDelivery(page, { fName: 'Ann' });
+  await page.next();
+  await page.next();
+  const submit = posted(page)[0];
+  assert.equal(submit.preview, 'c'.repeat(64));
+  assert.equal(submit.token, undefined);
+  assert.equal(submit.open, undefined);
+  assert.equal(submit.ticket, undefined);
+  assert.equal(page.get('receipt').classList.contains('hidden'), false);
+  const line = page.get('receiptPreview');
+  assert.equal(line.classList.contains('hidden'), false);
+  assert.equal(line.textContent, 'Preview: this request was not saved. No stock was used, nothing will be shipped.');
+  assert.equal(page.get('receiptTrack').classList.contains('hidden'), true, 'a preview has no tracking page');
+  assert.equal(page.get('receiptCancel').classList.contains('hidden'), true);
+});
+test('preview (public link): the e-mail step is shown as skipped, the page starts at the items, no captcha, no code', async () => {
+  const body = { ...PUB_PAGE, preview: true, captcha: null, emailCheck: false };
+  const page = makePage({ search: PREVIEW, responses: [{ status: 200, body }, PV_DONE] });
+  await flush();
+  assert.equal(page.get('previewBar').classList.contains('hidden'), false);
+  assert.equal(page.get('stepVerify').classList.contains('hidden'), true);
+  assert.equal(page.get('stepChoose').classList.contains('hidden'), false);
+  assert.equal(page.get('stepTab0').className, 'skipped');
+  assert.match(page.get('stepTab0').textContent, /Verify e-mail.*skipped in preview/);
+  assert.equal(page.get('backBtn').classList.contains('hidden'), true);
+  assert.equal(page.get('captchaBox').classList.contains('hidden'), true);
+  assert.equal(page.headScripts.length, 0, 'the captcha script is not loaded for a preview');
+  await chooseOne(page, { size: 'S', qty: '1' });
+  await page.next();
+  await fillDelivery(page, { fPhone: '' });
+  page.setVal('fEmail', 'alex@example.test');
+  await page.next();
+  await page.next();
+  const submit = posted(page)[0];
+  assert.equal(submit.preview, 'c'.repeat(64));
+  assert.equal(submit.ticket, undefined, 'no ticket in a preview');
+  assert.equal(submit.captchaToken, undefined);
+  assert.equal(page.get('receipt').classList.contains('hidden'), false);
+  assert.equal(page.get('receiptPreview').classList.contains('hidden'), false);
+});
+test('preview: an expired or unknown preview shows the normal not-available message and no form', async () => {
+  const page = makePage({ search: PREVIEW, responses: [{ status: 404, body: { error: 'This page is not available.' } }] });
+  await flush();
+  assert.equal(page.get('error').textContent, 'This page is not available.');
+  assert.equal(page.get('error').classList.contains('hidden'), false);
+  assert.equal(page.get('content').classList.contains('hidden'), true);
+  assert.equal(page.get('previewBar').classList.contains('hidden'), true);
 });

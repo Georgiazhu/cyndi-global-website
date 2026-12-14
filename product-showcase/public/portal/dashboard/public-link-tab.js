@@ -4,7 +4,7 @@
  *   GET  /api/portal/portals/?portalId=                -> the same plus { portal (with openLink and items), counters }
  *   GET  /api/portal/portals/?portalId=&export=csv&kind=requests  -> the requests as a CSV file (no street, phone or postal code)
  *   GET  /api/portal/portals/?portalId=&export=items  -> the ordered items (product, colour, size by status) as a CSV file
- *   POST /api/portal/portals/ { action: createPortal | updatePortal | rotateOpenToken | closeCampaign | clearTestData |
+ *   POST /api/portal/portals/ { action: createPortal | updatePortal | rotateOpenToken | closeCampaign | issuePreview | sendPreview |
  *                               listRequests | reviewBulk | approveOrder }
  * Needs redemption.manage for the campaign; the request list and the decisions need redemption.approve (without it only the counters show).
  * Rejections use a preset reason only (no free text). The server decides everything (company, rights, limits); hiding a button is a convenience.
@@ -23,7 +23,7 @@
     title: 'Public link', newCampaign: 'New public link campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to public links',
     none: 'No public links yet.', noRight: 'Your role cannot manage public links.', loadFail: 'Public links could not be loaded right now.',
     sub: 'One shared link. Anyone with it can ask; you approve each request before Cyndi ships.',
-    status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
+    status: { DRAFT: 'Draft', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
     words: ['Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed'],
     reasons: { OUT_OF_STOCK: 'Out of stock', NOT_ELIGIBLE: 'Not eligible', OVER_LIMIT: 'Over the limit', DUPLICATE: 'Duplicate request', OTHER: 'Other' },
     failures: { NOT_FOUND: 'not found', FORBIDDEN: 'not allowed', ALREADY_REVIEWED: 'already decided', ERROR: 'error' },
@@ -202,11 +202,19 @@
       root.appendChild(f.ctl.el);
     }
     // ---------- campaign page ----------
-    function stateButtons(p) {
+    // Preview buttons and the draft hint (campaign-preview.js). The server decides who may use them.
+    function previewControls(p) {
+      if (!window.CyndiCampaignPreview) return { buttons: [], hint: null };
+      return window.CyndiCampaignPreview.create({
+        doc: doc, h: h, portal: p, memberEmail: (state.data && state.data.memberEmail) || '', post: post, errText: errText, say: say,
+        busy: function () { return !!state.busy; }, setBusy: function (k) { state.busy = k; }, render: render,
+      });
+    }
+    function stateButtons(p, pv) {
       var out = [];
       var go = function (label, to, cls) { out.push(btn(label, (cls || 'gray') + ' small', function () { changeStatus(to); }, state.busy ? { disabled: true } : null)); };
-      if (p.status === 'DRAFT') { go('Start test', 'TEST', 'line'); go('Activate', 'ACTIVE', ''); }
-      if (p.status === 'TEST') { out.push(btn('Clear test data', 'line small', clearTest)); go('Activate', 'ACTIVE', ''); }
+      if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
+      (pv ? pv.buttons : []).forEach(function (b) { out.push(b); });
       if (p.status === 'ACTIVE') go('Pause', 'PAUSED', '');
       if (p.status === 'PAUSED') go('Resume', 'ACTIVE', '');
       if (p.status !== 'CLOSED') {
@@ -224,7 +232,7 @@
     // ---------- QR code of the link ----------
     // Built in the browser from the exact link shown (vendor/qrcode.js, MIT). The link is never sent to any other service.
     var QR_QUIET = 4;
-    var QR_NOTES = { DRAFT: 'Draft: the link is not live yet', TEST: 'Test: scanning opens the test page', PAUSED: 'Paused: scanning shows a paused page' };
+    var QR_NOTES = { DRAFT: 'Draft: the link is not live yet', PAUSED: 'Paused: scanning shows a paused page' };
     function qrMatrix(url) {
       var Q = window.qrcode;
       if (typeof Q !== 'function') return null;
@@ -292,7 +300,7 @@
       for (var r = 0; r < m.size; r++) for (var c = 0; c < m.size; c++) if (m.rows[r][c]) g.fillRect((c + QR_QUIET) * cell, (r + QR_QUIET) * cell, cell, cell);
       cv.toBlob(function (blob) { saveBlob(blob, name + '.png'); }, 'image/png');
     }
-    // Shown for a link that exists. Draft, test and paused links are greyed with what scanning does; a closed link has no QR code.
+    // Shown for a link that exists. Draft and paused links are greyed with what scanning does; a closed link has no QR code.
     function qrBlock(p) {
       if (p.status === 'CLOSED' || !p.openLink) return null;
       var url = location.origin + p.openLink;
@@ -403,13 +411,15 @@
       var p = state.detail && state.detail.portal;
       root.appendChild(crumb(T.title, p ? p.name : state.id, toList, { at: state.updatedAt, busy: state.loading, fn: function () { openCampaign(state.id, true); } }));
       if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
-      var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'TEST' || p.status === 'PAUSED');
+      var captchaOff = state.data && state.data.captchaConfigured === false && (p.status === 'DRAFT' || p.status === 'PAUSED');
+      var pv = previewControls(p);
       root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase() + ' pill ' + sc(T.status[p.status] || p.status), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
         h('div', { class: 'pu-top' }, [h('div', { class: 'pu-top-main' }, [
           h('div', { class: 'pu-sub pu-limits', text: limitsText(p, state.detail.counters) + (p.notifyOnRequest === false ? '' : ' \u00b7 e-mail on each request') + (p.signoff ? ' \u00b7 e-mail sign-off: ' + p.signoff : '') }),
           linkBox(p),
           captchaOff ? h('div', { class: 'pu-sub', 'data-state': 'captcha', text: 'The bot check (Turnstile) is not set up yet, so this link cannot go live. Ask Cyndi to finish the setup.' }) : null,
-          h('div', { class: 'footbar' }, stateButtons(p)),
+          h('div', { class: 'footbar' }, stateButtons(p, pv)),
+          pv.hint,
           p.status !== 'CLOSED' && p.openLink ? h('div', { class: 'pu-sub pu-rotate-note', text: 'Old QR codes stop working after Rotate link.' }) : null,
           state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
           closePanel(p)]), qrBlock(p)]),
@@ -430,13 +440,6 @@
           render(); return;
         }
         say('The public link is now ' + String(T.status[to] || to).toLowerCase() + '.', false);
-        refreshCampaign();
-      });
-    }
-    function clearTest() {
-      state.busy = 'status'; render();
-      post({ action: 'clearTestData', portalId: state.id }).then(function (x) {
-        state.busy = ''; say(x.ok ? fmt(x.data.removedOrders) + ' test order(s) removed.' : errText(x, 'Could not clear the test data.'), !x.ok);
         refreshCampaign();
       });
     }
@@ -578,7 +581,7 @@
         if (x.status === 401) { location.replace(loginUrl()); return; }
         if (x.ok && x.data && x.data.portal) {
           state.detail = { portal: x.data.portal, counters: x.data.counters, orderedItems: x.data.orderedItems };
-          state.data = Object.assign({}, state.data, { portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, captchaConfigured: x.data.captchaConfigured });
+          state.data = Object.assign({}, state.data, { portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, captchaConfigured: x.data.captchaConfigured, memberEmail: x.data.memberEmail || (state.data && state.data.memberEmail) || '' });
           state.error = ''; state.updatedAt = Date.now();
           return loadRequests(id);
         }

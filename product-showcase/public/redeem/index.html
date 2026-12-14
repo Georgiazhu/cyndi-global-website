@@ -168,7 +168,9 @@ div.done{background:#fff;border:1px solid var(--line);border-radius:14px;box-sha
 .timeline .sub{display:block;font-weight:400;font-size:14px;color:var(--ink2)}
 .toast{position:fixed;bottom:84px;left:50%;transform:translateX(-50%) translateY(12px);background:var(--ink);color:#fff;padding:10px 20px;border-radius:999px;font-size:14px;opacity:0;pointer-events:none;transition:.2s;z-index:99;max-width:92vw;text-align:center}
 .toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
-.testbar{background:#FFF4DE;border-bottom:1px solid #F5D8A8;color:#A15C00;text-align:center;padding:9px 16px;font-weight:700;font-size:14px}
+.previewbar{background:#FFF4DE;border-bottom:1px solid #F5D8A8;color:#A15C00;text-align:center;padding:9px 16px;font-weight:700;font-size:14px}
+.previewline{margin:12px auto;max-width:520px;background:#FFF4DE;border:1px solid #F5D8A8;color:#7A5200;border-radius:10px;padding:9px 14px;font-weight:600;font-size:14px}
+.steps li.skipped{border-top-color:var(--line);color:var(--muted);text-decoration:line-through;font-weight:400}
 #captchaBox{margin:4px 0 16px;display:flex;justify-content:center}
 .stepnote{margin:0 0 12px;color:var(--ink2);font-size:15px}
 .codebox{max-width:240px}
@@ -179,7 +181,7 @@ div.done{background:#fff;border:1px solid var(--line);border-radius:14px;box-sha
 </style>
 </head>
 <body>
-<div id="testBar" class="testbar hidden">TEST &mdash; this is a practice run. Nothing you submit here will be shipped.</div>
+<div id="previewBar" class="previewbar hidden" role="status">Preview &middot; nothing is ordered or sent &middot; link works for 7 days</div>
 <div class="top"><img src="/cyndi-logo-full-v5.png" alt="Cyndi Global" /></div>
 <div class="wrap">
   <div id="error" class="err hidden" role="alert" tabindex="-1"></div>
@@ -270,6 +272,7 @@ div.done{background:#fff;border:1px solid var(--line);border-radius:14px;box-sha
     <h1 id="receiptTitle">Order submitted</h1>
     <p id="receiptText"></p>
     <div class="orderno" id="receiptOrder"></div>
+    <p class="previewline hidden" id="receiptPreview" role="status"></p>
     <ul id="receiptItems"></ul>
     <div class="hint" id="receiptNote"></div>
     <p style="margin-top:14px"><a id="receiptTrack" href="#" class="hidden">Check the status of your order</a></p>
@@ -350,6 +353,8 @@ const T={
   pubSteps:['1 Verify e-mail','2 Choose items','3 Details','4 Review','5 Done'],
   selTitle:'Your selection',selNone:'Nothing chosen yet.',selLimit:(n,c)=>n+' of '+c+' items allowed',
   pill:{waiting:'Waiting for approval',notApproved:'Not approved',cancelled:'Cancelled',expired:'Expired',preparing:'Being prepared',shipped:'Shipped',delivered:'Delivered',received:'Order received'},
+  skippedStep:l=>l+' (skipped in preview)',
+  previewDone:'Preview: this request was not saved. No stock was used, nothing will be shipped.',
   verifyTitle:'Check your e-mail',
   verifyIntro:'Enter your name and e-mail address. We send a 6-digit code to confirm the address before your request counts.',
   verifySummary:'Check your e-mail',
@@ -371,13 +376,13 @@ const NEEDS_STATE=['US','CA','AU'];
 const NEEDS_POSTAL=['US','CA','GB','AU','DE','FR','NL','ES','IT','JP'];
 const $=id=>document.getElementById(id);
 const qs=new URLSearchParams(location.search);
-const token=qs.get('token')||'',open_=qs.get('open')||'',track=qs.get('track')||'';
-const param=token?{token}:open_?{open:open_}:null;
+const token=qs.get('token')||'',open_=qs.get('open')||'',track=qs.get('track')||'',previewTok=qs.get('preview')||'';
+const param=token?{token}:open_?{open:open_}:previewTok?{preview:previewTok}:null;
 const SECTIONS=['stepVerify','stepChoose','stepDelivery','stepReview'];
 const FLOW_PERSONAL=['stepChoose','stepDelivery','stepReview'];
 const FLOW_PUBLIC=['stepVerify','stepChoose','stepDelivery','stepReview'];
 let state=null,tt,captchaToken='',captchaWidget=null,step=0,lines=[],lastItems=[];
-let flow=FLOW_PERSONAL,ticket='',codeSent=false,resendAt=0,resendTimer=null,lastTrack='';
+let isPreview=false,flow=FLOW_PERSONAL,ticket='',codeSent=false,resendAt=0,resendTimer=null,lastTrack='';
 function h(tag,attrs,kids){
   const el=document.createElement(tag);
   Object.keys(attrs||{}).forEach(k=>{const v=attrs[k];if(v==null||v===false)return;if(k==='text')el.textContent=String(v);else if(k==='class')el.className=v;else el.setAttribute(k,v===true?'':String(v));});
@@ -392,7 +397,7 @@ function shortDate(iso){const d=new Date(iso);return isNaN(d.getTime())?'':d.toL
 // One random request key per link, kept for the tab session so a double click or a lost response replays
 // the same order on the server instead of creating a second one. Cleared once the server has answered.
 function idemKey(){
-  const k='rdm-idem:'+(token||open_);
+  const k='rdm-idem:'+(token||open_||previewTok);
   let v=sessionStorage.getItem(k);
   if(!v){
     const b=crypto.getRandomValues(new Uint8Array(16));
@@ -401,7 +406,7 @@ function idemKey(){
   }
   return v;
 }
-function clearIdemKey(){sessionStorage.removeItem('rdm-idem:'+(token||open_));}
+function clearIdemKey(){sessionStorage.removeItem('rdm-idem:'+(token||open_||previewTok));}
 // A timeline from the status the server reports: Received, (Approved), Prepared, Shipped (carrier, tracking), Delivered.
 function pillOf(s){
   const P=T.pill;
@@ -462,7 +467,6 @@ async function init(){
       $('trackOrder').textContent=d.orderNo||'';
       drawTimeline($('trackTimeline'),d,$('trackPill'));
       if(d.canCancel)armCancel($('trackCancel'),$('trackMsg'),track,()=>{drawTimeline($('trackTimeline'),{state:'cancelled'},$('trackPill'));});
-      if(d.isTest)$('testBar').classList.remove('hidden');
       $('tracking').classList.remove('hidden');
     }catch(e){fail(e.message||'This tracking link is not valid.');}
     return;
@@ -478,7 +482,7 @@ async function init(){
     state=d;
     $('loading').classList.add('hidden');
     const portal=d.portal||{};
-    if(portal.test)$('testBar').classList.remove('hidden');
+    if(d.preview){isPreview=true;$('previewBar').classList.remove('hidden');}
     if(portal.title)document.title=portal.title+' | Cyndi Global';
     if(d.redeemed){
       $('redeemedTitle').textContent=T.usedTitle;
@@ -503,7 +507,8 @@ async function init(){
     drawPrivacy(d,portal);
     setupCaptcha(d.captcha);
     if(isPublic())setupVerify();
-    go(0);
+    // A Public link preview skips the e-mail check: it starts at the item step and shows step 1 as skipped.
+    go(isPublic()&&isPreview?1:0);
     $('hero').classList.remove('hidden');$('steps').classList.remove('hidden');
     $('content').classList.remove('hidden');
   }catch(e){fail(e.message||T.notAvailable);}
@@ -802,6 +807,7 @@ function go(n){
     if(i>flow.length){tab.className='hidden';continue;}
     tab.textContent=labels[i];
     tab.className=i===n?'on':(i<n?'done':'');
+    if(isPreview&&isPublic()&&i===0){tab.textContent=T.skippedStep(labels[0]);tab.className='skipped';}
   }
   $('submitBtn').textContent=nextLabel();
   $('backBtn').textContent=name==='stepReview'?T.back[2]:T.back[0];
@@ -985,7 +991,7 @@ $('redeemForm').addEventListener('submit',async e=>{
       ...param,
       idemKey:idemKey(),
       captchaToken:isPublic()?undefined:(captchaToken||undefined),
-      ticket:isPublic()?ticket:undefined,
+      ticket:isPublic()&&!isPreview?ticket:undefined,
       contact:{name:v('fName'),email:v('fEmail')},
       shipping:{name:v('fName'),email:v('fEmail'),phone:v('fPhone'),
         countryCode:$('fCountry').value,state:v('fState'),address1:v('fAddress1'),
@@ -1002,11 +1008,12 @@ $('redeemForm').addEventListener('submit',async e=>{
     drawPill($('receiptPill'),waiting?'awaiting_approval':'received');
     for(let i=0;i<5;i++){const tab=$('stepTab'+i);if(tab&&i<=flow.length)tab.className='done';}
     $('receiptTitle').textContent=waiting?T.receiptApproval:T.receiptTitle;
-    $('receiptText').textContent=waiting?T.receiptWaiting:(d.message||T.receiptThanks);
+    $('receiptText').textContent=waiting?T.receiptWaiting:(d.preview?T.receiptThanks:(d.message||T.receiptThanks));
     $('receiptOrder').textContent=d.orderNo||'';
     const ul=clear($('receiptItems'));
     lastItems.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
     $('receiptNote').textContent=T.receiptNote;
+    if(d.preview){$('receiptPreview').textContent=T.previewDone;$('receiptPreview').classList.remove('hidden');}
     if(d.trackToken){const a=$('receiptTrack');a.href='/redeem/?track='+encodeURIComponent(d.trackToken);a.classList.remove('hidden');}
     if(isPublic()&&waiting&&d.trackToken)armCancel($('receiptCancel'),$('receiptMsg'),d.trackToken,()=>{drawPill($('receiptPill'),'cancelled');$('receiptTitle').textContent=T.cancelledTitle;$('receiptText').textContent=T.cancelledDone;$('receiptNote').textContent='';});
     $('receipt').classList.remove('hidden');

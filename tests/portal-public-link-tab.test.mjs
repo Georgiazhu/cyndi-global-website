@@ -25,7 +25,7 @@ const COLOURS = [{ name: 'Black', hex: '#111111' }, { name: 'Sand', hex: '#d2b48
 const LIST_BODY = (over = {}) => ({ portals: [CAMP, PERSONAL], products: [{ id: 'p1', sku: 'HD-01', name: `Hoodie ${EVIL}`, image: '', category: '', colors: COLOURS, sizes: ['S', 'M', 'XL'] }, { id: 'p2', sku: 'CP-02', name: 'Cap', image: '', category: '', colors: [], sizes: [] }],
   countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: [], canApprove: true, captchaConfigured: true, portal: null, counters: null, ...over });
 const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, counters: COUNTERS, ...over });
-async function open({ routes = {}, active = true, listBody, detailBody, clipboard, confirmAnswer = true, inventory } = {}) {
+async function open({ routes = {}, active = true, listBody, detailBody, clipboard, confirmAnswer = true, inventory, popup } = {}) {
   const calls = [];
   const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), listRequests: () => J({ requests: REQS, total: 3, offset: 0, limit: 25 }), ...routes };
   const confirms = [];
@@ -37,7 +37,7 @@ async function open({ routes = {}, active = true, listBody, detailBody, clipboar
     return (state[body && body.action] || (() => J({ ok: true })))(body);
   };
   const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
-  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: (m) => { confirms.push(m); return confirmAnswer; }, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: (m) => { confirms.push(m); return confirmAnswer; }, navigator: nav, open: popup === undefined ? undefined : () => popup, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'puRoot'); section.appendChild(root);
   const head = b.doc.createElement('div'); head.setAttribute('id', 'puHead'); section.appendChild(head);
@@ -49,6 +49,7 @@ async function open({ routes = {}, active = true, listBody, detailBody, clipboar
   vm.runInContext(src('portal/dashboard/thumb-common.js'), b.sandbox, { filename: 'thumb-common.js' });
   vm.runInContext(src('portal/dashboard/campaign-form.js'), b.sandbox, { filename: 'campaign-form.js' });
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
+  vm.runInContext(src('portal/dashboard/campaign-preview.js'), b.sandbox, { filename: 'campaign-preview.js' });
   vm.runInContext(src('portal/dashboard/vendor/qrcode.js'), b.sandbox, { filename: 'qrcode.js' });
   vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/public-link-tab.js'), b.sandbox, { filename: 'public-link-tab.js' });
@@ -82,14 +83,13 @@ test('campaign cards: progress line, waiting chip, Copy link only on live campai
     mk('PT-OLD', { status: 'CLOSED', created: '2026-12-09', pendingCount: 0, openLink: undefined }),
     mk('PT-P', { status: 'PAUSED', created: '2026-11-01', pendingCount: 0 }),
     mk('PT-DR', { status: 'DRAFT', created: '2026-12-05', pendingCount: 0 }),
-    mk('PT-T', { status: 'TEST', created: '2026-12-04', pendingCount: 0 }),
     mk('PT-NOCAP', { created: '2026-12-02', pendingCount: 0, maxTotalUnits: null, endsOn: '', endsAt: null, name: EVIL }),
     mk('PT-LIVE', { created: '2026-12-03' }),
     PERSONAL,
   ];
   const b = await open({ listBody: LIST_BODY({ portals }) });
   const cards = b.root.querySelectorAll('.pu-card');
-  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-DR', 'PT-T', 'PT-LIVE', 'PT-NOCAP', 'PT-P', 'PT-OLD']);
+  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-DR', 'PT-LIVE', 'PT-NOCAP', 'PT-P', 'PT-OLD']);
   const by = (id) => cards.find((c) => c.getAttribute('data-campaign') === id);
   const live = text(by('PT-LIVE'));
   assert.match(live, /Live/);
@@ -99,12 +99,12 @@ test('campaign cards: progress line, waiting chip, Copy link only on live campai
   assert.match(nocap, /No end date \u00b7 4 per order \u00b7 7-day hold \u00b7 no unit cap/);
   assert.ok(!/Units used/.test(nocap), 'no units figure without a cap');
   assert.ok(nocap.includes(EVIL));
-  assert.match(text(by('PT-P')), /Paused/); assert.match(text(by('PT-DR')), /Draft/); assert.match(text(by('PT-T')), /Test/); assert.match(text(by('PT-OLD')), /Closed/);
+  assert.match(text(by('PT-P')), /Paused/); assert.match(text(by('PT-DR')), /Draft/); assert.ok(!/Test/.test(text(b.root)), 'there is no Test status any more'); assert.match(text(by('PT-OLD')), /Closed/);
   assert.ok(!/waiting/.test(text(by('PT-P'))), 'no chip when nothing waits');
   assert.ok(by('PT-OLD').className.includes('pu-closed') && !by('PT-LIVE').className.includes('pu-closed'));
   const labels = (id) => buttonsWithText(by(id), /./).map((x) => x.textContent);
   assert.deepEqual(labels('PT-LIVE'), ['Copy link', 'Open']);
-  for (const id of ['PT-P', 'PT-DR', 'PT-T', 'PT-OLD']) assert.deepEqual(labels(id), ['Open'], id);
+  for (const id of ['PT-P', 'PT-DR', 'PT-OLD']) assert.deepEqual(labels(id), ['Open'], id);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
   const copied = [];
   const c2 = await open({ clipboard: copied });
@@ -426,7 +426,7 @@ test('a campaign page: link box with copy, limits, counters with the closed spli
 });
 test('state buttons per state; rotate asks first and replaces the link; close keeps waiting requests', async () => {
   const b = await openCampaign({ routes: { rotateOpenToken: () => J({ ok: true, openLink: '/redeem/?open=new' }) } });
-  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Pause', 'Edit', 'Rotate link', 'Close public link']);
+  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Pause', 'Edit', 'Rotate link', 'Close public link']);
   click(buttonsWithText(b.root, /^Pause$/)[0]); await flush();
   assert.deepEqual(posts(b, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-9', status: 'PAUSED' });
   const declined = await openCampaign({ confirmAnswer: false });
@@ -439,7 +439,9 @@ test('state buttons per state; rotate asks first and replaces the link; close ke
   click(find(b.root, '.pu-close-go')); await flush();
   assert.deepEqual(posts(b, 'closeCampaign')[0].body, { action: 'closeCampaign', portalId: 'PT-9', alsoRejectPending: false });
   const draft = await openCampaign({ listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }), detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, captchaConfigured: false }) });
-  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 2), ['Start test', 'Activate']);
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 3), ['Activate', 'Open preview \u2197', 'Send me a preview']);
+  assert.equal(buttonsWithText(draft.root, /Start test|Clear test data/).length, 0, 'no test buttons any more');
+  assert.match(text(find(draft.root, '[data-state="preview-hint"]')), /^Check it before you go live/);
   assert.match(text(find(draft.root, '[data-state="captcha"]')), /Turnstile.*cannot go live/);
   const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
   assert.equal(find(closed.root, '.pu-link'), null, 'a closed link shows no address');
@@ -716,8 +718,8 @@ test('QR code: Rotate link replaces the QR code at once', async () => {
   assert.notEqual(pathOf(b), before);
   assert.match(text(find(b.root, '[data-state="message"]')), /old QR codes no longer work/);
 });
-test('QR code: draft, test and paused links are greyed with what scanning does; a closed link has none', async () => {
-  const want = { DRAFT: /Draft: the link is not live yet/, TEST: /Test: scanning opens the test page/, PAUSED: /Paused: scanning shows a paused page/ };
+test('QR code: draft and paused links are greyed with what scanning does; a closed link has none', async () => {
+  const want = { DRAFT: /Draft: the link is not live yet/, PAUSED: /Paused: scanning shows a paused page/ };
   for (const st of Object.keys(want)) {
     const b = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: st } }) });
     assert.ok(qrOf(b).hasClass('pu-qr-off'), st);
@@ -752,7 +754,7 @@ test('status colours: every status word used in the Portal maps to exactly one o
     'st-action': ['Action needed', 'Final price ready', 'Mockups to review', 'Shortlist to submit', 'Not sent', 'Waiting for your approval'],
     'st-cyndi': ['Pending Cyndi', 'Pricing pending', 'Price questioned', 'In production', 'Shipped', 'In transit'],
     'st-done': ['Delivered', 'Completed', 'Approved', 'Price accepted', 'Received', 'Live', 'Ordered'],
-    'st-idle': ['Waiting for recipient', 'Not ordered yet', 'Draft', 'Test', 'Paused', 'Closed', 'Cancelled', 'Rejected', 'Expired', 'Revoked'],
+    'st-idle': ['Waiting for recipient', 'Not ordered yet', 'Draft', 'Paused', 'Closed', 'Cancelled', 'Rejected', 'Expired', 'Revoked'],
     'st-error': ['Not delivered', 'Send failed', 'Out of stock'],
   };
   const seen = {};
@@ -827,4 +829,26 @@ test('inline errors: Save on the review step is enabled; a server error naming a
   const d = find(b.root, '#pu-f-desc'); d.value = 'short'; fire(d, 'input');
   assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'editing the field clears the server message');
   assert.equal(find(b.root, '.np-error').hasAttribute('hidden'), true, 'the general error area stays empty');
+});
+test('preview: buttons on draft, live and paused; Open preview makes a link on the server and opens a new tab; Send me a preview posts only the id', async () => {
+  const win = { location: { href: '' }, opener: {}, close() {} };
+  const link = `/redeem/?preview=${'b2'.repeat(32)}`;
+  const draft = await openCampaign({ popup: win, listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }),
+    detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, memberEmail: 'me@example.test' }),
+    routes: { issuePreview: () => J({ ok: true, previewLink: link }), sendPreview: () => J({ ok: true, sent: true, sentTo: 'me@example.test' }) } });
+  assert.match(text(find(draft.root, '[data-state="preview-hint"]')), /e-mail it to yourself \(me@example\.test\)\. Nothing is ordered and no recipient is e-mailed\. When it looks right, click Activate\./);
+  click(buttonsWithText(draft.root, /^Open preview/)[0]); await flush();
+  assert.deepEqual(posts(draft, 'issuePreview').map((c) => c.body), [{ action: 'issuePreview', portalId: 'PT-9' }]);
+  assert.equal(win.location.href, `https://app.example.com${link}`);
+  assert.equal(win.opener, null);
+  click(buttonsWithText(draft.root, /^Send me a preview$/)[0]); await flush();
+  assert.deepEqual(posts(draft, 'sendPreview').map((c) => c.body), [{ action: 'sendPreview', portalId: 'PT-9' }]);
+  assert.match(text(find(draft.root, '[data-state="message"]')), /sent to me@example\.test/);
+  for (const status of ['ACTIVE', 'PAUSED']) {
+    const b = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status } }) });
+    assert.equal(buttonsWithText(b.root, /^Open preview/).length, 1, status);
+    assert.equal(find(b.root, '[data-state="preview-hint"]'), null, 'the hint is for a draft only');
+  }
+  const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
+  assert.equal(buttonsWithText(closed.root, /preview/i).length, 0);
 });

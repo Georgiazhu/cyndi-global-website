@@ -4,7 +4,7 @@
  *   GET  /api/portal/portals/?portalId=&offset=&limit=&q=  -> the same plus { portal, invites[], invitesTotal, summary, stockCheck }
  *   GET  /api/portal/portals/?portalId=&export=csv      -> the recipients as a CSV file (no street, phone or postal code)
  *   POST /api/portal/portals/ { action: createPortal | updatePortal | importInvites (dryRun) | sendInvites | resendInvite | remindInvites |
- *                               revokeInvite | replaceInviteEmail | closeCampaign | clearTestData | getInviteTokens | approveOrder | rejectOrder }
+ *                               revokeInvite | replaceInviteEmail | closeCampaign | issuePreview | sendPreview | getInviteTokens | approveOrder | rejectOrder }
  * What the client sees in the table: Not sent, Waiting for recipient, and (after they ordered) the words Action needed, Pending Cyndi, Shipped, Delivered, Closed.
  * There is deliberately no button that cancels or reopens an order after it was submitted: only Cyndi can cancel. The client can reject a request
  * that is still waiting for approval (Action needed) and can close a campaign.
@@ -31,7 +31,7 @@
     title: 'Personal links', newCampaign: 'New personal links campaign', refresh: 'Refresh', loading: 'Loading\u2026', back: 'Back to campaigns',
     none: 'No personal links campaigns yet.', noRight: 'Your role cannot manage personal links.', loadFail: 'Personal links could not be loaded right now.',
     sub: 'One unique link per person. Each person chooses their items and address.',
-    status: { DRAFT: 'Draft', TEST: 'Test', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
+    status: { DRAFT: 'Draft', ACTIVE: 'Live', PAUSED: 'Paused', CLOSED: 'Closed' },
     words: ['Not sent', 'Waiting for recipient', 'Action needed', 'Pending Cyndi', 'Shipped', 'Delivered', 'Closed'],
     deadline: 'Deadline', noDeadline: 'No deadline', until: function (d) { return 'until the end of ' + d + ' (UTC)'; },
   };
@@ -190,11 +190,19 @@
     root.appendChild(f.ctl.el);
   }
   // ---------- campaign page ----------
-  function stateButtons(p) {
+  // Preview buttons and the draft hint (campaign-preview.js). The server decides who may use them.
+  function previewControls(p) {
+    if (!window.CyndiCampaignPreview) return { buttons: [], hint: null };
+    return window.CyndiCampaignPreview.create({
+      doc: doc, h: h, portal: p, memberEmail: (state.data && state.data.memberEmail) || '', post: post, errText: errText, say: say,
+      busy: function () { return !!state.busy; }, setBusy: function (k) { state.busy = k; }, render: render,
+    });
+  }
+  function stateButtons(p, pv) {
     var out = [];
     var go = function (label, to, cls) { out.push(btn(label, (cls || 'gray') + ' small', function () { changeStatus(to); }, state.busy ? { disabled: true } : null)); };
-    if (p.status === 'DRAFT') { go('Start test', 'TEST', 'line'); go('Activate', 'ACTIVE', ''); }
-    if (p.status === 'TEST') { out.push(btn('Clear test data', 'line small', clearTest)); go('Activate', 'ACTIVE', ''); }
+    if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
+    (pv ? pv.buttons : []).forEach(function (b) { out.push(b); });
     if (p.status === 'ACTIVE') go('Pause', 'PAUSED', '');
     if (p.status === 'PAUSED') go('Resume', 'ACTIVE', '');
     if (p.status !== 'CLOSED') {
@@ -310,9 +318,8 @@
   // Why a send button is off (empty = it is on). The server decides everything; this only explains.
   function sendReason(p, count, kind) {
     if (p.status === 'CLOSED') return 'The campaign is closed.';
-    if (p.status !== 'ACTIVE' && p.status !== 'TEST') return 'Start the test or activate the campaign first.';
+    if (p.status !== 'ACTIVE') return 'Activate the campaign first.';
     if (state.data && state.data.mailConfigured === false) return 'The mail service is not configured yet. Copy the links instead.';
-    if (kind === 'remind' && p.status === 'TEST') return 'Reminders are not sent in test mode.';
     if (!count) return kind === 'remind' ? 'Nobody is due a reminder yet.' : 'Everyone has been invited.';
     return '';
   }
@@ -378,7 +385,7 @@
           : h('span', { text: [i.order.carrier, i.order.trackingNo].filter(Boolean).join(' ') })) : null]) : null;
       var orderCell = i.redeemed || i.word === 'Closed' && i.order ? h('div', null, [chip(i.word), order ? h('div', null, order) : null]) : h('span', { class: 'pl-sub', text: '\u2014' });
       var main = h('tr', { 'data-person': i.id }, [
-        h('td', null, [h('b', { text: i.name }), i.isTest ? h('span', { class: 'badge test', text: ' test' }) : null]), h('td', { class: 'pl-emailcell' }, h('span', { class: 'pl-email', title: i.email || '', text: i.email })), h('td', null, inviteCell(i)), h('td', { class: 'pl-status' }, orderCell), h('td', null, rowActions(p, i)),
+        h('td', null, h('b', { text: i.name })), h('td', { class: 'pl-emailcell' }, h('span', { class: 'pl-email', title: i.email || '', text: i.email })), h('td', null, inviteCell(i)), h('td', { class: 'pl-status' }, orderCell), h('td', null, rowActions(p, i)),
       ]);
       if (state.replacing !== i.id) return [main];
       var input = h('input', { type: 'email', id: 'pl-replace-email', maxlength: '254', 'aria-label': 'New e-mail for ' + i.name, placeholder: 'new@address' });
@@ -422,9 +429,11 @@
     root.appendChild(crumb(T.title, p ? p.name : state.id, toList, { at: state.updatedAt, busy: state.loading, fn: function () { openCampaign(state.id, true); } }));
     if (!p) { root.appendChild(h('div', { class: 'info', 'data-state': 'loading', text: state.error || T.loading })); return; }
     var s = state.detail.summary || { people: 0, notSent: 0, waiting: 0, actionNeeded: 0, pendingCyndi: 0, shipped: 0, delivered: 0, closed: 0, ordered: 0, notOrdered: 0, canRemind: 0 };
+    var pv = previewControls(p);
     root.appendChild(h('div', { class: 'section' }, [h('h2', null, [p.name, ' ', h('span', { class: 'badge ' + String(p.status).toLowerCase() + ' pill ' + sc(T.status[p.status] || p.status), text: T.status[p.status] || p.status })]), h('div', { class: 'body' }, [
       h('div', { class: 'pl-sub', text: [p.endsOn ? T.deadline + ': ' + T.until(p.endsOn) + (p.ended ? ' (ended)' : '') : T.noDeadline, p.maxUnitsPerPerson ? 'Most ' + p.maxUnitsPerPerson + ' items per person' : '', p.requiresApproval ? 'You approve each order' : 'No approval step', p.signoff ? 'E-mail sign-off: ' + p.signoff : ''].filter(Boolean).join(' \u00b7 ') }),
-      h('div', { class: 'footbar' }, stateButtons(p)),
+      h('div', { class: 'footbar' }, stateButtons(p, pv)),
+      pv.hint,
       state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
       closePanel(p), notice(), counters(s),
     ])]));
@@ -447,13 +456,6 @@
         render(); return;
       }
       say('The campaign is now ' + String(T.status[to] || to).toLowerCase() + '.', false);
-      load(true).then(function () { openCampaign(state.id, true); });
-    });
-  }
-  function clearTest() {
-    state.busy = 'status'; render();
-    post({ action: 'clearTestData', portalId: state.id }).then(function (x) {
-      state.busy = ''; say(x.ok ? fmt(x.data.removedOrders) + ' test order(s) removed.' : errText(x, 'Could not clear the test data.'), !x.ok);
       load(true).then(function () { openCampaign(state.id, true); });
     });
   }
@@ -481,11 +483,10 @@
       return post(Object.assign({ action: action, portalId: p.id }, extra)).then(function (x) {
         if (!x.ok) { say(errText(x, 'Could not send.'), true); return; }
         sent += n(x.data.sent); failed += n(x.data.failed); reason = x.data.reason || reason;
-        var stop = reason === 'not_configured' || reason === 'daily_limit' || reason === 'test_mode' || !(n(x.data.remaining) > 0) || !(n(x.data.sent) + n(x.data.failed)) || round >= 200;
+        var stop = reason === 'not_configured' || reason === 'daily_limit' || !(n(x.data.remaining) > 0) || !(n(x.data.sent) + n(x.data.failed)) || round >= 200;
         if (!stop) return step(round + 1);
         if (reason === 'not_configured') say('The mail service is not configured yet. Copy the links instead.', true);
         else if (reason === 'daily_limit') say(sent + ' sent. Today\'s mail limit was reached, try again tomorrow.', true);
-        else if (reason === 'test_mode') say('Test mode: ' + sent + ' test e-mail(s) were sent to you only.', false);
         else say(sent + ' sent' + (failed ? ', ' + failed + ' failed' : '') + '.', failed > 0);
       });
     }
@@ -605,7 +606,7 @@
       if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data && x.data.portal) {
         state.detail = { portal: x.data.portal, invites: x.data.invites || [], total: n(x.data.invitesTotal), summary: x.data.summary, stockCheck: x.data.stockCheck, orderedItems: x.data.orderedItems };
-        state.data = Object.assign({}, state.data, { pending: x.data.pending || [], portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, mailConfigured: x.data.mailConfigured });
+        state.data = Object.assign({}, state.data, { pending: x.data.pending || [], portals: x.data.portals || state.data.portals, canApprove: x.data.canApprove, mailConfigured: x.data.mailConfigured, memberEmail: x.data.memberEmail || (state.data && state.data.memberEmail) || '' });
         state.error = ''; state.updatedAt = Date.now();
       } else state.error = 'This campaign could not be loaded.';
       render();

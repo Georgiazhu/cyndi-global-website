@@ -13,7 +13,7 @@
     'st-cyndi': ['pending cyndi', 'pricing pending', 'price questioned', 'in production', 'shipped', 'in transit', 'returned', 'new', 'partly received',
       'estimate', 'approved, preparing', 'preparing'],
     'st-done': ['delivered', 'completed', 'approved', 'price accepted', 'received', 'live', 'ordered', 'confirmed', 'published', 'active', 'picked'],
-    'st-idle': ['waiting for recipient', 'not ordered yet', 'draft', 'test', 'paused', 'closed', 'cancelled', 'rejected', 'expired', 'revoked', 'removed',
+    'st-idle': ['waiting for recipient', 'not ordered yet', 'draft', 'paused', 'closed', 'cancelled', 'rejected', 'expired', 'revoked', 'removed',
       'superseded', 'deactivated', 'pending'],
     'st-error': ['not delivered', 'send failed', 'out of stock', 'failed', 'error', 'exception'],
   };

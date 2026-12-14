@@ -35,7 +35,7 @@ const LIST_BODY = (over = {}) => ({ portals: [CAMP, OTHER_TYPE], products: [{ id
   countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }], pending: PENDING, canApprove: true, mailConfigured: true, invites: null, invitesTotal: 0, summary: null, portal: null, ...over });
 const DETAIL_BODY = (over = {}) => LIST_BODY({ portal: CAMP, invites: PEOPLE, invitesTotal: 5, summary: SUMMARY,
   stockCheck: [{ productId: 'p1', name: 'Hoodie', variants: 3, withStockRow: 3, inStock: 2, units: 480 }], ...over });
-async function open({ routes = {}, active = true, confirmAnswer = true, listBody, detailBody, clipboard, inventory } = {}) {
+async function open({ routes = {}, active = true, confirmAnswer = true, listBody, detailBody, clipboard, inventory, popup } = {}) {
   const calls = [], confirms = [];
   const state = { list: () => J(listBody || LIST_BODY()), detail: () => J(detailBody || DETAIL_BODY()), ...routes };
   const route = (url, method, body) => {
@@ -46,7 +46,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true, listBody
     return (state[body && body.action] || (() => J({ ok: true })))(body);
   };
   const nav = { clipboard: { writeText: async (v) => { (clipboard || []).push(v); } } };
-  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: (m) => { confirms.push(m); return confirmAnswer; }, navigator: nav, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
+  const b = boot({ page: 'portal', files: [], routes: route, globals: { confirm: (m) => { confirms.push(m); return confirmAnswer; }, navigator: nav, open: popup === undefined ? undefined : () => popup, location: { search: '', hash: '', pathname: '/portal/dashboard/', origin: 'https://app.example.com', replace() {} } } });
   const section = b.doc.createElement('section'); section.setAttribute('id', 'view-portals'); section.className = 'view' + (active ? ' active' : '');
   const root = b.doc.createElement('div'); root.setAttribute('id', 'plRoot'); section.appendChild(root);
   const head = b.doc.createElement('div'); head.setAttribute('id', 'plHead'); section.appendChild(head);
@@ -58,6 +58,7 @@ async function open({ routes = {}, active = true, confirmAnswer = true, listBody
   vm.runInContext(src('portal/dashboard/thumb-common.js'), b.sandbox, { filename: 'thumb-common.js' });
   vm.runInContext(src('portal/dashboard/campaign-form.js'), b.sandbox, { filename: 'campaign-form.js' });
   vm.runInContext(src('portal/dashboard/ordered-items.js'), b.sandbox, { filename: 'ordered-items.js' });
+  vm.runInContext(src('portal/dashboard/campaign-preview.js'), b.sandbox, { filename: 'campaign-preview.js' });
   vm.runInContext(src('portal/dashboard/status-colours.js'), b.sandbox, { filename: 'status-colours.js' });
   vm.runInContext(src('portal/dashboard/personal-links-tab.js'), b.sandbox, { filename: 'personal-links-tab.js' });
   Object.assign(b, { state, root, section, newBtn, head, pops, pushes, api: calls, confirms });
@@ -91,13 +92,12 @@ test('campaign cards: settings line, progress line, chips, newest first, closed 
     mk('PT-OLD', { status: 'CLOSED', created: '2026-12-09', pendingCount: 0, failedCount: 0 }),
     mk('PT-A', { status: 'PAUSED', created: '2026-11-01', endsOn: '', endsAt: null, maxUnitsPerPerson: null, requiresApproval: false, pendingCount: 0, failedCount: 0, inviteCount: 0, sentCount: 0, redeemedCount: 0, shippedCount: 0 }),
     mk('PT-B', { status: 'DRAFT', created: '2026-12-05', pendingCount: 0, failedCount: 0 }),
-    mk('PT-C', { status: 'TEST', created: '2026-12-02', pendingCount: 0, failedCount: 0 }),
     mk('PT-D', { created: '2026-12-03', name: EVIL }),
     OTHER_TYPE,
   ];
   const b = await open({ listBody: LIST_BODY({ portals }) });
   const cards = b.root.querySelectorAll('.pl-card');
-  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-B', 'PT-D', 'PT-C', 'PT-A', 'PT-OLD']);
+  assert.deepEqual(cards.map((c) => c.getAttribute('data-campaign')), ['PT-B', 'PT-D', 'PT-A', 'PT-OLD']);
   const by = (id) => cards.find((c) => c.getAttribute('data-campaign') === id);
   const live = text(by('PT-D'));
   assert.match(live, /Live/);
@@ -108,14 +108,15 @@ test('campaign cards: settings line, progress line, chips, newest first, closed 
   assert.ok(live.includes(EVIL));
   assert.match(text(by('PT-A')), /Paused.*No end date \u00b7 Approval off/);
   assert.ok(!/waiting|not delivered/.test(text(by('PT-A'))), 'no chips without counts');
-  assert.match(text(by('PT-B')), /Draft/); assert.match(text(by('PT-C')), /Test/);
+  assert.match(text(by('PT-B')), /Draft/);
+  assert.ok(!/Test/.test(text(b.root)), 'there is no Test status any more');
   assert.match(text(by('PT-OLD')), /Closed/);
   assert.ok(by('PT-OLD').className.includes('pl-closed'));
   assert.ok(!by('PT-D').className.includes('pl-closed'));
   for (const c of cards) assert.deepEqual(buttonsWithText(c, /./).map((x) => x.textContent), ['Open']);
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
-  click(buttonsWithText(by('PT-C'), /^Open$/)[0]); await flush();
-  assert.ok(b.api.some((c) => c.url.includes('portalId=PT-C')));
+  click(buttonsWithText(by('PT-B'), /^Open$/)[0]); await flush();
+  assert.ok(b.api.some((c) => c.url.includes('portalId=PT-B')));
 });
 test('not read until the Requisitions tab opens', async () => {
   const b = await open({ active: false });
@@ -241,7 +242,7 @@ test('toolbar: disabled with a short reason when nothing is due, the mail servic
   assert.equal(find(b.root, '[data-state="send-reason"]'), null);
   const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }) });
   assert.ok(find(draft.root, '.pl-send').disabled && find(draft.root, '.pl-remind').disabled);
-  assert.match(text(find(draft.root, '[data-state="send-reason"]')), /Start the test or activate the campaign first/);
+  assert.match(text(find(draft.root, '[data-state="send-reason"]')), /Activate the campaign first/);
   const nomail = await openCampaign({ detailBody: DETAIL_BODY({ mailConfigured: false }) });
   assert.ok(find(nomail.root, '.pl-send').disabled);
   assert.match(text(find(nomail.root, '[data-state="send-reason"]')), /mail service is not configured/);
@@ -368,7 +369,8 @@ test('close: the release option is ticked by default and posted; unticked posts 
 test('state buttons follow the status; an activation refusal lists the missing stock', async () => {
   const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }), routes: {
     updatePortal: () => J({ error: 'None of the chosen variants has a stock record yet. Ask Cyndi to add stock for at least one of them first.', code: 'NO_STOCK_ROWS', details: [{ name: EVIL, colorName: 'Black', size: 'S' }] }, 409) } });
-  assert.deepEqual(['Start test', 'Activate', 'Edit', 'Close campaign'].map((t) => buttonsWithText(draft.root, new RegExp(`^${t}$`)).length), [1, 1, 1, 1]);
+  assert.deepEqual(['Activate', 'Open preview', 'Send me a preview', 'Edit', 'Close campaign'].map((t) => buttonsWithText(draft.root, new RegExp(`^${t}`)).length), [1, 1, 1, 1, 1]);
+  assert.equal(buttonsWithText(draft.root, /Start test|Clear test data/).length, 0, 'no test buttons any more');
   click(buttonsWithText(draft.root, /^Activate$/)[0]); await flush();
   assert.deepEqual(posts(draft, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-1', status: 'ACTIVE' });
   const err = find(draft.root, '[role="alert"]');
@@ -379,9 +381,50 @@ test('state buttons follow the status; an activation refusal lists the missing s
   assert.equal(buttonsWithText(live.root, /^Pause$/).length, 1);
   const paused = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'PAUSED' } }) });
   assert.equal(buttonsWithText(paused.root, /^Resume$/).length, 1);
-  const test = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'TEST' } }) });
-  assert.equal(buttonsWithText(test.root, /Clear test data/).length, 1);
-  assert.ok(buttonsWithText(test.root, /Send reminders/)[0].disabled, 'no reminders in a test');
+  assert.equal(buttonsWithText(live.root, /Start test|Clear test data/).length, 0);
+});
+const hintOf = (b) => find(b.root, '[data-state="preview-hint"]');
+test('preview: a draft shows both buttons and the hint with the signed-in address; live and paused show the buttons only; closed nothing', async () => {
+  const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, memberEmail: 'me@example.test' }) });
+  assert.equal(text(find(draft.root, '.cp-hint-title')), 'Check it before you go live');
+  assert.equal(text(hintOf(draft)), 'Check it before you go live' + 'Open the preview, or e-mail it to yourself (me@example.test). Nothing is ordered and no recipient is e-mailed. When it looks right, click Activate.');
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 3), ['Activate', 'Open preview \u2197', 'Send me a preview']);
+  for (const status of ['ACTIVE', 'PAUSED']) {
+    const b = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status } }) });
+    assert.equal(buttonsWithText(b.root, /^Open preview/).length, 1, status);
+    assert.equal(buttonsWithText(b.root, /^Send me a preview$/).length, 1, status);
+    assert.equal(hintOf(b), null, 'the hint is for a draft only');
+  }
+  const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
+  assert.equal(buttonsWithText(closed.root, /preview/i).length, 0);
+  assert.equal(hintOf(closed), null);
+});
+test('preview: Open preview asks the server for a link and opens it in a new tab; the page never builds a token itself', async () => {
+  const win = { location: { href: '' }, opener: {}, closed: false, close() { this.closed = true; } };
+  const link = `/redeem/?preview=${'a1'.repeat(32)}`;
+  const b = await openCampaign({ popup: win, detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }), routes: { issuePreview: () => J({ ok: true, previewLink: link, expiresAt: '2099-01-01T00:00:00.000Z' }) } });
+  click(buttonsWithText(b.root, /^Open preview/)[0]); await flush();
+  assert.deepEqual(posts(b, 'issuePreview').map((c) => c.body), [{ action: 'issuePreview', portalId: 'PT-1' }]);
+  assert.equal(win.location.href, `https://app.example.com${link}`);
+  assert.equal(win.opener, null, 'the new tab gets no handle back to the Portal');
+  const bad = await openCampaign({ popup: win, detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }), routes: { issuePreview: () => J({ ok: true, previewLink: 'https://evil.example/x' }) } });
+  win.location.href = '';
+  click(buttonsWithText(bad.root, /^Open preview/)[0]); await flush();
+  assert.equal(win.location.href, '', 'a link that is not the preview page of this site is never opened');
+  assert.ok(win.closed);
+  const blocked = await openCampaign({ popup: null, detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }) });
+  click(buttonsWithText(blocked.root, /^Open preview/)[0]); await flush();
+  assert.equal(posts(blocked, 'issuePreview').length, 0, 'no token is made when the browser blocked the tab');
+  assert.match(text(find(blocked.root, '[data-state="message"]')), /blocked the new tab/);
+});
+test('preview: Send me a preview posts only the campaign id and shows the answer; a refusal shows the server text', async () => {
+  const ok = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, memberEmail: 'me@example.test' }), routes: { sendPreview: () => J({ ok: true, sent: true, sentTo: 'me@example.test' }) } });
+  click(buttonsWithText(ok.root, /^Send me a preview$/)[0]); await flush();
+  assert.deepEqual(posts(ok, 'sendPreview').map((c) => c.body), [{ action: 'sendPreview', portalId: 'PT-1' }], 'no address is sent');
+  assert.match(text(find(ok.root, '[data-state="message"]')), /preview e-mail was sent to me@example\.test/);
+  const limited = await openCampaign({ routes: { sendPreview: () => J({ error: 'You can send 5 preview e-mails per campaign per hour. Try again in 42 minutes.', code: 'PREVIEW_MAIL_LIMIT' }, 429) } });
+  click(buttonsWithText(limited.root, /^Send me a preview$/)[0]); await flush();
+  assert.match(text(find(limited.root, '[role="alert"]')), /5 preview e-mails per campaign per hour/);
 });
 test('paging: Next and Previous ask the server for the next page; search asks with q', async () => {
   const b = await openCampaign({ detailBody: DETAIL_BODY({ invitesTotal: 120 }) });

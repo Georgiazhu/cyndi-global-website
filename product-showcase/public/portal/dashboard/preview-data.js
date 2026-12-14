@@ -198,7 +198,7 @@
         var qp = q.get('portalId');
         var out = { portals: [oldCamp, camp, oldOpen, openCamp], products: [{ id: 'hoodie', sku: 'CW-HOOD-01', name: 'Heavyweight Hoodie', image: '', category: 'Apparel' }], countries: [{ code: 'US', name: 'United States' }, { code: 'GB', name: 'United Kingdom' }],
           pending: has('redemption.approve') ? [{ orderNo: 'RDM-00021', portalId: camp.id, name: 'Ann Sample', created: '2026-11-22', expiresAt: '2026-12-06T10:00:00Z', shipping: { city: 'Springfield', countryCode: 'US', address1: '1 Sample Street' }, items: [{ name: 'Heavyweight Hoodie', color: 'Black', size: 'M', qty: 2 }] }] : [],
-          canApprove: has('redemption.approve'), mailConfigured: true, captchaConfigured: false, invites: null, invitesTotal: 0, summary: null, portal: null };
+          canApprove: has('redemption.approve'), mailConfigured: true, memberEmail: 'preview@example.test', captchaConfigured: false, invites: null, invitesTotal: 0, summary: null, portal: null };
         var orderedSample = { approvalRequired: true, totals: { waiting: 1, approved: 3, shipped: 2, total: 6 }, products: [{ productId: 'hoodie', name: 'Heavyweight Hoodie', sku: 'CW-HOOD-01', image: '', totals: { waiting: 1, approved: 3, shipped: 2, total: 6 }, rows: [{ colorName: 'Black', colorHex: '#000000', size: 'M', waiting: 1, approved: 2, shipped: 2, total: 5 }, { colorName: 'Black', colorHex: '#000000', size: 'L', waiting: 0, approved: 1, shipped: 0, total: 1 }] }] };
         if (qp === openCamp.id) { out.portal = openCamp; out.counters = openCounters; out.orderedItems = orderedSample; return ok(out); }
         if (qp) { out.portal = camp; var fl = q.get('filter') || ''; var shown = people.filter(function (x) { return !fl || (fl === 'notsent' && x.word === 'Not sent') || (fl === 'notordered' && (x.word === 'Not sent' || x.word === 'Waiting for recipient')) || (fl === 'needs' && x.word === 'Action needed') || (fl === 'ordered' && x.redeemed); }); out.invites = shown; out.invitesTotal = shown.length; out.orderedItems = orderedSample; out.summary = { people: 4, notSent: 1, waiting: 1, actionNeeded: 1, pendingCyndi: 0, shipped: 1, delivered: 0, closed: 0, ordered: 2, notOrdered: 2, canRemind: 0 };
@@ -216,6 +216,8 @@
       }
       if (method === 'POST' && body && body.action === 'createPortal') return ok({ ok: true, portalId: openCamp.id, type: 'OPEN_PORTAL', status: 'DRAFT' });
       if (method === 'POST' && body && body.action === 'importInvites') return ok({ ok: true, dryRun: !!body.dryRun, total: (body.invites || []).length, ready: (body.invites || []).length, invalid: 0, duplicates: 0, skipped: 0, problems: [], added: body.dryRun ? 0 : (body.invites || []).length });
+      if (method === 'POST' && body && body.action === 'issuePreview') return ok({ ok: true, previewLink: '/redeem/?preview=' + new Array(65).join('a'), expiresAt: '2027-01-01T00:00:00.000Z' });
+      if (method === 'POST' && body && body.action === 'sendPreview') return ok({ ok: true, sent: true, sentTo: 'preview@example.test' });
       if (method === 'POST') return ok({ ok: true, sent: 0, failed: 0, remaining: 0, rejected: 0, status: 'ACTIVE', portalId: camp.id });
       return { status: 404, data: {} };
     }
