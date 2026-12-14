@@ -22,6 +22,12 @@ While the campaign is a Draft, a box says "Check it before you go live".
 
 Only members who may manage campaigns (permission redemption.manage) see and can use these buttons. The server checks this on every call. **Open preview** can be used at most 20 times per campaign per hour.
 
+## E-mail preview in the Personal links form
+
+On step 1 (Basics) of a new or edited Personal links campaign, the right column shows an **E-mail preview** card. Click **✉ Preview e-mail** under the message and sign-off fields to see the invitation as recipients will get it: To, Subject and the e-mail itself. Click it again to show the current values. It never refreshes by itself, and the button label does not change.
+
+The server builds the e-mail with the same code that sends it. The greeting is the first name of the first recipient who is not revoked (when you edit a campaign that has recipients), otherwise "Alex Sample". The button in the e-mail does nothing in the preview. Nothing is saved or sent, and no preview link is made. The text limits are the same as when you save. You can preview 30 times per hour. Step 2 and the Review step show the Summary. The Public link form has no e-mail preview.
+
 ## What a preview does and does not do
 
 You can go through every step of the recipient page: choose items, enter a delivery address, review and submit. The same checks run as for a real request, so you see the same messages: required address fields, unavailable items, the limit per person, the limit of orders and units of the whole campaign, and an address that already has a request. A preview of a full campaign says so, like a recipient would be told.

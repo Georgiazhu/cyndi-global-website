@@ -33,6 +33,7 @@
       maxUnits: s(v.maxUnits), cap: s(v.cap), approval: !!v.approval, items: Object.assign({}, v.items || {}), countries: (v.countries || []).slice(),
     };
     var st = { step: 0, busy: false, error: '', stock: null, showCountries: false };
+    var mail = { state: 'empty', data: null, error: '' }; // the e-mail preview card (Personal links, Basics): empty | loading | ok
     var marked = {};    // field key -> true once the field was left (or Next was pressed): from then on it re-checks on every input
     var serverErr = {}; // field key -> message the server gave for that field
     var cards = {}; // product id -> { sync, paintStock }
@@ -267,6 +268,65 @@
       ]);
     }
 
+    // ---------- e-mail preview (Personal links, step 1): the server renders the real invitation from the values typed so far ----------
+    function previewControl() {
+      els.mailBtn = btn('\u2709 Preview e-mail', 'line small cf-mailbtn ' + px + '-mailbtn', runMailPreview);
+      els.mailBox = h('div', { class: 'cf-mailctl full' }, [els.mailBtn, h('small', { class: 'cf-help cf-mailhelp', text: 'Shows on the right. Nothing is sent.' })]);
+      els.mailErr = null;
+      paintMailBtn();
+      return els.mailBox;
+    }
+    // The error sits under the button and exists only while there is one (red, like the field errors).
+    function paintMailBtn() {
+      if (els.mailBtn) { els.mailBtn.disabled = mail.state === 'loading'; els.mailBtn.setAttribute('aria-busy', mail.state === 'loading' ? 'true' : 'false'); els.mailBtn.classList.toggle('busy', mail.state === 'loading'); }
+      if (!els.mailBox) return;
+      if (mail.error) {
+        if (!els.mailErr) { els.mailErr = h('small', { class: 'field-err cf-mailerr', role: 'alert', 'data-state': 'mail-error' }); els.mailBox.appendChild(els.mailErr); }
+        els.mailErr.textContent = mail.error;
+      } else if (els.mailErr) { if (els.mailErr.parentNode) els.mailErr.parentNode.removeChild(els.mailErr); els.mailErr = null; }
+    }
+    var MAIL_FIELD = { name: 'name', customTitle: 'title' };
+    function runMailPreview() {
+      if (mail.state === 'loading' || st.busy) return;
+      if (!checkStep(0)) return; // same length limits and messages as saving
+      var b = body();
+      mail.state = 'loading'; mail.error = ''; paintMailBtn(); buildSide();
+      var req = { action: 'previewInviteEmail', name: b.name, customTitle: b.customTitle, inviteNote: b.inviteNote, signoff: b.signoff, endsAt: b.endsAt };
+      if (cfg.portalId) req.portalId = cfg.portalId;
+      var done = function (x) {
+        if (x && x.ok && x.data && typeof x.data.html === 'string') { mail.state = 'ok'; mail.data = x.data; mail.error = ''; }
+        else {
+          mail.state = mail.data ? 'ok' : 'empty';
+          var d = x && x.data;
+          if (d && d.code === 'TOO_LONG' && MAIL_FIELD[d.field]) { serverErr[MAIL_FIELD[d.field]] = d.error; marked[MAIL_FIELD[d.field]] = true; paintFields(); mail.error = ''; }
+          else mail.error = (x && (x.message || (d && d.error))) || 'Could not show the preview. Try again.';
+        }
+        paintMailBtn(); buildSide();
+      };
+      var p;
+      try { p = Promise.resolve(cfg.previewEmail(req)); } catch (e) { p = Promise.resolve(null); }
+      p.then(done, function () { done(null); });
+    }
+    function buildMailCard() {
+      clear(summaryHost);
+      els.sum = null;
+      summaryHost.setAttribute('aria-label', 'E-mail preview');
+      summaryHost.appendChild(h('div', { class: 'cf-sumhead' }, [h('h2', { class: 'cf-sumtitle', text: 'E-mail preview' })]));
+      if (mail.state === 'loading' && !mail.data) {
+        summaryHost.appendChild(h('p', { class: 'cf-sumnote cf-mailempty', role: 'status', text: 'Loading the preview\u2026' }));
+        return;
+      }
+      if (!mail.data) {
+        summaryHost.appendChild(h('p', { class: 'cf-sumnote cf-mailempty', 'data-state': 'mail-empty', text: 'Click "Preview e-mail" to see what recipients will get.' }));
+        return;
+      }
+      var d = mail.data;
+      summaryHost.appendChild(h('div', { class: 'cf-mailhead' }, [
+        h('div', { class: 'cf-mailrow', 'data-mail': 'to' }, [h('b', { text: 'To: ' }), h('span', { text: String(d.toName || '') })]),
+        h('div', { class: 'cf-mailrow', 'data-mail': 'subject' }, [h('b', { text: 'Subject: ' }), h('span', { text: String(d.subject || '') })]),
+      ]));
+      summaryHost.appendChild(h('iframe', { class: 'cf-mailframe', sandbox: '', title: 'E-mail preview', srcdoc: d.html }));
+    }
     // ---------- step 1: Basics ----------
     function stepBasics() {
       var note = h('textarea', { id: id('note'), 'data-k': 'note', maxlength: '300', value: f.note });
@@ -281,6 +341,7 @@
         field('signoff', 'E-mail sign-off (optional)', textInput('signoff', 80), { counter: true, help: SIGNOFF_HELP }),
         field('note', 'Message in the e-mails (optional)', note, { counter: true, full: true, help: 'Plain text, no links.' }),
       ];
+      if (!pub && typeof cfg.previewEmail === 'function') kids.push(previewControl());
       if (!pub) kids.push(check('approval', 'Approval step', 'On: every order waits for your approval before it goes to Cyndi. Off: orders go straight to Cyndi.'));
       return [card('Basics', 'Name your campaign and what people see.', h('div', { class: 'cfg-grid' }, kids))];
     }
@@ -502,10 +563,18 @@
     var foot = h('div', { class: 'cf-foot' });
     var summaryHost = h('aside', { class: 'section cf-summary', 'aria-label': 'Summary' });
     el.appendChild(stepHost);
-    el.appendChild(h('div', { class: 'cf-layout' }, [h('div', { class: 'cf-main' }, [cardsHost, errBox, foot]), summaryHost]));
+    var layout = h('div', { class: 'cf-layout' }, [h('div', { class: 'cf-main' }, [cardsHost, errBox, foot]), summaryHost]);
+    el.appendChild(layout);
     els.err = errBox;
 
+    // Right column: the e-mail preview on Basics of Personal links, the Summary everywhere else.
+    function buildSide() {
+      var mailSide = !pub && st.step === 0 && typeof cfg.previewEmail === 'function';
+      layout.className = 'cf-layout' + (mailSide ? ' cf-layout-mail' : '');
+      if (mailSide) buildMailCard(); else buildSummary();
+    }
     function buildSummary() {
+      summaryHost.setAttribute('aria-label', 'Summary');
       clear(summaryHost);
       els.sum = {};
       var status = cfg.statusWord || 'Draft';
@@ -548,6 +617,7 @@
       clear(cardsHost);
       els.counters = {}; els.inputs = {}; els.fields = {};
       (st.step === 0 ? stepBasics() : st.step === 1 ? stepProducts() : stepReview()).forEach(function (c) { cardsHost.appendChild(c); });
+      buildSide();
       buildFoot();
       paintFields();
       refresh();
@@ -568,7 +638,6 @@
       if (typeof cfg.onCancel === 'function') cfg.onCancel();
     }
 
-    buildSummary();
     drawStep(false);
     if (typeof cfg.loadStock === 'function') {
       try { Promise.resolve(cfg.loadStock()).then(function (rows) { if (rows) setStock(rows); }, function () {}); } catch { /* the stock numbers are optional */ }

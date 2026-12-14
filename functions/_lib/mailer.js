@@ -159,11 +159,17 @@ const longDate = (iso) => {
   const d = iso ? new Date(iso) : null;
   return d && !Number.isNaN(d.getTime()) ? d.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' }) : '';
 };
-export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle, options = {}) {
+/**
+ * The invitation as data: { subject, text, html, kind }. Pure (no I/O). Sending and the in-form preview both use it, so the preview
+ * shows exactly what a recipient gets. options.inertLink (preview only) puts '#' behind the button and hides the copy-the-URL line.
+ */
+export function renderRedemptionInviteEmail(recipientName, link, portalTitle, options = {}) {
   const title = portalTitle || 'Your Cyndi Global gift portal';
   const o = {
     title, preview: !!options.preview, publicLink: !!options.publicLink, reminder: !!options.reminder, clientName: String(options.clientName || '').trim(),
   };
+  const inert = !!options.inertLink;
+  const href = inert ? '#' : link;
   const intro = o.publicLink ? INVITE_TEXT.publicIntro(o) : INVITE_TEXT.intro(o);
   const buttonText = o.preview ? INVITE_TEXT.previewButton : INVITE_TEXT.button;
   const until = longDate(options.endsAt);
@@ -177,7 +183,7 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
     '',
     ...(o.reminder ? [INVITE_TEXT.reminderLine, ''] : []),
     intro,
-    link,
+    ...(inert ? [] : [link]),
     ...(until ? ['', INVITE_TEXT.deadline(until)] : []),
     ...(note ? ['', INVITE_TEXT.noteHead(o.clientName), note] : []),
     ...(signoff ? ['', signoff] : []),
@@ -192,8 +198,8 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
       <p>Hi ${escapeHtml(recipientName || 'there')},</p>
       ${o.reminder ? `<p><b>${escapeHtml(INVITE_TEXT.reminderLine)}</b></p>` : ''}
       <p>${escapeHtml(intro)}</p>
-      <p style="margin:22px 0"><a href="${escapeHtml(link)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(buttonText)}</a></p>
-      <p style="font-size:12px;color:#8C7B66">Or copy this URL: ${escapeHtml(link)}</p>
+      <p style="margin:22px 0"><a href="${escapeHtml(href)}" style="background:#e07a3a;color:#fff;padding:11px 20px;border-radius:8px;text-decoration:none;display:inline-block">${escapeHtml(buttonText)}</a></p>
+      ${inert ? '' : `<p style="font-size:12px;color:#8C7B66">Or copy this URL: ${escapeHtml(link)}</p>`}
       ${until ? `<p>${escapeHtml(INVITE_TEXT.deadline(until))}</p>` : ''}
       ${note ? `<p style="margin-bottom:0">${escapeHtml(INVITE_TEXT.noteHead(o.clientName))}</p><div style="${NOTE_QUOTE_STYLE}">${escapeHtml(note)}</div>` : ''}
       ${signoff ? `<p><b>${escapeHtml(signoff)}</b></p>` : ''}
@@ -203,9 +209,11 @@ export async function sendRedemptionInviteEmail(env, to, recipientName, link, po
       <p style="font-size:12px;color:#8C7B66">${escapeHtml(INVITE_TEXT.privacy)}${privacyEmail ? ` ${escapeHtml(INVITE_TEXT.privacyContact(privacyEmail))}` : ''}</p>`}
       <p style="color:#8C7B66;font-size:12px">Sent via Cyndi Global</p>
     </div>`;
-  return mailSend(env, {
-    to, subject, text, html, kind: o.preview ? 'redeem.preview' : (o.reminder ? 'redeem.remind' : 'redeem.invite'), idempotencyKey: options.idempotencyKey,
-  }, options.fetchImpl || fetch);
+  return { subject, text, html, kind: o.preview ? 'redeem.preview' : (o.reminder ? 'redeem.remind' : 'redeem.invite') };
+}
+export async function sendRedemptionInviteEmail(env, to, recipientName, link, portalTitle, options = {}) {
+  const { subject, text, html, kind } = renderRedemptionInviteEmail(recipientName, link, portalTitle, options);
+  return mailSend(env, { to, subject, text, html, kind, idempotencyKey: options.idempotencyKey }, options.fetchImpl || fetch);
 }
 function escapeHtml(s) {
   return String(s == null ? '' : s).replace(/[&<>"']/g, (c) => (

@@ -587,3 +587,105 @@ test('mail: when the provider refuses the e-mail (502) the preview link is delet
     assert.equal((await w.as(1, { action: 'sendPreview', portalId: w.personal.portalId })).status, 429, 'the five delivered mails use the allowance');
   } finally { w.restore(); }
 });
+// ---------------- the e-mail preview inside the Personal links form (previewInviteEmail) ----------------
+const FIELDS = { name: 'Autumn gifts', customTitle: 'Pick a gift', inviteNote: 'Thank you for your work.', signoff: 'The Team', endsAt: '2099-03-31' };
+test('form preview: no session is 401, a member without redemption.manage is 403, another company\'s campaign is 404; nothing is created', async () => {
+  const w = await world();
+  try {
+    const before = w.snapshot();
+    assert.equal((await w.as(null, { action: 'previewInviteEmail', ...FIELDS })).status, 401);
+    for (const who of [4, 5, 6]) {
+      const r = await w.as(who, { action: 'previewInviteEmail', ...FIELDS });
+      assert.equal(r.status, 403, `role of member ${who}`);
+      assert.equal((await r.json()).code, 'NO_CAPABILITY');
+    }
+    assert.equal((await w.as(2, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).status, 404, 'client B cannot reach client A');
+    assert.equal((await w.as(1, { action: 'previewInviteEmail', portalId: w.theirs.portalId, ...FIELDS })).status, 404, 'client A cannot reach client B');
+    assert.equal((await w.as(1, { action: 'previewInviteEmail', portalId: 'PT-nope', ...FIELDS })).status, 404);
+    assert.equal((await w.as(2, { action: 'previewInviteEmail', portalId: w.personal.portalId, clientId: 7, ...FIELDS })).status, 404, 'a client id in the body is ignored');
+    assert.equal(w.snapshot(), before, 'refusals wrote nothing');
+  } finally { w.restore(); }
+});
+test('form preview: renders the invitation, greets the first recipient who is not revoked (or Alex Sample), makes no mail, outbox row, token or other row', async () => {
+  const w = await world();
+  try {
+    const before = w.snapshot();
+    const fresh = await (await w.as(1, { action: 'previewInviteEmail', ...FIELDS })).json();
+    assert.equal(fresh.toName, 'Alex Sample');
+    assert.equal(fresh.subject, 'Your personal gift link \u2014 Pick a gift');
+    assert.match(fresh.html, /Hi Alex Sample,/);
+    assert.match(fresh.html, /Thank you for your work\./);
+    assert.match(fresh.html, /<b>The Team<\/b>/);
+    assert.match(fresh.html, /31 March 2099/);
+    assert.ok(fresh.html.includes('href="#"') && !/https?:\/\//.test(fresh.html), 'the button is inert and no link is shown');
+    assert.ok(!/redeem|preview=/.test(fresh.html + fresh.text), 'no token or link of any kind');
+    assert.ok(!fresh.html.includes('[Preview]') && !fresh.html.includes('Preview only'), 'it is the recipient\'s e-mail, not the member\'s preview mail');
+    const editing = await (await w.as(1, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).json();
+    assert.equal(editing.toName, 'Rita', 'the first recipient\'s first name');
+    w.sqlite.prepare("UPDATE redemption_invites SET revoked_at = '2026-01-02' WHERE recipient_name = 'Rita Revoked'").run();
+    assert.equal((await (await w.as(1, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).json()).toName, 'Jane', 'a revoked recipient is skipped');
+    assert.equal(w.mails.length, 0, 'nothing was sent');
+    assert.equal(await count(w.db, 'email_outbox'), 0);
+    assert.equal(await count(w.db, 'redemption_previews'), 0, 'no preview token');
+    const after = JSON.parse(w.snapshot());
+    const was = JSON.parse(before);
+    const idx = ['orders', 'redemption_claims', 'redemption_invites', 'order_stock_lines', 'inventory', 'inventory_movements', 'email_outbox', 'audit_log', 'redemption_email_checks', 'redemption_previews', 'redemption_portals'];
+    idx.forEach((t, i) => { if (t !== 'redemption_invites') assert.deepEqual(after[i], was[i], `${t} untouched`); });
+    assert.equal(after[idx.length].length - was[idx.length].length, 1, 'only the rate-limit counter is written');
+  } finally { w.restore(); }
+});
+test('form preview: message and sign-off are escaped; the server limits are the real ones', async () => {
+  const w = await world();
+  try {
+    const ok = await (await w.as(1, { action: 'previewInviteEmail', name: 'N', customTitle: '<script>alert(1)</script>', inviteNote: '<script>alert(1)</script>', signoff: '<img src=x onerror=alert(1)>', endsAt: null })).json();
+    for (const bad of ['<script>', '<img', 'onerror=alert(1)>']) assert.ok(!ok.html.includes(bad), `${bad} is escaped in the HTML`);
+    assert.ok(ok.html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+    assert.ok(ok.html.includes('&lt;img src=x onerror=alert(1)&gt;'));
+    assert.ok(!ok.subject.includes('\n'));
+    const tooLong = async (over) => w.as(1, { action: 'previewInviteEmail', name: 'N', ...over });
+    let r1 = await tooLong({ name: 'n'.repeat(121) }); assert.equal(r1.status, 400); const j1 = await r1.json(); assert.equal(j1.code, 'TOO_LONG'); assert.equal(j1.field, 'name'); assert.match(j1.error, /at most 120 characters \(you entered 121\)/);
+    r1 = await tooLong({ customTitle: 't'.repeat(201) }); assert.equal((await r1.json()).field, 'customTitle');
+    assert.equal((await tooLong({ inviteNote: 'n'.repeat(301) })).status, 400);
+    assert.equal((await tooLong({ signoff: 's'.repeat(81) })).status, 400);
+    assert.equal((await tooLong({ signoff: 'see www.example.test' })).status, 400);
+    assert.equal((await tooLong({ endsAt: 'tomorrow' })).status, 400);
+    assert.equal(w.mails.length, 0);
+  } finally { w.restore(); }
+});
+test('form preview: the HTML and text are the same render as a real send of the same values', async () => {
+  const w = await world();
+  try {
+    const { sendRedemptionInviteEmail, renderRedemptionInviteEmail } = await import('../functions/_lib/mailer.js');
+    const note = 'Thank you for your work.';
+    const pv = await (await w.as(1, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).json();
+    const sent = [];
+    const link = 'https://app.example.com/redeem/?token=' + 'a'.repeat(64);
+    await sendRedemptionInviteEmail(w.env, 'rita@example.test', 'Rita', link, 'Pick a gift', {
+      clientName: 'HRT', endsAt: '2099-03-31T23:59:59.999Z', note, signoff: 'The Team', privacyEmail: '', fetchImpl: async (u, init) => { sent.push(JSON.parse(init.body)); return { ok: true }; },
+    });
+    assert.equal(sent.length, 1);
+    const unlink = (x) => x.split(link).join('#');
+    const strip = (html) => html.replace(/\s*<p style="font-size:12px;color:#8C7B66">Or copy this URL: [^<]*<\/p>/, '');
+    // Compare after taking out the one thing a preview must not have: the personal link.
+    const norm = (html) => strip(unlink(html)).replace(/\s+/g, ' ');
+    const clientName = (await (await w.as(1, { action: 'previewInviteEmail', portalId: w.personal.portalId, ...FIELDS })).json()).html.match(/A message from ([^:]*):/)[1];
+    assert.equal(norm(pv.html.replace(/Hi Rita,/, 'Hi Rita,')), norm(sent[0].html).replace(`A message from HRT:`, `A message from ${clientName}:`));
+    assert.equal(pv.subject, sent[0].subject);
+    assert.equal(pv.text.replace(/\s+/g, ' '), unlink(sent[0].text).split('\n').filter((l) => l !== '#').join('\n').replace('HRT', clientName).replace(/\s+/g, ' '));
+    // And it is literally the function the sender calls.
+    const direct = renderRedemptionInviteEmail('Rita', link, 'Pick a gift', { clientName, endsAt: '2099-03-31T23:59:59.999Z', note, signoff: 'The Team', privacyEmail: '' });
+    assert.equal(direct.subject, pv.subject);
+    assert.equal(direct.kind, 'redeem.invite');
+  } finally { w.restore(); }
+});
+test('form preview: 30 per member per hour; the 31st is 429; another member has their own allowance', async () => {
+  const w = await world();
+  try {
+    for (let i = 1; i <= 30; i++) assert.equal((await w.as(1, { action: 'previewInviteEmail', ...FIELDS })).status, 200, `call ${i}`);
+    const r = await w.as(1, { action: 'previewInviteEmail', ...FIELDS });
+    assert.equal(r.status, 429);
+    assert.equal((await r.json()).code, 'INVITE_PREVIEW_LIMIT');
+    assert.equal((await w.as(3, { action: 'previewInviteEmail', ...FIELDS })).status, 200);
+    assert.equal(w.mails.length, 0);
+  } finally { w.restore(); }
+});

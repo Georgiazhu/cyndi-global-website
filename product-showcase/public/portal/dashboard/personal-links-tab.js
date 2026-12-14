@@ -146,6 +146,13 @@
     // The client's own stock per product, only for members who may see the inventory (anyone else gets no numbers here).
     return call('GET', '/api/client/inventory').then(function (x) { return x && x.ok && x.data && Array.isArray(x.data.stock) ? x.data.stock : null; });
   }
+  // The e-mail preview of the form: the server renders the real invitation from the unsaved values. Nothing is saved or sent.
+  function previewInviteEmail(req) {
+    return post(req).then(function (x) {
+      if (x && x.status === 401) { location.replace(loginUrl()); }
+      return x;
+    });
+  }
   function startForm(p) {
     var items = {};
     ((p && p.items) || []).forEach(function (it) { items[it.productId] = it.maxQty == null ? '' : String(it.maxQty); });
@@ -158,6 +165,7 @@
         maxUnits: p && p.maxUnitsPerPerson ? String(p.maxUnitsPerPerson) : '', cap: p && p.maxTotalOrders ? String(p.maxTotalOrders) : '', approval: !!(p && p.requiresApproval),
         items: items, countries: (p && p.countries) || [],
       },
+      portalId: p ? p.id : '', previewEmail: previewInviteEmail,
       onSave: saveForm, onCancel: leaveForm,
     });
     if (state.mode === 'list') pushStep();

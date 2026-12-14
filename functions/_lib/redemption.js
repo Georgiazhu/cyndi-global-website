@@ -282,6 +282,12 @@ function parseSignoff(v) {
   if (LINK_IN_TEXT_RE.test(s) || /mailto:|\bwww\b/i.test(s)) throw err('The e-mail sign-off cannot contain links', 400);
   return s;
 }
+/** The text fields of the invitation for the in-form e-mail preview: the same checks as create and save (nothing is stored). */
+export function parseInviteEmailFields(data) {
+  const name = textMax(data?.name, 120, 'Campaign name', 'name');
+  const title = textMax(data?.customTitle, 200, 'Campaign title', 'customTitle') || name;
+  return { title, note: parseInviteNote(data?.inviteNote) || '', signoff: parseSignoff(data?.signoff) || '', endsAt: endOfDayUtc(data?.endsAt) };
+}
 function parseMaxUnits(v) {
   if (v === null || v === '' || v === undefined) return null;
   const n = Number(v);

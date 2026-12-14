@@ -1,13 +1,13 @@
 // Redemption e-mail: M3 invite state machine and the recipient notice outbox.
 // Mail text is fixed (no prices, no address, no free text from users); every variable is escaped.
 // Nothing here logs addresses, names, links or tokens: only counts and reason codes.
-import { mailConfigured, mailSend, sendRedemptionInviteEmail } from './mailer.js';
+import { mailConfigured, mailSend, renderRedemptionInviteEmail, sendRedemptionInviteEmail } from './mailer.js';
 import { sha256Hex, throttleAdd, throttleHit, throttlePeek } from './public-guard.js';
 import { auditClientIdForCustomer, auditWrite } from './audit.js';
 import { rdxBind } from './batch-guard.js';
 import { capsForRole, ROLES } from './capabilities.js';
 import {
-  PREVIEW_MAIL_LIMIT, PREVIEW_PORTAL_STATUSES, createPreviewToken, previewGreetingName, previewPath,
+  PREVIEW_MAIL_LIMIT, PREVIEW_PORTAL_STATUSES, PREVIEW_SAMPLE_NAME, createPreviewToken, previewGreetingName, previewPath,
 } from './redemption-preview.js';
 
 export const MAIL_DAILY_LIMIT_DEFAULT = 500;
@@ -565,7 +565,7 @@ const PREVIEW_ADDR_RE = /^[^@\s<>,;"'\r\n]+@[^@\s<>,;"'\r\n]+\.[^@\s<>,;"'\r\n]+
 
 /**
  * One preview e-mail to the signed-in member's OWN address (the session address; no address is ever taken from the request).
- * The campaign is found through the member's company. At most 5 preview e-mails per member and campaign per hour.
+ * `fields` come from parseInviteEmailFields (redemption.js). The campaign is found through the member's company. At most 5 preview e-mails per member and campaign per hour.
  * Each mail carries a new preview link (7 days). Nothing is sent to any recipient and nothing is ordered.
  */
 export async function sendPreviewMail(db, env, customer, portalId, { requestUrl = '', fetchImpl } = {}) {
@@ -621,4 +621,40 @@ export async function sendPreviewMail(db, env, customer, portalId, { requestUrl 
     entity: 'channel', entityId: portal.id, action: 'campaign.preview_mail', after: { sent: 1 },
   });
   return { ok: true, sent: true, sentTo: to };
+}
+
+// ---------------- E-mail preview inside the campaign form ----------------
+export const INVITE_EMAIL_PREVIEW_LIMIT = { limit: 30, windowSec: 3600 };
+/**
+ * The invitation e-mail as the form values would send it, for the Personal links form. Nothing is saved, sent or queued, and no
+ * preview token is made. The greeting is the first recipient's first name (editing a campaign that has recipients) or 'Alex Sample'.
+ * `fields` come from parseInviteEmailFields (redemption.js). The campaign is found through the member's company; another company's id is a 404. 30 calls per member per hour.
+ */
+export async function previewInviteEmail(db, env, customer, portalId, fields) {
+  const wanted = portalId == null || portalId === '' ? '' : String(portalId);
+  let portal = null;
+  if (wanted) {
+    portal = customer?.clientId != null
+      ? await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND client_id = ?2').bind(wanted, Number(customer.clientId)).first()
+      : await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND customer_id = ?2').bind(wanted, String(customer?.id ?? '')).first();
+    if (!portal || portal.type !== 'PERSONAL_LINK') throw Object.assign(new Error('Portal not found'), { status: 404 });
+  }
+  let hit;
+  try { hit = await throttleHit(db, `invite-preview:${String(customer?.id ?? '')}`, INVITE_EMAIL_PREVIEW_LIMIT); } catch {
+    throw Object.assign(new Error('Service temporarily unavailable'), { status: 503, code: 'THROTTLE_UNAVAILABLE' }); // fail closed
+  }
+  if (hit.limited) {
+    const mins = Math.max(1, Math.ceil((Number(hit.retryAfter) || 60) / 60));
+    throw Object.assign(new Error(`You can preview 30 times per hour. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`),
+      { status: 429, code: 'INVITE_PREVIEW_LIMIT', retryAfter: hit.retryAfter });
+  }
+  const toName = portal ? await previewGreetingName(db, portal) : PREVIEW_SAMPLE_NAME;
+  const clientName = portal ? await clientNameFor(db, portal) : await clientNameById(db, customer?.clientId);
+  const mail = renderRedemptionInviteEmail(toName, '#', fields.title, {
+    clientName, endsAt: fields.endsAt, note: fields.note, signoff: fields.signoff, privacyEmail: privacyEmailOf(env), inertLink: true,
+  });
+  return { ok: true, subject: mail.subject, html: mail.html, text: mail.text, toName };
+}
+async function clientNameById(db, clientId) {
+  return clientId == null ? '' : clientNameFor(db, { client_id: clientId });
 }

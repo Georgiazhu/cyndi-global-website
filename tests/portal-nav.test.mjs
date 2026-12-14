@@ -148,6 +148,7 @@ test('cache busting: every Portal dashboard script and the stylesheet carry the 
   assert.ok(vs.length >= 8);
   assert.equal(new Set(vs).size, 1, 'one version for all');
   assert.notEqual(vs[0], '20270114a', 'bumped with this change');
+  assert.notEqual(vs[0], '20270114b', 'bumped with this change');
 });
 test('design team mode: the Mockups screen carries the Mockups nav item and every setView call opens it', () => {
   const inMode = (flag) => Function('window', `${/function navKeyOf\(v,project\)\{[\s\S]*?\n\}/.exec(page)[0]}; return navKeyOf;`)({ CyndiMockupsOnly: flag });
