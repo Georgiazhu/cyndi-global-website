@@ -160,7 +160,7 @@ test('only In stock, Reserved and On the way headers carry an explanation (aria-
   assert.deepEqual(ths.map(text), ['Product', 'Colour', 'Size', 'In stock', 'Reserved', 'On the way']);
   const tipped = ths.map((th) => th.querySelector('[aria-describedby]'));
   assert.deepEqual(tipped.map((x) => !!x), [false, false, false, true, true, true]);
-  const want = [/total at the warehouse = In stock \+ Reserved/, /not shipped yet/, /not received at the warehouse yet/];
+  const want = [/^Ready to use\. Reserved goods not included\.$/, /^Held for orders not shipped yet\.$/, /^Ordered, not at the warehouse yet\.$/];
   tipped.slice(3).forEach((lab, i) => {
     assert.equal(lab.getAttribute('tabindex'), '0');
     const tip = b.root.querySelector('#' + lab.getAttribute('aria-describedby'));

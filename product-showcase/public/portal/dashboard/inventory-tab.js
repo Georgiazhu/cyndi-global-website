@@ -54,9 +54,9 @@
   // Explanations (tap, focus, pointer) for three column headers. Text only. The tooltip boxes sit next to the table (not inside the
   // header cells), so the header cells keep their plain column names; each label points at its box with aria-describedby.
   var HEAD_TIPS = {
-    'In stock': 'Goods at the Cyndi warehouse that you can still use. Reserved goods are not included: total at the warehouse = In stock + Reserved.',
-    'Reserved': 'Held for orders that are not shipped yet (shipping orders, gift requests, Showcase orders). Goes back to In stock if the order is cancelled, rejected or expires; leaves the warehouse when it ships.',
-    'On the way': 'Ordered from Cyndi and not received at the warehouse yet. Moves to In stock when Cyndi receives it. It cannot be used for shipping orders or campaigns until then.',
+    'In stock': 'Ready to use. Reserved goods not included.',
+    'Reserved': 'Held for orders not shipped yet.',
+    'On the way': 'Ordered, not at the warehouse yet.',
   };
   var tipSeq = 0;
   function headTip(label, text, wrap, tips) {
