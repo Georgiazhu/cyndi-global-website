@@ -201,13 +201,13 @@
   function stateButtons(p, pv) {
     var out = [];
     var go = function (label, to, cls) { out.push(btn(label, (cls || 'gray') + ' small', function () { changeStatus(to); }, state.busy ? { disabled: true } : null)); };
-    if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
     (pv ? pv.buttons : []).forEach(function (b) { out.push(b); });
+    if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
     if (p.status === 'ACTIVE') go('Pause', 'PAUSED', '');
     if (p.status === 'PAUSED') go('Resume', 'ACTIVE', '');
     if (p.status !== 'CLOSED') {
       out.push(btn('Edit', 'gray small pl-edit', function () { startForm(p); }));
-      out.push(btn('Close campaign', 'gray small pl-close', function () { state.closing = true; render(); }));
+      out.push(btn('Close', 'gray small pl-close', function () { state.closing = true; render(); }, { 'aria-label': 'Close this campaign' }));
     }
     return out;
   }
@@ -224,7 +224,7 @@
       h('p', { text: 'Closing stops every link that was not used yet. Orders that were already approved still go to Cyndi.' }),
       canApprove() ? h('label', null, [reject, ' Also reject requests still waiting for approval and release their stock']) : h('p', { class: 'pl-sub', text: 'Requests waiting for approval stay as they are (you cannot approve or reject).' }),
       h('div', { class: 'footbar' }, [
-        btn(state.busy === 'close' ? 'Closing\u2026' : 'Close campaign', 'pl-close-go', function () { closeCampaign(p); }, state.busy ? { disabled: true } : null),
+        btn(state.busy === 'close' ? 'Closing\u2026' : 'Close', 'pl-close-go', function () { closeCampaign(p); }, Object.assign({ 'aria-label': 'Close this campaign' }, state.busy ? { disabled: true } : {})),
         btn('Keep it open', 'gray', function () { state.closing = false; render(); }),
       ]),
     ]);

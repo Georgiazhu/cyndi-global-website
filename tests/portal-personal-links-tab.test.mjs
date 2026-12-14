@@ -343,33 +343,36 @@ test('a failed action shows the server text and nothing else changes', async () 
 test('close: the release option is ticked by default and posted; unticked posts false; a long queue is finished over several calls', async () => {
   let n = 0;
   const b = await openCampaign({ routes: { closeCampaign: () => J({ ok: true, status: 'CLOSED', rejected: 25, remaining: ++n < 3 ? 10 : 0 }) } });
-  click(buttonsWithText(b.root, /^Close campaign$/)[0]); await flush();
+  click(buttonsWithText(b.root, /^Close$/)[0]); await flush();
   const box = find(b.root, '#pl-close-reject');
   assert.equal(box.checked, true, 'default on');
   assert.match(text(find(b.root, '.pl-closebox')), /Also reject requests still waiting for approval and release their stock/);
-  click(buttonsWithText(find(b.root, '.pl-closebox'), /^Close campaign$/)[0]); await flush();
+  click(buttonsWithText(find(b.root, '.pl-closebox'), /^Close$/)[0]); await flush();
   const closes = posts(b, 'closeCampaign');
   assert.equal(closes.length, 3);
   assert.deepEqual(closes[0].body, { action: 'closeCampaign', portalId: 'PT-1', alsoRejectPending: true });
   assert.match(text(find(b.root, '[data-state="message"]')), /closed.*75 waiting request\(s\) were rejected/);
   const keep = await openCampaign({ routes: { closeCampaign: () => J({ ok: true, status: 'CLOSED', rejected: 0, remaining: 0 }) } });
-  click(buttonsWithText(keep.root, /^Close campaign$/)[0]); await flush();
+  click(buttonsWithText(keep.root, /^Close$/)[0]); await flush();
   const b2 = find(keep.root, '#pl-close-reject'); b2.checked = false; fire(b2, 'change');
-  click(buttonsWithText(find(keep.root, '.pl-closebox'), /^Close campaign$/)[0]); await flush();
+  click(buttonsWithText(find(keep.root, '.pl-closebox'), /^Close$/)[0]); await flush();
   assert.equal(posts(keep, 'closeCampaign')[0].body.alsoRejectPending, false);
   const viewer = await openCampaign({ detailBody: DETAIL_BODY({ canApprove: false }) });
-  click(buttonsWithText(viewer.root, /^Close campaign$/)[0]); await flush();
+  click(buttonsWithText(viewer.root, /^Close$/)[0]); await flush();
   assert.equal(find(viewer.root, '#pl-close-reject'), null, 'no release option without redemption.approve');
-  click(buttonsWithText(find(viewer.root, '.pl-closebox'), /^Close campaign$/)[0]); await flush();
+  click(buttonsWithText(find(viewer.root, '.pl-closebox'), /^Close$/)[0]); await flush();
   assert.equal(posts(viewer, 'closeCampaign')[0].body.alsoRejectPending, false);
   const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
-  assert.equal(buttonsWithText(closed.root, /Close campaign|Check the list|Edit/).length, 0, 'a closed campaign is read-only');
+  assert.equal(buttonsWithText(closed.root, /^Close$|Check the list|Edit/).length, 0, 'a closed campaign is read-only');
   assert.ok(find(closed.root, '.pl-people'));
 });
 test('state buttons follow the status; an activation refusal lists the missing stock', async () => {
   const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' } }), routes: {
     updatePortal: () => J({ error: 'None of the chosen variants has a stock record yet. Ask Cyndi to add stock for at least one of them first.', code: 'NO_STOCK_ROWS', details: [{ name: EVIL, colorName: 'Black', size: 'S' }] }, 409) } });
-  assert.deepEqual(['Activate', 'Open preview', 'Send me a preview', 'Edit', 'Close campaign'].map((t) => buttonsWithText(draft.root, new RegExp(`^${t}`)).length), [1, 1, 1, 1, 1]);
+  assert.deepEqual(['Open preview', 'Send me a preview', 'Activate', 'Edit', 'Close'].map((t) => buttonsWithText(draft.root, new RegExp(`^${t}`)).length), [1, 1, 1, 1, 1]);
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Activate', 'Edit', 'Close'], 'Activate sits right of Send me a preview');
+  assert.equal(buttonsWithText(draft.root, /^Close$/)[0].getAttribute('aria-label'), 'Close this campaign');
+  assert.equal(buttonsWithText(draft.root, /Close campaign/).length, 0, 'the button is just Close');
   assert.equal(buttonsWithText(draft.root, /Start test|Clear test data/).length, 0, 'no test buttons any more');
   click(buttonsWithText(draft.root, /^Activate$/)[0]); await flush();
   assert.deepEqual(posts(draft, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-1', status: 'ACTIVE' });
@@ -388,7 +391,7 @@ test('preview: a draft shows both buttons and the hint with the signed-in addres
   const draft = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, memberEmail: 'me@example.test' }) });
   assert.equal(text(find(draft.root, '.cp-hint-title')), 'Check it before you go live');
   assert.equal(text(hintOf(draft)), 'Check it before you go live' + 'Open the preview, or e-mail it to yourself (me@example.test). Nothing is ordered and no recipient is e-mailed. When it looks right, click Activate.');
-  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 3), ['Activate', 'Open preview \u2197', 'Send me a preview']);
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 3), ['Open preview \u2197', 'Send me a preview', 'Activate']);
   for (const status of ['ACTIVE', 'PAUSED']) {
     const b = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status } }) });
     assert.equal(buttonsWithText(b.root, /^Open preview/).length, 1, status);

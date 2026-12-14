@@ -213,14 +213,14 @@
     function stateButtons(p, pv) {
       var out = [];
       var go = function (label, to, cls) { out.push(btn(label, (cls || 'gray') + ' small', function () { changeStatus(to); }, state.busy ? { disabled: true } : null)); };
-      if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
       (pv ? pv.buttons : []).forEach(function (b) { out.push(b); });
+      if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
       if (p.status === 'ACTIVE') go('Pause', 'PAUSED', '');
       if (p.status === 'PAUSED') go('Resume', 'ACTIVE', '');
       if (p.status !== 'CLOSED') {
         out.push(btn('Edit', 'gray small pu-edit', function () { startForm(p); }));
         out.push(btn('Rotate link', 'gray small pu-rotate', rotate, state.busy ? { disabled: true } : null));
-        out.push(btn('Close public link', 'gray small pu-close', function () { state.closing = true; render(); }));
+        out.push(btn('Close', 'gray small pu-close', function () { state.closing = true; render(); }, { 'aria-label': 'Close this public link' }));
       }
       return out;
     }
@@ -332,7 +332,7 @@
       return h('div', { class: 'pu-closebox', role: 'group', 'aria-label': 'Close public link' }, [
         h('p', { text: 'New visitors will see that the offer has ended. Requests that are already waiting stay in your list and expire normally. A closed link cannot be reopened.' }),
         h('div', { class: 'footbar' }, [
-          btn(state.busy === 'close' ? 'Closing\u2026' : 'Close public link', 'pu-close-go', function () { closeCampaign(p); }, state.busy ? { disabled: true } : null),
+          btn(state.busy === 'close' ? 'Closing\u2026' : 'Close', 'pu-close-go', function () { closeCampaign(p); }, Object.assign({ 'aria-label': 'Close this public link' }, state.busy ? { disabled: true } : {})),
           btn('Keep it open', 'gray', function () { state.closing = false; render(); }),
         ]),
       ]);

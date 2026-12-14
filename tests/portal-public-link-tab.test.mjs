@@ -426,7 +426,7 @@ test('a campaign page: link box with copy, limits, counters with the closed spli
 });
 test('state buttons per state; rotate asks first and replaces the link; close keeps waiting requests', async () => {
   const b = await openCampaign({ routes: { rotateOpenToken: () => J({ ok: true, openLink: '/redeem/?open=new' }) } });
-  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Pause', 'Edit', 'Rotate link', 'Close public link']);
+  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Pause', 'Edit', 'Rotate link', 'Close']);
   click(buttonsWithText(b.root, /^Pause$/)[0]); await flush();
   assert.deepEqual(posts(b, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-9', status: 'PAUSED' });
   const declined = await openCampaign({ confirmAnswer: false });
@@ -434,18 +434,19 @@ test('state buttons per state; rotate asks first and replaces the link; close ke
   assert.equal(posts(declined, 'rotateOpenToken').length, 0, 'declined: nothing sent');
   click(buttonsWithText(b.root, /Rotate link/)[0]); await flush();
   assert.deepEqual(posts(b, 'rotateOpenToken')[0].body, { action: 'rotateOpenToken', portalId: 'PT-9' });
-  click(buttonsWithText(b.root, /^Close public link$/)[0]); await flush();
+  click(buttonsWithText(b.root, /^Close$/)[0]); await flush();
   assert.match(text(find(b.root, '.pu-closebox')), /stay in your list and expire normally/);
   click(find(b.root, '.pu-close-go')); await flush();
   assert.deepEqual(posts(b, 'closeCampaign')[0].body, { action: 'closeCampaign', portalId: 'PT-9', alsoRejectPending: false });
   const draft = await openCampaign({ listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }), detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, captchaConfigured: false }) });
-  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)).slice(0, 3), ['Activate', 'Open preview \u2197', 'Send me a preview']);
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Activate', 'Edit', 'Rotate link', 'Close'], 'Activate sits right of Send me a preview');
+  assert.equal(buttonsWithText(draft.root, /^Close$/)[0].getAttribute('aria-label'), 'Close this public link');
   assert.equal(buttonsWithText(draft.root, /Start test|Clear test data/).length, 0, 'no test buttons any more');
   assert.match(text(find(draft.root, '[data-state="preview-hint"]')), /^Check it before you go live/);
   assert.match(text(find(draft.root, '[data-state="captcha"]')), /Turnstile.*cannot go live/);
   const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
   assert.equal(find(closed.root, '.pu-link'), null, 'a closed link shows no address');
-  assert.equal(buttonsWithText(closed.root, /Rotate|Pause|Edit|Close public link/).length, 0);
+  assert.equal(buttonsWithText(closed.root, /Rotate|Pause|Edit|^Close$/).length, 0);
 });
 test('requests: status, address only for waiting ones, hostile text stays text, tracking-free', async () => {
   const b = await openCampaign();
