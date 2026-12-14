@@ -40,7 +40,7 @@ import {
 } from './redemption-mail.js';
 import { checkTicket, normaliseEmailKey, sendCode, ticketStatements, verifyCode } from './redemption-verify.js';
 import {
-  PREVIEW_PORTAL_STATUSES, PREVIEW_SAMPLE_EMAIL, createPreviewToken, findPreviewPortal, previewGreetingName, previewPath,
+  PREVIEW_ISSUE_LIMIT, PREVIEW_PORTAL_STATUSES, PREVIEW_SAMPLE_EMAIL, createPreviewToken, findPreviewPortal, previewGreetingName, previewPath, previewRecipient,
 } from './redemption-preview.js';
 import { boundedText, tooLongMessage } from './text-limits.js';
 export { PRESET_REASONS, normaliseEmailKey };
@@ -376,9 +376,9 @@ function shapePortal(r, counts = {}, { withToken = false } = {}) {
 }
 
 const COUNT_COLUMNS = `
-      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id) AS invite_count,
-      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_redeemed = 1) AS redeemed_count,
-      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.approval_status = 'PENDING') AS pending_count,
+      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0) AS invite_count,
+      (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.is_redeemed = 1) AS redeemed_count,
+      (SELECT COUNT(*) FROM orders o WHERE o.portal_id = p.id AND o.is_test = 0 AND o.approval_status = 'PENDING') AS pending_count,
       (SELECT COUNT(*) FROM redemption_claims c WHERE c.portal_id = p.id AND c.counts = 1) AS live_order_count,
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.email_status = 'SENT') AS sent_count,
       (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id = p.id AND i.is_test = 0 AND i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'FAILED') AS failed_count,
@@ -717,6 +717,17 @@ export async function issuePreviewLink(db, customer, portalId) {
   if (!PREVIEW_PORTAL_STATUSES.includes(normStatus(portal.status))) {
     throw err('A closed campaign has no preview.', 409, { code: 'NOT_PREVIEWABLE' });
   }
+  if (portalEnded(portal)) throw err('This campaign has ended, so it has no preview.', 409, { code: 'ENDED' });
+  // At most 20 preview links per member and campaign per hour (the e-mail has its own, lower limit).
+  let hit;
+  try { hit = await throttleHit(db, `preview-issue:${portal.id}:${String(customer?.id ?? '')}`, PREVIEW_ISSUE_LIMIT); } catch {
+    throw err('Service temporarily unavailable', 503, { code: 'THROTTLE_UNAVAILABLE' }); // fail closed
+  }
+  if (hit.limited) {
+    const mins = Math.max(1, Math.ceil((Number(hit.retryAfter) || 60) / 60));
+    throw err(`You can open ${PREVIEW_ISSUE_LIMIT.limit} previews per campaign per hour. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`, 429,
+      { code: 'PREVIEW_LINK_LIMIT', retryAfter: hit.retryAfter });
+  }
   const { token, expiresAt } = await createPreviewToken(db, portal, customer?.id);
   await portalAudit(db, customer, portal, 'campaign.preview_link', null, null);
   return { ok: true, previewLink: previewPath(token), expiresAt };
@@ -1032,7 +1043,7 @@ export async function closeCampaign(db, customer, portalId, { alsoRejectPending 
   if (current.type === 'OPEN_PORTAL') alsoRejectPending = false;
   let rejected = 0, remaining = 0;
   if (alsoRejectPending) {
-    const rows = (await db.prepare(`SELECT order_no FROM orders WHERE portal_id = ?1 AND approval_status = 'PENDING'
+    const rows = (await db.prepare(`SELECT order_no FROM orders WHERE portal_id = ?1 AND approval_status = 'PENDING' AND is_test = 0
       ORDER BY created_at ASC LIMIT 26`).bind(current.id).all()).results || [];
     for (const row of rows.slice(0, 25)) {
       try {
@@ -1156,6 +1167,8 @@ async function loadPublicPortal(db, { token, open, preview }) {
     if (!portal) throw lookupFailed('This page is not available.');
     const pStatus = normStatus(portal.status);
     if (!PREVIEW_PORTAL_STATUSES.includes(pStatus)) throw lookupFailed('This page is not available.');
+    // The same deadline rule as the real link: a campaign past its end date shows the ended page (410 ENDED) in a preview too.
+    if (portalEnded(portal)) throw err('This offer has ended.', 410, { code: 'ENDED' });
     return { portal, invite: null, status: pStatus, preview: true };
   }
   if (token) {
@@ -1323,7 +1336,7 @@ async function findReplay(db, portalId, idemKey) {
 }
 
 // Why did the claim / guard statements refuse? Priority: link used, e-mail used, cap reached, channel not live.
-async function diagnoseRefusal(db, { portal, invite, emailNorm, emailKey, itemCount = 0, resolvedStatus }) {
+async function diagnoseRefusal(db, { portal, invite, emailNorm, emailKey, itemCount = 0, resolvedStatus, fallback = true }) {
   if (invite) {
     const inv = await db.prepare('SELECT is_redeemed, revoked_at FROM redemption_invites WHERE id = ?1').bind(invite.id).first();
     if (!inv || Number(inv.is_redeemed) === 1) return err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
@@ -1345,7 +1358,7 @@ async function diagnoseRefusal(db, { portal, invite, emailNorm, emailKey, itemCo
       WHERE c.portal_id = ?1 AND c.counts = 1`).bind(portal.id).first();
     if (int(u?.n, 0) + itemCount > int(cur.max_total_units, 0)) return err('This portal has reached its limit.', 409, { code: 'CAP_REACHED' });
   }
-  return err('Could not submit your order. Please try again.', 409, { code: 'CONFLICT' });
+  return fallback ? err('Could not submit your order. Please try again.', 409, { code: 'CONFLICT' }) : null;
 }
 
 function classifyClaimError(e) {
@@ -1369,6 +1382,8 @@ export async function submitRedemption(db, env, params) {
   await ensureRedemptionSchema(db);
   const { portal, invite, status: portalStatus, preview: isPreview } = await loadPublicPortal(db, { token, open, preview });
   const isPersonal = portal.type === 'PERSONAL_LINK' && (!!invite || isPreview);
+  // A Personal links preview submits as the first recipient who is not revoked (the one the page greets); read only, never changed.
+  const previewInvite = isPreview ? await previewRecipient(db, portal) : null;
   const idem = idemKey && IDEM_KEY_RE.test(String(idemKey)) ? String(idemKey) : null;
   if (idemKey && !idem) throw err('Invalid request key', 400);
 
@@ -1379,7 +1394,8 @@ export async function submitRedemption(db, env, params) {
   const replay = isPreview ? null : await findReplay(db, portal.id, idem);
   if (replay) return replayResult(replay);
 
-  if (invite && Number(invite.is_redeemed) === 1) throw err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
+  const usedLink = invite || previewInvite;
+  if (usedLink && Number(usedLink.is_redeemed) === 1) throw err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
 
   // Public link: the e-mail check comes first. No unused ticket for this address and campaign, no request, no reservation.
   // (The captcha is solved at the code step, which is the only way to get a ticket.) Then the per-portal throttle.
@@ -1477,6 +1493,15 @@ export async function submitRedemption(db, env, params) {
 
   // A preview stops here: every check above ran exactly as for a real request, and nothing was written, reserved or mailed.
   if (isPreview) {
+    // Read-only equivalents of what the claim INSERT enforces: the recipient's link already used, the address already used (Public
+    // link), and the campaign-wide order and unit limits. Same code and message as a real submit; nothing is written.
+    const emailNormPreview = isPersonal ? null : (oneOrderPerEmail(env) ? email : null);
+    const refusal = await diagnoseRefusal(db, {
+      portal, invite: previewInvite, emailNorm: emailNormPreview,
+      emailKey: emailNormPreview ? normaliseEmailKey(email) : null,
+      itemCount: parsedLines.reduce((n, l) => n + l.quantity, 0), resolvedStatus: portalStatus, fallback: false,
+    });
+    if (refusal) throw refusal;
     const waitingPreview = approvalRequired(portal);
     return {
       ok: true, preview: true, orderNo: '', status: 'preview', approvalStatus: waitingPreview ? 'PENDING' : 'NOT_REQUIRED',
@@ -1685,7 +1710,7 @@ export async function listPendingApprovals(db, customerId, ctx = {}) {
     }));
   }
   const res = await approvalRows(db, (sel) => `${sel}
-    WHERE o.approval_status = 'PENDING' ${where}
+    WHERE o.approval_status = 'PENDING' AND o.is_test = 0 ${where}
     ORDER BY o.created_at ASC LIMIT 500`, binds);
   return (res.results || []).map(shapeApprovalRow);
 }

@@ -95,6 +95,7 @@ export const RDX_TABLES_DDL = [
     expires_at TEXT NOT NULL
   )`,
   'CREATE INDEX IF NOT EXISTS idx_previews_portal ON redemption_previews(portal_id, expires_at)',
+  'CREATE INDEX IF NOT EXISTS idx_previews_expires ON redemption_previews(expires_at)',
 ];
 
 // Part B: [table, column, definition]. Names and definitions are fixed literals (never user input).

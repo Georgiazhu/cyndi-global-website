@@ -13,6 +13,11 @@ import { sameOriginOk } from '../../_lib/public-guard.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
 const reply = (data, status = 200) => json(data, status, NO_STORE);
+// ARCHIVED is read as CLOSED and the retired TEST status as DRAFT, the same as every client-facing path.
+const normalisedStatus = (status) => {
+  const v = String(status || '').toUpperCase();
+  return v === 'ARCHIVED' ? 'CLOSED' : (v === 'TEST' ? 'DRAFT' : status);
+};
 
 async function gate(request, env) {
   if (!env.DB) return { error: reply({ error: 'Database binding is not configured' }, 503) };
@@ -30,12 +35,12 @@ export async function onRequestGet({ request, env, waitUntil }) {
       SELECT p.*, c.email AS customer_email, c.display_name AS customer_name, cl.name AS client_name,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id) AS invite_count,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id AND i.is_redeemed=1) AS redeemed_count,
-        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.approval_status='PENDING') AS pending_count
+        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.is_test=0 AND o.approval_status='PENDING') AS pending_count
       FROM redemption_portals p LEFT JOIN customers c ON CAST(c.id AS TEXT)=p.customer_id
       LEFT JOIN clients cl ON cl.id = p.client_id
       ORDER BY p.created_at DESC LIMIT 500`).all();
     const portals = (portalsRes.results || []).map((r) => ({
-      id: r.id, name: r.name, type: r.type, status: String(r.status || '').toUpperCase() === 'ARCHIVED' ? 'CLOSED' : r.status,
+      id: r.id, name: r.name, type: r.type, status: normalisedStatus(r.status),
       requiresApproval: r.type === 'OPEN_PORTAL' || Number(r.requires_approval) === 1,
       captchaRequired: Number(r.captcha_required) === 1,
       maxTotalOrders: r.max_total_orders == null ? null : Number(r.max_total_orders),

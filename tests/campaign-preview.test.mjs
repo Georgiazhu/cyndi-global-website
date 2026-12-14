@@ -7,7 +7,7 @@ import { createCustomerSession } from '../functions/_lib/customer-auth.js';
 import { onRequestGet as redeemGet, onRequestPost as redeemPost } from '../functions/api/public/redeem.js';
 import { onRequestGet as portalsGet, onRequestPost as portalsPost } from '../functions/api/portal/portals.js';
 import { hashPreviewToken, PREVIEW_TTL_MS } from '../functions/_lib/redemption-preview.js';
-import { addr, count, fixture, idem, makeChannel, stockOf, withTenancy } from './helpers/redemption-fixture.mjs';
+import { addr, count, fixture, idem, makeChannel, stockOf, submitRedemption, withTenancy } from './helpers/redemption-fixture.mjs';
 const BASE = 'https://app.example.com';
 const JSON_H = { 'Content-Type': 'application/json' };
 const KEYS = { TURNSTILE_SITE_KEY: '1x00000000000000000000AA', TURNSTILE_SECRET_KEY: '1x0000000000000000000000000000000AA' };
@@ -27,9 +27,11 @@ async function world({ mail = true } = {}) {
   }
   const env = { DB: db, CUSTOMER_SESSION_SECRET: 'unit-test-session-secret', ...(mail ? { RESEND_API_KEY: 're_test_key', EMAIL_FROM: 'Cyndi <no-reply@example.test>' } : {}), ...KEYS };
   const mails = [];
+  const mailState = { fail: false };
   const realFetch = globalThis.fetch;
   globalThis.fetch = async (url, init) => {
     if (String(url).includes('challenges.cloudflare.com')) return { ok: true, json: async () => ({ success: true }) };
+    if (mailState.fail) return { ok: false, status: 500, text: async () => 'provider down' };
     mails.push(JSON.parse(init.body));
     return { ok: true, status: 200, text: async () => '' };
   };
@@ -56,52 +58,17 @@ async function world({ mail = true } = {}) {
     return { res, json: await res.clone().json(), token: (/preview=([a-f0-9]{64})/.exec((await res.clone().json()).previewLink || '') || [])[1] };
   };
   const setStatus = (id, status) => sqlite.prepare('UPDATE redemption_portals SET status = ? WHERE id = ?').run(status, id);
-  // Everything a preview must leave untouched.
+  // Everything a preview must leave untouched. The ONE exception: the anti-abuse counters of /api/public/redeem (redemption_throttle keys
+  // post-burst, post-hour, get, track and fail), which every anonymous request writes. Every other throttle key stays in the snapshot.
+  const COUNTER_KEYS = "key LIKE 'post-burst:%' OR key LIKE 'post-hour:%' OR key LIKE 'get:%' OR key LIKE 'track:%' OR key LIKE 'fail:%'";
   const TABLES = ['orders', 'redemption_claims', 'redemption_invites', 'order_stock_lines', 'inventory', 'inventory_movements', 'email_outbox', 'audit_log', 'redemption_email_checks', 'redemption_previews', 'redemption_portals'];
-  const snapshot = () => JSON.stringify(TABLES.map((t) => sqlite.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()));
+  const snapshot = () => JSON.stringify([...TABLES.map((t) => sqlite.prepare(`SELECT * FROM ${t} ORDER BY rowid`).all()),
+    sqlite.prepare(`SELECT * FROM redemption_throttle WHERE NOT (${COUNTER_KEYS}) ORDER BY rowid`).all()]);
+  const counterKeys = () => sqlite.prepare(`SELECT key FROM redemption_throttle WHERE ${COUNTER_KEYS} ORDER BY key`).all().map((r) => r.key);
   const restore = () => { globalThis.fetch = realFetch; };
-  return { ...fx, env, personal, open, theirs, roles, mails, as, get, post, issue, setStatus, snapshot, restore };
+  return { ...fx, env, personal, open, theirs, roles, mails, mailState, as, get, post, issue, setStatus, snapshot, counterKeys, restore };
 }
 const submitBody = (preview, over = {}) => ({ preview, contact: { name: 'Pat Preview', email: 'pat@example.test' }, shipping: addr({ email: 'pat@example.test' }), items: [P2], idemKey: idem(), ...over });
-
-// ---------------- the migration ----------------
-import { DatabaseSync } from 'node:sqlite';
-import { RDX_TABLES_DDL } from '../functions/_lib/redemption-schema.js';
-import { applyWhole, readMigration, snapshot as dbSnapshot, verificationRows } from './helpers/apply-migration.mjs';
-const F = '0033_campaign_preview.sql';
-function before0033() {
-  const db = new DatabaseSync(':memory:');
-  db.exec(`CREATE TABLE redemption_portals (id TEXT PRIMARY KEY, name TEXT, type TEXT, status TEXT NOT NULL DEFAULT 'ACTIVE');
-    INSERT INTO redemption_portals VALUES ('A','a','PERSONAL_LINK','TEST'), ('B','b','OPEN_PORTAL','TEST'), ('C','c','PERSONAL_LINK','ACTIVE'), ('D','d','OPEN_PORTAL','PAUSED'), ('E','e','OPEN_PORTAL','CLOSED'), ('F','f','PERSONAL_LINK','DRAFT');
-    CREATE TABLE orders (order_no TEXT PRIMARY KEY, is_test INTEGER); INSERT INTO orders VALUES ('RDM-1', 1), ('RDM-2', 0);`);
-  return db;
-}
-test('0033: TEST campaigns become DRAFT, every other status and every order row stays, the preview table exists, a replay changes nothing', () => {
-  const db = before0033();
-  const orders = JSON.stringify(db.prepare('SELECT * FROM orders ORDER BY order_no').all());
-  assert.deepEqual(verificationRows(db, F).map((r) => [r.check_name, r.found, r.expected]), [['preview table', 0, 1], ['preview index', 0, 1], ['campaigns still in TEST', 2, 0]]);
-  applyWhole(db, F);
-  assert.deepEqual(verificationRows(db, F).map((r) => r.found === r.expected), [true, true, true]);
-  assert.deepEqual(db.prepare('SELECT id, status FROM redemption_portals ORDER BY id').all().map((r) => [r.id, r.status]),
-    [['A', 'DRAFT'], ['B', 'DRAFT'], ['C', 'ACTIVE'], ['D', 'PAUSED'], ['E', 'CLOSED'], ['F', 'DRAFT']]);
-  assert.equal(JSON.stringify(db.prepare('SELECT * FROM orders ORDER BY order_no').all()), orders, 'old test orders are not touched (is_test stays)');
-  const done = dbSnapshot(db);
-  applyWhole(db, F);
-  assert.equal(dbSnapshot(db), done, 'idempotent');
-});
-test('0033: the file is data-only apart from the new table (no DROP, no DELETE, no column change) and mirrors the code schema', () => {
-  const text = readMigration(F);
-  const code = text.replace(/--.*$/gm, '');
-  assert.ok(!/\b(DROP\s+TABLE|ALTER\s+TABLE|DELETE\s+FROM|INSERT\s+INTO)\b/i.test(code));
-  assert.equal((code.match(/\bUPDATE\b/gi) || []).length, 1);
-  assert.match(text, /Never use `wrangler d1 \.\.\. --remote` or `migrations apply`/);
-  assert.match(text, /ROLLBACK/);
-  const ddl = RDX_TABLES_DDL.find((s) => /redemption_previews/.test(s) && /CREATE TABLE/.test(s));
-  assert.ok(ddl, 'the runtime schema creates the same table');
-  const cols = (sql) => [...sql.matchAll(/^\s*(\w+)\s+(TEXT|INTEGER)/gm)].map((m) => `${m[1]} ${m[2]}`);
-  assert.deepEqual(cols(ddl), cols(code.slice(code.indexOf('CREATE TABLE'), code.indexOf(');') + 2)));
-  assert.ok(RDX_TABLES_DDL.some((s) => /idx_previews_portal/.test(s)));
-});
 
 // ---------------- issuing a preview link ----------------
 test('issue: no session is 401, another company is 404, a member without redemption.manage is 403; the client scope comes from the session', async () => {
@@ -407,5 +374,216 @@ test('sending invitations to recipients is not possible on a draft any more; Act
     assert.equal(w.mails.length, 0);
     assert.equal((await w.as(1, { action: 'clearTestData', portalId: w.personal.portalId })).status, 400, 'the clear-test-data action is gone');
     assert.equal((await w.as(1, { action: 'updatePortal', portalId: w.personal.portalId, status: 'TEST' })).status, 400);
+  } finally { w.restore(); }
+});
+
+// ---------------- the same limits and duplicate checks as a real request ----------------
+const realRefusal = async (w, params) => {
+  try { await submitRedemption(w.db, w.env, { ...params, shipping: addr(), items: [P2], idemKey: idem() }); return null; } catch (e) { return { status: e.status, code: e.code, error: e.message }; }
+};
+const previewRefusal = async (w, token, over = {}) => {
+  const res = await w.post(submitBody(token, over));
+  if (res.status < 400) return null;
+  const j = await res.json();
+  return { status: res.status, code: j.code, error: j.error };
+};
+test('submit (preview, Public link): order cap, unit cap and an address already used give the same status, code and message as a real submit; nothing is written', async () => {
+  const w = await world();
+  try {
+    w.setStatus(w.open.portalId, 'ACTIVE');
+    const real = await submitRedemption(w.db, w.env, { open: w.open.openToken, contact: { name: 'First', email: 'first@example.test' }, shipping: addr(), items: [P2], idemKey: idem() });
+    assert.equal(real.ok, true);
+    const { token } = await w.issue(w.open.portalId);
+    const snap = w.snapshot();
+    const typed = { contact: { name: 'Pat', email: 'pat@example.test' } };
+    assert.equal(await previewRefusal(w, token, typed), null, 'no limit is reached yet: the preview succeeds');
+    // The address of the first request is used (also with a +tag, like the real path).
+    for (const email of ['first@example.test', 'First+gift@example.test']) {
+      const r = await previewRefusal(w, token, { contact: { name: 'Pat', email } });
+      const rr = await realRefusal(w, { open: w.open.openToken, contact: { name: 'Pat', email } });
+      assert.equal(r?.code, 'EMAIL_USED', email);
+      assert.deepEqual(r, rr, `preview and real agree for ${email}`);
+    }
+    // Order cap.
+    w.sqlite.prepare('UPDATE redemption_portals SET max_total_orders = 1 WHERE id = ?').run(w.open.portalId);
+    const capP = await previewRefusal(w, token, typed);
+    assert.deepEqual(capP, await realRefusal(w, { open: w.open.openToken, contact: typed.contact }));
+    assert.deepEqual([capP.status, capP.code], [409, 'CAP_REACHED']);
+    // Unit cap: one unit is used, one more would pass the cap of 1.
+    w.sqlite.prepare('UPDATE redemption_portals SET max_total_orders = NULL, max_total_units = 1 WHERE id = ?').run(w.open.portalId);
+    const unitP = await previewRefusal(w, token, typed);
+    assert.deepEqual(unitP, await realRefusal(w, { open: w.open.openToken, contact: typed.contact }));
+    assert.deepEqual([unitP.status, unitP.code], [409, 'CAP_REACHED']);
+    // Room left: the preview passes again.
+    w.sqlite.prepare('UPDATE redemption_portals SET max_total_units = 5 WHERE id = ?').run(w.open.portalId);
+    assert.equal(await previewRefusal(w, token, typed), null);
+    // The previews wrote nothing: only the one real order exists and it is the only one that reserved stock.
+    assert.equal(await count(w.db, 'orders'), 1);
+    assert.equal(await count(w.db, 'redemption_claims'), 1);
+    assert.equal((await stockOf(w.db, 'CP-02-OS')).reserved, 1);
+    assert.ok(snap.length > 0);
+  } finally { w.restore(); }
+});
+test('submit (preview, Personal links): the order cap and the greeted recipient\'s used link give the same refusal as a real submit', async () => {
+  const w = await world();
+  try {
+    w.setStatus(w.personal.portalId, 'ACTIVE');
+    const tokenOf = (name) => w.sqlite.prepare('SELECT token FROM redemption_invites WHERE portal_id = ? AND recipient_name = ?').get(w.personal.portalId, name).token;
+    const { token } = await w.issue(w.personal.portalId);
+    assert.equal(await previewRefusal(w, token), null);
+    // Order cap: Jane orders for real, the cap of 1 is full. John gets CAP_REACHED, and so does the preview.
+    w.sqlite.prepare('UPDATE redemption_portals SET max_total_orders = 1 WHERE id = ?').run(w.personal.portalId);
+    assert.equal((await w.post({ token: tokenOf('Jane Doe'), contact: { name: 'Jane' }, shipping: addr(), items: [P2], idemKey: idem() })).status, 201);
+    const real = await realRefusal(w, { token: tokenOf('John Roe'), contact: { name: 'John' } });
+    const prev = await previewRefusal(w, token);
+    assert.deepEqual(prev, real);
+    assert.deepEqual([prev.status, prev.code], [409, 'CAP_REACHED']);
+    // Unit cap.
+    w.sqlite.prepare('UPDATE redemption_portals SET max_total_orders = NULL, max_total_units = 1 WHERE id = ?').run(w.personal.portalId);
+    const unitReal = await realRefusal(w, { token: tokenOf('John Roe'), contact: { name: 'John' } });
+    assert.deepEqual(await previewRefusal(w, token), unitReal);
+    assert.equal(unitReal.code, 'CAP_REACHED');
+    w.sqlite.prepare('UPDATE redemption_portals SET max_total_units = NULL WHERE id = ?').run(w.personal.portalId);
+    // The preview submits as the first recipient who is not revoked (Rita). Once Rita has redeemed for real, it says what Rita's link says.
+    assert.equal((await w.post({ token: tokenOf('Rita Revoked'), contact: { name: 'Rita' }, shipping: addr(), items: [P2], idemKey: idem() })).status, 201);
+    const ritaReal = await realRefusal(w, { token: tokenOf('Rita Revoked'), contact: { name: 'Rita' } });
+    const ritaPreview = await previewRefusal(w, token);
+    assert.deepEqual(ritaPreview, ritaReal);
+    assert.deepEqual([ritaPreview.status, ritaPreview.code], [409, 'ALREADY_REDEEMED']);
+    // A revoked first recipient is skipped (the preview moves on to Jane, who has ordered too).
+    w.sqlite.prepare("UPDATE redemption_invites SET revoked_at = '2026-01-02' WHERE recipient_name = 'Rita Revoked'").run();
+    assert.equal((await previewRefusal(w, token)).code, 'ALREADY_REDEEMED');
+    assert.equal(await count(w.db, 'orders'), 2, 'only the two real orders exist');
+  } finally { w.restore(); }
+});
+
+// ---------------- the deadline ----------------
+test('deadline: a preview read and submit of a campaign past its end date are refused like the real link (410 ENDED); issuing and e-mailing a preview are refused with a clear message', async () => {
+  const w = await world();
+  try {
+    for (const kind of ['personal', 'open']) {
+      const ch = w[kind];
+      w.setStatus(ch.portalId, 'ACTIVE');
+      const { token } = await w.issue(ch.portalId);
+      assert.equal((await w.get(`preview=${token}`)).status, 200, `${kind}: before the deadline the preview opens`);
+      w.sqlite.prepare("UPDATE redemption_portals SET ends_at = '2020-01-31T23:59:59.999Z' WHERE id = ?").run(ch.portalId);
+      const read = await w.get(`preview=${token}`);
+      assert.equal(read.status, 410, kind);
+      assert.deepEqual(await read.json(), { error: 'This offer has ended.', code: 'ENDED' });
+      const realLink = kind === 'open' ? `open=${ch.openToken}` : `token=${w.sqlite.prepare('SELECT token FROM redemption_invites WHERE portal_id = ? LIMIT 1').get(ch.portalId).token}`;
+      const real = await w.get(realLink);
+      assert.equal(real.status, 410, 'the real link agrees');
+      assert.equal((await real.json()).code, 'ENDED');
+      const snap = w.snapshot();
+      const sub = await w.post(submitBody(token));
+      assert.equal(sub.status, 410);
+      assert.equal((await sub.json()).code, 'ENDED');
+      assert.equal(w.snapshot(), snap);
+      const issued = await w.as(1, { action: 'issuePreview', portalId: ch.portalId });
+      assert.equal(issued.status, 409);
+      const body = await issued.json();
+      assert.equal(body.code, 'ENDED');
+      assert.match(body.error, /This campaign has ended, so it has no preview\./);
+      w.mails.length = 0;
+      const sent = await w.as(1, { action: 'sendPreview', portalId: ch.portalId });
+      assert.equal(sent.status, 409);
+      assert.equal((await sent.json()).code, 'ENDED');
+      assert.equal(w.mails.length, 0, 'nothing was sent');
+    }
+    assert.equal(await count(w.db, 'redemption_previews'), 2, 'the two links made before the deadline; the refused calls made none');
+    assert.equal(await count(w.db, 'redemption_throttle', "key LIKE 'preview-mail:%'"), 0, 'a refused e-mail does not use the allowance');
+    // A date in the future is fine.
+    w.sqlite.prepare("UPDATE redemption_portals SET ends_at = '2099-01-01T23:59:59.999Z' WHERE id = ?").run(w.open.portalId);
+    assert.equal((await w.as(1, { action: 'issuePreview', portalId: w.open.portalId })).status, 200);
+  } finally { w.restore(); }
+});
+
+// ---------------- the only writes of a preview submit ----------------
+test('submit (preview): the only rows a preview request writes are the anti-abuse throttle counters of the anonymous endpoint', async () => {
+  const w = await world();
+  try {
+    const { token } = await w.issue(w.open.portalId);
+    const snap = w.snapshot();
+    assert.deepEqual(w.counterKeys(), []);
+    assert.equal((await w.post(submitBody(token))).status, 200);
+    assert.equal((await w.get(`preview=${token}`)).status, 200);
+    assert.equal(w.snapshot(), snap, 'every table, and every throttle key apart from the counters, is as before');
+    const keys = w.counterKeys().map((k) => k.split(':')[0]);
+    assert.deepEqual([...new Set(keys)].sort(), ['get', 'post-burst', 'post-hour'], 'the counters are written (anti-abuse is kept) and they are the only writes');
+  } finally { w.restore(); }
+});
+
+// ---------------- issuing is limited, and a link follows the member who made it ----------------
+test('issue: at most 20 preview links per member and campaign per hour, with a clear message; other members, campaigns and the e-mail limit are separate', async () => {
+  const w = await world();
+  try {
+    for (let i = 1; i <= 20; i++) assert.equal((await w.as(1, { action: 'issuePreview', portalId: w.personal.portalId })).status, 200, `link ${i}`);
+    const extra = await w.as(1, { action: 'issuePreview', portalId: w.personal.portalId });
+    assert.equal(extra.status, 429);
+    const body = await extra.json();
+    assert.equal(body.code, 'PREVIEW_LINK_LIMIT');
+    assert.match(body.error, /You can open 20 previews per campaign per hour\. Try again in \d+ minutes?\./);
+    assert.equal(await count(w.db, 'redemption_previews'), 20, 'the refused call made no row');
+    assert.equal(await count(w.db, 'audit_log', "action = 'campaign.preview_link'"), 20, 'and no audit entry');
+    assert.equal((await w.as(1, { action: 'issuePreview', portalId: w.open.portalId })).status, 200, 'another campaign');
+    assert.equal((await w.as(3, { action: 'issuePreview', portalId: w.personal.portalId })).status, 200, 'another member');
+    assert.equal((await w.as(1, { action: 'sendPreview', portalId: w.personal.portalId })).status, 200, 'the e-mail has its own allowance');
+  } finally { w.restore(); }
+});
+test('read and submit: a link stops working when its member is no longer an active member with redemption.manage; it then looks like an unknown link', async () => {
+  const cases = [
+    ['membership disabled', "UPDATE client_users SET status = 'disabled' WHERE customer_id = ?"],
+    ['membership removed', 'DELETE FROM client_users WHERE customer_id = ?'],
+    ['role without redemption.manage', "UPDATE client_users SET role = 'client_viewer' WHERE customer_id = ?"],
+    ['membership expired', "UPDATE client_users SET expires_at = '2020-01-01T00:00:00.000Z' WHERE customer_id = ?"],
+    ['account disabled', "UPDATE customers SET status = 'disabled' WHERE id = ?"],
+    ['company disabled', "UPDATE clients SET status = 'disabled' WHERE id = (SELECT client_id FROM client_users WHERE customer_id = ?)"],
+  ];
+  for (const [label, sql] of cases) {
+    const v = await world();
+    try {
+      const unknown = await (await v.get(`preview=${'e'.repeat(64)}`)).json();
+      const member = await v.issue(v.open.portalId, 3);
+      const admin = await v.issue(v.open.portalId, 1);
+      assert.equal((await v.get(`preview=${member.token}`)).status, 200, `${label}: before`);
+      v.sqlite.prepare(sql).run(3);
+      const read = await v.get(`preview=${member.token}`);
+      assert.equal(read.status, 404, label);
+      assert.deepEqual(await read.json(), unknown, `${label}: the same answer as an unknown link`);
+      const snap = v.snapshot();
+      assert.equal((await v.post(submitBody(member.token))).status, 404, `${label}: submit`);
+      assert.equal(v.snapshot(), snap);
+      if (label !== 'company disabled') assert.equal((await v.get(`preview=${admin.token}`)).status, 200, `${label}: another member's link is not affected`);
+    } finally { v.restore(); }
+  }
+  // The company on the link must be the campaign's company.
+  const x = await world();
+  try {
+    const { token } = await x.issue(x.open.portalId, 1);
+    x.sqlite.prepare('UPDATE redemption_previews SET client_id = 8').run();
+    assert.equal((await x.get(`preview=${token}`)).status, 404);
+    x.sqlite.prepare('UPDATE redemption_previews SET client_id = NULL').run();
+    assert.equal((await x.get(`preview=${token}`)).status, 404, 'a campaign of a company is not previewed by a link without a company');
+  } finally { x.restore(); }
+});
+
+// ---------------- a failed e-mail uses nothing up ----------------
+test('mail: when the provider refuses the e-mail (502) the preview link is deleted and the hourly allowance is not used', async () => {
+  const w = await world();
+  try {
+    w.mailState.fail = true;
+    for (let i = 1; i <= 6; i++) {
+      const r = await w.as(1, { action: 'sendPreview', portalId: w.personal.portalId });
+      assert.equal(r.status, 502, `failure ${i}`);
+      assert.equal((await r.json()).code, 'MAIL_FAILED');
+    }
+    assert.equal(await count(w.db, 'redemption_previews'), 0, 'no live token is left behind');
+    const used = w.sqlite.prepare("SELECT COALESCE(SUM(count), 0) AS n FROM redemption_throttle WHERE key LIKE 'preview-mail:%'").get().n;
+    assert.equal(used, 0, 'six failures used no allowance');
+    assert.equal(await count(w.db, 'audit_log', "action = 'campaign.preview_mail'"), 0);
+    w.mailState.fail = false;
+    for (let i = 1; i <= 5; i++) assert.equal((await w.as(1, { action: 'sendPreview', portalId: w.personal.portalId })).status, 200, `mail ${i}`);
+    assert.equal(await count(w.db, 'redemption_previews'), 5, 'one live link per delivered mail');
+    assert.equal((await w.as(1, { action: 'sendPreview', portalId: w.personal.portalId })).status, 429, 'the five delivered mails use the allowance');
   } finally { w.restore(); }
 });

@@ -294,6 +294,18 @@ async function adminFx() {
   return { ...fx, env, req, ctx, flush };
 }
 
+test('admin redemptions: a leftover TEST status reads as DRAFT and ARCHIVED as CLOSED, like every client-facing path', async () => {
+  const { db, customer, req, ctx } = await adminFx();
+  const a = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });
+  const b = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });
+  await db.prepare("UPDATE redemption_portals SET status = 'TEST' WHERE id = ?1").bind(a.portalId).run();
+  await db.prepare("UPDATE redemption_portals SET status = 'ARCHIVED' WHERE id = ?1").bind(b.portalId).run();
+  const list = await (await adminRedemptionsGet(ctx(req('/api/admin/redemptions', null, { method: 'GET' })))).json();
+  const status = (id) => list.portals.find((p) => p.id === id).status;
+  assert.equal(status(a.portalId), 'DRAFT');
+  assert.equal(status(b.portalId), 'CLOSED');
+  assert.equal((await db.prepare('SELECT status FROM redemption_portals WHERE id = ?1').bind(a.portalId).first()).status, 'TEST', 'read only: the row is not rewritten');
+});
 test('admin redemptions: login required; Cyndi may pause/close but not activate; approval is labelled and audited', async () => {
   const { db, customer, req, ctx } = await adminFx();
   const ch = await makeChannel(db, customer, { items: [{ productId: 'p2', maxQty: null }] });

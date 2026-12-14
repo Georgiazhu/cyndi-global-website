@@ -94,6 +94,8 @@ export async function onRequestPost({ request, env, waitUntil }) {
     await ensureRedemptionSchema(env.DB);
     const key = await ipKey(env, ip);
     // Throttle first (every POST counts, valid or not), then parse. A broken throttle table fails closed.
+    // Anti-abuse is wanted for a preview POST too, so these counters are written before the body is read. They are the ONLY
+    // thing a preview submit writes (no order, claim, invite, stock, audit or mail row): counts per address, no personal data.
     try {
       const burst = await throttleHit(env.DB, `post-burst:${key}`, THROTTLE_LIMITS.burst);
       if (burst.limited) return tooMany(burst.retryAfter);

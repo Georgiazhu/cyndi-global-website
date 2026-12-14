@@ -22,7 +22,7 @@ export const REMIND_MAX = 2;
 // A single "Resend" of one person waits a few minutes after the previous mail so the button cannot be used to flood one inbox.
 export const RESEND_MIN_GAP_MS = 5 * 60 * 1000;
 // Binds: ?2 = ISO cut-off (now - 3 days), ?3 = REMIND_MAX. Used with the alias `i`.
-export const REMIND_ELIGIBLE_SQL = `i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'SENT'
+export const REMIND_ELIGIBLE_SQL = `i.is_test = 0 AND i.is_redeemed = 0 AND i.revoked_at IS NULL AND i.email_status = 'SENT'
   AND i.email_sent_at < ?2 AND COALESCE(i.remind_count, 0) < ?3`;
 
 const DAY_SEC = 86400;
@@ -478,7 +478,7 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   const clientName = await clientNameFor(db, portal);
   const mailOptions = { clientName, endsAt: portal.ends_at, note: portal.invite_note, signoff: portal.signoff, privacyEmail: privacyEmailOf(env) };
   const remindCutoff = new Date(Date.now() - REMIND_AFTER_MS).toISOString();
-  const pendingSql = `SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_redeemed = 0 AND revoked_at IS NULL AND email_status = 'PENDING'`;
+  const pendingSql = `SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1 AND is_test = 0 AND is_redeemed = 0 AND revoked_at IS NULL AND email_status = 'PENDING'`;
   const remindSql = `SELECT COUNT(*) AS n FROM redemption_invites i WHERE i.portal_id = ?1 AND ${REMIND_ELIGIBLE_SQL}`;
   const remaining = async () => Number((mode === 'remind'
     ? await db.prepare(remindSql).bind(portal.id, remindCutoff, REMIND_MAX).first()
@@ -497,7 +497,7 @@ export async function sendPortalInvites(db, env, customer, portalId, {
   const marker = `${new Date().toISOString()}#${randHex(2)}`;
   const cutoff = new Date(Date.now() - SENDING_STALE_MS).toISOString();
   const batch = Math.min(mode === 'resend' ? 1 : INVITE_SEND_BATCH, room);
-  const live = `portal_id = ?2 AND is_redeemed = 0 AND revoked_at IS NULL`;
+  const live = `portal_id = ?2 AND is_test = 0 AND is_redeemed = 0 AND revoked_at IS NULL`;
   const stale = `(email_status = 'SENDING' AND (sending_at IS NULL OR sending_at < ?3))`;
   let claimable, extraBinds = [], remindBump = '';
   if (mode === 'send') claimable = `${live} AND (email_status IN ('PENDING','FAILED') OR ${stale})`;
@@ -581,6 +581,9 @@ export async function sendPreviewMail(db, env, customer, portalId, { requestUrl 
     throw Object.assign(new Error('A closed campaign has no preview.'), { status: 409, code: 'NOT_PREVIEWABLE' });
   }
   const to = String(customer?.email || '').trim().toLowerCase();
+  if (portal.ends_at && Date.parse(portal.ends_at) < Date.now()) {
+    throw Object.assign(new Error('This campaign has ended, so it has no preview.'), { status: 409, code: 'ENDED' });
+  }
   if (!to || to.length > 254 || !PREVIEW_ADDR_RE.test(to)) {
     throw Object.assign(new Error('Your account has no valid e-mail address.'), { status: 409, code: 'NO_OWN_EMAIL' });
   }
@@ -596,14 +599,23 @@ export async function sendPreviewMail(db, env, customer, portalId, { requestUrl 
     throw Object.assign(new Error(`You can send 5 preview e-mails per campaign per hour. Try again in ${mins} minute${mins === 1 ? '' : 's'}.`),
       { status: 429, code: 'PREVIEW_MAIL_LIMIT', retryAfter: hit.retryAfter });
   }
-  const { token } = await createPreviewToken(db, portal, customerId);
+  // The hit above holds a place for this mail. If the provider refuses it, the place is given back and the link is deleted,
+  // so a failed send neither uses up the hourly allowance nor leaves a live token behind.
+  const { token, id: previewId } = await createPreviewToken(db, portal, customerId);
   const link = `${mailBaseUrl(env, requestUrl)}${previewPath(token)}`;
   const isPublic = portal.type === 'OPEN_PORTAL';
-  const res = await sendRedemptionInviteEmail(env, to, await previewGreetingName(db, portal), link, portal.custom_title || portal.name, {
-    preview: true, publicLink: isPublic, fetchImpl, clientName: await clientNameFor(db, portal),
-    endsAt: portal.ends_at, note: portal.invite_note, signoff: portal.signoff,
-  });
-  if (!res.sent) throw Object.assign(new Error('The preview e-mail could not be sent. Please try again later.'), { status: 502, code: 'MAIL_FAILED' });
+  let res = { sent: false };
+  try {
+    res = await sendRedemptionInviteEmail(env, to, await previewGreetingName(db, portal), link, portal.custom_title || portal.name, {
+      preview: true, publicLink: isPublic, fetchImpl, clientName: await clientNameFor(db, portal),
+      endsAt: portal.ends_at, note: portal.invite_note, signoff: portal.signoff,
+    });
+  } catch { res = { sent: false }; }
+  if (!res.sent) {
+    await db.prepare('DELETE FROM redemption_previews WHERE id = ?1').bind(previewId).run().catch(() => {});
+    await throttleAdd(db, `preview-mail:${portal.id}:${customerId}`, PREVIEW_MAIL_LIMIT.windowSec, -1).catch(() => {});
+    throw Object.assign(new Error('The preview e-mail could not be sent. Please try again later.'), { status: 502, code: 'MAIL_FAILED' });
+  }
   await auditWrite(db, {
     actorKind: 'client_user', actorId: customerId, clientId: customer?.clientId ?? await auditClientIdForCustomer(db, customerId),
     entity: 'channel', entityId: portal.id, action: 'campaign.preview_mail', after: { sent: 1 },
