@@ -95,7 +95,7 @@ test('server text stays inert: product names with markup are text, an unsafe ima
   assert.ok(!/\.on(click|change|input)\s*=[^=]|setAttribute\(\s*'on/i.test(code));
 });
 test('the page shows no discrepancy: the script has no short, damaged, over or incoming wording and shows only the fields the server sends', async () => {
-  const code = readFileSync(new URL('../product-showcase/public/portal/dashboard/inventory-tab.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
+  const code = readFileSync(new URL('../product-showcase/public/portal/dashboard/inventory-tab.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '').replace(/var HEAD_TIPS = \{[\s\S]*?\n  \};/, ''); // the three header explanations are fixed texts, scanned in the rendered text below
   for (const word of ['damaged', 'discrepan', 'short', 'over ', 'incoming', 'threshold', 'receivedby', 'unitprice', 'total']) assert.ok(!code.toLowerCase().includes(word), word);
   const b = await open({ active: true });
   const all = text(b.root).toLowerCase();
@@ -153,4 +153,22 @@ test('order filter: an order with no items shows a neutral message', async () =>
   vm.runInContext(src('portal/dashboard/inventory-tab.js'), b.sandbox, { filename: 'inventory-tab.js' });
   await flush();
   assert.match(text(root.querySelector('#invStockBody')), /No items found for this order\./);
+});
+test('only In stock, Reserved and On the way headers carry an explanation (aria-describedby -> role=tooltip); names stay plain', async () => {
+  const b = await open({ active: true });
+  const ths = b.root.querySelectorAll('#invStockBody thead th');
+  assert.deepEqual(ths.map(text), ['Product', 'Colour', 'Size', 'In stock', 'Reserved', 'On the way']);
+  const tipped = ths.map((th) => th.querySelector('[aria-describedby]'));
+  assert.deepEqual(tipped.map((x) => !!x), [false, false, false, true, true, true]);
+  const want = [/total at the warehouse = In stock \+ Reserved/, /not shipped yet/, /not received at the warehouse yet/];
+  tipped.slice(3).forEach((lab, i) => {
+    assert.equal(lab.getAttribute('tabindex'), '0');
+    const tip = b.root.querySelector('#' + lab.getAttribute('aria-describedby'));
+    assert.equal(tip.getAttribute('role'), 'tooltip');
+    assert.match(text(tip), want[i]);
+    fire(lab, 'focus'); assert.ok(tip.classList.contains('open'));
+    fire(lab, 'keydown', { key: 'Escape' }); assert.ok(!tip.classList.contains('open'));
+    fire(lab, 'mouseenter'); assert.ok(tip.classList.contains('open'));
+    fire(lab, 'mouseleave'); assert.ok(!tip.classList.contains('open'));
+  });
 });

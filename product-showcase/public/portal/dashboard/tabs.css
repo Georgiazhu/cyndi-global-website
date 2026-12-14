@@ -765,6 +765,11 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #view-inventory .inv-search{width:100%;max-width:320px;border:1px solid var(--line);border-radius:999px;padding:7px 14px;font:inherit;font-size:11.6px;background:#fff;color:var(--ink)}
 #view-inventory .inv-search:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 #view-inventory .inv-table th.inv-num,#view-inventory .inv-table td.inv-num{text-align:right;font-variant-numeric:tabular-nums}
+#view-inventory .inv-tablewrap{position:relative}
+#view-inventory .inv-tiplabel{cursor:help;text-decoration:underline dotted;text-underline-offset:3px}
+#view-inventory .inv-tiplabel:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+#view-inventory .inv-tip{display:none;position:absolute;top:0;left:0;z-index:20;width:max-content;max-width:280px;padding:8px 10px;border-radius:8px;background:#1f2937;color:#fff;font-size:12px;font-weight:400;line-height:1.4;text-align:left;text-transform:none;letter-spacing:0;white-space:normal;box-shadow:0 4px 14px rgba(0,0,0,.25)}
+#view-inventory .inv-tip.open{display:block}
 #view-inventory .inv-empty{padding:22px 16px;text-align:center;color:var(--muted)}
 #view-inventory .inv-prod{display:flex;align-items:center;gap:10px}
 #view-inventory .inv-thumb{width:34px;height:34px;border-radius:8px;object-fit:cover;border:1px solid var(--line);background:var(--band);flex:none}

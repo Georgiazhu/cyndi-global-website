@@ -51,12 +51,66 @@
     if (window.CyndiThumb) return window.CyndiThumb.safeImg(u);
     return typeof u === 'string' && /^(\/[^/\\]|https?:\/\/)/.test(u) ? u : '';
   }
+  // Explanations (tap, focus, pointer) for three column headers. Text only. The tooltip boxes sit next to the table (not inside the
+  // header cells), so the header cells keep their plain column names; each label points at its box with aria-describedby.
+  var HEAD_TIPS = {
+    'In stock': 'Goods at the Cyndi warehouse that you can still use. Reserved goods are not included: total at the warehouse = In stock + Reserved.',
+    'Reserved': 'Held for orders that are not shipped yet (shipping orders, gift requests, Showcase orders). Goes back to In stock if the order is cancelled, rejected or expires; leaves the warehouse when it ships.',
+    'On the way': 'Ordered from Cyndi and not received at the warehouse yet. Moves to In stock when Cyndi receives it. It cannot be used for shipping orders or campaigns until then.',
+  };
+  var tipSeq = 0;
+  function headTip(label, text, wrap, tips) {
+    var id = 'invTip' + (++tipSeq);
+    var tip = h('div', { class: 'inv-tip', id: id, role: 'tooltip', text: text });
+    var lab = h('span', { class: 'inv-tiplabel', tabindex: '0', 'aria-describedby': id, text: label });
+    tips.push(tip);
+    function hide() { tip.classList.remove('open'); }
+    var shownAt = 0;
+    function show() {
+      shownAt = Date.now();
+      tips.forEach(function (t) { if (t !== tip) t.classList.remove('open'); });
+      tip.classList.add('open');
+      if (typeof lab.getBoundingClientRect !== 'function') return;
+      var w = wrap.getBoundingClientRect(), l = lab.getBoundingClientRect();
+      // The box must stay inside the screen and inside every clipping parent (the card clips sideways overflow).
+      var minX = 8, maxX = doc.documentElement.clientWidth || window.innerWidth || w.width;
+      maxX -= 8;
+      for (var p = wrap.parentNode; p && p.nodeType === 1 && typeof window.getComputedStyle === 'function'; p = p.parentNode) {
+        var ox = window.getComputedStyle(p).overflowX;
+        if (ox && ox !== 'visible') { var pr = p.getBoundingClientRect(); minX = Math.max(minX, pr.left + 4); maxX = Math.min(maxX, pr.right - 4); }
+      }
+      var width = Math.min(280, Math.max(120, maxX - minX));
+      tip.style.maxWidth = width + 'px';
+      var left = Math.max(minX, Math.min(l.left, maxX - width)) - w.left;
+      tip.style.left = left + 'px';
+      tip.style.top = (l.bottom - w.top + 6) + 'px';
+    }
+    lab.addEventListener('mouseenter', show);
+    lab.addEventListener('mouseleave', hide);
+    lab.addEventListener('focus', show);
+    lab.addEventListener('blur', hide);
+    lab.addEventListener('keydown', function (e) { if (e.key === 'Escape' || e.key === 'Esc') hide(); });
+    // A tap fires focus and click together: the click only closes a box that has been open for a moment.
+    lab.addEventListener('click', function (e) {
+      if (e && e.pointerType === 'mouse') return;
+      if (!tip.classList.contains('open')) show(); else if (Date.now() - shownAt > 400) hide();
+    });
+    return lab;
+  }
   function table(heads, rows, empty) {
     var body = rows.length ? rows : [h('tr', null, h('td', { colspan: heads.length, class: 'inv-empty', text: empty }))];
-    return h('table', { class: 'inv-table' }, [
-      h('thead', null, h('tr', null, heads.map(function (c) { return h('th', { scope: 'col', class: c[1] || null, text: c[0] }); }))),
+    var wrap = h('div', { class: 'inv-tablewrap' });
+    var tips = [];
+    var tbl = h('table', { class: 'inv-table' }, [
+      h('thead', null, h('tr', null, heads.map(function (c) {
+        var tip = HEAD_TIPS[c[0]];
+        return h('th', { scope: 'col', class: c[1] || null, text: tip ? null : c[0] }, tip ? headTip(c[0], tip, wrap, tips) : null);
+      }))),
       h('tbody', null, body),
     ]);
+    wrap.appendChild(tbl);
+    tips.forEach(function (t) { wrap.appendChild(t); });
+    return wrap;
   }
   function stockRows(list) {
     var q = state.q.trim().toLowerCase();
