@@ -20,7 +20,7 @@ swag:[
 ['Storage & delivery',[['Global warehouse','#warehouse'],['Warehousing & Fulfillment','/services/warehousing.html'],['Shipping',track],['Track a shipment',track],['On-site distribution','#distribution']]],
 ['Swag Platform',[['Manage orders & inventory','#client'],['Product proposals',proposals],['Portal login',portal],['Admin','/admin/'],['FAQ','#faq']]]],
 social:[
-['Social media',[['Channel management','#channels'],['LinkedIn, X, Instagram, TikTok, Facebook & YouTube','#global']]],
+['Social media',[['Channel management','#channels'],['WeChat, Xiaohongshu, Douyin, LinkedIn, X, Instagram, Facebook & YouTube','#global']]],
 ['Creative services',[['Brand photography','#photography'],['Video production','#video']]],
 ['Featured work',[['Campaign gallery','#social'],['Watch the social cut','play1']]]],
 events:[
