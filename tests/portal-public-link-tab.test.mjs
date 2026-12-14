@@ -426,7 +426,7 @@ test('a campaign page: link box with copy, limits, counters with the closed spli
 });
 test('state buttons per state; update link asks first and replaces the link; close keeps waiting requests', async () => {
   const b = await openCampaign({ routes: { rotateOpenToken: () => J({ ok: true, openLink: '/redeem/?open=new' }) } });
-  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Pause', 'Edit', 'Update link', 'Close']);
+  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Pause', 'Edit', 'Update link', 'Close']);
   click(buttonsWithText(b.root, /^Pause$/)[0]); await flush();
   assert.deepEqual(posts(b, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-9', status: 'PAUSED' });
   const declined = await openCampaign({ confirmAnswer: false });
@@ -442,7 +442,7 @@ test('state buttons per state; update link asks first and replaces the link; clo
   click(find(b.root, '.pu-close-go')); await flush();
   assert.deepEqual(posts(b, 'closeCampaign')[0].body, { action: 'closeCampaign', portalId: 'PT-9', alsoRejectPending: false });
   const draft = await openCampaign({ listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }), detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, captchaConfigured: false }) });
-  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Activate', 'Edit', 'Update link', 'Close'], 'Activate sits right of Send me a preview');
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Activate', 'Edit', 'Update link', 'Close'], 'Activate sits right of Open preview');
   assert.equal(buttonsWithText(draft.root, /^Close$/)[0].getAttribute('aria-label'), 'Close this public link');
   assert.equal(buttonsWithText(draft.root, /Start test|Clear test data/).length, 0, 'no test buttons any more');
   assert.match(text(find(draft.root, '[data-state="preview-hint"]')), /^Check it before you go live/);
@@ -834,20 +834,19 @@ test('inline errors: Save on the review step is enabled; a server error naming a
   assert.equal(b.root.querySelectorAll('.field-err').length, 0, 'editing the field clears the server message');
   assert.equal(find(b.root, '.np-error').hasAttribute('hidden'), true, 'the general error area stays empty');
 });
-test('preview: buttons on draft, live and paused; Open preview makes a link on the server and opens a new tab; Send me a preview posts only the id', async () => {
+test('preview: buttons on draft, live and paused; Open preview makes a link on the server and opens a new tab; there is no Send me a preview', async () => {
   const win = { location: { href: '' }, opener: {}, close() {} };
   const link = `/redeem/?preview=${'b2'.repeat(32)}`;
   const draft = await openCampaign({ popup: win, listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }),
     detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, memberEmail: 'me@example.test' }),
-    routes: { issuePreview: () => J({ ok: true, previewLink: link }), sendPreview: () => J({ ok: true, sent: true, sentTo: 'me@example.test' }) } });
-  assert.match(text(find(draft.root, '[data-state="preview-hint"]')), /e-mail it to yourself \(me@example\.test\)\. Nothing is ordered and no recipient is e-mailed\. When it looks right, click Activate\./);
+    routes: { issuePreview: () => J({ ok: true, previewLink: link }) } });
+  assert.equal(text(find(draft.root, '[data-state="preview-hint"]')), 'Check it before you go live' + 'Open the preview to check the request page. Nothing is ordered. When it looks right, click Activate.');
   click(buttonsWithText(draft.root, /^Open preview/)[0]); await flush();
   assert.deepEqual(posts(draft, 'issuePreview').map((c) => c.body), [{ action: 'issuePreview', portalId: 'PT-9' }]);
   assert.equal(win.location.href, `https://app.example.com${link}`);
   assert.equal(win.opener, null);
-  click(buttonsWithText(draft.root, /^Send me a preview$/)[0]); await flush();
-  assert.deepEqual(posts(draft, 'sendPreview').map((c) => c.body), [{ action: 'sendPreview', portalId: 'PT-9' }]);
-  assert.match(text(find(draft.root, '[data-state="message"]')), /sent to me@example\.test/);
+  assert.equal(buttonsWithText(draft.root, /Send me a preview/).length, 0, 'a public link has no preview e-mail');
+  assert.equal(posts(draft, 'sendPreview').length, 0);
   for (const status of ['ACTIVE', 'PAUSED']) {
     const b = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status } }) });
     assert.equal(buttonsWithText(b.root, /^Open preview/).length, 1, status);

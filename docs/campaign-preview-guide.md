@@ -13,13 +13,12 @@ Draft, then Live (ACTIVE). A live campaign can be Paused and resumed. Closed is 
 
 ## Preview
 
-On the campaign page of a Draft, Live or Paused campaign you see two buttons. They come first in the row. In a Draft the row is: **Open preview ↗**, **Send me a preview**, **Activate**, **Edit**, **Close** (the Public link page also has **Update link** before Close). In a Live or Paused campaign, Pause or Resume takes the place of Activate.
-
+On the campaign page of a Draft, Live or Paused campaign you see the preview button first in the row.
+- **Personal links:** in a Draft the row is **Open preview ↗**, **Send me a preview**, **Activate**, **Edit**, **Close**. In a Live or Paused campaign, Pause or Resume takes the place of Activate.
+- **Public link:** there is no **Send me a preview**. In a Draft the row is **Open preview ↗**, **Activate**, **Edit**, **Update link**, **Close**. In a Live or Paused campaign, Pause or Resume takes the place of Activate. A Public link sends no e-mail to the requester or to you at this stage, so there is nothing to e-mail as a preview. The server refuses a preview e-mail for a Public link with "Preview e-mails are for Personal links only."
 - **Open preview ↗** opens the recipient page in a new tab. The page shows a yellow bar: "Preview · nothing is ordered or sent · link works for 7 days".
-- **Send me a preview** e-mails the preview to the address you signed in with. It never goes to a typed address and never to a recipient. The subject starts with "[Preview]" and the e-mail starts with a yellow note: "Preview only. Recipients get this e-mail after you activate the campaign." You can send at most 5 preview e-mails per campaign per hour. An e-mail that the mail service refuses does not count, and its link is deleted.
-
-While the campaign is a Draft, a box says "Check it before you go live".
-
+- **Send me a preview** (Personal links only) e-mails the preview to the address you signed in with. It never goes to a typed address and never to a recipient. The subject starts with "[Preview]" and the e-mail starts with a yellow note: "Preview only. Recipients get this e-mail after you activate the campaign." You can send at most 5 preview e-mails per campaign per hour. An e-mail that the mail service refuses does not count, and its link is deleted.
+While the campaign is a Draft, a box says "Check it before you go live". For a Public link it reads: "Open the preview to check the request page. Nothing is ordered. When it looks right, click Activate."
 Only members who may manage campaigns (permission redemption.manage) see and can use these buttons. The server checks this on every call. **Open preview** can be used at most 20 times per campaign per hour.
 
 ## E-mail preview in the Personal links form
@@ -49,9 +48,9 @@ The last page says: "Preview: this request was not saved. No stock was used, not
 
 ## The preview link
 
-Each click on Open preview, and each preview e-mail, makes a new random link of the form `/redeem/?preview=…`. It works for 7 days. After that, or for any link that is unknown, the page says "This page is not available." A closed campaign has no preview.
+Each click on Open preview, and each Personal links preview e-mail, makes a new random link of the form `/redeem/?preview=…`. It works for 7 days. After that, or for any link that is unknown, the page says "This page is not available." A closed campaign has no preview.
 
-The page follows the end date of the campaign: after the end date a preview shows "This offer has ended.", like the real link, and Open preview and Send me a preview are refused with "This campaign has ended, so it has no preview.".
+The page follows the end date of the campaign: after the end date a preview shows "This offer has ended.", like the real link, and Open preview and Send me a preview (Personal links) are refused with "This campaign has ended, so it has no preview.".
 A preview link also stops working when the member who made it is no longer an active member of your company with the permission to manage campaigns. It then shows "This page is not available.".
 The link is only a preview. The real link of your Public link, and the personal links of your recipients, work as before and are not changed.
 

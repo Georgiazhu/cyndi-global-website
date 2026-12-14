@@ -576,6 +576,9 @@ export async function sendPreviewMail(db, env, customer, portalId, { requestUrl 
     : await db.prepare('SELECT * FROM redemption_portals WHERE id = ?1 AND customer_id = ?2')
       .bind(String(portalId || ''), customerId).first();
   if (!portal) throw Object.assign(new Error('Portal not found'), { status: 404 });
+  if (portal.type === 'OPEN_PORTAL') {
+    throw Object.assign(new Error('Preview e-mails are for Personal links only.'), { status: 409, code: 'PERSONAL_ONLY' });
+  }
   const status = String(portal.status || '').toUpperCase() === 'TEST' ? 'DRAFT' : String(portal.status || '').toUpperCase();
   if (!PREVIEW_PORTAL_STATUSES.includes(status)) {
     throw Object.assign(new Error('A closed campaign has no preview.'), { status: 409, code: 'NOT_PREVIEWABLE' });

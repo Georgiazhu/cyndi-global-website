@@ -1,5 +1,5 @@
 /* Campaign preview controls for the campaign page of Personal links and Public link.
- * Two buttons ("Open preview" opens the recipient page in a new tab, "Send me a preview" e-mails it to the signed-in member only)
+ * Personal links: two buttons ("Open preview" opens the recipient page in a new tab, "Send me a preview" e-mails it to the signed-in member only); a Public link (kind: 'public') has only "Open preview"
  * and, while the campaign is a draft, the hint box "Check it before you go live".
  * The server decides who may use them (redemption.manage) and issues the link; this file only draws and calls:
  *   POST /api/portal/portals/ { action: 'issuePreview' | 'sendPreview', portalId }
@@ -12,6 +12,7 @@
     send: 'Send me a preview',
     sending: 'Sending\u2026',
     hintTitle: 'Check it before you go live',
+    hintPublic: 'Open the preview to check the request page. Nothing is ordered. When it looks right, click Activate.',
     hint: function (email) {
       return 'Open the preview, or e-mail it to yourself (' + (email || 'your login address') + '). Nothing is ordered and no recipient is e-mailed. When it looks right, click Activate.';
     },
@@ -62,11 +63,12 @@
         o.render();
       });
     }
-    var buttons = [button(T.open, 'cp-open', openPreview), button(T.send, 'cp-send', sendPreview)];
+    var isPublic = o.kind === 'public'; // a Public link has no preview e-mail (the server refuses it)
+    var buttons = isPublic ? [button(T.open, 'cp-open', openPreview)] : [button(T.open, 'cp-open', openPreview), button(T.send, 'cp-send', sendPreview)];
     var hint = p.status === 'DRAFT'
       ? o.h('div', { class: 'cp-hint', 'data-state': 'preview-hint', role: 'note' }, [
         o.h('b', { class: 'cp-hint-title', text: T.hintTitle }),
-        o.h('span', { class: 'cp-hint-text', text: T.hint(o.memberEmail) }),
+        o.h('span', { class: 'cp-hint-text', text: isPublic ? T.hintPublic : T.hint(o.memberEmail) }),
       ])
       : null;
     return { buttons: buttons, hint: hint };

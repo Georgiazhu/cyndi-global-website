@@ -206,7 +206,7 @@
     function previewControls(p) {
       if (!window.CyndiCampaignPreview) return { buttons: [], hint: null };
       return window.CyndiCampaignPreview.create({
-        doc: doc, h: h, portal: p, memberEmail: (state.data && state.data.memberEmail) || '', post: post, errText: errText, say: say,
+        doc: doc, h: h, kind: 'public', portal: p, memberEmail: (state.data && state.data.memberEmail) || '', post: post, errText: errText, say: say,
         busy: function () { return !!state.busy; }, setBusy: function (k) { state.busy = k; }, render: render,
       });
     }

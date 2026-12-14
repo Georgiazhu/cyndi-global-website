@@ -318,17 +318,18 @@ test('mail: one e-mail to the signed-in member only (never a typed address), [Pr
     assert.deepEqual(w.mails.at(-1).to, ['shared@example.test']);
   } finally { w.restore(); }
 });
-test('mail (public link): the e-mail describes the public link and holds the preview link', async () => {
+test('mail (public link): refused with 409; nothing is sent, no token is made, no allowance is used', async () => {
   const w = await world();
   try {
-    assert.equal((await w.as(1, { action: 'sendPreview', portalId: w.open.portalId })).status, 200);
-    const m = w.mails[0];
-    assert.deepEqual(m.to, ['hrt@example.com']);
-    assert.match(m.subject, /^\[Preview\] Public link .+ Gift$/);
-    assert.match(m.text, /public link for Gift/);
-    assert.match(m.text, /^Preview only\./);
-    assert.match(m.text, /\/redeem\/\?preview=[a-f0-9]{64}/);
-    assert.doesNotMatch(m.text + m.html, /open=[a-f0-9]{48}/, 'the real public link is never in a preview e-mail');
+    const r = await w.as(1, { action: 'sendPreview', portalId: w.open.portalId });
+    assert.equal(r.status, 409);
+    const body = await r.json();
+    assert.equal(body.error, 'Preview e-mails are for Personal links only.');
+    assert.equal(body.code, 'PERSONAL_ONLY');
+    assert.equal(w.mails.length, 0);
+    assert.equal(await count(w.db, 'redemption_previews'), 0);
+    assert.equal(await count(w.db, 'redemption_throttle', "key LIKE 'preview-mail:%'"), 0);
+    assert.equal((await w.as(1, { action: 'issuePreview', portalId: w.open.portalId })).status, 200, 'Open preview still works for a public link');
   } finally { w.restore(); }
 });
 test('mail: at most 5 per member and campaign per hour, with a clear message; other members and campaigns are not affected', async () => {
@@ -343,7 +344,6 @@ test('mail: at most 5 per member and campaign per hour, with a clear message; ot
     assert.match(body.error, /You can send 5 preview e-mails per campaign per hour\. Try again in \d+ minutes?\./);
     assert.equal(w.mails.length, 5, 'the sixth sent nothing');
     assert.equal(await count(w.db, 'redemption_previews'), 5, 'and made no token');
-    assert.equal((await w.as(1, { action: 'sendPreview', portalId: w.open.portalId })).status, 200, 'another campaign');
     assert.equal((await w.as(3, { action: 'sendPreview', portalId: w.personal.portalId })).status, 200, 'another member');
     // Opening the preview (no e-mail) is not limited by the mail limit.
     assert.equal((await w.as(1, { action: 'issuePreview', portalId: w.personal.portalId })).status, 200);
@@ -487,7 +487,7 @@ test('deadline: a preview read and submit of a campaign past its end date are re
       w.mails.length = 0;
       const sent = await w.as(1, { action: 'sendPreview', portalId: ch.portalId });
       assert.equal(sent.status, 409);
-      assert.equal((await sent.json()).code, 'ENDED');
+      assert.equal((await sent.json()).code, kind === 'open' ? 'PERSONAL_ONLY' : 'ENDED');
       assert.equal(w.mails.length, 0, 'nothing was sent');
     }
     assert.equal(await count(w.db, 'redemption_previews'), 2, 'the two links made before the deadline; the refused calls made none');
