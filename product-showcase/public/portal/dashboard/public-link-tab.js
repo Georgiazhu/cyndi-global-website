@@ -219,7 +219,7 @@
       if (p.status === 'PAUSED') go('Resume', 'ACTIVE', '');
       if (p.status !== 'CLOSED') {
         out.push(btn('Edit', 'gray small pu-edit', function () { startForm(p); }));
-        out.push(btn('Rotate link', 'gray small pu-rotate', rotate, state.busy ? { disabled: true } : null));
+        out.push(btn('Update link', 'gray small pu-rotate', rotate, state.busy ? { disabled: true } : null));
         out.push(btn('Close', 'gray small pu-close', function () { state.closing = true; render(); }, { 'aria-label': 'Close this public link' }));
       }
       return out;
@@ -420,7 +420,7 @@
           captchaOff ? h('div', { class: 'pu-sub', 'data-state': 'captcha', text: 'The bot check (Turnstile) is not set up yet, so this link cannot go live. Ask Cyndi to finish the setup.' }) : null,
           h('div', { class: 'footbar' }, stateButtons(p, pv)),
           pv.hint,
-          p.status !== 'CLOSED' && p.openLink ? h('div', { class: 'pu-sub pu-rotate-note', text: 'Old QR codes stop working after Rotate link.' }) : null,
+          p.status !== 'CLOSED' && p.openLink ? h('div', { class: 'pu-sub pu-rotate-note', text: 'Old QR codes stop working after Update link.' }) : null,
           state.stateError ? h('div', { class: 'np-error', role: 'alert', text: state.stateError }) : null,
           closePanel(p)]), qrBlock(p)]),
         notice(), counters(state.detail.counters),
@@ -444,10 +444,10 @@
       });
     }
     function rotate() {
-      if (typeof window.confirm === 'function' && !window.confirm('Create a new link? The current link and its QR code stop working at once and must be shared again.')) return Promise.resolve();
+      if (typeof window.confirm === 'function' && !window.confirm('Update the public link? The old link and old QR codes stop working right away. Share the new link again.')) return Promise.resolve();
       state.busy = 'status'; render();
       return post({ action: 'rotateOpenToken', portalId: state.id }).then(function (x) {
-        state.busy = ''; say(x.ok ? 'New link created. The old link and old QR codes no longer work.' : errText(x, 'Could not create a new link.'), !x.ok);
+        state.busy = ''; say(x.ok ? 'Link updated. The old link and old QR codes no longer work.' : errText(x, 'Could not update the link.'), !x.ok);
         return refreshCampaign();
       });
     }

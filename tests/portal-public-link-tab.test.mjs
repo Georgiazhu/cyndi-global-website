@@ -1,4 +1,4 @@
-// The Portal "Public link" screen (public-link-tab.js): campaign list with limits, three-step form (campaign-form.js), link box with copy and rotate, state buttons, counters,
+// The Portal "Public link" screen (public-link-tab.js): campaign list with limits, three-step form (campaign-form.js), link box with copy and update link, state buttons, counters,
 // filters, single and bulk decisions with a preset reason and a result summary, CSV export link, roles, hostile text. The real script runs in node:vm
 // against the tiny DOM of tests/helpers/tabs-dom-stub.mjs with a scripted fetch. Every name and id is made up.
 // Run: ~/.nvm/versions/node/v24.15.0/bin/node --test tests/portal-public-link-tab.test.mjs
@@ -424,29 +424,32 @@ test('a campaign page: link box with copy, limits, counters with the closed spli
   assert.ok(!find(b.root, '[data-counter="Days left"]'), 'no Days left tile');
   assert.equal(allNodes(b.root).filter((n) => n.tag === 'img').length, 0);
 });
-test('state buttons per state; rotate asks first and replaces the link; close keeps waiting requests', async () => {
+test('state buttons per state; update link asks first and replaces the link; close keeps waiting requests', async () => {
   const b = await openCampaign({ routes: { rotateOpenToken: () => J({ ok: true, openLink: '/redeem/?open=new' }) } });
-  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Pause', 'Edit', 'Rotate link', 'Close']);
+  assert.deepEqual(buttonsWithText(find(b.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Pause', 'Edit', 'Update link', 'Close']);
   click(buttonsWithText(b.root, /^Pause$/)[0]); await flush();
   assert.deepEqual(posts(b, 'updatePortal')[0].body, { action: 'updatePortal', portalId: 'PT-9', status: 'PAUSED' });
   const declined = await openCampaign({ confirmAnswer: false });
-  click(buttonsWithText(declined.root, /Rotate link/)[0]); await flush();
+  click(buttonsWithText(declined.root, /Update link/)[0]); await flush();
   assert.equal(posts(declined, 'rotateOpenToken').length, 0, 'declined: nothing sent');
-  click(buttonsWithText(b.root, /Rotate link/)[0]); await flush();
+  click(buttonsWithText(b.root, /Update link/)[0]); await flush();
   assert.deepEqual(posts(b, 'rotateOpenToken')[0].body, { action: 'rotateOpenToken', portalId: 'PT-9' });
+  assert.match(b.confirms[b.confirms.length - 1], /^Update the public link\? The old link and old QR codes stop working right away\./);
+  assert.match(text(find(b.root, '[data-state="message"]')), /^Link updated\. The old link and old QR codes no longer work\.$/);
+  assert.ok(!/Rotate/i.test(text(b.root)), 'the word Rotate is gone from the page');
   click(buttonsWithText(b.root, /^Close$/)[0]); await flush();
   assert.match(text(find(b.root, '.pu-closebox')), /stay in your list and expire normally/);
   click(find(b.root, '.pu-close-go')); await flush();
   assert.deepEqual(posts(b, 'closeCampaign')[0].body, { action: 'closeCampaign', portalId: 'PT-9', alsoRejectPending: false });
   const draft = await openCampaign({ listBody: LIST_BODY({ portals: [{ ...CAMP, status: 'DRAFT' }] }), detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'DRAFT' }, captchaConfigured: false }) });
-  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Activate', 'Edit', 'Rotate link', 'Close'], 'Activate sits right of Send me a preview');
+  assert.deepEqual(buttonsWithText(find(draft.root, '.footbar'), /./).map((x) => text(x)), ['Open preview \u2197', 'Send me a preview', 'Activate', 'Edit', 'Update link', 'Close'], 'Activate sits right of Send me a preview');
   assert.equal(buttonsWithText(draft.root, /^Close$/)[0].getAttribute('aria-label'), 'Close this public link');
   assert.equal(buttonsWithText(draft.root, /Start test|Clear test data/).length, 0, 'no test buttons any more');
   assert.match(text(find(draft.root, '[data-state="preview-hint"]')), /^Check it before you go live/);
   assert.match(text(find(draft.root, '[data-state="captcha"]')), /Turnstile.*cannot go live/);
   const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
   assert.equal(find(closed.root, '.pu-link'), null, 'a closed link shows no address');
-  assert.equal(buttonsWithText(closed.root, /Rotate|Pause|Edit|^Close$/).length, 0);
+  assert.equal(buttonsWithText(closed.root, /Update link|Pause|Edit|^Close$/).length, 0);
 });
 test('requests: status, address only for waiting ones, hostile text stays text, tracking-free', async () => {
   const b = await openCampaign();
@@ -696,7 +699,7 @@ test('QR code: drawn from the exact link shown, 100 px inline SVG, hint, downloa
   assert.ok(!qr.querySelector('.pu-qr-note'), 'a live link has no status note');
   assert.ok(urls.length > 0 && urls.every((u) => u.startsWith('/api/portal/portals') && !u.includes('tok123')), 'no request carries the link: ' + urls.join(' '));
   assert.ok(allNodes(qr).every((n) => n.tag !== 'img' && n.tag !== 'iframe'));
-  assert.match(text(find(b.root, '.pu-rotate-note')), /^Old QR codes stop working after Rotate link\.$/);
+  assert.match(text(find(b.root, '.pu-rotate-note')), /^Old QR codes stop working after Update link\.$/);
 });
 test('QR code: Download SVG and Download PNG save public-link-<campaign-slug> files', async () => {
   const b = await openCampaign();
@@ -710,11 +713,11 @@ test('QR code: Download SVG and Download PNG save public-link-<campaign-slug> fi
   assert.equal(spy.blobs.at(-1).type, 'image/png');
   assert.ok(spy.draws.rects > 100, 'modules drawn on the canvas');
 });
-test('QR code: Rotate link replaces the QR code at once', async () => {
+test('QR code: Update link replaces the QR code at once', async () => {
   let link = '/redeem/?open=tok123';
   const b = await openCampaign({ routes: { detail: () => J(DETAIL_BODY({ portal: { ...CAMP, openLink: link } })), rotateOpenToken: () => { link = '/redeem/?open=brandnewtoken987654'; return J({ ok: true }); } } });
   const before = pathOf(b);
-  click(buttonsWithText(b.root, /Rotate link/)[0]); await flush();
+  click(buttonsWithText(b.root, /Update link/)[0]); await flush();
   assert.equal(qrOf(b).getAttribute('data-qr-link'), 'https://app.example.com/redeem/?open=brandnewtoken987654');
   assert.notEqual(pathOf(b), before);
   assert.match(text(find(b.root, '[data-state="message"]')), /old QR codes no longer work/);
@@ -852,4 +855,11 @@ test('preview: buttons on draft, live and paused; Open preview makes a link on t
   }
   const closed = await openCampaign({ detailBody: DETAIL_BODY({ portal: { ...CAMP, status: 'CLOSED' } }) });
   assert.equal(buttonsWithText(closed.root, /preview/i).length, 0);
+});
+test('the public link form has no e-mail preview: Summary stays on Basics', async () => {
+  const b = await open();
+  click(b.newBtn); await flush();
+  assert.ok(find(b.root, '.cf-sum'));
+  assert.equal(buttonsWithText(b.root, /Preview e-mail/).length, 0);
+  assert.equal(find(b.root, '.cf-mailframe'), null);
 });

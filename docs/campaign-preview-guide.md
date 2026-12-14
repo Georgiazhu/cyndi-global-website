@@ -13,7 +13,7 @@ Draft, then Live (ACTIVE). A live campaign can be Paused and resumed. Closed is 
 
 ## Preview
 
-On the campaign page of a Draft, Live or Paused campaign you see two buttons. They come first in the row. In a Draft the row is: **Open preview ↗**, **Send me a preview**, **Activate**, **Edit**, **Close** (the Public link page also has **Rotate link** before Close). In a Live or Paused campaign, Pause or Resume takes the place of Activate.
+On the campaign page of a Draft, Live or Paused campaign you see two buttons. They come first in the row. In a Draft the row is: **Open preview ↗**, **Send me a preview**, **Activate**, **Edit**, **Close** (the Public link page also has **Update link** before Close). In a Live or Paused campaign, Pause or Resume takes the place of Activate.
 
 - **Open preview ↗** opens the recipient page in a new tab. The page shows a yellow bar: "Preview · nothing is ordered or sent · link works for 7 days".
 - **Send me a preview** e-mails the preview to the address you signed in with. It never goes to a typed address and never to a recipient. The subject starts with "[Preview]" and the e-mail starts with a yellow note: "Preview only. Recipients get this e-mail after you activate the campaign." You can send at most 5 preview e-mails per campaign per hour. An e-mail that the mail service refuses does not count, and its link is deleted.
