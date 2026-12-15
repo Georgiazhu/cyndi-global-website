@@ -26,5 +26,5 @@ social:[
 events:[
 ['Plan & deliver',[['Event planning','#planning'],['On-site distribution','#distribution'],['Event essentials','#essentials']]],
 ['Spaces & exhibits',[[solutions[2][0],solutions[2][2]],[solutions[1][0],solutions[1][2]],['Kitting','#kitting']]],
-['Featured work',[['Mini keyboard workshop','#keyboard-workshop'],['Event gallery','#events'],['Watch the event reel','play2']]]]
+['Featured work',[['Mini keyboard workshop','#keyboard-workshop'],['Squishy Lab','#squishy-lab'],['Event gallery','#events'],['Watch the event reel','play2']]]]
 }

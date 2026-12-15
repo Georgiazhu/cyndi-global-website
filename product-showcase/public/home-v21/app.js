@@ -57,11 +57,19 @@ const keyboardCase = `<article id="keyboard-workshop" aria-labelledby="keyboard-
 <p>At Taikoo Place, guests picked a two- or three-key base, browsed trays of colourful keycaps and snapped their favourites into place.</p>
 <p>A clip turned each mini keyboard into a keychain guests could click between meetings.</p>
 <button onclick="brief('Mini keyboard workshop')">Plan a workshop ↗︎</button></div></article>`
+const squishyCase = `<article id="squishy-lab" aria-labelledby="squishy-title">
+<video muted loop playsinline controls preload="none" poster="/home-v21/squishy-cover.jpg" aria-label="From printing tiny shapes and setting up the mixing station to guests filling their own GED squishy balls"><source src="/home-v21/squishy-lab.mp4" type="video/mp4"><source src="/home-v21/squishy-lab.webm" type="video/webm"></video>
+<div><small>Case study　/　GED</small>
+<h3 id="squishy-title">Squishy <em>Lab</em></h3>
+<p>How do you put a little colour into a busy workday?</p>
+<p>Before the doors opened, we sorted tiny gears, flowers and code symbols into trays and set out clear balls with step-by-step instructions.</p>
+<p>Guests scooped their own mix of colours and shapes to take back to their desks.</p>
+<button onclick="brief('Squishy Lab')">Plan a workshop ↗︎</button></div></article>`
 const eventTopics=topics('events','Event services',
-detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p>'+keyboardCase+'<div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
+detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p>'+keyboardCase+squishyCase+'<div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
 topic('distribution','On-site distribution','Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.',link('All four distribution options','#employee'))+
 [2,1].map(i=>detail('space'+(i+3),solutions[i][0],'<p>'+solutions[i][1]+'</p>'+link('View service',solutions[i][2]))).join(''))
-$('#planning').addEventListener('toggle',e=>{if(!e.target.open)$('#keyboard-workshop video').pause()})
+$('#planning').addEventListener('toggle',e=>{if(!e.target.open)document.querySelectorAll('#planning video').forEach(v=>v.pause())})
 eventTopics.lastElementChild.append($('#essentials'))
 $('#client').insertAdjacentHTML('beforeend','<div class=extra>'+link('Product proposals',proposals)+link('Admin','/admin/')+'</div>')
 $('#more').insertAdjacentHTML('beforeend','<section id=swagQuote class=finalCTA><h2>Let’s build your global swag program.</h2><button class=cta onclick="brief(services[0][1])">Get a quote ↗</button>　'+link('Portal login',portal)+'</section>')
@@ -71,7 +79,7 @@ function reveal(){
  const target=document.getElementById(hash)
  const id=target?.closest('.topics')?.dataset.service || (target?.closest('#more')?'swag':target?.closest('.story')?.id)
  document.querySelectorAll('.story,.topics').forEach(el=>el.hidden=(el.dataset.service||el.id)!==id)
- if(id!=='events')$('#keyboard-workshop video').pause()
+ if(id!=='events')document.querySelectorAll('#planning video').forEach(v=>v.pause())
  const logo=$('.logo img')
  logo.src=assets+(id==='swag'?'cyndiswag.webp':'cyndiglobal.webp')
  logo.alt=id==='swag'?'CyndiSwag':'Cyndi Global'
@@ -136,9 +144,10 @@ function installFilms(){
   if(compact.matches){
     document.querySelectorAll('.pic[data-clip]').forEach(p=>mount(p,'mobile-'+p.dataset.clip,'loop-'+p.dataset.clip))
   }else mount($('.tiles'),'trio','trio')
-  const workshop=$('#keyboard-workshop video')
+  document.querySelectorAll('#planning video').forEach(workshop=>{
   if(observer)observer.observe(workshop)
   else if($('#planning').open && workshop.getClientRects().length)active.add(workshop)
+  })
   syncPlayback()
 }
 motion.onclick=()=>{stopped=!stopped;syncPlayback()}
