@@ -1,7 +1,7 @@
 const assets='/home-v21/'
 const $=s=>document.querySelector(s),nav=$('nav'),dlg=$('dialog'),content=$('#content')
 const services=[
-['social','Social & Content','一站式托管，做最懂你品牌的内容','Content for every channel.','We plan your editorial calendar, produce campaign visuals and short films, and manage publishing across WeChat Official Accounts, Xiaohongshu, Douyin, LinkedIn, X, Instagram, Facebook and YouTube.','short.mp4','00:12',['box','cube','play'],['Campaign kit','Cube detail','Keychain']],
+['social','Social & Content','Rooted in your brand. Resonating beyond.','Content for every channel.','We plan your editorial calendar, produce campaign visuals and short films, and manage publishing across WeChat Official Accounts, Xiaohongshu, Douyin, LinkedIn, X, Instagram, Facebook and YouTube.','short.mp4','00:12',['box','cube','play'],['Campaign kit','Cube detail','Keychain']],
 ['events','Events & Exhibitions','Event planning, custom exhibits and on-site distribution for your guests.','From floor plan to show day.','We plan your event, build your booth and coordinate the people and products on the ground. Our team can deliver and hand out swag at the venue.','events.mp4','00:04',['live','hall','table'],['Show floor','Exhibition hall','Distribution']],
 ['swag','Custom SWAG','Branded apparel and kits, delivered to over 200 countries and regions.','Your Dedicated SWAG Team','Luxury swag for brands, anywhere in the world. One global warehouse, door-to-door delivery to 200+ countries and regions.','film.mp4','01:06',['kit','quant','play'],['Signal Kit','Quant Kit','Play Kit']]]
 services.unshift(services.pop())
@@ -23,7 +23,7 @@ services.forEach(([id,title,desc,head,body,file,time,pics,caps],i)=>{
 $('.tiles').insertAdjacentHTML('beforeend',`<article>
 <div class="pic" data-clip="${id}" role="img" aria-label="${['CyndiSwag collection and mobile product selection','Eight-channel publishing demo with simulated views and likes','Exhibit floor plan and booth assembly'][i]}"></div>
 <a class="row" href="#${id}"><h3>${title}</h3><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5l15 15M5 20h14V6" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></a>
-<p${id==='social'?' lang="zh-CN"':''}>${desc}</p>${strips[id]}</article>`)
+<p>${desc}</p>${strips[id]}</article>`)
 $('#stories').insertAdjacentHTML('beforeend',`<section hidden class=story id="${id}"><article><small>0${i+1}　/　${title}</small><h2>${head}</h2><p>${body}</p><button class=alt onclick="play(${i})">▶　${['Product film','Social cut','Event reel'][i]}</button><button class=cta onclick="brief(services[${i}][1])">Get a quote ↗</button><div class=extra>${[link('Shop all swag',shop)+link('Collections','/home-v21/studio#kits')+link('Design studio','/home-v21/studio#studio')+link('Showcase','/showcase/'),'',sol(1)+sol(2)][i]}</div></article><div class=gallery><button class=photo aria-label="Enlarge image" onclick="show(this.innerHTML)"><img src="/home-v21/${pics[1]}.jpg" alt="${caps[1]}"></button>${caps.map((c,j)=>`<button class="${j===1?'active':''}" onclick="swap(${i},${j})">${c}</button>`).join('')}</div></section>`)
 })
 function swap(i,j){let s=services[i],g=$('#'+s[0]+' .gallery');g.querySelector('img').src=assets+s[7][j]+'.jpg';g.querySelector('img').alt=s[8][j];g.querySelectorAll('button').forEach((b,k)=>b.classList.toggle('active',k===j+1))}
