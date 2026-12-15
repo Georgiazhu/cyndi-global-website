@@ -52,7 +52,7 @@ topic('video','Video production','Plan the story, film the product and adapt the
 const keyboardCase = `<article id="keyboard-workshop" aria-labelledby="keyboard-title">
 <video controls loop playsinline preload="none" poster="/home-v21/keyboard-cover.jpg" muted aria-label="A tour of the keycap station and two finished keyboard keychains"><source src="/home-v21/keycap-day.mp4" type="video/mp4"><source src="/home-v21/keycap-day.webm" type="video/webm"></video>
 <div><small>Event planning　/　Taikoo Place</small>
-<h3 id="keyboard-title">What’s Your<br><em>Work Vibe?</em></h3>
+<h3 id="keyboard-title">What’s Your <em>Work Vibe?</em></h3>
 <p>A workday in three keys? <strong>NEED · FRIYAY · ASAP.</strong></p>
 <p>At Taikoo Place, guests picked a two- or three-key base, browsed trays of colourful keycaps and snapped their favourites into place.</p>
 <p>A clip turned each mini keyboard into a keychain guests could click between meetings.</p>
@@ -81,22 +81,12 @@ const eventList=eventTopics.lastElementChild
 eventList.className='serviceList'
 eventList.append($('#essentials'))
 eventTopics.id='event-services'
-const films=[['keyboard-workshop','Keyboard workshop'],['squishy-lab','Squishy Lab'],['swag-day','Vintage Swag Day']]
-eventTopics.firstElementChild.insertAdjacentHTML('afterend',`
-<div class="filmLinks" role="group" aria-label="Featured events">${films.map(([id,label])=>`<a href="#${id}">${label}</a>`).join('')}</div>
-<div class="filmStage">${keyboardCase+squishyCase+distributionCase}</div>`)
-function selectFilm(hash){
- const id=hash==='distribution'?'swag-day':hash==='planning'?'keyboard-workshop':hash
- if(!films.some(([key])=>key===id))return false
- for(const [key] of films){
-  const item=document.getElementById(key)
-  item.hidden=key!==id
-  if(item.hidden)item.querySelector('video').pause()
-  eventTopics.querySelector('.filmLinks a[href="#'+key+'"]').setAttribute('aria-current',key===id?'true':'false')
- }
- return true
+eventTopics.firstElementChild.insertAdjacentHTML('afterend',`<div class="filmStage">${keyboardCase+squishyCase+distributionCase}</div>`)
+function eventDestination(target){
+ const film=target.id==='distribution'?$('#swag-day'):target.id==='planning'?$('#keyboard-workshop'):target
+ if(!film.matches('.filmStage article'))return target
+ return window.matchMedia('(max-width:740px)').matches && film.id!=='keyboard-workshop'?film:eventTopics
 }
-selectFilm('keyboard-workshop')
 $('#client').insertAdjacentHTML('beforeend','<div class=extra>'+link('Product proposals',proposals)+link('Admin','/admin/')+'</div>')
 $('#more').insertAdjacentHTML('beforeend','<section id=swagQuote class=finalCTA><h2>Let’s build your global swag program.</h2><button class=cta onclick="brief(services[0][1])">Get a quote ↗</button>　'+link('Portal login',portal)+'</section>')
 function reveal(){
@@ -114,14 +104,16 @@ function reveal(){
  if(target){
   const box=target.closest('details')
   if(box)box.open=true
-  if(selectFilm(hash))eventTopics.scrollIntoView()
-  else target.scrollIntoView()
+  eventDestination(target).scrollIntoView()
  }
  else window.scrollTo(0,0)
 }
 document.addEventListener('click',e=>{const a=e.target.closest('a[href^="#"]');if(a&&a.hash===location.hash)reveal()})
 window.onhashchange=reveal;reveal()
-window.addEventListener("load",()=>{if(eventTopics.contains(document.getElementById(location.hash.slice(1))) && selectFilm(location.hash.slice(1)))eventTopics.scrollIntoView()},{once:true})
+window.addEventListener('load',()=>{
+ const target=document.getElementById(location.hash.slice(1))
+ if(target && eventTopics.contains(target))eventDestination(target).scrollIntoView()
+},{once:true})
 
 // The desktop encode includes the two 34px gutters. Native playback
 // keeps all three panels on one clock without per-frame JS rendering.

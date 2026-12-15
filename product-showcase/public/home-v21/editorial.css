@@ -157,22 +157,18 @@ footer a:hover,footer button:hover,.email:hover,.contact-page a:hover{color:whit
  .contact-page h1{font-size:15vw;margin-bottom:24px}
 }
 
-#event-services{display:grid;grid-template-columns:auto 1fr;align-items:center;gap:0;background:#fff;padding-block:clamp(32px,4vw,70px)}
-#event-services[hidden],.filmStage article[hidden]{display:none}
+#event-services{display:block;background:white;padding-block:clamp(32px,4vw,70px)}
+#event-services[hidden]{display:none}
 #event-services h2{margin:0;font-size:clamp(36px,3.5vw,62px)}
-.filmLinks{justify-self:end;display:flex;gap:clamp(18px,2.5vw,44px);font:500 clamp(14px,1.06vw,18px)/1.25 DM,sans-serif}
-.filmLinks a{padding:12px 0;color:#67655f;border-bottom:2px solid transparent}
-.filmLinks a[aria-current=true],.filmLinks a:hover{color:#111;border-color:#ed572a}
-.filmStage,.serviceList{grid-column:1/-1}
-.filmStage{margin:clamp(24px,2.4vw,42px) 0 clamp(38px,4vw,70px);background:#f5f4ef}
-.filmStage article{display:grid;grid-template-columns:clamp(340px,min(38vw,52vh),560px) 1fr;align-items:center}
+.filmStage{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:clamp(18px,2.2vw,42px);margin:clamp(24px,2.4vw,42px) 0 clamp(38px,4vw,70px)}
+.filmStage article{display:flex;flex-direction:column;scroll-margin-top:16px}
 .filmStage video{aspect-ratio:3/4;max-height:none;background:#e5e2da}
-.filmStage article>div{padding:38px clamp(42px,6vw,110px)}
-.filmStage small{display:flex;align-items:center;gap:10px;text-transform:uppercase;font:500 11px/1.4 DM,sans-serif;letter-spacing:.12em}
-.filmStage small:before{content:'';width:7px;height:7px;background:#ed572a;border-radius:50%}
-.filmStage h3{font:400 clamp(50px,5.1vw,88px)/.99 News,Georgia,serif;margin:26px 0 20px;letter-spacing:-.05em}
-.filmStage p{font:400 clamp(16px,1.18vw,20px)/1.5 DM,sans-serif;margin:8px 0;max-width:50ch}
-.filmStage button{font:500 15px DM,sans-serif;margin-top:22px;display:inline-flex;align-items:center;gap:18px;border-bottom:1px solid;padding:0 0 5px}
+.filmStage article>div{display:flex;flex:1;flex-direction:column;align-items:start;padding-top:22px}
+.filmStage small{display:flex;align-items:center;gap:8px;text-transform:uppercase;font:500 clamp(10px,.78vw,12px)/1.4 DM,sans-serif;letter-spacing:.08em}
+.filmStage small:before{content:'';width:6px;height:6px;background:#ed572a;border-radius:50%}
+.filmStage h3{font:400 clamp(26px,2.65vw,46px)/1.1 News,Georgia,serif;margin:16px 0 10px;letter-spacing:-.05em}
+.filmStage p{font:400 clamp(15px,1.1vw,18px)/1.5 DM,sans-serif;margin:0 0 9px}
+.filmStage button{font:500 15px DM,sans-serif;margin-top:auto;display:inline-flex;align-items:center;gap:16px;border-bottom:1px solid;padding:14px 0 5px}
 .filmStage button span,.filmStage button:hover{color:#d74615}
 .serviceList details{padding:0;border-color:var(--rule)}
 .serviceList details:last-child{border-bottom:1px solid var(--rule)}
@@ -184,27 +180,10 @@ footer a:hover,footer button:hover,.email:hover,.contact-page a:hover{color:whit
 .serviceList p{margin:0 0 14px;line-height:1.55}
 .serviceList .extra{margin:0}
 .serviceList a,.serviceList button{border-bottom:1px solid;font:500 15px DM,sans-serif}
-@media(max-width:1000px){
-.filmStage article>div{padding:27px}
-.filmStage article{grid-template-columns:43% 1fr}
-.filmStage h3{font-size:44px;margin:18px 0 14px}
-.filmStage p{font-size:15px;line-height:1.4}
-.filmStage button{margin-top:12px}
-}
-@media(max-width:850px){
-#event-services{grid-template-columns:1fr}
-.filmLinks{margin-top:14px;justify-self:start}
-}
 @media(max-width:740px){
-.filmLinks{width:100%;justify-content:space-between;font-size:clamp(12px,3.25vw,15px);gap:8px;letter-spacing:-.025em}
-.filmStage{margin:16px 0 34px;background:white}
-.filmStage article{display:block}
-.filmStage video{max-width:390px;margin:auto}
-.filmStage article>div{padding:24px 0 0}
-.filmStage h3{font-size:clamp(38px,10vw,52px)}
+.filmStage{grid-template-columns:1fr;gap:44px;max-width:480px;margin:24px auto 42px}
+.filmStage h3{font-size:clamp(28px,8vw,44px)}
 .serviceList summary{padding:18px 0}
 }
-.filmStage article{scroll-margin-top:clamp(110px,11vw,180px)}
-@media(max-width:850px){.filmStage article{scroll-margin-top:145px}}
 .filmStage button span{width:12px;height:12px;position:relative;border:solid currentColor;border-width:1.5px 1.5px 0 0}
 .filmStage button span:after{content:"";position:absolute;top:-1px;right:0;width:15px;height:1.5px;background:currentColor;transform-origin:right;transform:rotate(-45deg)}
