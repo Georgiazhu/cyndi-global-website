@@ -51,34 +51,52 @@ topic('photography','Brand photography','Build a reusable set of product photos,
 topic('video','Video production','Plan the story, film the product and adapt the edit for short social posts or a full product launch.','<button onclick="play(1)">▶ Social cut</button><button onclick="play(0)">▶ Product film</button>'))
 const keyboardCase = `<article id="keyboard-workshop" aria-labelledby="keyboard-title">
 <video controls loop playsinline preload="none" poster="/home-v21/keyboard-cover.jpg" muted aria-label="A tour of the keycap station and two finished keyboard keychains"><source src="/home-v21/keycap-day.mp4" type="video/mp4"><source src="/home-v21/keycap-day.webm" type="video/webm"></video>
-<div><small>Case study　/　Taikoo Place</small>
+<div><small>Event planning　/　Taikoo Place</small>
 <h3 id="keyboard-title">What’s Your<br><em>Work Vibe?</em></h3>
 <p>A workday in three keys? <strong>NEED · FRIYAY · ASAP.</strong></p>
 <p>At Taikoo Place, guests picked a two- or three-key base, browsed trays of colourful keycaps and snapped their favourites into place.</p>
 <p>A clip turned each mini keyboard into a keychain guests could click between meetings.</p>
-<button onclick="brief('Mini keyboard workshop')">Plan a workshop ↗︎</button></div></article>`
+<button onclick="brief('Mini keyboard workshop')">Plan a workshop <span aria-hidden="true"></span></button></div></article>`
 const squishyCase = `<article id="squishy-lab" aria-labelledby="squishy-title">
 <video muted loop playsinline controls preload="none" poster="/home-v21/squishy-cover.jpg" aria-label="From printing tiny shapes and setting up the mixing station to guests filling their own GED squishy balls"><source src="/home-v21/squishy-lab.mp4" type="video/mp4"><source src="/home-v21/squishy-lab.webm" type="video/webm"></video>
-<div><small>Case study　/　GED</small>
+<div><small>Event planning　/　GED</small>
 <h3 id="squishy-title">Squishy <em>Lab</em></h3>
 <p>How do you put a little colour into a busy workday?</p>
 <p>Before the doors opened, we sorted tiny gears, flowers and code symbols into trays and set out clear balls with step-by-step instructions.</p>
 <p>Guests scooped their own mix of colours and shapes to take back to their desks.</p>
-<button onclick="brief('Squishy Lab')">Plan a workshop ↗︎</button></div></article>`
+<button onclick="brief('Squishy Lab')">Plan a workshop <span aria-hidden="true"></span></button></div></article>`
 const distributionCase = `<article id="swag-day" aria-labelledby="swag-title">
 <video muted loop playsinline controls preload="none" poster="/home-v21/swag-cover.jpg" aria-label="Vintage Swag Day. Guests scan their badges, browse the tables and pick up swag."><source src="/home-v21/swag-day.mp4" type="video/mp4"><source src="/home-v21/swag-day.webm" type="video/webm"></video>
-<div><small>Case study　/　On-site distribution</small>
+<div><small>On-site distribution</small>
 <h3 id="swag-title">Vintage <em>Swag Day</em></h3>
 <p>A badge scan at the door. A room full of favourites to rediscover.</p>
 <p>Under the big screen, guests moved from table to table, comparing designs and picking out what they wanted to take home.</p>
 <p>At the T-shirt table, staff laid out the next stack as guests collected their picks.</p>
-<button onclick="brief('Vintage Swag Day')">Plan a distribution ↗︎</button></div></article>`
+<button onclick="brief('Vintage Swag Day')">Plan a distribution <span aria-hidden="true"></span></button></div></article>`
 const eventTopics=topics('events','Event services',
-detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p>'+keyboardCase+squishyCase+'<div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
-detail('distribution','On-site distribution','<p>Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.</p>'+distributionCase+'<div class=extra>'+link('All four distribution options','#employee')+'</div>')+
+detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p><div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
+detail('distribution','On-site distribution','<p>Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.</p><div class=extra>'+link('All four distribution options','#employee')+'</div>')+
 [2,1].map(i=>detail('space'+(i+3),solutions[i][0],'<p>'+solutions[i][1]+'</p>'+link('View service',solutions[i][2]))).join(''))
-for(const panel of document.querySelectorAll('#planning,#distribution'))panel.addEventListener('toggle',()=>{if(!panel.open)panel.querySelectorAll('video').forEach(v=>v.pause())})
-eventTopics.lastElementChild.append($('#essentials'))
+const eventList=eventTopics.lastElementChild
+eventList.className='serviceList'
+eventList.append($('#essentials'))
+eventTopics.id='event-services'
+const films=[['keyboard-workshop','Keyboard workshop'],['squishy-lab','Squishy Lab'],['swag-day','Vintage Swag Day']]
+eventTopics.firstElementChild.insertAdjacentHTML('afterend',`
+<div class="filmLinks" role="group" aria-label="Featured events">${films.map(([id,label])=>`<a href="#${id}">${label}</a>`).join('')}</div>
+<div class="filmStage">${keyboardCase+squishyCase+distributionCase}</div>`)
+function selectFilm(hash){
+ const id=hash==='distribution'?'swag-day':hash==='planning'?'keyboard-workshop':hash
+ if(!films.some(([key])=>key===id))return false
+ for(const [key] of films){
+  const item=document.getElementById(key)
+  item.hidden=key!==id
+  if(item.hidden)item.querySelector('video').pause()
+  eventTopics.querySelector('.filmLinks a[href="#'+key+'"]').setAttribute('aria-current',key===id?'true':'false')
+ }
+ return true
+}
+selectFilm('keyboard-workshop')
 $('#client').insertAdjacentHTML('beforeend','<div class=extra>'+link('Product proposals',proposals)+link('Admin','/admin/')+'</div>')
 $('#more').insertAdjacentHTML('beforeend','<section id=swagQuote class=finalCTA><h2>Let’s build your global swag program.</h2><button class=cta onclick="brief(services[0][1])">Get a quote ↗</button>　'+link('Portal login',portal)+'</section>')
 function reveal(){
@@ -87,17 +105,23 @@ function reveal(){
  const target=document.getElementById(hash)
  const id=target?.closest('.topics')?.dataset.service || (target?.closest('#more')?'swag':target?.closest('.story')?.id)
  document.querySelectorAll('.story,.topics').forEach(el=>el.hidden=(el.dataset.service||el.id)!==id)
- if(id!=='events')document.querySelectorAll('#planning video,#distribution video').forEach(v=>v.pause())
+ if(id!=='events')document.querySelectorAll('.filmStage video').forEach(v=>v.pause())
  const logo=$('.logo img')
  logo.src=assets+(id==='swag'?'cyndiswag.webp':'cyndiglobal.webp')
  logo.alt=id==='swag'?'CyndiSwag':'Cyndi Global'
  $('#more').hidden=id!=='swag'
  nav.querySelectorAll('summary').forEach((el,i)=>el.classList.toggle('selected',services[i][0]===id))
- if(target){const box=target.closest('details');if(box)box.open=true;target.scrollIntoView()}
+ if(target){
+  const box=target.closest('details')
+  if(box)box.open=true
+  if(selectFilm(hash))eventTopics.scrollIntoView()
+  else target.scrollIntoView()
+ }
  else window.scrollTo(0,0)
 }
 document.addEventListener('click',e=>{const a=e.target.closest('a[href^="#"]');if(a&&a.hash===location.hash)reveal()})
 window.onhashchange=reveal;reveal()
+window.addEventListener("load",()=>{if(eventTopics.contains(document.getElementById(location.hash.slice(1))) && selectFilm(location.hash.slice(1)))eventTopics.scrollIntoView()},{once:true})
 
 // The desktop encode includes the two 34px gutters. Native playback
 // keeps all three panels on one clock without per-frame JS rendering.
@@ -152,9 +176,9 @@ function installFilms(){
   if(compact.matches){
     document.querySelectorAll('.pic[data-clip]').forEach(p=>mount(p,'mobile-'+p.dataset.clip,'loop-'+p.dataset.clip))
   }else mount($('.tiles'),'trio','trio')
-  document.querySelectorAll('#planning video,#distribution video').forEach(workshop=>{
+  document.querySelectorAll('.filmStage video').forEach(workshop=>{
   if(observer)observer.observe(workshop)
-  else if(workshop.closest('details').open && workshop.getClientRects().length)active.add(workshop)
+  else if(workshop.getClientRects().length)active.add(workshop)
   })
   syncPlayback()
 }
