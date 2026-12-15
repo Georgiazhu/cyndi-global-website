@@ -49,10 +49,19 @@ topic('channels','Channel management','We plan topics, build a publishing calend
 topic('global','WeChat, Xiaohongshu, Douyin, LinkedIn, X, Instagram, Facebook & YouTube','Publish articles on WeChat Official Accounts, share photo stories on Xiaohongshu and post short videos on Douyin. Adapt each campaign for LinkedIn, X, Instagram, Facebook and YouTube.')+
 topic('photography','Brand photography','Build a reusable set of product photos, close-ups and campaign images for your social channels and online store.',link('View the gallery','#social'))+
 topic('video','Video production','Plan the story, film the product and adapt the edit for short social posts or a full product launch.','<button onclick="play(1)">▶ Social cut</button><button onclick="play(0)">▶ Product film</button>'))
+const keyboardCase = `<article id="keyboard-workshop" aria-labelledby="keyboard-title">
+<video controls playsinline preload="none" poster="/home-v21/keyboard-cover.jpg" muted aria-label="A tour of the keycap station and two finished keyboard keychains"><source src="/home-v21/keyboard-workshop.mp4" type="video/mp4"><source src="/home-v21/keyboard-workshop.webm" type="video/webm"></video>
+<div><small>Case study　/　Taikoo Place</small>
+<h3 id="keyboard-title">What’s Your<br><em>Work Vibe?</em></h3>
+<p>A workday in three keys? <strong>NEED · FRIYAY · ASAP.</strong></p>
+<p>At Taikoo Place, guests picked a two- or three-key base, browsed trays of colourful keycaps and snapped their favourites into place.</p>
+<p>A clip turned each mini keyboard into a keychain guests could click between meetings.</p>
+<button onclick="brief('Mini keyboard workshop')">Plan a workshop ↗︎</button></div></article>`
 const eventTopics=topics('events','Event services',
-topic('planning','Event planning','Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.')+
+detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p>'+keyboardCase+'<div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
 topic('distribution','On-site distribution','Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.',link('All four distribution options','#employee'))+
 [2,1].map(i=>detail('space'+(i+3),solutions[i][0],'<p>'+solutions[i][1]+'</p>'+link('View service',solutions[i][2]))).join(''))
+$('#planning').addEventListener('toggle',e=>{if(!e.target.open)$('#keyboard-workshop video').pause()})
 eventTopics.lastElementChild.append($('#essentials'))
 $('#client').insertAdjacentHTML('beforeend','<div class=extra>'+link('Product proposals',proposals)+link('Admin','/admin/')+'</div>')
 $('#more').insertAdjacentHTML('beforeend','<section id=swagQuote class=finalCTA><h2>Let’s build your global swag program.</h2><button class=cta onclick="brief(services[0][1])">Get a quote ↗</button>　'+link('Portal login',portal)+'</section>')
@@ -62,6 +71,7 @@ function reveal(){
  const target=document.getElementById(hash)
  const id=target?.closest('.topics')?.dataset.service || (target?.closest('#more')?'swag':target?.closest('.story')?.id)
  document.querySelectorAll('.story,.topics').forEach(el=>el.hidden=(el.dataset.service||el.id)!==id)
+ if(id!=='events')$('#keyboard-workshop video').pause()
  const logo=$('.logo img')
  logo.src=assets+(id==='swag'?'cyndiswag.webp':'cyndiglobal.webp')
  logo.alt=id==='swag'?'CyndiSwag':'Cyndi Global'
