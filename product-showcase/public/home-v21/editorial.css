@@ -157,17 +157,18 @@ footer a:hover,footer button:hover,.email:hover,.contact-page a:hover{color:whit
  .contact-page h1{font-size:15vw;margin-bottom:24px}
 }
 
-:is(#keyboard-workshop,#squishy-lab){display:grid;grid-template-columns:42% 1fr;gap:5%;align-items:center;margin:26px 0;scroll-margin-top:16px;container-type:inline-size}
-:is(#keyboard-workshop,#squishy-lab) video{aspect-ratio:3/4;max-height:none;border-radius:3px;background:#dcd7cd}
-:is(#keyboard-workshop,#squishy-lab) small{font:500 11px DM,sans-serif;text-transform:uppercase;letter-spacing:.09em}
-:is(#keyboard-title,#squishy-title){font:400 clamp(32px,6.5cqi,62px)/.98 News,Georgia,serif;letter-spacing:-.045em;margin:18px 0}
-:is(#keyboard-title,#squishy-title) em{color:#355987}
-:is(#keyboard-workshop,#squishy-lab) p{font-size:clamp(15px,2.1cqi,18px);line-height:1.42;margin:10px 0}
-:is(#keyboard-workshop,#squishy-lab) button{font-size:15px;margin-top:10px;border-bottom:1px solid;padding-bottom:4px}
+:is(#keyboard-workshop,#squishy-lab,#swag-day){display:grid;grid-template-columns:42% 1fr;gap:5%;align-items:center;margin:26px 0;scroll-margin-top:16px;container-type:inline-size}
+:is(#keyboard-workshop,#squishy-lab,#swag-day) video{aspect-ratio:3/4;max-height:none;border-radius:3px;background:#dcd7cd}
+:is(#keyboard-workshop,#squishy-lab,#swag-day) small{font:500 11px DM,sans-serif;text-transform:uppercase;letter-spacing:.09em}
+:is(#keyboard-title,#squishy-title,#swag-title){font:400 clamp(32px,6.5cqi,62px)/.98 News,Georgia,serif;letter-spacing:-.045em;margin:18px 0}
+:is(#keyboard-title,#squishy-title,#swag-title) em{color:#355987}
+:is(#keyboard-workshop,#squishy-lab,#swag-day) p{font-size:clamp(15px,2.1cqi,18px);line-height:1.42;margin:10px 0}
+:is(#keyboard-workshop,#squishy-lab,#swag-day) button{font-size:15px;margin-top:10px;border-bottom:1px solid;padding-bottom:4px}
 @media(max-width:1050px) and (min-width:741px),(max-width:610px){
- :is(#keyboard-workshop,#squishy-lab){display:flex;flex-direction:column;gap:22px;align-items:start}
- :is(#keyboard-workshop,#squishy-lab) video{width:min(100%,320px);align-self:center}
- :is(#keyboard-title,#squishy-title){font-size:40px}
+ :is(#keyboard-workshop,#squishy-lab,#swag-day){display:flex;flex-direction:column;gap:22px;align-items:start}
+ :is(#keyboard-workshop,#squishy-lab,#swag-day) video{width:min(100%,320px);align-self:center}
+ :is(#keyboard-title,#squishy-title,#swag-title){font-size:40px}
 }
 
 #squishy-lab{border-top:1px solid #cfcac1;padding-top:30px}
+

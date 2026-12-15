@@ -65,11 +65,19 @@ const squishyCase = `<article id="squishy-lab" aria-labelledby="squishy-title">
 <p>Before the doors opened, we sorted tiny gears, flowers and code symbols into trays and set out clear balls with step-by-step instructions.</p>
 <p>Guests scooped their own mix of colours and shapes to take back to their desks.</p>
 <button onclick="brief('Squishy Lab')">Plan a workshop ↗︎</button></div></article>`
+const distributionCase = `<article id="swag-day" aria-labelledby="swag-title">
+<video muted loop playsinline controls preload="none" poster="/home-v21/swag-cover.jpg" aria-label="Vintage Swag Day. Guests scan their badges, browse the tables and pick up swag."><source src="/home-v21/swag-day.mp4" type="video/mp4"><source src="/home-v21/swag-day.webm" type="video/webm"></video>
+<div><small>Case study　/　On-site distribution</small>
+<h3 id="swag-title">Vintage <em>Swag Day</em></h3>
+<p>A badge scan at the door. A room full of favourites to rediscover.</p>
+<p>Under the big screen, guests moved from table to table, comparing designs and picking out what they wanted to take home.</p>
+<p>At the T-shirt table, staff laid out the next stack as guests collected their picks.</p>
+<button onclick="brief('Vintage Swag Day')">Plan a distribution ↗︎</button></div></article>`
 const eventTopics=topics('events','Event services',
 detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p>'+keyboardCase+squishyCase+'<div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
-topic('distribution','On-site distribution','Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.',link('All four distribution options','#employee'))+
+detail('distribution','On-site distribution','<p>Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.</p>'+distributionCase+'<div class=extra>'+link('All four distribution options','#employee')+'</div>')+
 [2,1].map(i=>detail('space'+(i+3),solutions[i][0],'<p>'+solutions[i][1]+'</p>'+link('View service',solutions[i][2]))).join(''))
-$('#planning').addEventListener('toggle',e=>{if(!e.target.open)document.querySelectorAll('#planning video').forEach(v=>v.pause())})
+for(const panel of document.querySelectorAll('#planning,#distribution'))panel.addEventListener('toggle',()=>{if(!panel.open)panel.querySelectorAll('video').forEach(v=>v.pause())})
 eventTopics.lastElementChild.append($('#essentials'))
 $('#client').insertAdjacentHTML('beforeend','<div class=extra>'+link('Product proposals',proposals)+link('Admin','/admin/')+'</div>')
 $('#more').insertAdjacentHTML('beforeend','<section id=swagQuote class=finalCTA><h2>Let’s build your global swag program.</h2><button class=cta onclick="brief(services[0][1])">Get a quote ↗</button>　'+link('Portal login',portal)+'</section>')
@@ -79,7 +87,7 @@ function reveal(){
  const target=document.getElementById(hash)
  const id=target?.closest('.topics')?.dataset.service || (target?.closest('#more')?'swag':target?.closest('.story')?.id)
  document.querySelectorAll('.story,.topics').forEach(el=>el.hidden=(el.dataset.service||el.id)!==id)
- if(id!=='events')document.querySelectorAll('#planning video').forEach(v=>v.pause())
+ if(id!=='events')document.querySelectorAll('#planning video,#distribution video').forEach(v=>v.pause())
  const logo=$('.logo img')
  logo.src=assets+(id==='swag'?'cyndiswag.webp':'cyndiglobal.webp')
  logo.alt=id==='swag'?'CyndiSwag':'Cyndi Global'
@@ -144,9 +152,9 @@ function installFilms(){
   if(compact.matches){
     document.querySelectorAll('.pic[data-clip]').forEach(p=>mount(p,'mobile-'+p.dataset.clip,'loop-'+p.dataset.clip))
   }else mount($('.tiles'),'trio','trio')
-  document.querySelectorAll('#planning video').forEach(workshop=>{
+  document.querySelectorAll('#planning video,#distribution video').forEach(workshop=>{
   if(observer)observer.observe(workshop)
-  else if($('#planning').open && workshop.getClientRects().length)active.add(workshop)
+  else if(workshop.closest('details').open && workshop.getClientRects().length)active.add(workshop)
   })
   syncPlayback()
 }
@@ -157,3 +165,4 @@ document.addEventListener('visibilitychange',syncPlayback)
 new MutationObserver(syncPlayback).observe(dlg,{attributes:true,attributeFilter:['open']})
 installFilms()
 }
+
