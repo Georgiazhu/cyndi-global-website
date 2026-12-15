@@ -50,7 +50,7 @@ topic('global','WeChat, Xiaohongshu, Douyin, LinkedIn, X, Instagram, Facebook & 
 topic('photography','Brand photography','Build a reusable set of product photos, close-ups and campaign images for your social channels and online store.',link('View the gallery','#social'))+
 topic('video','Video production','Plan the story, film the product and adapt the edit for short social posts or a full product launch.','<button onclick="play(1)">▶ Social cut</button><button onclick="play(0)">▶ Product film</button>'))
 const keyboardCase = `<article id="keyboard-workshop" aria-labelledby="keyboard-title">
-<video controls playsinline preload="none" poster="/home-v21/keyboard-cover.jpg" muted aria-label="A tour of the keycap station and two finished keyboard keychains"><source src="/home-v21/keyboard-workshop.mp4" type="video/mp4"><source src="/home-v21/keyboard-workshop.webm" type="video/webm"></video>
+<video controls loop playsinline preload="none" poster="/home-v21/keyboard-cover.jpg" muted aria-label="A tour of the keycap station and two finished keyboard keychains"><source src="/home-v21/keycap-day.mp4" type="video/mp4"><source src="/home-v21/keycap-day.webm" type="video/webm"></video>
 <div><small>Case study　/　Taikoo Place</small>
 <h3 id="keyboard-title">What’s Your<br><em>Work Vibe?</em></h3>
 <p>A workday in three keys? <strong>NEED · FRIYAY · ASAP.</strong></p>
@@ -98,7 +98,7 @@ function syncPlayback(){
   for(const clip of active){
     if(stopped || document.hidden || dlg.open){clip.pause();continue}
     if(!clip.paused)continue
-    if(!clip.hasAttribute('src'))clip.src=clip.dataset.src
+    if(clip.dataset.src && !clip.hasAttribute('src'))clip.src=clip.dataset.src
     clip.play().catch(error=>{
       if(error.name==='NotAllowedError' && active.has(clip) && !document.hidden){
         stopped=true
@@ -136,6 +136,9 @@ function installFilms(){
   if(compact.matches){
     document.querySelectorAll('.pic[data-clip]').forEach(p=>mount(p,'mobile-'+p.dataset.clip,'loop-'+p.dataset.clip))
   }else mount($('.tiles'),'trio','trio')
+  const workshop=$('#keyboard-workshop video')
+  if(observer)observer.observe(workshop)
+  else if($('#planning').open && workshop.getClientRects().length)active.add(workshop)
   syncPlayback()
 }
 motion.onclick=()=>{stopped=!stopped;syncPlayback()}
