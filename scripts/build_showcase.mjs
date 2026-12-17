@@ -57,10 +57,11 @@ function main() {
     if (!source.includes('/portal/dashboard/b1.css')) {
       const assets = [
         '<link rel="stylesheet" href="/portal/dashboard/font.css">',
-        '<link rel="stylesheet" href="/portal/dashboard/b1.css?v=1">',
+        '<link rel="stylesheet" href="/portal/dashboard/b1.css?v=qr2">',
         '<script defer src="/portal/dashboard/b1.js?v=1"></script>',
       ].join('\n')
       writeFileSync(dashboard, source.replace('</head>', assets + '\n</head>')
+        .replace('public-link-tab.js?v=20270115a', 'public-link-tab.js?v=qr2')
         .replace('project-views.js?v=20270115a', 'project-views.js?v=b1a'))
     }
   }
