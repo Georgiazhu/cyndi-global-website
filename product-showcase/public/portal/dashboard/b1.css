@@ -371,9 +371,9 @@ body .wrap .sl-footer{background:#fff}
   align-items: stretch;
 }
 #puRoot .pu-qr .pu-qr-btn {
-  background: #fff !important;
-  color: #232639;
-  border: 1px solid #bfc5d3 !important;
+  background: #efecff !important;
+  color: #43349b;
+  border: 1px solid #d9d2fa !important;
   border-radius: 8px;
   padding: 6px 12px;
   font: inherit;
@@ -384,7 +384,7 @@ body .wrap .sl-footer{background:#fff}
   min-height: 32px;
 }
 #puRoot .pu-qr .pu-qr-btn:hover {
-  background: #f0eeff !important;
+  background: #e0daff !important;
   border-color: #7164cf !important;
   color: #40349d;
   filter: none;
@@ -397,4 +397,14 @@ body .wrap .sl-footer{background:#fff}
   #puRoot .pu-qr .pu-qr-svg { width: 100px; height: 100px; }
   #puRoot .pu-qr { flex-wrap: wrap; }
   #puRoot .pu-qr-side { flex: 1 1 128px; }
+}
+
+#puRoot .pu-qr.pu-qr-branded { max-width: 352px; }
+#puRoot .pu-qr-branded .pu-qr-svg { width: 185px; height: 185px; }
+@media (max-width: 1100px) {
+  #puRoot .pu-qr.pu-qr-branded { max-width: 296px; }
+  #puRoot .pu-qr-branded .pu-qr-svg { width: 124px; height: 124px; }
+}
+@media (max-width: 450px) {
+  #puRoot .pu-qr.pu-qr-branded { max-width: 100%; }
 }
