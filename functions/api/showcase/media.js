@@ -29,7 +29,8 @@ export async function onRequestGet({ request, env }) {
     ).bind(id, ctx.clientId, like).first();
     if (!row?.image_data) return new Response('Not found', { status: 404, headers: PRIVATE });
     const binary = atob(row.image_data);
-    const bytes = Uint8Array.from(binary, (c) => c.charCodeAt(0));
+    const bytes = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
     return new Response(bytes, {
       headers: {
         'Content-Type': row.content_type || 'image/jpeg',

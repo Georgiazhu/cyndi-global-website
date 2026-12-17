@@ -190,10 +190,15 @@ async function handleGet({ request, env }) {
       `SELECT product_id, color_id, size, available FROM inventory WHERE product_id IN (SELECT id FROM showcase_products WHERE client_id = ?1)${hidden ? ' AND catalog_hidden = 0' : ''} ORDER BY rowid`)
       .bind(Number(ctx.clientId));
     const metaStmt = env.DB.prepare('SELECT data_json FROM showcase_meta_client WHERE client_id = ?1').bind(Number(ctx.clientId));
+    // Keep original URLs for zoom, swatches and orders. Load the small card
+    // images in the same authenticated, tenant-filtered catalog read.
+    const previewColumn = ctx.membership?.clientCode === 'HRT'
+      ? `, (SELECT m.image_data FROM showcase_media m
+                 WHERE m.id = 'thumb:' || showcase_products.image AND m.content_type = 'image/webp') AS cover_preview` : '';
     const base = catalogStatements(env.DB, ctx,
       `id, category_id, sku, name, description, features_json, materials,
        image, gallery_json, colors_json, sizes_json, pricing_json,
-       price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort, compact`);
+       price_includes, price_notes_json, currency, spec, moq, lead_time, size_chart, sort, compact${previewColumn}`);
     // Customer-visible stock: only `available` per tracked variant (no sku, reserved,
     // incoming, damaged or threshold). A failing stock read degrades to "no stock" (untracked).
     const stockByProduct = new Map();
@@ -230,6 +235,7 @@ async function handleGet({ request, env }) {
         features: parse(p.features_json, []),
         materials: p.materials,
         image: p.image,
+        ...(p.cover_preview ? { coverPreview: 'data:image/webp;base64,' + p.cover_preview } : {}),
         gallery: parse(p.gallery_json, []),
         colors: parse(p.colors_json, []),
         sizes: parse(p.sizes_json, []),

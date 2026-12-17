@@ -58,7 +58,7 @@ article:has(input:valid:not(:placeholder-shown)){border-color:#f08743}#status{ma
 <p>Choose a cover file, then enter the image numbers in display order. Leave a row blank to keep it unchanged. Existing photos follow the new images.</p>
 <input type="file" id="file" accept=".json">
 <details><summary>Image index</summary><div id="library"></div></details>
-<div class="bar"><output id="status" aria-live="polite"></output><button id="view">Preview grid</button><button id="apply" disabled>Save selected covers</button></div>
+<div class="bar"><output id="status" aria-live="polite"></output><button id="view">Preview grid</button><button id="savePreviews" hidden>Save previews</button><button id="apply" disabled>Save selected covers</button></div>
 <div id="rows"></div>
 <div id="grid" class="sc-uniform" hidden></div>
 </main>
@@ -66,19 +66,26 @@ article:has(input:valid:not(:placeholder-shown)){border-color:#f08743}#status{ma
 <script>
 const el = id => document.getElementById(id)
 const endpoint = '/api/admin/showcase/covers'
-let products = [], art = new Map(), busy = false
+let products = [], art = new Map(), busy = false, pending = []
 function tag(name, text) {
   const n = document.createElement(name)
   if (text != null) n.textContent = text
   return n
 }
-function photo(src, title) {
+function photo(src, title, thumb) {
   const img = tag('img')
   img.alt = img.title = title
   const match = /^\/api\/showcase\/media\?id=(cv-[a-f0-9-]{36})$/.exec(src)
-  if (match) img.src = endpoint + '?media=' + match[1]
-  else if (/^https:\/\/|^\/(?!\/)|^data:image\/webp;base64,/.test(src)) img.src = src
+  const full = match ? endpoint + '?media=' + match[1] : src
   img.referrerPolicy = 'no-referrer'
+  img.decoding = 'async'
+  if (thumb && match) {
+    img.onerror = () => { img.onerror = null; img.src = full }
+    img.src = thumb
+  } else if (/^https:\/\/|^\/(?!\/)|^data:image\/webp;base64,/.test(full)) {
+    if (!full.startsWith('data:')) img.loading = 'lazy'
+    img.src = full
+  }
   return img
 }
 async function query(body) {
@@ -109,7 +116,7 @@ function preview(open) {
     fig.className = 'sc-compact'
     stage.className = 'detail-wrapper'
     const src = p.picks?.length ? 'data:image/webp;base64,' + p.picks[0].webp : p.image || p.gallery[0]
-    if (src) inside.append(photo(src,p.name))
+    if (src) inside.append(photo(src,p.name,p.coverPreview))
     stage.append(inside)
     fig.append(stage,tag('figcaption',p.name),tag('small',p.sku || p.id))
     el('grid').append(fig)
@@ -130,7 +137,7 @@ function render() {
     label.append(field)
     strip.className = 'strip'
     const src = p.image || p.gallery[0] || ''
-    const current = src ? photo(src,'Current cover') : tag('small','No photo')
+    const current = src ? photo(src,'Current cover',p.coverPreview) : tag('small','No photo')
     row.append(text,current,label,strip)
     p.field = field
     p.picks = []
@@ -151,11 +158,25 @@ el('file').onchange = async function () {
   const file = this.files[0]
   if (!file || busy) return
   art.clear()
+  pending = []
+  el('savePreviews').hidden = true
   el('library').replaceChildren()
   try {
     if (file.size > 12000000) throw new Error('File too large')
     const pack = JSON.parse(await file.text())
-    if (pack.client !== el('client').textContent || !Array.isArray(pack.items)) throw new Error('Wrong catalog')
+    if (pack.client !== el('client').textContent) throw new Error('Wrong catalog')
+    if (Array.isArray(pack.previews)) {
+      const current = new Set(products.map(p => p.image))
+      if (!pack.previews.length || !pack.previews.every(x => current.has('/api/showcase/media?id=' + x.id))) {
+        throw new Error('Covers have changed. Check the file and reload.')
+      }
+      pending = pack.previews
+      render()
+      el('savePreviews').hidden = false
+      el('status').textContent = pending.length + ' previews ready'
+      return
+    }
+    if (!Array.isArray(pack.items)) throw new Error('Wrong file format')
     for (const a of pack.items) {
       const n = Number(a.key.split('-')[0])
       if (!Number.isInteger(n) || n < 1 || art.has(n) || !/^[A-Za-z0-9+/]+=*$/.test(a.webp)) throw new Error('Invalid image index')
@@ -173,6 +194,22 @@ el('file').onchange = async function () {
     el('status').textContent = e.message
   }
 }
+el('savePreviews').onclick = async () => {
+  if (busy || !pending.length) return
+  busy = true
+  el('savePreviews').disabled = el('file').disabled = true
+  el('status').textContent = 'Saving previews…'
+  try {
+    const result = await query({previews:pending})
+    const data = await query()
+    products = data.products
+    render()
+    el('status').textContent = result.saved + ' of ' + pending.length + ' previews saved'
+    el('savePreviews').hidden = true
+    pending = []
+  } catch (e) { el('status').textContent = e.message }
+  finally { busy = el('savePreviews').disabled = el('file').disabled = false }
+}
 el('apply').onclick = async () => {
   const list = count()
   if (el('apply').disabled || !list.length) return
@@ -187,6 +224,7 @@ el('apply').onclick = async () => {
       if (frameOf && (frameOf !== p.image || p.picks.length !== 1)) throw new Error('The original photo does not match.')
       const result = await query({id:p.id, version:p.updated_at, covers:p.picks.map(a=>a.webp), frameOf})
       p.image = result.image
+      p.coverPreview = null
       p.gallery = result.gallery
       p.updated_at = result.version
       saved++
