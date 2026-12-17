@@ -1,0 +1,28 @@
+// Read-only preflight. Only the active administrator can review a company's operational data.
+import { requireCyndiAdmin, authErrorResponse } from '../../_lib/client-auth.js';
+import { json } from '../../_lib/auth.js';
+
+const reply = (body,status=200) => json(body,status,{'Cache-Control':'private, no-store',Vary:'Cookie'});
+export async function onRequestGet({request,env}) {
+  try { await requireCyndiAdmin(request,env); } catch(e){return authErrorResponse(e);}
+  const no=new URL(request.url).searchParams.get('project')||'';
+  if(!/^PRJ-\d{2}-\d{3,}$/.test(no)) return reply({error:'Choose a project.'},400);
+  const db=env.DB;
+  const p=await db.prepare(`SELECT a.project_no,a.title,a.phase,a.client_id,c.name,c.code,a.user_id,a.qty_estimate
+    FROM client_projects a JOIN clients c ON c.id=a.client_id WHERE a.project_no=?1`).bind(no).first();
+  if(!p) return reply({error:'Project not found.'},404);
+  const queries = {
+    projects:"SELECT project_no,title,phase,status,updated_at FROM client_projects WHERE client_id=?1 ORDER BY project_no",
+    orders:"SELECT order_no,project_no,order_channel,source_type,status,approval_status,item_count,price_state FROM orders WHERE client_id=?1 ORDER BY order_no",
+    links:"SELECT id,type,status,(SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=r.id) AS invites FROM redemption_portals r WHERE client_id=?1",
+    stock:"SELECT i.sku,i.available,i.reserved,i.incoming,i.damaged FROM inventory i JOIN showcase_products s ON i.product_id=s.id WHERE s.client_id=?1 ORDER BY i.sku",
+    catalog:"SELECT sku,name,hidden FROM showcase_products WHERE client_id=?1 ORDER BY sku LIMIT 1000",
+    protections:"SELECT tbl_name AS source, count(*) AS rules FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('client_projects','orders','inventory','selection_sheets','mockups','project_showcases','redemption_portals','inventory_movements','order_stock_lines') GROUP BY tbl_name",
+  };
+  const data={project:p};
+  for(const [k,sql] of Object.entries(queries)){
+    try{const stmt=db.prepare(sql); data[k]=(await (sql.includes('?1')?stmt.bind(p.client_id):stmt).all()).results||[];}
+    catch{data[k]=null;}
+  }
+  return reply(data);
+}
