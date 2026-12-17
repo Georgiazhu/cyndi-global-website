@@ -266,7 +266,10 @@ async function handleGet({ request, env }) {
       // The disclaimer talks about prices: it goes only to roles that see prices.
       if (hasPrice(ctx.caps) && typeof rawMeta.disclaimer === 'string') meta.disclaimer = rawMeta.disclaimer;
     }
-    return json({ meta, categories }, 200, SHOWCASE_HEADERS);
+    const headers = ctx.membership?.clientCode === 'HRT'
+      ? { ...SHOWCASE_HEADERS, 'X-Showcase-Layout': 'uniform' }
+      : SHOWCASE_HEADERS;
+    return json({ meta, categories }, 200, headers);
   } catch (e) {
     console.error('showcase GET:', String(e?.message || e).slice(0, 160));
     return json({ error: 'Failed to load showcase', categories: [], meta: null }, 500, SHOWCASE_HEADERS);
