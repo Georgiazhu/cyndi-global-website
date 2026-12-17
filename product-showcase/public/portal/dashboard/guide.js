@@ -17,9 +17,20 @@
   if (!['HRT','CYT'].includes(String(me?.client?.code).toUpperCase())) return;
 
   const chapters = [
-    [0,'Welcome'],[11.042,'Projects and Catalog'],[90.868,'Design approval'],
-    [136.598,'Purchase orders'],[165.348,'Requisitions'],[174.444,'Shipping orders'],
-    [217.188,'Personal links'],[268.402,'Public link'],[307.396,'Inventory'],[346.215,'Team and access']
+    [0,"Welcome"],
+    [5,"Catalog"],
+    [27.958,"Projects"],
+    [55.708,"Shortlist"],
+    [89.25,"Design approval"],
+    [136.125,"Purchase orders"],
+    [165.583,"Requisitions"],
+    [172.792,"Shipping orders"],
+    [216.625,"Personal links"],
+    [269.042,"Public link"],
+    [308.875,"Inventory"],
+    [347.208,"Team and access"],
+    [360.417,"Help and video"],
+    [364.417,"Five-tab recap"]
   ];
   const button = document.createElement('button');
   button.type = 'button';
@@ -94,7 +105,7 @@
     dialog.showModal();
     if (!video.src || video.error) {
       dialog.querySelector('[role=status]').hidden = true;
-      video.src = '/portal/dashboard/portal-guide-v2.mp4';
+      video.src = '/portal/dashboard/portal-guide-v3.mp4';
     }
     video.play().catch(() => {}); // Native play remains available if autoplay is blocked.
   };
