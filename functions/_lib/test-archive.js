@@ -33,7 +33,8 @@ function manifest(body, clientId) {
       reject('Only available test stock with no reservations, incoming or damaged units can be archived.');
     return { sku, available, reserved, incoming, damaged };
   }).sort((a, b) => a.sku < b.sku ? -1 : 1);
-  return { clientId, clientCode: body.clientCode, projectNo: body.projectNo, projects, orders, stock };
+  const shipments=ids(body.shipments||[], /^\d{1,16}$/);
+  return { clientId, clientCode: body.clientCode, projectNo: body.projectNo, projects, orders, stock, shipments };
 }
 
 async function retained(db, projectNo) {
@@ -69,15 +70,17 @@ const common = [
     AND NOT EXISTS (SELECT 1 FROM orders WHERE client_id=${cid} AND (order_no LIKE 'RDM-%' OR order_channel IN ('M3','M4','M5')))
     AND NOT EXISTS (SELECT 1 FROM redemption_claims WHERE client_id=${cid} OR order_no IN ${orders})
     AND NOT EXISTS (SELECT 1 FROM redemption_invites WHERE client_id=${cid} OR order_id IN ${orders})`, 'This company has live campaigns or requisition history. Review those separately.'],
-  [`NOT EXISTS (SELECT 1 FROM shipments WHERE order_no IN ${orders})
-    AND NOT EXISTS (SELECT 1 FROM stock_receipts WHERE order_no IN ${orders} OR project_no IN ${projects})
-    AND NOT EXISTS (SELECT 1 FROM stock_receipt_lines WHERE order_no IN ${orders} OR sku IN ${skus})`, 'Shipment or goods receipt history is protected.'],
+  [`NOT EXISTS (SELECT 1 FROM stock_receipts WHERE order_no IN ${orders} OR project_no IN ${projects})
+    AND NOT EXISTS (SELECT 1 FROM stock_receipt_lines WHERE order_no IN ${orders} OR sku IN ${skus})`, 'Physical stock receipt history is protected.'],
   [`NOT EXISTS (SELECT 1 FROM order_price_offers WHERE order_no IN ${orders})`, 'A recorded price offer is linked to an order.'],
   [`NOT EXISTS (SELECT 1 FROM email_outbox WHERE status IN ('queued','sending') AND
     (client_id=${cid} OR ref IN ${orders}))`, 'Wait for pending mail to finish.'],
 ];
 const checks = [
   ...common,
+  [`(SELECT COUNT(*) FROM shipments WHERE order_no IN ${orders})=json_array_length(?1,'$.shipments')
+    AND NOT EXISTS(SELECT 1 FROM shipments WHERE order_no IN ${orders} AND CAST(id AS TEXT) NOT IN (SELECT value FROM json_each(?1,'$.shipments')))
+    AND NOT EXISTS(SELECT 1 FROM stock_receipts r JOIN shipments s ON s.id=r.shipment_id WHERE s.order_no IN ${orders})`, 'Review the linked shipments again.'],
   [`NOT EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no IN ${projects}
        AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.id=p.user_id AND c.client_id=${cid}))
     AND NOT EXISTS (SELECT 1 FROM selection_sheets WHERE project_no IN ${projects} AND client_id IS NOT ${cid})
@@ -121,6 +124,9 @@ async function validate(db, conditions, args) {
 const sources = {
   client_projects: `project_no IN ${projects}`,
   orders: `order_no IN ${orders}`,
+  shipments: `order_no IN ${orders}`,
+  shipment_events: `shipment_id IN (SELECT id FROM shipments WHERE order_no IN ${orders})`,
+  shipment_photos: `shipment_id IN (SELECT id FROM shipments WHERE order_no IN ${orders})`,
   inventory: `sku IN ${skus}`,
   order_stock_lines: `order_no IN ${orders} AND sku IN ${skus}`,
   inventory_movements: `sku IN ${skus}`,
@@ -207,6 +213,7 @@ async function restore(db, body, p, user, ts) {
   const unchanged = tables[0].cols.split(',').filter(s => !['"status"','"phase"'].includes(s)).join(',');
   const conditions = [
     ...common,
+    [`NOT EXISTS (SELECT 1 FROM shipments WHERE order_no IN ${orders} OR id IN (SELECT id FROM test_backup_shipments WHERE archive_id=?2))`,'An archived shipment number is in use.'],
     [`EXISTS (SELECT 1 FROM test_archives WHERE id=?2 AND manifest=?1 AND restored_at IS NULL)`, 'This archive was already restored.'],
     [`(SELECT COUNT(*) FROM test_backup_client_projects WHERE archive_id=?2 AND project_no IN ${projects} AND client_id=${cid})=json_array_length(?1,'$.projects')
       AND NOT EXISTS (SELECT ${unchanged} FROM test_backup_client_projects WHERE archive_id=?2 EXCEPT

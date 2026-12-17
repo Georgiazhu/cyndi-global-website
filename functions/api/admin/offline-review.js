@@ -16,6 +16,10 @@ export async function onRequestGet({request,env}) {
   const queries = {
     projects:"SELECT project_no,title,phase,status,updated_at FROM client_projects WHERE client_id=?1 AND status <> 'test_archive' ORDER BY project_no",
     orders:"SELECT order_no,project_no,order_channel,source_type,status,approval_status,item_count,price_state FROM orders WHERE client_id=?1 ORDER BY order_no",
+    shipments:"SELECT s.id,s.order_no,s.status,s.carrier,CASE WHEN COALESCE(s.tracking_no,'')<>'' THEN 'Yes' ELSE 'No' END AS tracking,s.shipped_at,s.delivered_at,(SELECT count(*) FROM shipment_events WHERE shipment_id=s.id) AS events,(SELECT count(*) FROM shipment_photos WHERE shipment_id=s.id) AS photos FROM shipments s JOIN orders o ON s.order_no=o.order_no WHERE o.client_id=?1 ORDER BY s.id",
+    receipts:"SELECT receipt_no,order_no,project_no FROM stock_receipts WHERE client_id=?1",
+    ownership:"SELECT o.order_no,CASE WHEN c.id IS NULL THEN 'No linked account' WHEN c.client_id=o.client_id THEN 'Matched' ELSE 'Check' END AS owner, (SELECT COUNT(*) FROM order_stock_lines l WHERE l.order_no=o.order_no) AS reservations, (SELECT COUNT(*) FROM order_price_offers t WHERE t.order_no=o.order_no) AS offers FROM orders o LEFT JOIN customers c ON c.id=o.customer_id WHERE o.client_id=?1",
+    movements:"SELECT m.type, m.ref_order_no,count(*) AS entries FROM inventory_movements m JOIN inventory i ON m.sku=i.sku JOIN showcase_products s ON i.product_id=s.id WHERE s.client_id=?1 GROUP BY m.type,m.ref_order_no",
     links:"SELECT id,type,status,(SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=r.id) AS invites FROM redemption_portals r WHERE client_id=?1",
     stock:"SELECT i.sku,i.available,i.reserved,i.incoming,i.damaged FROM inventory i JOIN showcase_products s ON i.product_id=s.id WHERE s.client_id=?1 ORDER BY i.sku",
     catalog:"SELECT sku,name,hidden, substr(sizes_json,1,100) as sizes, (SELECT group_concat(json_extract(value,'$.name'),', ') FROM json_each(CASE WHEN json_valid(colors_json) THEN colors_json ELSE '[]' END) WHERE type='object') as colors FROM showcase_products WHERE client_id=?1 ORDER BY sku LIMIT 1000",

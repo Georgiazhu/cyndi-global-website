@@ -23,7 +23,7 @@ async function review(){
   const p=data.project,root=$('review'); root.replaceChildren();
   node('h2',root,p.name+' · '+p.title);
   node('p',root,p.project_no+' · '+p.phase+' · '+(p.qty_estimate||'No estimate')+' units');
-  for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Data protection rules'}))table(root,label,data[k]);
+  for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',shipments:'Linked shipments',receipts:'Warehouse receipts',ownership:'Order references',movements:'Stock movements',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Data protection rules'}))table(root,label,data[k]);
   $('actions').replaceChildren();
   await portalCheck(data);addUpload(data);await archiveControls(data);
 }
@@ -125,16 +125,19 @@ async function archiveControls(data){
   if(!data.projects||!data.orders||!data.stock||!data.links||data.links.length||data.projects.length<2)return;
   const projects=data.projects.filter(x=>x.project_no!==p.project_no).map(x=>x.project_no);
   const orders=data.orders.filter(x=>x.project_no!==p.project_no&&/^(ORD-|SHOWCASE-)/.test(x.order_no)).map(x=>x.order_no);
+  if(!data.shipments||!data.receipts||!data.ownership||!data.movements)return;
+  const shipments=data.shipments.filter(x=>orders.includes(x.order_no)).map(x=>String(x.id));
   const stock=data.stock;
   const totals=stamp({projects:projects.length,orders:orders.length,stock:stock.length});
   node('p',box,'Keep '+p.project_no+' and its orders. Review all other projects, their orders, standalone Showcase orders and all stock below. Only proceed if every listed record is test data for '+p.name+'.');
   node('strong',box,totals+' · '+stock.reduce((s,x)=>s+x.available,0)+' units');
+  if(shipments.length)node('p',box,'Also back up the linked test shipments and their events and photo references: '+shipments.join(', ')+'. Photos stay in storage.');
   node('p',box,projects.join(', '));node('p',box,orders.join(', '));node('p',box,stock.map(x=>x.sku).join(', '));
   const label=node('label',box,'Type the company code to archive these records: '),code=node('input',label);
   code.autocomplete='off';
   const btn=button(box,'Back up and archive test data',async()=>{
     if(code.value!==p.code||!confirm('Back up and archive only these test records for '+p.name+'? '+totals+'. Keep '+p.project_no+'.'))return;
-    const r=await send('test-archive',{action:'archive',...target,projects,orders,stock});
+    const r=await send('test-archive',{action:'archive',...target,projects,orders,stock,shipments});
     box.replaceChildren();node('strong',box,'Backup verified · '+stamp(r)+' · '+r.id);
     node('a',box,'Refresh review').href=location.href;
   });
