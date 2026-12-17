@@ -866,6 +866,8 @@
       h('div', { class: 'ps-card-title', text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo }),
       miniProgress(p),
       h('div', { class: 'ps-card-foot' }, [p.waitingOn === 'closed' ? statusPill(p) : null, h('span', { class: 'ps-card-date', text: 'Updated ' + dateOf(p.updatedAt) })])]);
+    card.classList.add('b-' + columnOf(p));
+    card.style.setProperty('--completion', ((reachedIndex(p.steps || []) + 1) * 100 / Math.max(1, (p.steps || []).length)) + '%');
     card.addEventListener('click', open);
     card.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
     return card;
@@ -928,6 +930,8 @@
       var tr = h('tr', { class: 'ps-tr' + (p.waitingOn === 'you' ? '' : ' ps-tr-wait'), tabindex: '0', role: 'link', 'aria-label': 'Open ' + p.title }, [
         h('td', null, [h('b', { text: p.title }), h('div', { class: 'ps-row-sub', text: p.projectNo })]), h('td', null, miniProgress(p)),
         h('td', null, statusPill(p)), h('td', { text: dateOf(p.updatedAt) })]);
+      tr.classList.add('b-' + columnOf(p));
+      tr.style.setProperty('--completion', ((reachedIndex(p.steps || []) + 1) * 100 / Math.max(1, (p.steps || []).length)) + '%');
       tr.addEventListener('click', open);
       tr.addEventListener('keydown', function (e) { if (e.key === 'Enter') open(); });
       return tr;

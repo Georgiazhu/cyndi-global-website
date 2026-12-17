@@ -8,7 +8,7 @@
  * 3. showcase 的 base 必须是 /showcase/，产物内部是相对路径，拷贝到 dist/showcase/ 即可直接访问。
  */
 import { execSync } from 'node:child_process'
-import { existsSync, mkdirSync, cpSync, rmSync, readdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync, rmSync, readdirSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
@@ -50,6 +50,21 @@ function safeRun(cmd, cwd, timeout) {
 }
 
 function main() {
+  // Apply the theme to the built portal, leaving the source dashboard and all data untouched.
+  const dashboard = join(dirname(OUT_DIR), 'portal', 'dashboard', 'index.html')
+  if (existsSync(dashboard)) {
+    const source = readFileSync(dashboard, 'utf8')
+    if (!source.includes('/portal/dashboard/b1.css')) {
+      const assets = [
+        '<link rel="stylesheet" href="/portal/dashboard/font.css">',
+        '<link rel="stylesheet" href="/portal/dashboard/b1.css?v=1">',
+        '<script defer src="/portal/dashboard/b1.js?v=1"></script>',
+      ].join('\n')
+      writeFileSync(dashboard, source.replace('</head>', assets + '\n</head>')
+        .replace('project-views.js?v=20270115a', 'project-views.js?v=b1a'))
+    }
+  }
+
   // 1. 拉取 showcase 仓库（依次尝试候选地址）
   let cloned = false
   for (const repo of SHOWCASE_REPOS) {
@@ -107,6 +122,10 @@ function main() {
   cpSync(dist, OUT_DIR, { recursive: true })
   log(`已合入 ${OUT_DIR}`)
 
+  // Use the same sidebar theme on the generated Catalog without duplicating PortalNav.
+  const entry = join(OUT_DIR, 'index.html')
+  const html = readFileSync(entry, 'utf8')
+  writeFileSync(entry, html.replace('</head>', '<link rel="stylesheet" href="/portal/dashboard/font.css"><link rel="stylesheet" href="/portal/dashboard/catalog-b1.css?v=1"></head>'))
   const files = readdirSync(OUT_DIR, { recursive: true }).filter((f) => typeof f === 'string')
   log(`产物文件数: ${files.length}`)
 
