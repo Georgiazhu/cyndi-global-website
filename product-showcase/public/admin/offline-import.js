@@ -23,7 +23,7 @@ async function review(){
   const p=data.project,root=$('review'); root.replaceChildren();
   node('h2',root,p.name+' · '+p.title);
   node('p',root,p.project_no+' · '+p.phase+' · '+(p.qty_estimate||'No estimate')+' units');
-  for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',shipments:'Linked shipments',receipts:'Warehouse receipts',ownership:'Order references',movements:'Stock movements',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Data protection rules'}))table(root,label,data[k]);
+  for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',shipments:'Linked shipments',receipts:'Warehouse receipts',ownership:'Order references',movements:'Stock movements',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Current project records'}))table(root,label,data[k]);
   $('actions').replaceChildren();
   await portalCheck(data);addUpload(data);await archiveControls(data);
 }

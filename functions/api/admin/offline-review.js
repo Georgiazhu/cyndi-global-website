@@ -23,12 +23,17 @@ export async function onRequestGet({request,env}) {
     links:"SELECT id,type,status,(SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=r.id) AS invites FROM redemption_portals r WHERE client_id=?1",
     stock:"SELECT i.sku,i.available,i.reserved,i.incoming,i.damaged FROM inventory i JOIN showcase_products s ON i.product_id=s.id WHERE s.client_id=?1 ORDER BY i.sku",
     catalog:"SELECT sku,name,hidden, substr(sizes_json,1,100) as sizes, (SELECT group_concat(json_extract(value,'$.name'),', ') FROM json_each(CASE WHEN json_valid(colors_json) THEN colors_json ELSE '[]' END) WHERE type='object') as colors FROM showcase_products WHERE client_id=?1 ORDER BY sku LIMIT 1000",
-    protections:"SELECT tbl_name AS source, count(*) AS rules FROM sqlite_master WHERE type='trigger' AND tbl_name IN ('client_projects','orders','inventory','selection_sheets','mockups','project_showcases','redemption_portals','inventory_movements','order_stock_lines') GROUP BY tbl_name",
   };
   const data={project:p};
   for(const [k,sql] of Object.entries(queries)){
     try{const stmt=db.prepare(sql); data[k]=(await (sql.includes('?1')?stmt.bind(p.client_id):stmt).all()).results||[];}
     catch{data[k]=null;}
   }
+  const counts=['project_showcases','project_showcase_items','selection_sheets','selection_sheet_lines','project_product_requests','project_assets','mockups','orders','offline_orders'];
+  const ownership=await db.prepare(`SELECT p.user_id, CASE WHEN c.client_id=p.client_id THEN 'Matched' WHEN c.id IS NULL THEN 'No linked account' ELSE 'Check' END AS owner,p.project_no, p.phase,p.status, LENGTH(p.shortlist_json) AS legacy_selection,LENGTH(p.mockups_json) AS legacy_designs
+    FROM client_projects p LEFT JOIN customers c ON c.id=p.user_id WHERE p.client_id=?1 AND p.status<>'test_archive' ORDER BY p.project_no`).bind(p.client_id).all();
+  data.projects=data.projects?.map(a=>{const b=ownership.results.find(b=>b.project_no===a.project_no);return {...a,owner:b?.owner,legacy_selection:b?.legacy_selection,legacy_designs:b?.legacy_designs};});
+  const detail=await db.batch(counts.map(t=>db.prepare('SELECT COUNT(*) AS n FROM '+t+' WHERE project_no=?1').bind(no)));
+  data.protections=counts.map((t,i)=>({source:t,records:detail[i].results[0].n}));
   return reply(data);
 }

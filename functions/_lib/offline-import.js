@@ -116,6 +116,13 @@ export async function importPlacedOrder(db,body,username){
   const ids=JSON.stringify(selected.map(p=>p.id));
   const categories=JSON.stringify([...new Set(selected.map(x=>x.category_id).filter(Boolean))].slice(0,10));
   const shortlist=JSON.stringify(selected.map(x=>[record.lines.find(l=>l.sku===x.sku).name,x.sku,null,'']));
+  const state=await db.prepare(`SELECT (${clean}) AS empty`).bind(no,cid,p.updated_at,p.user_id).first();
+  if(!state?.empty){
+    const tested=['project_product_requests','project_assets','selection_sheets','project_showcase_items','project_showcases','mockups','orders','offline_orders'];
+    const rows=await db.batch(tested.map(t=>db.prepare('SELECT count(*) AS n FROM '+t+' WHERE project_no=?1').bind(no)));
+    const found=tested.filter((t,i)=>rows[i]?.results?.[0]?.n);
+    check(false,'Review existing data: '+(found.join(', ')||'project brief or owner changed'),409);
+  }
   const batch=[
     guardStmt(db,clean,[no,cid,p.updated_at,p.user_id]),
     guardStmt(db,`(SELECT count(*) FROM showcase_products WHERE client_id=?1 AND COALESCE(hidden,0)=0 AND id IN (SELECT value FROM json_each(?2)))=json_array_length(?2)`,[cid,ids]),
@@ -136,6 +143,10 @@ export async function importPlacedOrder(db,body,username){
     auditStatement(db,{...actor,entity:'order',entityId:orderNo,action:'order.import_offline',after:{project:no,units:record.pieces,lines:items.length,amount:record.total,attachments:slots.length,invoice:'pending'}}),
     guardStmt(db,`EXISTS (SELECT 1 FROM client_projects p JOIN orders o ON p.project_no=o.project_no AND p.client_id=o.client_id WHERE p.project_no=?1 AND p.client_id=?2 AND o.order_no=?3 AND p.phase='ORDER_CONFIRMED' AND o.item_count=?4 AND o.total=?5)`,[no,cid,orderNo,record.pieces,record.total])
   ];
-  await db.batch(batch);
+  try{await db.batch(batch);}catch(e){
+    const m=String(e.message||'');
+    if(m.includes('batch_guard'))check(false,'Order could not be verified atomically. Review product and order details.',409);
+    throw e;
+  }
   return {ok:true,orderNo,pieces:record.pieces,total:record.total};
 }
