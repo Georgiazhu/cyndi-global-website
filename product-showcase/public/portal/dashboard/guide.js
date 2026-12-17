@@ -28,9 +28,20 @@
   button.setAttribute('aria-label',button.title);
   button.setAttribute('aria-haspopup','dialog');
   button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9.3"/><path d="M10 8.4 15.6 12 10 15.6Z" stroke-linejoin="round" fill="currentColor"/></svg><span>Video Guide</span>';
+  const manual = document.createElement('a');
+  manual.id = 'cg-manual';
+  manual.href = '/portal/dashboard/help/';
+  manual.target = '_blank';
+  manual.rel = 'noopener noreferrer';
+  manual.title = 'Help Manual (opens in a new tab)';
+  manual.setAttribute('aria-label', manual.title);
+  manual.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 6Q7 3 2 5v14q5-2 10 1 5-3 10-1V5q-5-2-10 1v14"/></svg><span>Help Manual</span>';
+  const resources = document.createElement('div');
+  resources.id = 'cg-resources';
+  resources.append(manual, button);
   function mount() {
     const account = document.querySelector('.mainnav #userMenu,.pn-bar:not([data-nav-placeholder]) .pn-user');
-    if (account && account.previousElementSibling !== button) account.before(button);
+    if (account && account.previousElementSibling !== resources) account.before(resources);
   }
   mount();
   if (catalog) new MutationObserver(mount).observe(catalog, {subtree:true, childList:true});

@@ -51,7 +51,7 @@ function safeRun(cmd, cwd, timeout) {
 }
 
 function main() {
-  const guideAssets = '<link rel="stylesheet" href="/portal/dashboard/guide.css?v=1"><script defer src="/portal/dashboard/guide.js?v=1"></script>'
+  const guideAssets = '<link rel="stylesheet" href="/portal/dashboard/guide.css?v=2"><script defer src="/portal/dashboard/guide.js?v=2"></script>'
   // Reassemble the public video outside the source tree. Serve a single seekable MP4.
   const parts = join(REPO_ROOT, 'media', 'portal-guide-v2')
   const video = Buffer.concat(Array.from({length:15}, (_, i) =>
