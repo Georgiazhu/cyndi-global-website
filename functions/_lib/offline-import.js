@@ -70,7 +70,7 @@ const clean=`EXISTS (SELECT 1 FROM client_projects p JOIN customers c ON c.id=p.
    WHERE p.project_no=?1 AND p.client_id=?2 AND p.phase='BRIEF' AND p.status='active' AND p.updated_at=?3 AND p.user_id=?4
    AND c.status='active' AND cl.status='active' AND cu.status='active' AND (COALESCE(cu.expires_at,'')='' OR julianday(cu.expires_at)>julianday('now'))
    AND COALESCE(p.shortlist_json,'[]')='[]' AND COALESCE(p.mockups_json,'[]')='[]')
-  AND NOT EXISTS(SELECT 1 FROM project_product_requests WHERE project_no=?1)
+  AND NOT EXISTS(SELECT 1 FROM project_product_requests WHERE project_no=?1 AND (client_id IS NOT ?2 OR status<>'dismissed'))
   AND NOT EXISTS(SELECT 1 FROM project_assets WHERE project_no=?1)
   AND NOT EXISTS(SELECT 1 FROM selection_sheets WHERE project_no=?1)
   AND NOT EXISTS(SELECT 1 FROM project_showcase_items WHERE project_no=?1)

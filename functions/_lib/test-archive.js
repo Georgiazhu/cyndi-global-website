@@ -76,11 +76,12 @@ const common = [
   [`NOT EXISTS (SELECT 1 FROM email_outbox WHERE status IN ('queued','sending') AND
     (client_id=${cid} OR ref IN ${orders}))`, 'Wait for pending mail to finish.'],
 ];
-const checks = [
-  ...common,
+const shipmentChecks = [
   [`(SELECT COUNT(*) FROM shipments WHERE order_no IN ${orders})=json_array_length(?1,'$.shipments')
     AND NOT EXISTS(SELECT 1 FROM shipments WHERE order_no IN ${orders} AND CAST(id AS TEXT) NOT IN (SELECT value FROM json_each(?1,'$.shipments')))
     AND NOT EXISTS(SELECT 1 FROM stock_receipts r JOIN shipments s ON s.id=r.shipment_id WHERE s.order_no IN ${orders})`, 'Review the linked shipments again.'],
+ ];
+const ownershipChecks = [
   [`NOT EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no IN ${projects}
        AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.id=p.user_id AND c.client_id=${cid}))
     AND NOT EXISTS (SELECT 1 FROM selection_sheets WHERE project_no IN ${projects} AND client_id IS NOT ${cid})
@@ -89,6 +90,9 @@ const checks = [
     AND NOT EXISTS (SELECT 1 FROM project_assets WHERE project_no IN ${projects} AND client_id IS NOT ${cid})
     AND NOT EXISTS (SELECT 1 FROM project_product_requests WHERE project_no IN ${projects} AND client_id IS NOT ${cid})
     AND NOT EXISTS (SELECT 1 FROM mockups WHERE project_no IN ${projects} AND client_id IS NOT ${cid})`, 'Project or attachment ownership needs review.'],
+];
+const checks = [
+  ...common, ...shipmentChecks, ...ownershipChecks,
   [`(SELECT COUNT(*) FROM client_projects p WHERE p.project_no IN ${projects} AND p.client_id=${cid}
     AND p.status<>'test_archive')=json_array_length(?1,'$.projects')`, 'Review the project IDs. Some are missing, archived or outside this company.'],
   [`NOT EXISTS (SELECT 1 FROM orders WHERE project_no IN ${projects} AND order_no NOT IN ${orders})`, 'An old project has an order outside the selected list.'],
@@ -212,7 +216,7 @@ async function restore(db, body, p, user, ts) {
   const tables = await layout(db, false);
   const unchanged = tables[0].cols.split(',').filter(s => !['"status"','"phase"'].includes(s)).join(',');
   const conditions = [
-    ...common,
+    ...common, ...ownershipChecks,
     [`NOT EXISTS (SELECT 1 FROM shipments WHERE order_no IN ${orders} OR id IN (SELECT id FROM test_backup_shipments WHERE archive_id=?2))`,'An archived shipment number is in use.'],
     [`EXISTS (SELECT 1 FROM test_archives WHERE id=?2 AND manifest=?1 AND restored_at IS NULL)`, 'This archive was already restored.'],
     [`(SELECT COUNT(*) FROM test_backup_client_projects WHERE archive_id=?2 AND project_no IN ${projects} AND client_id=${cid})=json_array_length(?1,'$.projects')
@@ -220,7 +224,7 @@ async function restore(db, body, p, user, ts) {
         SELECT ${unchanged} FROM client_projects WHERE status='test_archive' AND phase='CANCELLED' AND project_no IN ${projects})`,
       'An archived project has changed.'],
     [`(SELECT COUNT(*) FROM test_backup_orders b WHERE b.archive_id=?2 AND b.client_id=${cid} AND b.order_no IN ${orders}
-      AND NOT EXISTS (SELECT 1 FROM customers c WHERE c.id=b.customer_id AND c.client_id IS NOT ${cid}))=json_array_length(?1,'$.orders')
+      AND EXISTS (SELECT 1 FROM customers c WHERE c.id=b.customer_id AND c.client_id=${cid}))=json_array_length(?1,'$.orders')
       AND NOT EXISTS (SELECT 1 FROM orders WHERE order_no IN ${orders} OR project_no IN ${projects})`, 'An order conflicts with current data.'],
     [`(SELECT COUNT(*) FROM test_backup_inventory b JOIN showcase_products p ON p.id=b.product_id
       WHERE b.archive_id=?2 AND p.client_id=${cid} AND b.sku IN ${skus})=json_array_length(?1,'$.stock')

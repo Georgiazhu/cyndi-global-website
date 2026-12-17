@@ -240,7 +240,7 @@ body .wrap{max-width:1272px;padding:35px 40px 80px}
     <button data-view="team" id="navTabTeam" class="hidden">Team</button>
   </nav>
   <div class="right usermenu" id="userMenu">
-    <button type="button" class="um-btn" id="umBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="umList" aria-label="Account menu"><span class="avatar">AL</span><span class="user-meta">Alex Lin<small>alex.lin@cyndiglobal.com</small></span><span class="um-caret" aria-hidden="true"></span></button>
+    <button type="button" class="um-btn" id="umBtn" aria-haspopup="menu" aria-expanded="false" aria-controls="umList" aria-label="Account menu"><span class="avatar"></span><span class="user-meta"></span><span class="um-caret" aria-hidden="true"></span></button>
     <div class="um-list hidden" id="umList" role="menu" aria-label="Account">
       <a role="menuitem" href="#" id="lg" onclick="portalExit(event)">Logout</a>
     </div>
@@ -366,7 +366,7 @@ function can(c){return !myCaps||myCaps.indexOf(c)!==-1;}
 function apply(d){
   myCaps=Array.isArray(d.capabilities)?d.capabilities:null;
   projects=d.projects||[];orders=d.orders||[];
-  showcases=d.showcases||DEMO.showcases;showcase=d.showcase||DEMO.showcase;portals=d.portals||DEMO.portals;
+  showcases=d.showcases||[];showcase=d.showcase||[];portals=d.portals||[];
   live=!!d.user;
   if(pendingOrder&&projects.some(x=>x.id===pendingOrder))openOrderForm(pendingOrder);
 }
