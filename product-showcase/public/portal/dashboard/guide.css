@@ -1,0 +1,41 @@
+#cg-guide {
+  display:flex;align-items:center;flex:none;gap:14px;width:100%;margin:auto 0 0;
+  padding:0 13px;height:46px;background:transparent;color:#404045;
+  border:none;border-radius:9px;cursor:pointer;font:500 16px/1.3 "Portal Inter",system-ui,sans-serif;
+  letter-spacing:-.018em;white-space:nowrap
+}
+#cg-guide svg{flex:none;color:#5c52cb}
+#cg-guide:hover,#cg-guide:focus-visible{background:#ece9ff;color:#584bc7}
+#cg-guide + :is(#userMenu,.pn-user){margin-top:-27px}
+#cg-player {
+  container-type:inline-size;position:fixed;inset:0;margin:auto;padding:0;border:none;border-radius:18px;
+  width:min(1040px,94vw,calc((100dvh - 212px)*16/9));max-width:94vw;
+  max-height:96dvh;background:#fff;color:#161d2c;overflow:auto;
+  box-shadow:0 24px 88px #10132c40;font:500 16px/1.3 "Portal Inter",system-ui,sans-serif
+}
+#cg-player::backdrop{background:rgba(17,20,34,.6);backdrop-filter:blur(4px)}
+html:has(#cg-player[open]){overflow:hidden}
+#cg-player video{display:block;width:100%;height:auto;height:calc(56.25cqw + 60px);object-fit:contain;object-position:center top;background:#141522}
+#cg-player video:fullscreen{height:100%;object-fit:contain;object-position:center}
+#cg-player .cg-row{display:flex;align-items:center;gap:8px;padding:10px 16px}
+#cg-player button,#cg-player select{
+  height:36px;border:0;background:#f2f2f7;border-radius:9px;padding:0 12px;cursor:pointer;
+  font:500 14px "Portal Inter",system-ui,sans-serif;color:#303346
+}
+#cg-player select{max-width:60%;min-width:0;margin-right:auto}
+#cg-player button:hover,#cg-player button:focus-visible{background:#ece9ff;color:#5145be}
+#cg-player .cg-close{margin-left:auto;width:36px;font:24px/1 system-ui;padding:0}
+#cg-player [role=status]{padding:10px 16px}
+@media(max-width:1250px){#cg-guide{font-size:15px;gap:12px;padding-inline:11px}}
+@media(max-width:959px){
+  #cg-guide{justify-content:center;padding:0;gap:0}
+  #cg-guide span{display:none}
+  #cg-guide + :is(#userMenu,.pn-user){margin-top:-17px}
+  #cg-player .cg-row{padding:8px;gap:4px}
+  #cg-player button,#cg-player select{padding:0 8px;font-size:13px}
+}
+@media(max-height:555px){
+  .mainnav #cg-guide + #userMenu{margin-top:0}
+  #cg-player{width:min(94vw,calc((100dvh - 170px)*16/9));min-width:min(94vw,300px)}
+  #cg-player .cg-row{padding:6px 10px}
+}

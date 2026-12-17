@@ -1,0 +1,90 @@
+// The guide is a public video. Only offer this HRT-specific tutorial in the two intended workspaces.
+(async function () {
+  'use strict';
+  const catalog = document.getElementById('showcase-root');
+  let me;
+  try {
+    if (window.CyndiMeRaw) {
+      const response = await window.CyndiMeRaw;
+      if (response.status !== 200) return;
+      me = response.data;
+    } else if (catalog) {
+      const response = await fetch('/api/client/me', {cache:'no-store', credentials:'same-origin'});
+      if (!response.ok) return;
+      me = await response.json();
+    }
+  } catch { return; }
+  if (!['HRT','CYT'].includes(String(me?.client?.code).toUpperCase())) return;
+
+  const chapters = [
+    [0,'Welcome'],[11.042,'Projects and Catalog'],[90.868,'Design approval'],
+    [136.598,'Purchase orders'],[165.348,'Requisitions'],[174.444,'Shipping orders'],
+    [217.188,'Personal links'],[268.402,'Public link'],[307.396,'Inventory'],[346.215,'Team and access']
+  ];
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.id = 'cg-guide';
+  button.title = 'Video Guide';
+  button.setAttribute('aria-label',button.title);
+  button.setAttribute('aria-haspopup','dialog');
+  button.innerHTML = '<svg aria-hidden="true" viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.9"><circle cx="12" cy="12" r="9.3"/><path d="M10 8.4 15.6 12 10 15.6Z" stroke-linejoin="round" fill="currentColor"/></svg><span>Video Guide</span>';
+  function mount() {
+    const account = document.querySelector('.mainnav #userMenu,.pn-bar:not([data-nav-placeholder]) .pn-user');
+    if (account && account.previousElementSibling !== button) account.before(button);
+  }
+  mount();
+  if (catalog) new MutationObserver(mount).observe(catalog, {subtree:true, childList:true});
+
+  let dialog, video;
+  function createPlayer() {
+    dialog = document.createElement('dialog');
+    dialog.id = 'cg-player';
+    dialog.setAttribute('aria-labelledby','cg-title');
+    dialog.innerHTML = `
+      <div class="cg-row"><strong id="cg-title">Video Guide</strong>
+      <button type="button" aria-label="Close video" title="Close" autofocus class="cg-close">×</button></div>
+      <video playsinline controls preload="none" aria-label="Portal tutorial with English captions"></video>
+      <div role="status" hidden>Video unavailable. Please close and try again.</div>
+      <div class="cg-row">
+        <select aria-label="Jump to chapter"></select>
+        <button type="button" aria-label="Back 10 seconds" title="Back 10 seconds" data-skip="-10">−10s</button>
+        <button type="button" aria-label="Forward 10 seconds" title="Forward 10 seconds" data-skip="10">+10s</button>
+      </div>`;
+    document.body.append(dialog);
+    video = dialog.querySelector('video');
+    const menu = dialog.querySelector('select');
+    chapters.forEach(([sec,label]) => menu.add(new Option(label,sec)));
+    menu.onchange = () => { video.currentTime = Number(menu.value); };
+    video.ontimeupdate = () => {
+      if (document.activeElement === menu) return;
+      menu.selectedIndex = chapters.filter(([s]) => s <= video.currentTime).length - 1;
+    };
+    menu.onblur = video.ontimeupdate;
+    for (const control of dialog.querySelectorAll('[data-skip]')) {
+      control.onclick = () => {
+        video.currentTime = Math.max(0,Math.min(video.duration || Infinity,video.currentTime + Number(control.dataset.skip)));
+      };
+    }
+    video.onerror = () => { dialog.querySelector('[role=status]').hidden = false; };
+    dialog.querySelector('.cg-close').onclick = () => dialog.close();
+    dialog.onclick = e => {
+      if (e.target !== dialog) return;
+      const r = dialog.getBoundingClientRect();
+      if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) dialog.close();
+    };
+    dialog.onclose = () => {
+      video.pause();
+      if (button.isConnected) button.focus({preventScroll:true});
+    };
+    window.addEventListener('pagehide', () => video.pause());
+  }
+  button.onclick = () => {
+    if (!dialog) createPlayer();
+    dialog.showModal();
+    if (!video.src || video.error) {
+      dialog.querySelector('[role=status]').hidden = true;
+      video.src = '/portal/dashboard/portal-guide-v2.mp4';
+    }
+    video.play().catch(() => {}); // Native play remains available if autoplay is blocked.
+  };
+})();

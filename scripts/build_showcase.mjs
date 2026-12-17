@@ -7,6 +7,7 @@
  * 2. 拉取/构建失败不阻断主站构建 —— 沿用上一版产物，避免整站挂掉。
  * 3. showcase 的 base 必须是 /showcase/，产物内部是相对路径，拷贝到 dist/showcase/ 即可直接访问。
  */
+import { createHash } from 'node:crypto'
 import { execSync } from 'node:child_process'
 import { readFileSync, writeFileSync, existsSync, mkdirSync, cpSync, rmSync, readdirSync } from 'node:fs'
 import { join, dirname, resolve } from 'node:path'
@@ -50,6 +51,16 @@ function safeRun(cmd, cwd, timeout) {
 }
 
 function main() {
+  const guideAssets = '<link rel="stylesheet" href="/portal/dashboard/guide.css?v=1"><script defer src="/portal/dashboard/guide.js?v=1"></script>'
+  // Reassemble the public video outside the source tree. Serve a single seekable MP4.
+  const parts = join(REPO_ROOT, 'media', 'portal-guide-v2')
+  const video = Buffer.concat(Array.from({length:15}, (_, i) =>
+    readFileSync(join(parts, 'part-' + String(i).padStart(2, '0') + '.bin'))))
+  if (createHash('sha256').update(video).digest('hex') !== '188d42eb1f931b9d951be9676f6e9597540b1417868a930385471a4ef19068a8') {
+    throw new Error('Portal video checksum mismatch')
+  }
+  writeFileSync(join(dirname(OUT_DIR), 'portal', 'dashboard', 'portal-guide-v2.mp4'), video)
+
   // Apply the theme to the built portal, leaving the source dashboard and all data untouched.
   const dashboard = join(dirname(OUT_DIR), 'portal', 'dashboard', 'index.html')
   if (existsSync(dashboard)) {
@@ -59,6 +70,7 @@ function main() {
         '<link rel="stylesheet" href="/portal/dashboard/font.css">',
         '<link rel="stylesheet" href="/portal/dashboard/b1.css?v=qr2">',
         '<script defer src="/portal/dashboard/b1.js?v=1"></script>',
+        guideAssets,
       ].join('\n')
       writeFileSync(dashboard, source.replace('</head>', assets + '\n</head>')
         .replace('public-link-tab.js?v=20270115a', 'public-link-tab.js?v=qr2')
@@ -126,7 +138,7 @@ function main() {
   // Use the same sidebar theme on the generated Catalog without duplicating PortalNav.
   const entry = join(OUT_DIR, 'index.html')
   const html = readFileSync(entry, 'utf8')
-  writeFileSync(entry, html.replace('</head>', '<link rel="stylesheet" href="/portal/dashboard/font.css"><link rel="stylesheet" href="/portal/dashboard/catalog-b1.css?v=1"></head>'))
+  writeFileSync(entry, html.replace('</head>', '<link rel="stylesheet" href="/portal/dashboard/font.css"><link rel="stylesheet" href="/portal/dashboard/catalog-b1.css?v=1">' + guideAssets + '</head>'))
   const files = readdirSync(OUT_DIR, { recursive: true }).filter((f) => typeof f === 'string')
   log(`产物文件数: ${files.length}`)
 
