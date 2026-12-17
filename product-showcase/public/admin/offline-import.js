@@ -25,7 +25,7 @@ async function review(){
   node('p',root,p.project_no+' · '+p.phase+' · '+(p.qty_estimate||'No estimate')+' units');
   for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',shipments:'Linked shipments',receipts:'Warehouse receipts',ownership:'Order references',movements:'Stock movements',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Current project records'}))table(root,label,data[k]);
   $('actions').replaceChildren();
-  await portalCheck(data);addUpload(data);await archiveControls(data);
+  await portalCheck(data);addUpload(data);addArtwork(data);await archiveControls(data);
 }
 review().catch(e=>{$('notice').textContent=e.message;$('notice').className='error';});
 function button(parent,label,fn) {
@@ -107,6 +107,95 @@ function confirmOrder(p,record,files,actions,notice){
     node('a',actions,'View the project').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=invoice';
     document.querySelector('input[type=file]').disabled=true;
   });post.disabled=true;check.onchange=()=>post.disabled=!check.checked;
+}
+async function inspectArtwork(files,projectNo,orders){
+  const pages=new Map();
+  let manifest;
+  for(const f of files){
+    if(f.name==='proofs.json'&&!manifest){manifest=f;continue;}
+    const match=/^page-(0[1-9]|[1-9][0-9])\.webp$/.exec(f.name);
+    if(!match||pages.has(Number(match[1])))throw Error('Unexpected or duplicate file: '+f.name);
+    if(!f.size||f.size>3*1024*1024)throw Error('Choose a WebP file up to 3 MB for '+f.name);
+    pages.set(Number(match[1]),f);
+  }
+  if(!manifest||manifest.size>512*1024||!pages.size)throw Error('Choose proofs.json and its numbered WebP pages together.');
+  let data;
+  try{data=JSON.parse((await manifest.text()).replace(/^\uFEFF/,''));}catch{throw Error('Check the JSON format in proofs.json.');}
+  if(data?.projectNo!==projectNo||!orders.some(o=>o.order_no===data.orderNo))throw Error('The selected project and order must match proofs.json.');
+  if(!/^[0-9a-f]{64}$/.test(data.designSha256)||!Array.isArray(data.lines)||!data.lines.length||data.lines.length>99)throw Error('Check the design file checksum and order lines.');
+  const used=new Set();
+  const rows=data.lines.map((line,i)=>{
+    if(!line?.sku||typeof line.variant!=='string'||!Array.isArray(line.proofs)||!line.proofs.length)throw Error('Check artwork for line '+(i+1)+'.');
+    const kinds={product:[],packaging:[],detail:[]};
+    for(const proof of line.proofs){
+      if(!Number.isInteger(proof?.page)||!Object.hasOwn(kinds,proof.kind))throw Error('Check the page numbers and categories on line '+(i+1)+'.');
+      if(!pages.has(proof.page))throw Error('Missing artwork for page '+proof.page+'.');
+      used.add(proof.page);
+      kinds[proof.kind].push(proof.page);
+    }
+    return {sku:line.sku,variant:line.variant,product:kinds.product.join(', '),packaging:kinds.packaging.join(', '),detail:kinds.detail.join(', ')};
+  });
+  if(used.size!==pages.size)throw Error('Remove any images that are not listed in proofs.json.');
+  return {data,rows,pages:[...pages].sort(([a],[b])=>a-b)};
+}
+function addArtwork({project:p,orders,protections}){
+  if(p.phase==='CANCELLED'||!protections?.some(r=>r.source==='offline_orders'&&r.records===1))return;
+  const current=orders?.filter(o=>o.project_no===p.project_no&&o.status!=='cancelled');
+  if(!current?.length)return;
+  const box=node('section',$('actions'));
+  node('h2',box,'Product and packaging mockups');
+  node('p',box,'Select proofs.json and its images (page-01.webp, page-02.webp, etc.). Check the page assignments before publishing to this project.');
+  const input=node('input',node('label',box,'Artwork package '));
+  input.type='file';input.multiple=true;input.accept='.json,.webp';
+  const preview=node('div',box),note=node('output',box),publish=node('button',box,'Publish mockups');
+  publish.type='button';publish.disabled=true;
+  let batch;
+  input.onchange=async()=>{
+    input.disabled=true;publish.disabled=true;batch=null;
+    preview.replaceChildren();note.textContent='';note.className='';
+    try{
+      if(!input.files.length)return;
+      batch=await inspectArtwork(input.files,p.project_no,current);
+      node('strong',preview,p.name+' · '+p.project_no+' · '+batch.data.orderNo+' · '+batch.pages.length+' pages');
+      table(preview,'Order lines and page numbers',batch.rows);
+      preview.querySelector('details').open=true;
+      publish.disabled=false;
+    }catch(e){note.className='error';note.textContent=e.message;}
+    finally{input.disabled=false;}
+  };
+  publish.onclick=async()=>{
+    if(!batch||publish.disabled)return;
+    input.disabled=true;publish.disabled=true;note.className='';
+    const {data,pages}=batch,files={};
+    let done=0,failed;
+    const queue=pages.values();
+    async function worker(){
+      for(const [num,file] of queue){
+        if(failed)return;
+        try{
+          const slot='page'+String(num).padStart(2,'0');
+          const hash=new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()));
+          const sha=Array.from(hash,b=>b.toString(16).padStart(2,'0')).join('');
+          const body=new FormData();body.set('projectNo',p.project_no);body.set('slot',slot);body.set('file',file);
+          const r=await request('offline-files',{method:'POST',body});
+          if(!r.id||r.slot!==slot||r.size!==file.size||r.sha256!==sha)throw Error('File verification failed.');
+          files[slot]=r.id;
+          note.textContent='Verified '+(++done)+' of '+pages.length+' pages…';
+        }catch(e){failed=Error(file.name+' · '+e.message);return;}
+      }
+    }
+    try{
+      note.textContent='Uploading '+pages.length+' pages…';
+      await Promise.all([worker(),worker(),worker()]);
+      if(failed)throw failed;
+      note.textContent='Publishing verified mockups…';
+      const result=await send('offline-artwork',{...data,files:Object.fromEntries(Object.entries(files).sort())});
+      if(!result.ok||result.pages!==pages.length||result.lines!==data.lines.length)throw Error('Check the project before retrying. The published counts could not be verified.');
+      note.textContent='Mockups published · '+result.pages+' pages · '+result.lines+' order lines';
+      publish.remove();
+      node('a',box,'View mockups').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=mockups';
+    }catch(e){note.className='error';note.textContent=e.message;input.disabled=false;publish.disabled=false;}
+  };
 }
 async function archiveControls(data){
   const p=data.project,root=$('actions');

@@ -9,7 +9,7 @@
 import { loadAdminOverview } from './admin-project-overview.js';
 import { lifecycleActions } from './admin-project-status.js';
 import { ensureActivitySchema } from './project-activity.js';
-import { offlineRecord } from './offline-view.js';
+import { artworkFor, offlineRecord } from './offline-view.js';
 
 export const ACTIVITY_ROWS = 12;
 export const CATALOG_ROWS = 500;
@@ -86,7 +86,7 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
   if (row.offline) {
     out.project.offline = true;
     out.defaultStep = 'invoice';
-    out.offlineRecord = offlineRecord(row.record_json, { admin: true });
+    out.offlineRecord = offlineRecord(row.record_json, { admin: true, artwork: await artworkFor(db, projectNo, clientId) });
     out.actions = { canComplete: false, canCancel: false, canDelete: false, canReopen: false, readOnly: true, reasons: {} };
   } else if (catalog) out.catalog = clientId === null ? [] : (res[4].results || []).map((p) => ({ sku: p.sku || p.id, name: p.name || '', image: p.image || '' }));
   return out;

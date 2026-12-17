@@ -4,6 +4,7 @@ import { json } from '../../_lib/auth.js';
 import { capsForRole } from '../../_lib/capabilities.js';
 import { listClientProjects,getClientProject } from '../../_lib/project-overview.js';
 import { clientInventory } from '../../_lib/stock-receipts.js';
+import { getProjectOrders } from '../../_lib/project-orders.js';
 import { readOfflineFile } from '../../_lib/offline-files.js';
 export async function onRequestGet({request,env}){
   try{await requireCyndiAdmin(request,env);}catch(e){return authErrorResponse(e);}
@@ -32,14 +33,22 @@ export async function onRequestGet({request,env}){
       }
       const viewer=await getClientProject(db,{...ctx,caps:capsForRole('client_viewer')});
       const reduced=viewer?.offlineRecord;
-      checks.push('Viewer price and file restrictions: '+(reduced&&!('total' in reduced)&&!reduced.quoteUrl&&!reduced.designUrl&&reduced.lines.every(l=>!('amount' in l)&&!l.previewUrl)?'verified':'check required'));
-      const files=[r.designUrl,r.quoteUrl,r.sheetUrl,...r.lines.map(x=>x.previewUrl)];
+      checks.push('Viewer price and file restrictions: '+(reduced&&!('total' in reduced)&&!reduced.quoteUrl&&!reduced.designUrl&&reduced.lines.every(l=>!('amount' in l)&&!l.previewUrl&&!l.proofs)?'verified':'check required'));
+      const proofUrls=new Set(r.lines.flatMap(x=>(x.proofs||[]).map(p=>p.url)));
+      const files=[r.designUrl,r.quoteUrl,r.sheetUrl,...r.lines.map(x=>x.previewUrl),...proofUrls];
+      const detailOrders=await getProjectOrders(db,ctx);
+      const legacy=detailOrders?.orders?.find(o=>o.orderNo===r.orderNo)?.lines||[];
+      const paired=x=>x.proofs?.some(p=>p.kind==='product'&&p.url)&&x.proofs.some(p=>p.kind==='packaging'&&p.url);
+      checks.push('Design pages: '+proofUrls.size+' · Product and packaging: '+r.lines.filter(paired).length+'/'+r.lines.length+' lines');
+      checks.push('Order images: '+legacy.filter(x=>x.image&&paired(x)).length+'/'+lines.length+' variants');
       let good=0;
-      for(const url of files){
+      async function verify(url){
         const id=new URL(url,request.url).searchParams.get('id');
         const res=await readOfflineFile(env,id,ctx);
         if(res.ok){good++;await res.body?.cancel();}
       }
+      for (const url of files.slice(0,3)) await verify(url);
+      for (let i=3;i<files.length;i+=4) await Promise.all(files.slice(i,i+4).map(verify));
       checks.push('Private files verified: '+good+' / '+files.length);
     }
   }

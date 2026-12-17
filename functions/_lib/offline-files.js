@@ -6,7 +6,7 @@ import { runOnce } from './ready-once.js';
 import { ensureOffline } from './offline-schema.js';
 
 const FILE_ID = /^[a-f0-9]{32}$/;
-const SLOT = /^(?:design|quote|sheet|preview(?:0[1-9]|[1-9][0-9]))$/;
+const SLOT = /^(?:design|quote|sheet|(?:preview|page)(?:0[1-9]|[1-9][0-9]))$/;
 const PROJECT = /^PRJ-\d{2}-\d{3,14}$/;
 const MAX_DOCUMENT = 16 * 1024 * 1024;
 const MAX_IMAGE = 3 * 1024 * 1024;
@@ -57,12 +57,18 @@ export async function verifyFiles(db, projectNo, clientId, files) {
 
 const eligible = `p.project_no = ?1 AND p.phase = 'BRIEF' AND p.status = 'active' AND p.client_id > 0
   AND NOT EXISTS (SELECT 1 FROM offline_orders o WHERE o.project_no = p.project_no)`;
+function eligibility(slot) {
+  // Only rendered artwork may be added after import, never a replacement quote or design.
+  if (!slot.startsWith('page')) return eligible;
+  return `p.project_no = ?1 AND p.status = 'active' AND p.phase = 'ORDER_CONFIRMED' AND p.client_id > 0
+    AND EXISTS (SELECT 1 FROM offline_orders o WHERE o.project_no=p.project_no AND o.client_id=p.client_id)`;
+}
 async function staged(db, projectNo, slot, sha256) {
   await ensureOffline(db);
   await ensureOfflineFiles(db);
   return db.prepare(`SELECT f.id, f.slot, f.sha256, f.size FROM offline_files f
     JOIN client_projects p ON p.project_no = f.project_no AND p.client_id = f.client_id
-    WHERE ${eligible} AND f.slot = ?2 AND f.sha256 = ?3`).bind(projectNo, slot, sha256).first();
+    WHERE ${eligibility(slot)} AND f.slot = ?2 AND f.sha256 = ?3`).bind(projectNo, slot, sha256).first();
 }
 
 export async function findStagedFile(db, params) {
@@ -112,9 +118,9 @@ export async function stageFile(request, env, username) {
       !file || typeof file.arrayBuffer !== 'function' || !file.size || [...form.keys()].length !== 3) {
     return reply({ error: 'Choose a project, file and valid document slot' }, 400);
   }
-  if (file.size > (slot.startsWith('preview') ? MAX_IMAGE : MAX_DOCUMENT)) return reply({ error: 'File too large' }, 413);
-  const project = await db.prepare(`SELECT p.client_id FROM client_projects p WHERE ${eligible}`).bind(projectNo).first();
-  if (!project) return reply({ error: 'Select an active, unimported brief' }, 409);
+  if (file.size > (/^(preview|page)/.test(slot) ? MAX_IMAGE : MAX_DOCUMENT)) return reply({ error: 'File too large' }, 413);
+  const project = await db.prepare(`SELECT p.client_id FROM client_projects p WHERE ${eligibility(slot)}`).bind(projectNo).first();
+  if (!project) return reply({ error: 'The project is not eligible for this upload.' }, 409);
   const raw = new Uint8Array(await file.arrayBuffer());
   const filename = String(file.name || '').replace(/[\x00-\x1f\x7f"\\/]/g, '_').slice(-150);
   const mime = mediaType(slot, filename, raw);
@@ -132,7 +138,7 @@ export async function stageFile(request, env, username) {
   const result = await db.prepare(`INSERT INTO offline_files
     (project_no,client_id,slot,sha256,id,filename,mime,size,object_key,key_hex,iv_hex,uploaded_by,uploaded_at)
     SELECT ?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13 FROM client_projects p
-    WHERE ${eligible} AND p.client_id = ?2
+    WHERE ${eligibility(slot)} AND p.client_id = ?2
     ON CONFLICT(project_no,client_id,slot,sha256) DO NOTHING`)
     .bind(projectNo, f.client_id, slot, sha256, id, filename, mime, f.size, objectKey, hex(secret), f.iv_hex, username, new Date().toISOString()).run();
   if (result.meta?.changes === 0) {
@@ -146,11 +152,15 @@ export async function stageFile(request, env, username) {
 // Called only after authenticating an administrator or a live client member.
 export async function readOfflineFile(env, id, { admin = false, clientId, caps } = {}) {
   if (!FILE_ID.test(id) || (!admin && (!clientId || !caps?.has('shortlist.view')))) return missing();
+  await ensureOffline(env.DB);
   const query = env.DB.prepare(`SELECT f.* FROM offline_files f
     JOIN offline_orders o ON o.project_no = f.project_no AND o.client_id = f.client_id
     JOIN client_projects p ON p.project_no = f.project_no AND p.client_id = f.client_id
+    LEFT JOIN offline_artwork a ON a.project_no = o.project_no AND a.client_id = o.client_id
+      AND a.design_id = json_extract(o.record_json, '$.files.design')
     WHERE f.id = ?1 AND p.status NOT IN ('archived','cancelled','test_archive') AND p.phase <> 'CANCELLED'
-      AND json_extract(o.record_json, '$.files.' || f.slot) = f.id ${admin ? '' : 'AND f.client_id = ?2'}`);
+      AND json_extract(CASE WHEN f.slot LIKE 'page%' THEN a.data_json ELSE o.record_json END,
+        '$.files.' || f.slot) = f.id ${admin ? '' : 'AND f.client_id = ?2'}`);
   const f = await (admin ? query.bind(id) : query.bind(id, Number(clientId))).first();
   if (!f || !SLOT.test(f.slot)) return missing();
   const priced = f.slot === 'quote' || f.slot === 'sheet';

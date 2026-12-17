@@ -1,0 +1,8 @@
+/portal/dashboard/
+  Cache-Control: no-cache, must-revalidate
+/portal/dashboard/index.html
+  Cache-Control: no-cache, must-revalidate
+/admin/offline-import
+  Cache-Control: no-cache, must-revalidate
+/admin/project
+  Cache-Control: no-cache, must-revalidate

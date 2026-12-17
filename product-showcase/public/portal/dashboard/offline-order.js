@@ -6,7 +6,7 @@
   const qty = new Intl.NumberFormat('en-US');
   const day = new Intl.DateTimeFormat('en-US', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
   const has = value => value !== undefined && value !== null && value !== '';
-  const label = line => [line.name, line.variant].filter(Boolean).join(' · ');
+  const label = line => [line.name, line.variant || line.color].filter(Boolean).join(' · ');
   const arrival = text => String(text).replace(/^Estimated warehouse arrivals? (?:of|on) /i, '').replace(/\.$/, '');
 
   function el(tag, cls, text) {
@@ -37,7 +37,7 @@
 
   function docs(record, step) {
     const files = el('div', 'files');
-    if (step !== 'invoice') addFile(files, record.designUrl, 'Mockups · PDF');
+    addFile(files, record.designUrl, 'Mockups · PDF');
     if (step !== 'mockups' && step !== 'showcase') {
       addFile(files, record.quoteUrl, 'Quote · PDF');
       addFile(files, record.sheetUrl, 'Quote · Excel');
@@ -51,43 +51,137 @@
     if (start) addFile(parent, record.designUrl, 'PDF ' + (/^\d+$/.test(pages) ? 'page ' : 'pages ') + pages, Number(start[0]));
   }
 
-  function preview(line, record, root) {
-    const src = fileUrl(line.previewUrl);
-    if (!src) return null;
-    const name = label(line);
-    const button = el('button', 'picture');
+  const kinds = { product: 'Product', packaging: 'Packaging', detail: 'Detail' };
+  const proofName = page => page.label || kinds[page.kind];
+  function pagesFor(line) {
+    const pages = [];
+    for (const proof of Array.isArray(line.proofs) ? line.proofs : []) {
+      if (!proof || !Object.hasOwn(kinds, proof.kind) || !Number.isInteger(proof.page) || proof.page < 1) continue;
+      const src = fileUrl(proof.url);
+      if (src) pages.push({ kind: proof.kind, page: proof.page, crop: proof.crop, src,
+        label: typeof proof.label === 'string' ? proof.label.trim() : '' });
+    }
+    const preview = fileUrl(line.previewUrl);
+    if (preview && !pages.some(p => p.kind === 'product')) {
+      pages.unshift({ kind: 'product', src: preview, page: Number(String(line.pages || '').match(/\d+/)?.[0]) || null });
+    }
+    return pages;
+  }
+
+  function action(cls, text, run) {
+    const button = el('button', cls, text);
     button.type = 'button';
-    button.setAttribute('aria-label', 'Enlarge ' + name);
-    button.setAttribute('aria-haspopup', 'dialog');
+    button.addEventListener('click', run);
+    return button;
+  }
+
+  // Only the small order thumbnails use the supplied focus box. Keep the aspect
+  // ratio of the page and always show the entire original when enlarged.
+  function focusBox(img, crop) {
+    if (!Array.isArray(crop) || crop.length !== 4 || !crop.every(Number.isFinite)) return;
+    const [x, y, w, h] = crop;
+    if (x < 0 || y < 0 || w < 1 || h < 1 || x + w > 100.01 || y + h > 100.01) return;
+    const ratio = img.naturalWidth / img.naturalHeight;
+    if (!Number.isFinite(ratio) || !ratio) return;
+    const scale = Math.min(100 / w, 100 * ratio / h);
+    img.style.width = (scale * 100) + '%';
+    img.style.height = (scale * 100 / ratio) + '%';
+    img.style.left = (50 - (x + w / 2) * scale) + '%';
+    img.style.top = (50 - (y + h / 2) * scale / ratio) + '%';
+    img.style.clipPath = 'inset(' + [y, Math.max(0, 100 - x - w), Math.max(0, 100 - y - h), x].join('% ') + '%)';
+  }
+
+  function image(page, name, mode, fallback) {
     const img = el('img');
     img.alt = name;
-    img.loading = 'lazy';
+    img.loading = mode === 'full' ? 'eager' : 'lazy';
     img.decoding = 'async';
-    img.addEventListener('error', () => button.remove());
-    img.src = src;
-    button.append(img);
-    button.addEventListener('click', function () {
-      const dialog = el('dialog', 'zoom');
-      dialog.setAttribute('aria-label', name);
-      const bar = el('div', 'bar');
-      const close = el('button', 'file', 'Close');
-      close.type = 'button';
-      close.addEventListener('click', () => dialog.close());
-      bar.append(el('strong', 'name', name));
-      designLink(bar, record, line);
-      bar.append(close);
-      const full = el('img');
-      full.src = src;
-      full.alt = name;
-      dialog.append(bar, full);
-      dialog.addEventListener('close', () => dialog.remove());
-      dialog.addEventListener('click', event => {
-        if (event.target === dialog) dialog.close();
-      });
-      root.append(dialog);
-      dialog.showModal();
+    img.addEventListener('load', () => {
+      if (mode === 'thumb') focusBox(img, page.crop);
     });
+    img.addEventListener('error', () => {
+      if (fallback && fallback !== img.src) {
+        img.src = fallback;
+        fallback = '';
+      } else {
+        img.replaceWith(el('span', 'unavailable', mode === 'full' ? 'Preview unavailable' : 'View design'));
+      }
+    });
+    img.src = page.src;
+    return img;
+  }
+
+  function enlarge(line, record, root, pages, selected) {
+    const dialog = el('dialog', 'zoom');
+    const name = label(line);
+    dialog.setAttribute('aria-label', name + ' mockups');
+    const bar = el('div', 'bar');
+    const close = action('file', 'Close', () => dialog.close());
+    bar.append(el('strong', 'name', name), close);
+    const stage = el('div', 'stage');
+    const controls = el('div', 'controls');
+    const info = el('span', 'current');
+    info.setAttribute('aria-live', 'polite');
+    const pageFile = el('span', 'source');
+    let index = pages.indexOf(selected);
+    function show(delta) {
+      index = (index + delta + pages.length) % pages.length;
+      const page = pages[index];
+      const title = proofName(page) + (page.page ? ' · p. ' + page.page : '');
+      info.textContent = title + (pages.length > 1 ? ' (' + (index + 1) + ' of ' + pages.length + ')' : '');
+      pageFile.replaceChildren();
+      addFile(pageFile, record.designUrl, 'View PDF', page.page);
+      stage.replaceChildren(image(page, name + ' · ' + title, 'full',
+        page.kind === 'product' && page === pages.find(p => p.kind === 'product') ? fileUrl(line.previewUrl) : ''));
+    }
+    if (pages.length > 1) {
+      controls.append(action('file', 'Previous', () => show(-1)), info, action('file', 'Next', () => show(1)));
+      dialog.addEventListener('keydown', e => {
+        if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return;
+        e.preventDefault();
+        show(e.key === 'ArrowLeft' ? -1 : 1);
+      });
+    } else controls.append(info);
+    controls.append(pageFile);
+    dialog.append(bar, stage, controls);
+    dialog.addEventListener('close', () => dialog.remove());
+    dialog.addEventListener('click', e => { if (e.target === dialog) dialog.close(); });
+    show(0);
+    (root || doc.body).append(dialog);
+    dialog.showModal();
+  }
+
+  function picture(line, record, root, pages, page, mode) {
+    const button = action(mode, '', () => enlarge(line, record, root, pages, page));
+    button.setAttribute('aria-haspopup', 'dialog');
+    const name = label(line) + ' · ' + proofName(page) + (page.page ? ' · p. ' + page.page : '');
+    button.setAttribute('aria-label', 'Enlarge ' + name);
+    const frame = el('span', 'frame');
+    frame.append(image(page, name, mode, page.kind === 'product' && page === pages.find(p => p.kind === 'product')
+      ? fileUrl(line.previewUrl) : ''));
+    button.append(frame);
+    if (mode !== 'picture') {
+      const tag = el('span', 'tag', proofName(page));
+      if (mode !== 'thumb' && page.page) tag.append(el('span', 'page', 'p. ' + page.page));
+      button.append(tag);
+    }
     return button;
+  }
+
+  function pictures(line, record = {}, root, expanded = false) {
+    const pages = pagesFor(line);
+    if (!pages.length) return null;
+    const covers = ['product', 'packaging'].map(kind => pages.find(page => page.kind === kind)).filter(Boolean);
+    if (!covers.length) covers.push(pages[0]);
+    const pair = el('span', expanded ? 'covers' : 'pictures');
+    for (const page of covers) pair.append(picture(line, record, root, pages, page, expanded ? 'cover' : 'thumb'));
+    if (!expanded) return pair;
+    const designs = el('div', 'designs');
+    designs.append(pair);
+    const extras = el('div', 'extras');
+    for (const page of pages) if (!covers.includes(page)) extras.append(picture(line, record, root, pages, page, 'extra'));
+    if (extras.childElementCount) designs.append(extras);
+    return designs;
   }
 
   function field(parent, title, value) {
@@ -108,25 +202,31 @@
   }
 
   function gallery(root, record, lines, mockups) {
-    const grid = el('div', 'grid');
+    const grid = el('div', mockups ? 'mockups' : 'grid');
     lines.forEach(line => {
       const item = el('article', 'product');
-      const photo = preview(line, record, root);
-      if (photo) item.append(photo);
       const caption = el('div', 'caption');
       caption.append(el('h3', 'name', line.name));
       if (line.variant) caption.append(el('p', 'variant', line.variant));
       const facts = el('dl', 'facts');
       if (mockups) {
+        designLink(caption, record, line);
+        item.append(caption);
+        const designs = pictures(line, record, root, true);
+        if (designs) item.append(designs);
         field(facts, 'Decoration', line.decoration);
         field(facts, 'Packaging', line.packaging);
+        if (facts.childElementCount) item.append(facts);
       } else {
+        const pages = pagesFor(line);
+        const first = pages.find(p => p.kind === 'product') || pages[0];
+        if (first) item.append(picture(line, record, root, pages, first, 'picture'));
         field(facts, 'Specs', line.spec);
         if (has(line.qty)) field(facts, 'Quantity', qty.format(line.qty));
+        if (facts.childElementCount) caption.append(facts);
+        designLink(caption, record, line);
+        item.append(caption);
       }
-      if (facts.childElementCount) caption.append(facts);
-      designLink(caption, record, line);
-      item.append(caption);
       grid.append(item);
     });
     root.append(grid);
@@ -165,7 +265,7 @@
       const row = el('tr');
       const product = el('td', 'identity');
       const wrap = el('div', 'line');
-      const shot = preview(line, record, root);
+      const shot = pictures(line, record, root);
       if (shot) wrap.append(shot);
       const identity = el('div');
       identity.append(el('strong', 'name', line.name));
@@ -212,7 +312,7 @@
     root.append(heading);
     if (['summary', 'invoice', 'order'].includes(step)) summary(root, record, money, step);
     const lines = Array.isArray(record.lines) ? record.lines : [];
-    if (step === 'mockups' && !fileUrl(record.designUrl) && !lines.some(line => fileUrl(line.previewUrl))) {
+    if (step === 'mockups' && !fileUrl(record.designUrl) && !lines.some(line => pagesFor(line).length)) {
       root.append(el('p', 'note', 'No design files are available to view.'));
     } else if (lines.length) {
       if (step === 'showcase' || step === 'mockups') gallery(root, record, lines, step === 'mockups');
@@ -221,5 +321,5 @@
     container.replaceChildren(root);
   }
 
-  global.CyndiOffline = { render };
+  global.CyndiOffline = { render, pictures };
 })(window);

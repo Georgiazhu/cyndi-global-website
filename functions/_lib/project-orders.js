@@ -22,6 +22,8 @@ import { offersByOrder, priceView } from './order-pricing.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { gate2Summary } from './mockups.js';
 import { receiptSummaries } from './stock-receipts.js';
+import { ensureOffline } from './offline-schema.js';
+import { artworkFor, offlineRecord } from './offline-view.js';
 
 const MAX_ORDERS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -129,7 +131,7 @@ async function orderingOf(p, caps, orders, gate2, products) {
   const live = orders.some((o) => o.status !== 'cancelled');
   const out = { phase, completed: phase === 'COMPLETED', canOrder: false, canComplete: false };
   const mayAct = caps.has('order.confirm');
-  if (!open && phase !== 'COMPLETED') return out;
+  if (p.offline || (!open && phase !== 'COMPLETED')) return out;
   // Gate 2 (every non-void mockup has a picked design at the confirmed Shortlist): the same check the server runs when the order is placed.
   if (open) out.gate2 = gate2;
   out.canOrder = open && mayAct && out.gate2.ok;
@@ -168,16 +170,40 @@ async function addLineVisuals(db, projectNo, clientId, orders, withDesign) {
     }
   }
 }
+
+// The original order table consumes "image". A product id alone cannot identify
+// the approved proof: two colours can have the same SKU and different artwork.
+async function addRecordedVisuals(db, p, cid, orders, caps) {
+  if (!p.record_json || !caps.has('mockup.view') || !caps.has('order.view') || !caps.has('shortlist.view')) return;
+  const order = orders.find(o => o.orderNo === p.offline);
+  if (!order?.lines?.length) return;
+  const record = offlineRecord(p.record_json, { caps, artwork: await artworkFor(db, p.project_no, cid) });
+  if (record.projectNo !== p.project_no || record.orderNo !== order.orderNo) return;
+  for (const line of order.lines) {
+    const matches = record.lines.filter(row => row.sku === line.sku && row.variant === line.color);
+    const match = matches.length === 1 ? matches[0] : matches.find(row => row.parts.some(part => part.size === line.size));
+    if (!match?.previewUrl) continue;
+    delete line.design;
+    line.image = line.previewUrl = match.previewUrl;
+    if (match.proofs) line.proofs = match.proofs;
+    if (record.designUrl) line.designUrl = record.designUrl;
+  }
+}
 export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   if (!PROJECT_NO_RE.test(String(projectNo || ''))) return null;
   await ensureSelectionSchema(db);
   await ensureOrderPricingSchema(db);
+  await ensureOffline(db);
   const cid = Number(clientId);
-  const p = await db.prepare("SELECT project_no, title, phase, client_id FROM client_projects WHERE status <> 'test_archive' AND client_id = ?1 AND project_no = ?2").bind(cid, String(projectNo)).first();
-  if (!p) return null;
   const detail = caps.has('order.view');
+  const canViewProofs = detail && caps.has('shortlist.view') && caps.has('mockup.view');
+  const p = await db.prepare(`SELECT p.project_no, p.title, p.phase, p.client_id, o.order_no AS offline,
+    CASE WHEN ?3 AND p.status NOT IN ('archived', 'cancelled') AND p.phase <> 'CANCELLED' THEN o.record_json END AS record_json
+    FROM client_projects p LEFT JOIN offline_orders o ON o.project_no = p.project_no AND o.client_id = p.client_id
+    WHERE p.status <> 'test_archive' AND p.client_id = ?1 AND p.project_no = ?2`).bind(cid, String(projectNo), canViewProofs ? 1 : 0).first();
+  if (!p) return null;
   const amounts = detail && caps.has('price.view');
-  const open = p.phase === 'MOCKUP_APPROVED' || p.phase === 'ORDER_CONFIRMED';
+  const open = !p.offline && (p.phase === 'MOCKUP_APPROVED' || p.phase === 'ORDER_CONFIRMED');
   const readOrders = async () => {
     try {
       const res = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE client_id = ?1 AND project_no = ?2 AND order_no LIKE 'ORD-%'
@@ -204,8 +230,9 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   await Promise.all([
     nameAcceptors(db, orders, cid),
     addReceiptStates(db, rows, orders),
-    detail ? addLineVisuals(db, p.project_no, cid, orders, caps.has('mockup.view')) : null,
+    detail ? addLineVisuals(db, p.project_no, cid, orders, !p.offline && caps.has('mockup.view')) : null,
   ]);
+  if (p.offline && canViewProofs) await addRecordedVisuals(db, p, cid, orders, caps);
   const byStatus = {};
   for (const o of orders) byStatus[o.stage.key] = (byStatus[o.stage.key] || 0) + 1;
   return {

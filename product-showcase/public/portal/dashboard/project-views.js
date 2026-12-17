@@ -226,11 +226,12 @@
   function usd(n) { return (Number(n) || 0).toLocaleString('en-US', { style: 'currency', currency: 'USD', minimumFractionDigits: 2, maximumFractionDigits: 2 }); }
   function placedText(o) { var b = o.placedBy || {}; return b.by === 'cyndi' ? 'Cyndi Global, on your behalf' : (b.name || 'Your company'); }
   function loadOrders(no) {
-    if (S.ordersBusy[no]) return;
+    if (S.ordersBusy[no] || isRecorded(S.detail[no])) return;
     S.ordersBusy[no] = true;
     T.request('GET', '/api/client/projects/' + enc(no) + '/orders').then(function (r) {
       S.ordersBusy[no] = false;
       if (r.kind === 'auth') { T.goLogin(); return; }
+      if (isRecorded(S.detail[no])) return;
       if (r.kind === 'ok' && r.data && Array.isArray(r.data.orders)) S.orders[no] = { data: r.data };
       else if (!S.orders[no] || !S.orders[no].data) S.orders[no] = { failed: r.kind || 'error' }; // keep the last good list on a failed refresh
       if (S.cur && S.cur.no === no && S.detail[no]) draw(S.detail[no]);
@@ -637,9 +638,15 @@
   function orderDetailBody(p, o, money) {
     var q = quoteOf(o);
     var cols = ['Product', 'Colour', 'Size', 'Pcs'].concat(money ? ['Unit price', 'Setup fee', 'Print fee / pc', 'Additional fee', 'Line total'] : []);
+    var withProofs = (o.lines || []).some(function (line) { return line.previewUrl || line.proofs; });
+    var tableWrap = h('div', { class: 'ps-drawer-tbl' + (withProofs ? ' co-record' : '') });
     var rows = (o.lines || []).map(function (l) {
       var sub = [l.sku, l.decoration, l.note].filter(Boolean).join(' \u00b7 ');
-      return h('tr', null, [h('td', null, h('span', { class: 'ps-prod-head' }, [productThumb(thumbCandidates(l.design && l.design.fileId, l.image), l.name + (l.sku ? ' (' + l.sku + ')' : '')),
+      var images = null;
+      if ((l.previewUrl || l.proofs) && global.CyndiOffline && typeof global.CyndiOffline.pictures === 'function') {
+        images = global.CyndiOffline.pictures(Object.assign({}, l, { variant: l.color }), { designUrl: l.designUrl }, tableWrap);
+      }
+      return h('tr', null, [h('td', null, h('span', { class: 'ps-prod-head' }, [images || productThumb(thumbCandidates(l.design && l.design.fileId, l.image), l.name + (l.sku ? ' (' + l.sku + ')' : '')),
         h('span', { class: 'ps-prod-names' }, [h('b', { text: l.name }), h('span', { class: 'ps-row-sub', text: sub })])])),
         h('td', null, l.color ? colourLabel(l.color, l.swatch) : '\u2014'), h('td', { text: l.size ? sizeLabel(l.size) : '\u2014' }), h('td', { text: String(l.qty) })]
         .concat(money ? [h('td', { text: usd(l.unitPrice) }), h('td', { text: usd(l.setupFee) }), h('td', { text: usd(l.printFee) }), h('td', { text: usd(l.additionalFee) }), h('td', { text: usd(l.lineTotal) })] : []));
@@ -649,7 +656,8 @@
     if (sh) info.push(kv('Deliver to', [sh.name, sh.address1, sh.address2, sh.city, sh.state, sh.postalCode, sh.countryCode].filter(Boolean).join(', ')));
     var body = [];
     if (info.length) body.push(h('div', { class: 'ps-kvs' }, info));
-    body.push(h('div', { class: 'ps-drawer-tbl' }, h('table', null, [h('thead', null, h('tr', null, cols.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(cols.length), class: 'hint', text: 'No lines.' })))])));
+    tableWrap.appendChild(h('table', null, [h('thead', null, h('tr', null, cols.map(function (t) { return h('th', { text: t }); }))), h('tbody', null, rows.length ? rows : h('tr', null, h('td', { colspan: String(cols.length), class: 'hint', text: 'No lines.' })))]));
+    body.push(tableWrap);
     var sumRow = function (k, v, cls) { return h('div', { class: 'ps-sum-row' + (cls ? ' ' + cls : '') }, [h('span', null, k), h('span', { text: v })]); };
     if (money && o.totals) {
       var t = o.totals, sum = [];
@@ -712,14 +720,17 @@
   function remember(no) { try { if (global.localStorage && S.userKey) global.localStorage.setItem('cyndi.lastProject.' + S.userKey, no); } catch { /* storage may be off */ } }
   function remembered() { try { var v = global.localStorage && S.userKey ? global.localStorage.getItem('cyndi.lastProject.' + S.userKey) : ''; return PROJECT_NO.test(String(v || '')) ? v : ''; } catch { return ''; } }
   function setView(v, opts) { if (typeof global.setView === 'function') global.setView(v, opts); }
+  function isRecorded(d) { return !!(d && (d.offlineRecord || d.project.offline)); }
+  function listedProject(no) { return ((S.list && S.list.projects) || []).filter(function (x) { return x.projectNo === no; })[0]; }
 
   // The Showcase step is the full-page Showcase app in project mode (/showcase/?project=..&return=<this project>): the top window goes there.
   // A waiting or locked Showcase keeps its greyed panel; a role without shortlist.view has no project Showcase.
   function showcaseOpen(no) {
     if (!can('shortlist.view')) return false;
     var d = S.detail[no];
-    var p = d ? d.project : ((S.list && S.list.projects) || []).filter(function (x) { return x.projectNo === no; })[0];
-    if (p && p.offline) return false;
+    var listed = listedProject(no);
+    var p = d ? d.project : listed;
+    if (isRecorded(d) || (listed && listed.offline)) return false;
     var s = p ? stepOf(p, 'showcase') : null;
     return !s || s.state === 'done' || s.state === 'current';
   }
@@ -739,7 +750,10 @@
   function fetchDetail(no) {
     return T.request('GET', '/api/client/projects/' + enc(no)).then(function (r) {
       if (r.kind === 'auth') { T.goLogin(); return r; }
-      if (r.kind === 'ok' && r.data && r.data.project) S.detail[no] = r.data;
+      if (r.kind === 'ok' && r.data && r.data.project) {
+        if (isRecorded(r.data)) delete S.orders[no];
+        S.detail[no] = r.data;
+      }
       return r;
     });
   }
@@ -774,7 +788,10 @@
     remember(no);
     setView('project', { project: no, step: step });
     var cached = S.detail[no];
-    if (step === 'order' && !(cached && cached.project.offline)) loadOrders(no);
+    var listed = listedProject(no);
+    // On direct links let project detail determine which renderer owns this step.
+    if (listed && listed.offline && !isRecorded(cached)) cached = null;
+    if (step === 'order' && (cached || (listed && !listed.offline))) loadOrders(no);
     if (cached) draw(cached);
     else { fillProjectView([T.skeleton(3)]); T.show(nodeOf('projectHeader'), false); }
     var my = ++S.seq;
@@ -793,7 +810,8 @@
     var p = d.project, asked = S.cur.step;
     // Historical records have their own read-only workflow. Never open the live
     // catalog, approval, or ordering controls, even if the attachment load fails.
-    if (p.offline) {
+    if (isRecorded(d)) {
+      if (!p.offline) p = Object.assign({}, p, { offline: true });
       var selected = asked === 'overview' ? currentStepKey(p) : asked;
       var target = nodeOf('view-project');
       var signature = JSON.stringify([p.projectNo, selected, d.offlineRecord, p.updatedAt]);
@@ -973,7 +991,7 @@
     var a = activeSection();
     if (S.cur) {
       var no = S.cur.no, my = ++S.seq;
-      if (S.cur.step === 'order' && !(S.detail[no] && S.detail[no].project.offline)) loadOrders(no);
+      if (S.cur.step === 'order' && S.detail[no]) loadOrders(no);
       return fetchDetail(no).then(function (r) { if (my === S.seq && r.kind === 'ok' && S.cur && S.cur.no === no) draw(S.detail[no]); });
     }
     if (a === 'view-projects') return refreshList();

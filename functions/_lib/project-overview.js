@@ -11,7 +11,7 @@ import { projectSteps, projectTasks } from './project-steps.js';
 import { orderProgress, orderStage } from './order-progress.js';
 import { gate2Summary } from './mockups.js';
 import { ensureOffline } from './offline-schema.js';
-import { offlineRecord, offlineSteps } from './offline-view.js';
+import { artworkFor, offlineRecord, offlineSteps } from './offline-view.js';
 
 export const MAX_PROJECTS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
@@ -119,7 +119,7 @@ export async function getClientProject(db, { clientId, caps, companyName, projec
   const priced = caps.has('price.view') && caps.has('order.view');
   if (r.offline) {
     const project = shapeProject(r, null, caps, companyName);
-    const record = offlineRecord(r.record_json, { caps });
+    const record = offlineRecord(r.record_json, { caps, artwork: caps.has('mockup.view') ? await artworkFor(db, r.project_no, cid) : null });
     const summary = {
       products: new Set(record.lines.map((line) => line.sku || line.name)).size, lines: record.lines.length,
       ...(record.pieces != null ? { units: record.pieces } : {}), deliveryTarget: r.needed_by || null,
