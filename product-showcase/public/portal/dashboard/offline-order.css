@@ -1,0 +1,81 @@
+.ps-stepper a.co-invoice-link{cursor:pointer}
+.co-record{
+  --co-text:#172123;--co-sub:#58656b;--co-line:#e1e7e6;--co-soft:#f6f8f8;--co-action:#155e53;
+  container:order-record / inline-size;color:var(--co-text);font-size:14px;line-height:1.5;
+  font-variant-numeric:tabular-nums;min-width:0;margin:22px 0 26px;overflow-wrap:anywhere
+}
+.co-record *{box-sizing:border-box}
+.co-record :is(h2,h3,p,dl,dt,dd){margin:0;padding:0}
+.co-record .co-heading,.co-record .co-files,.co-record .co-bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px}
+.co-record .co-heading{gap:12px 20px;justify-content:space-between;margin:0 0 20px}
+.co-record h2.co-title{font-size:21px;line-height:1.25;font-weight:600;letter-spacing:-.55px;background:none;border:0}
+.co-record .co-files:empty{display:none}
+.co-record .co-file{
+  display:inline-flex;align-items:center;justify-content:center;min-height:36px;padding:7px 13px;
+  color:var(--co-action);border:1px solid #cddbd8;border-radius:8px;font:inherit;font-weight:600;
+  font-size:13px;text-decoration:none;background:white;cursor:pointer
+}
+.co-record .co-file:hover{background:#eef6f3;border-color:#9ebeb5}
+.co-record :is(a,button):focus-visible{outline:2px solid var(--co-action);outline-offset:2px}
+.co-record .co-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,165px),1fr));gap:18px 12px;background:var(--co-soft);border-radius:10px;padding:20px 24px;margin-bottom:20px}
+.co-record .co-stats dt{color:var(--co-sub);font-size:12.5px;font-weight:500;margin-bottom:3px}
+.co-record .co-stats dd{font-size:17px;font-weight:600;letter-spacing:-.35px}
+.co-record p.co-note{color:var(--co-sub);margin:0 0 20px}
+.co-record .co-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,305px),1fr));gap:20px;align-items:stretch}
+.co-record .co-product{border:1px solid var(--co-line);background:#fff;border-radius:10px;min-width:0;display:flex;flex-direction:column}
+.co-record .co-picture{
+  padding:0;display:block;width:100%;aspect-ratio:16/10;background:white;cursor:zoom-in;overflow:hidden;
+  border:0;border-bottom:1px solid var(--co-line);border-radius:10px 10px 0 0
+}
+.co-record .co-picture img{display:block;width:100%;height:100%;object-fit:contain}
+.co-record .co-picture:hover{outline:1px solid #9ebeb5;outline-offset:-1px}
+.co-record .co-caption{display:flex;flex:1;flex-direction:column;align-items:flex-start;padding:18px}
+.co-record .co-name{display:block;font-size:14px;line-height:1.4;font-weight:600;color:var(--co-text)}
+.co-record h3.co-name{font-size:16px;letter-spacing:-.25px}
+.co-record .co-spec,.co-record .co-variant{display:block;color:var(--co-sub);font-size:13px;margin-top:3px}
+.co-record .co-spec{font-size:12px}
+.co-record .co-breakdown{margin-top:8px;font-size:12.5px}
+.co-record .co-breakdown summary{cursor:pointer;color:var(--co-action);font-weight:600}
+.co-record .co-breakdown .co-field{display:flex;justify-content:space-between;gap:12px;border-bottom:1px solid var(--co-line);padding:6px 0}
+.co-record .co-breakdown dd{font-weight:600;flex-shrink:0}
+.co-record .co-facts{width:100%;border-top:1px solid var(--co-line);padding:12px 0;margin-top:14px}
+.co-record .co-facts .co-field{display:grid;grid-template-columns:92px 1fr;font-size:13px;padding:3px 0}
+.co-record .co-facts dt,.co-record .co-totals dt{font-weight:400;color:var(--co-sub)}
+.co-record .co-caption .co-file{margin-top:auto;padding:7px 0 0;border:0;background:none;min-height:28px}
+.co-record .co-caption .co-file:hover{text-decoration:underline}
+.co-record table.co-items{width:100%;border-collapse:collapse;min-width:0;margin:0;border:0}
+.co-record .co-items :is(th,td){font-size:13.5px;vertical-align:middle;text-align:left;white-space:normal;padding:16px 12px;border:0;border-bottom:1px solid var(--co-line)}
+.co-record .co-items th{background:var(--co-soft);font-weight:550;font-size:12.5px;color:var(--co-sub);padding:11px 12px;text-transform:none;letter-spacing:0}
+.co-record .co-items .co-amount{text-align:right;white-space:nowrap}
+.co-record .co-items .co-identity{width:42%}
+.co-record .co-items td.co-amount:last-child{font-weight:600}
+.co-record .co-items .co-line{display:flex;align-items:center;gap:14px}
+.co-record .co-items .co-picture{flex:0 0 84px;width:84px;border:1px solid var(--co-line);border-radius:6px}
+.co-record .co-totals{width:min(100%,355px);margin:20px 0 5px auto}
+.co-record .co-totals .co-field{display:flex;justify-content:space-between;padding:5px 12px;gap:10px}
+.co-record .co-totals .co-field:last-child{padding-top:14px;margin-top:8px;border-top:1px solid var(--co-line);font-size:16px;font-weight:600}
+.co-record .co-totals .co-field:last-child dt{font-weight:600;color:var(--co-text)}
+.co-record dialog.co-zoom{width:min(1280px,96vw);max-width:96vw;max-height:95vh;border:0;border-radius:12px;padding:0;margin:auto;background:white;box-shadow:0 18px 70px #0002;color:var(--co-text)}
+.co-record dialog.co-zoom::backdrop{background:rgba(13,22,23,.66)}
+.co-record .co-zoom img{display:block;max-height:80vh;width:100%;object-fit:contain}
+.co-record .co-bar{padding:13px 18px;border-bottom:1px solid var(--co-line)}
+.co-record .co-bar .co-name{margin-right:auto}
+@container order-record (max-width:920px){
+  .co-record .co-items :is(th,td){padding:12px 6px;font-size:12.5px}
+  .co-record .co-items th.co-amount{white-space:normal;overflow-wrap:normal}
+  .co-record .co-items .co-picture{flex-basis:62px;width:62px}
+}
+@container order-record (max-width:760px){
+  .co-record table.co-items,.co-record .co-items tbody{display:block}
+  .co-record .co-items thead{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden}
+  .co-record .co-items tbody tr{display:grid;grid-template-columns:minmax(0,1fr);gap:6px;padding:17px 0;border-top:1px solid var(--co-line)}
+  .co-record .co-items td{display:block;background:none;border:0;padding:0;font-size:13px}
+  .co-record .co-items .co-identity{width:auto;margin-bottom:7px}
+  .co-record .co-items .co-picture{flex-basis:80px;width:80px}
+  .co-record .co-items :is(.co-amount,.co-detail){display:flex;justify-content:space-between;gap:14px;text-align:right}
+  .co-record .co-items td[data-title]::before{content:attr(data-title);font-weight:400;color:var(--co-sub);text-align:left;flex-shrink:0;white-space:normal;max-width:46%}
+  .co-record .co-stats{grid-template-columns:1fr 1fr;gap:14px;padding:16px}
+  .co-record .co-stats dd{font-size:15px}
+  .co-record .co-totals{border-top:1px solid var(--co-line);padding-top:10px;margin-top:0}
+  .co-record .co-totals .co-field{padding-inline:0}
+}

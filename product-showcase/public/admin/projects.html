@@ -14,7 +14,10 @@
       <h1 class="as-h1">Projects</h1>
       <p class="as-lead" style="margin:0">Every project of every client. Open one to work on its current step.</p>
     </div>
-    <button type="button" class="as-btn" id="newProject">New project</button>
+    <div class="as-hactions">
+      <a class="as-btn ghost sm" href="/admin/offline-import">Import offline order</a>
+      <button type="button" class="as-btn" id="newProject">New project</button>
+    </div>
   </div>
   <div id="list"></div>
 </main>
@@ -22,7 +25,7 @@
 <script src="/admin/admin-shell.js?v=e1"></script>
 <script src="/admin/admin-steps.js?v=e1"></script>
 <script src="/admin/admin-new-project.js?v=e1"></script>
-<script src="/admin/admin-projects.js?v=e1"></script>
+<script src="/admin/admin-projects.js?v=offline1"></script>
 <script>
 var lst = CyndiAdminProjects.start(document.getElementById('list'));
 document.getElementById('newProject').addEventListener('click', function () { lst.newProject(); });

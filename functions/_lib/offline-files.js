@@ -3,6 +3,7 @@
 import { json } from './auth.js';
 import { CLIENT_NO_STORE } from './client-auth.js';
 import { runOnce } from './ready-once.js';
+import { ensureOffline } from './offline-schema.js';
 
 const FILE_ID = /^[a-f0-9]{32}$/;
 const SLOT = /^(?:design|quote|sheet|preview(?:0[1-9]|[1-9][0-9]))$/;
@@ -57,6 +58,7 @@ export async function verifyFiles(db, projectNo, clientId, files) {
 const eligible = `p.project_no = ?1 AND p.phase = 'BRIEF' AND p.status = 'active' AND p.client_id > 0
   AND NOT EXISTS (SELECT 1 FROM offline_orders o WHERE o.project_no = p.project_no)`;
 async function staged(db, projectNo, slot, sha256) {
+  await ensureOffline(db);
   await ensureOfflineFiles(db);
   return db.prepare(`SELECT f.id, f.slot, f.sha256, f.size FROM offline_files f
     JOIN client_projects p ON p.project_no = f.project_no AND p.client_id = f.client_id
@@ -97,6 +99,7 @@ function algorithm(f) {
 
 export async function stageFile(request, env, username) {
   const db = env.DB;
+  await ensureOffline(db);
   if (!env.MEDIA) return reply({ error: 'File storage is unavailable' }, 503);
   if (!/^multipart\/form-data\s*;/i.test(request.headers.get('Content-Type') || '')) return reply({ error: 'Use a multipart upload' }, 415);
   const length = Number(request.headers.get('Content-Length'));

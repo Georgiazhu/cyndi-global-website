@@ -54,7 +54,7 @@
     var b = p.badge || { text: '', tone: '' };
     return h('span', { class: 'ps-st pill ' + SC().toneClass(b.tone === 'action' || b.tone === 'done' || b.tone === 'wait' ? b.tone : 'grey'), text: b.text });
   }
-  // Index of the step the line is filled up to: the first step that is not done (not counting Invoice, which is never open yet), else the last done one.
+  // Fill up to the first pending step, skipping any unavailable steps.
   function reachedIndex(steps) {
     var last = -1;
     for (var i = 0; i < steps.length; i++) {
@@ -95,6 +95,7 @@
 
   // "Mark as completed": a project-level action in the header, next to the status pill. Needs the order data of the project (the server says canComplete).
   function completeButton(p) {
+    if (p.offline) return null;
     var os = S.orders[p.projectNo], data = os && os.data;
     if (!data || !data.ordering || !data.ordering.canComplete) return null;
     var icon = h('span', { class: 'ps-check', 'aria-hidden': 'true', text: '\u2713' });
@@ -119,12 +120,13 @@
     var steps = p.steps || [], reach = reachedIndex(steps);
     var list = h('ol', { class: 'ps-stepper' });
     steps.forEach(function (s, i) {
-      var live = s.state === 'done' || s.state === 'current';
+      var readInvoice = p.offline && s.key === 'invoice' && s.state === 'waiting';
+      var live = readInvoice || s.state === 'done' || s.state === 'current';
       var kids = [h('span', { class: 'ps-dot', text: s.state === 'done' ? '\u2713' : s.state === 'waiting' ? '\u25F7' : String(i + 1) }), h('span', { class: 'ps-label', text: s.label }),
         h('span', { class: 'ps-vh', text: ' (' + (s.state === 'current' && !s.canAct ? 'in progress' : STEP_STATE_TEXT[s.state] || '') + ')' })];
       var cls = 'ps-step ps-' + s.state + ((viewKey || step) === s.key ? ' ps-viewing' : '');
       var item = live
-        ? h('a', { class: cls, href: stepUrl(p.projectNo, s.key), title: s.label, 'aria-current': s.state === 'current' ? 'step' : null, onclick: function (e) { e.preventDefault(); go(p.projectNo, s.key); } }, kids)
+        ? h('a', { class: cls + (readInvoice ? ' co-invoice-link' : ''), href: stepUrl(p.projectNo, s.key), title: s.label, 'aria-current': readInvoice || s.state === 'current' ? 'step' : null, onclick: function (e) { e.preventDefault(); go(p.projectNo, s.key); } }, kids)
         : h('span', { class: cls, 'aria-disabled': 'true', title: s.state === 'waiting' ? CYNDI_TIP + (s.reason ? '. ' + s.reason : '') : s.reason || '' }, kids);
       list.appendChild(h('li', { class: i > 0 && i <= reach ? 'ps-on' : '' }, item));
     });
@@ -717,6 +719,7 @@
     if (!can('shortlist.view')) return false;
     var d = S.detail[no];
     var p = d ? d.project : ((S.list && S.list.projects) || []).filter(function (x) { return x.projectNo === no; })[0];
+    if (p && p.offline) return false;
     var s = p ? stepOf(p, 'showcase') : null;
     return !s || s.state === 'done' || s.state === 'current';
   }
@@ -771,7 +774,7 @@
     remember(no);
     setView('project', { project: no, step: step });
     var cached = S.detail[no];
-    if (step === 'order') loadOrders(no); // always fresh when the step is opened (an order may have been placed or moved on)
+    if (step === 'order' && !(cached && cached.project.offline)) loadOrders(no);
     if (cached) draw(cached);
     else { fillProjectView([T.skeleton(3)]); T.show(nodeOf('projectHeader'), false); }
     var my = ++S.seq;
@@ -788,6 +791,29 @@
   function draw(d) {
     if (!S.cur || S.cur.no !== d.project.projectNo) return;
     var p = d.project, asked = S.cur.step;
+    // Historical records have their own read-only workflow. Never open the live
+    // catalog, approval, or ordering controls, even if the attachment load fails.
+    if (p.offline) {
+      var selected = asked === 'overview' ? currentStepKey(p) : asked;
+      var target = nodeOf('view-project');
+      var signature = JSON.stringify([p.projectNo, selected, d.offlineRecord, p.updatedAt]);
+      if (S.mounted === signature && target && target.querySelector('.co-record')) return;
+      renderHeader(p, asked, selected);
+      showNote('');
+      if (!global.CyndiOffline || !d.offlineRecord) {
+        S.mounted = '';
+        showDetails(null);
+        fillProjectView([T.emptyBox('Order details unavailable', 'Refresh the page to try again.')]);
+        return;
+      }
+      var summary = Object.assign({}, d.summary);
+      if (d.offlineRecord.pieces != null) summary.units = d.offlineRecord.pieces;
+      if (!summary.products) summary.products = new Set((d.offlineRecord.lines || []).map(function (line) { return line.name; })).size;
+      showDetails(asked === 'overview' && summary.units && summary.products ? Object.assign({}, d, { summary: summary }) : null);
+      S.mounted = signature;
+      global.CyndiOffline.render(target, d.offlineRecord, selected);
+      return;
+    }
     if (asked !== 'order' && !S.orders[p.projectNo] && can('order.confirm') && p.orderProgress && p.orderProgress.active > 0) loadOrders(p.projectNo); // the header button needs to know if the project can be completed
     var step = asked === 'overview' ? currentStepKey(p) : asked; // no step in the address: show the step the project is at, right under the stepper
     renderHeader(p, asked, step);
@@ -947,7 +973,7 @@
     var a = activeSection();
     if (S.cur) {
       var no = S.cur.no, my = ++S.seq;
-      if (S.cur.step === 'order') loadOrders(no);
+      if (S.cur.step === 'order' && !(S.detail[no] && S.detail[no].project.offline)) loadOrders(no);
       return fetchDetail(no).then(function (r) { if (my === S.seq && r.kind === 'ok' && S.cur && S.cur.no === no) draw(S.detail[no]); });
     }
     if (a === 'view-projects') return refreshList();

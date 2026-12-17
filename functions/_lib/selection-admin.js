@@ -31,7 +31,7 @@ function projectNoOf(v) {
 async function projectOf(db, projectNo) {
   await ensureSelectionSchema(db);
   const row = await db.prepare(`SELECT project_no, client_id, title, brief, delivery_city, phase, shortlist_json, categories_json,
-      qty_estimate, needed_by, budget_note FROM client_projects WHERE project_no = ?1`).bind(projectNo).first();
+      qty_estimate, needed_by, budget_note FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1`).bind(projectNo).first();
   if (!row) throw fail('NOT_FOUND', 'Project not found');
   if (row.client_id == null) throw fail('PROJECT_NO_CLIENT', 'The project has no client yet; assign a client first');
   return { ...row, client_id: Number(row.client_id) };
@@ -206,9 +206,9 @@ export async function updateProjectFields(db, args) {
   const now = args?.now || new Date().toISOString();
   try {
     await db.batch([
-      guardStmt(db, 'EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2)', [projectNo, project.client_id]),
+      guardStmt(db, "EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND status <> 'test_archive')", [projectNo, project.client_id]),
       rdxBind(db, `UPDATE client_projects SET title = ?3, brief = ?4, categories_json = ?5, qty_estimate = ?6, needed_by = ?7,
-        budget_note = ?8, delivery_city = ?9, updated_at = ?10 WHERE project_no = ?1 AND client_id = ?2`, [
+        budget_note = ?8, delivery_city = ?9, updated_at = ?10 WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2`, [
         projectNo, project.client_id, merged.title, merged.brief, JSON.stringify(merged.categories), merged.qtyEstimate,
         merged.neededBy, merged.budgetNote, merged.deliveryCity, now,
       ]),

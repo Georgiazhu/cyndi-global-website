@@ -62,7 +62,7 @@ export function lifecycleActions(p, c) {
 }
 
 async function loadProject(db, projectNo) {
-  const row = await db.prepare('SELECT project_no, phase, status, client_id FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+  const row = await db.prepare("SELECT project_no, phase, status, client_id FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first();
   if (!row) throw fail('NOT_FOUND', 'Project not found', 404);
   return { projectNo: row.project_no, phase: String(row.phase || 'BRIEF'), status: String(row.status || ''), clientId: row.client_id == null ? null : Number(row.client_id) };
 }
@@ -107,8 +107,8 @@ function moveBatch(db, { projectNo, clientId, from, to, status, now, actorId, ac
   const stageSet = stage == null ? '' : `stage = ${Number(stage)}, `;
   const cond = extraCond ? ` AND ${extraCond}` : '';
   return [
-    guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND phase = ?2)${cond}`, [projectNo, from]),
-    rdxBind(db, `UPDATE client_projects SET phase = ?3, status = ?4, ${stageSet}updated_at = ?5 WHERE project_no = ?1 AND phase = ?2${cond}`,
+    guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND status <> 'test_archive' AND phase = ?2)${cond}`, [projectNo, from]),
+    rdxBind(db, `UPDATE client_projects SET phase = ?3, status = ?4, ${stageSet}updated_at = ?5 WHERE project_no = ?1 AND status <> 'test_archive' AND phase = ?2${cond}`,
       [projectNo, from, to, status, now]),
     auditStatement(db, {
       at: now, actorKind: 'cyndi_admin', actorId, clientId, entity: 'project', entityId: projectNo, action,
@@ -179,7 +179,7 @@ export async function adminProjectAction(db, args) {
 /** A failed guard means the project (or its orders) changed between the read and the write. */
 async function mapGuardFailure(db, e, projectNo) {
   if (!isBatchGuardError(e)) return e;
-  const row = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first().catch(() => null);
+  const row = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first().catch(() => null);
   const active = await db.prepare(`SELECT ${NO_ACTIVE_ORDER} AS ok`).bind(projectNo).first().catch(() => null);
   if (row && row.phase !== 'CANCELLED' && active && !Number(active.ok)) return fail('ORDERS_ACTIVE', 'Cancel the purchase orders first', 409);
   return fail('STALE_VERSION', 'The project changed meanwhile, reload', 409, { phase: String(row?.phase || '') });

@@ -24,7 +24,8 @@ async function review(){
   node('h2',root,p.name+' · '+p.title);
   node('p',root,p.project_no+' · '+p.phase+' · '+(p.qty_estimate||'No estimate')+' units');
   for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Data protection rules'}))table(root,label,data[k]);
-  addUpload(data);
+  $('actions').replaceChildren();
+  await portalCheck(data);addUpload(data);await archiveControls(data);
 }
 review().catch(e=>{$('notice').textContent=e.message;$('notice').className='error';});
 function button(parent,label,fn) {
@@ -92,4 +93,61 @@ function addUpload(data){
       if(typeof confirmOrder==='function')confirmOrder(p,record,uploads,actions,notice);
     }finally{pending=false;input.disabled=false;}
   }
+}
+const send=(path,body)=>request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+function confirmOrder(p,record,files,actions,notice){
+  const label=node('label',actions);
+  const check=node('input',label);check.type='checkbox';
+  label.append(' I verified the offline selection, approved artwork, purchase order and price. No invoice has been issued.');
+  const post=button(actions,'Record existing order',async()=>{
+    if(!check.checked)return;
+    const x=await send('offline-import',{action:'recordOfflineOrder',projectNo:p.project_no,clientCode:p.code,title:p.title,record,files,attested:true});
+    actions.replaceChildren();
+    notice.textContent=x.orderNo+' · Order recorded. Awaiting invoice.';
+    node('a',actions,'View the project').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=invoice';
+    document.querySelector('input[type=file]').disabled=true;
+  });post.disabled=true;check.onchange=()=>post.disabled=!check.checked;
+}
+async function archiveControls(data){
+  const p=data.project,root=$('actions');
+  const box=node('details',root);node('summary',box,'Test data and recovery');
+  const target={projectNo:p.project_no,clientCode:p.code};
+  const {archives}=await request('test-archive?project='+encodeURIComponent(p.project_no));
+  const stamp=a=>a.projects+' projects, '+a.orders+' orders, '+a.stock+' stock rows';
+  for(const a of archives){
+    const card=node('section',box);node('strong',card,(a.restored?'Restored':'Backed up')+' · '+stamp(a));
+    node('p',card,a.createdAt+' · '+a.id);
+    if(!a.restored)button(card,'Restore this backup',async()=>{
+      if(!confirm('Restore '+stamp(a)+' for '+p.name+'? This will make the old data visible again.'))return;
+      await send('test-archive',{...target,action:'restore',id:a.id});location.reload();
+    });
+  }
+  if(!data.projects||!data.orders||!data.stock||!data.links||data.links.length||data.projects.length<2)return;
+  const projects=data.projects.filter(x=>x.project_no!==p.project_no).map(x=>x.project_no);
+  const orders=data.orders.filter(x=>x.project_no!==p.project_no&&/^(ORD-|SHOWCASE-)/.test(x.order_no)).map(x=>x.order_no);
+  const stock=data.stock;
+  const totals=stamp({projects:projects.length,orders:orders.length,stock:stock.length});
+  node('p',box,'Keep '+p.project_no+' and its orders. Review all other projects, their orders, standalone Showcase orders and all stock below. Only proceed if every listed record is test data for '+p.name+'.');
+  node('strong',box,totals+' · '+stock.reduce((s,x)=>s+x.available,0)+' units');
+  node('p',box,projects.join(', '));node('p',box,orders.join(', '));node('p',box,stock.map(x=>x.sku).join(', '));
+  const label=node('label',box,'Type the company code to archive these records: '),code=node('input',label);
+  code.autocomplete='off';
+  const btn=button(box,'Back up and archive test data',async()=>{
+    if(code.value!==p.code||!confirm('Back up and archive only these test records for '+p.name+'? '+totals+'. Keep '+p.project_no+'.'))return;
+    const r=await send('test-archive',{action:'archive',...target,projects,orders,stock});
+    box.replaceChildren();node('strong',box,'Backup verified · '+stamp(r)+' · '+r.id);
+    node('a',box,'Refresh review').href=location.href;
+  });
+  btn.disabled=true;code.oninput=()=>btn.disabled=code.value!==p.code;
+}
+async function portalCheck(data){
+  const p=data.project;
+  const link=node('a',$('review'),'View project');link.href='/admin/project?project='+encodeURIComponent(p.project_no);
+  const panel=node('section',$('review'));node('strong',panel,'Client portal check');
+  const check=button(panel,'Check client view',async()=>{
+    const result=await request('offline-check?project='+encodeURIComponent(p.project_no));
+    panel.replaceChildren();node('strong',panel,'Client view · '+p.name);
+    for(const s of result.summary)node('p',panel,s);
+    if(result.checks)for(const t of result.checks)node('p',panel,t);
+  });
 }

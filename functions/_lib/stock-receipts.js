@@ -434,8 +434,11 @@ export async function receiveStock(db, { username, body, now = Date.now() }) {
       const colour = colours.length ? colours.find((c) => c && typeof c === 'object' && c.id === l.colorId) : null;
       const okColour = colours.length ? !!colour : l.colorId === '';
       const okSize = sizes.length ? sizes.includes(l.size) : l.size === '';
-      if (!okColour || !okSize) throw fail(409, 'VARIANT_NOT_IN_PRODUCT', 'A variant of this order is no longer part of its product', { productIds: [l.productId] });
-      l.sku = invSkuCode(p, colour, l.size, taken);
+      // Custom variants are bound to the exact key in the stored purchase order, never to a submitted label.
+      const external = (!okColour || !okSize) && parseJsonArray(order.items_json).find(x => x?.offlineVariant === true &&
+        x.productId === l.productId && x.colorId === l.colorId && x.size === l.size);
+      if ((!okColour || !okSize) && !external) throw fail(409, 'VARIANT_NOT_IN_PRODUCT', 'A variant of this order is no longer part of its product', { productIds: [l.productId] });
+      l.sku = invSkuCode(p, colour || (external ? { name: external.color, id: l.colorId } : null), l.size, taken);
       taken.add(l.sku);
     }
     // flags
@@ -566,6 +569,8 @@ export async function clientInventory(db, clientId, orderNoRaw = '') {
   const wayByVariant = new Map();
   const meta = new Map();
   for (const o of orders) {
+    // An imported order waiting for an invoice has no goods in transit before dispatch.
+    if (!RECEIVABLE_STATUSES.includes(lowerStatus(o.status)) && parseJsonArray(o.items_json).some(x => x?.offlineVariant === true)) continue;
     const lines = rcpOrderLines(o.items_json);
     const s = rcpStateOf({ status: o.status, statusUpdatedAt: o.status_updated_at }, lines, totals.arrived.get(o.order_no) || new Map(),
       totals.meta.get(o.order_no) || {}, from);
@@ -588,7 +593,7 @@ export async function clientInventory(db, clientId, orderNoRaw = '') {
     if (orderKeys && !orderKeys.has(k)) continue;
     seen.add(k);
     stock.push({
-      productId: r.product_id, sku: r.sku, name: r.name, colorId: r.color_id || '', colour: colourName(r.colors_json, r.color_id), size: r.size, image: r.image || '',
+      productId: r.product_id, sku: r.sku, name: r.name, colorId: r.color_id || '', colour: colourName(r.colors_json, r.color_id) || meta.get(k)?.colour || '', size: r.size, image: r.image || '',
       inStock: num(r.available), reserved: num(r.reserved), onTheWay: wayByVariant.get(k) || 0,
     });
   }

@@ -173,19 +173,25 @@ const sha256Hex = async (bytes) => [...new Uint8Array(await globalThis.crypto.su
 const hashOf = async (value) => sha256Hex(new TextEncoder().encode(JSON.stringify(value)));
 
 // ---- loading ---------------------------------------------------------------------------------------------------
+// Frozen mockup documents survive archival. Check the project before exposing their metadata or object keys.
+const LIVE_MOCKUP_PROJECT = "JOIN client_projects p ON p.project_no = m.project_no AND p.client_id = m.client_id AND p.status <> 'test_archive'";
+const LIVE_ASSET_PROJECT = `EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = project_assets.project_no
+  AND p.client_id = project_assets.client_id AND p.status <> 'test_archive')`;
 const MOCKUP_COLS = `m.id, m.project_no, m.client_id, m.product_id, m.status, m.round, m.selection_revision, m.selection_hash, m.lines_hash,
   m.note, m.content_hash, m.submitted_at, m.decided_by, m.decided_at, m.decision_note, m.created_at, m.updated_at,
   m.picked_option_id, m.picked_by, m.picked_at, p.phase AS project_phase, p.title AS project_title`;
 /** A mockup row (with its project's phase) or NOT_FOUND. clientId given = only that client's mockups. */
 async function loadMockup(db, mockupId, clientId) {
-  const sql = `SELECT ${MOCKUP_COLS} FROM mockups m JOIN client_projects p ON p.project_no = m.project_no
+  const sql = `SELECT ${MOCKUP_COLS} FROM mockups m ${LIVE_MOCKUP_PROJECT}
     WHERE m.id = ?1${clientId == null ? '' : ' AND m.client_id = ?2'}`;
   const row = await (clientId == null ? db.prepare(sql).bind(mockupId) : db.prepare(sql).bind(mockupId, clientId)).first();
   if (!row) throw notFound('Mockup not found');
   return row;
 }
 async function sheetOf(db, projectNo) {
-  return db.prepare('SELECT status, revision, content_hash, client_id FROM selection_sheets WHERE project_no = ?1').bind(projectNo).first();
+  return db.prepare(`SELECT s.status, s.revision, s.content_hash, s.client_id FROM selection_sheets s
+    JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
+    WHERE s.project_no = ?1 AND p.status <> 'test_archive'`).bind(projectNo).first();
 }
 /** Gate 1 for one mockup: the sheet is confirmed (else GATE1_NOT_CONFIRMED) and the mockup is bound to it (else STALE_VERSION). */
 function assertBound(m, sheet) {
@@ -198,7 +204,7 @@ function assertBound(m, sheet) {
 // "This mockup (?1) is bound to the confirmed sheet and its project is open": the SQL form of assertBound, first statement of every write.
 const BOUND_SQL = `EXISTS (SELECT 1 FROM mockups m JOIN selection_sheets s ON s.project_no = m.project_no AND s.status = 'confirmed'
   AND s.revision = m.selection_revision AND s.content_hash = m.selection_hash
-  JOIN client_projects p ON p.project_no = m.project_no AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED') WHERE m.id = ?1`;
+  ${LIVE_MOCKUP_PROJECT} AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED') WHERE m.id = ?1`;
 const productLines = async (db, projectNo, productId) => (await db.prepare(`SELECT product_id, note FROM selection_sheet_lines
   WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no`).bind(projectNo, productId).all()).results || [];
 const touch = async (db, projectNo, actorName, kind, detail, side) => logActivity(db, projectNo, actorName || (side === 'admin' ? 'Cyndi' : 'Client'), kind, detail, side);
@@ -216,7 +222,7 @@ export async function ensureMockupTodos(db, args) {
   const clientId = posInt(args?.clientId, 'clientId');
   const actor = actorOf(args?.actor || { kind: 'system', id: 'system' }, ['client_user', 'cyndi_admin', 'system']);
   const now = args?.now || nowIso();
-  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+  const project = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, clientId).first();
   if (!project) throw notFound('Project not found');
   const sheet = await sheetOf(db, projectNo);
   if (!sheet || sheet.status !== 'confirmed' || Number(sheet.client_id) !== clientId) throw fail('GATE1_NOT_CONFIRMED', 'The selection sheet is not confirmed (Gate 1)');
@@ -229,7 +235,7 @@ export async function ensureMockupTodos(db, args) {
   const statements = [
     guardStmt(db, `EXISTS (SELECT 1 FROM selection_sheets s JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
       WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'confirmed' AND s.revision = ?3 AND s.content_hash = ?4
-        AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))`, [projectNo, clientId, revision, hash]),
+        AND p.status <> 'test_archive' AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))`, [projectNo, clientId, revision, hash]),
     ...mockupSyncStatements(db, { projectNo, clientId, revision, hash, now }),
     // Gate 2 forwards (all live mockups approved) and backwards (a new todo appeared on a project that was already approved)
     phaseStmt(db, { projectNo, clientId, from: 'SELECTION_CONFIRMED', to: 'MOCKUP_APPROVED', now, cond: gate2ConditionSql('?1', '?5', '?6'), condBinds: [revision, hash] }),
@@ -250,7 +256,7 @@ export async function ensureMockupTodos(db, args) {
     if (e instanceof GuardFailure) throw fail('CONFLICT', 'The selection changed at the same moment, please retry');
     throw e;
   }
-  const after = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+  const after = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first();
   return { revision, ...plan, phase: after?.phase || project.phase };
 }
 
@@ -284,6 +290,7 @@ export async function gate2Summary(db, projectNo) {
   await prep(db);
   const valid = typeof projectNo === 'string' && PROJECT_NO_RE.test(projectNo);
   const sheet = valid ? await sheetOf(db, projectNo) : null;
+  if (!sheet) return { ok: false, approved: 0, total: 0 };
   const rev = sheet ? Number(sheet.revision) : 0;
   const hash = sheet ? sheet.content_hash : '';
   const no = String(projectNo);
@@ -321,7 +328,7 @@ export async function listMockupTodos(db, args = {}) {
   if (args.projectNo !== undefined && args.projectNo !== null) {
     binds.push(projectNoOf(args.projectNo)); where.push(`m.project_no = ?${binds.length}`);
   }
-  const from = `FROM mockups m JOIN client_projects p ON p.project_no = m.project_no JOIN clients cl ON cl.id = m.client_id
+  const from = `FROM mockups m ${LIVE_MOCKUP_PROJECT} JOIN clients cl ON cl.id = m.client_id
     LEFT JOIN showcase_products sp ON sp.id = m.product_id AND sp.client_id = m.client_id
     LEFT JOIN selection_sheets s ON s.project_no = m.project_no
     WHERE ${where.join(' AND ')}`;
@@ -534,7 +541,7 @@ export async function listMockups(db, args) {
   const who = readerOf(args);
   const filter = statusFilter(args?.status, who.admin);
   const projectNo = args?.projectNo == null || args.projectNo === '' ? null : projectNoOf(args.projectNo);
-  const where = ["p.phase <> 'CANCELLED'"]; const binds = [];
+  const where = ["p.phase <> 'CANCELLED'", "p.status <> 'test_archive'"]; const binds = [];
   if (who.clientId != null) { binds.push(who.clientId); where.push(`p.client_id = ?${binds.length}`); }
   else where.push('p.client_id IS NOT NULL');
   if (projectNo) { binds.push(projectNo); where.push(`p.project_no = ?${binds.length}`); }
@@ -546,7 +553,7 @@ export async function listMockups(db, args) {
   const truncated = projects.length > MOCKUP_LIMITS.MAX_GROUPS;
   const shown = projects.slice(0, MOCKUP_LIMITS.MAX_GROUPS);
   const nos = shown.map((p) => p.project_no);
-  const rows = nos.length ? await inChunks(nos, async (part) => (await db.prepare(`SELECT ${MOCKUP_COLS} FROM mockups m JOIN client_projects p ON p.project_no = m.project_no
+  const rows = nos.length ? await inChunks(nos, async (part) => (await db.prepare(`SELECT ${MOCKUP_COLS} FROM mockups m ${LIVE_MOCKUP_PROJECT}
     WHERE m.project_no IN (${marks(part.length)}) ORDER BY m.project_no, m.id`).bind(...part).all()).results || []) : [];
   // a client also gets the todo mockups (greyed "waiting for Cyndi" cards); buildViews strips everything but product, lines and status
   const visible = who.admin ? rows : rows.filter((r) => r.status !== 'void' || Number(r.round) >= 1);
@@ -558,7 +565,7 @@ export async function listMockups(db, args) {
     assetsByProject(db, nos),
     // the number counts every project of the client, not only the ones shown
     wantsCount && !who.admin && who.clientId != null
-      ? db.prepare("SELECT COUNT(*) AS n FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.client_id = ?1 AND m.status = 'submitted' AND p.phase <> 'CANCELLED'").bind(who.clientId).first()
+      ? db.prepare(`SELECT COUNT(*) AS n FROM mockups m ${LIVE_MOCKUP_PROJECT} WHERE m.client_id = ?1 AND m.status = 'submitted' AND p.phase <> 'CANCELLED'`).bind(who.clientId).first()
       : null,
     // projects with a live purchase order: picks and approvals are locked there
     inChunks(nos, async (part) => {
@@ -710,7 +717,7 @@ export async function addMockupOption(db, args) {
 }
 async function loadPrepOption(db, optionId, clientId) {
   const o = await db.prepare(`SELECT o.id, o.mockup_id, o.round, o.label, o.description, o.position, o.created_by, o.created_at FROM mockup_options o
-    JOIN mockups m ON m.id = o.mockup_id WHERE o.id = ?1${clientId == null ? '' : ' AND m.client_id = ?2'}`).bind(...(clientId == null ? [optionId] : [optionId, clientId])).first();
+    JOIN mockups m ON m.id = o.mockup_id ${LIVE_MOCKUP_PROJECT} WHERE o.id = ?1${clientId == null ? '' : ' AND m.client_id = ?2'}`).bind(...(clientId == null ? [optionId] : [optionId, clientId])).first();
   if (!o) throw notFound('Option not found');
   if (o.round != null) throw fail('WRONG_STATUS', 'A submitted option is read-only', { round: Number(o.round) });
   return o;
@@ -750,7 +757,7 @@ export async function deleteMockupOption(db, args) {
   const keys = ((await db.prepare('SELECT r2_key FROM mockup_files WHERE option_id = ?1 AND round IS NULL').bind(optionId).all()).results || []).map((r) => r.r2_key);
   try {
     await runBatch(db, [
-      guardStmt(db, "EXISTS (SELECT 1 FROM mockup_options o JOIN mockups m ON m.id = o.mockup_id WHERE o.id = ?1 AND o.round IS NULL AND m.status IN ('todo', 'returned'))", [optionId]),
+      guardStmt(db, `EXISTS (SELECT 1 FROM mockup_options o JOIN mockups m ON m.id = o.mockup_id ${LIVE_MOCKUP_PROJECT} WHERE o.id = ?1 AND o.round IS NULL AND m.status IN ('todo', 'returned'))`, [optionId]),
       rdxBind(db, 'DELETE FROM mockup_files WHERE option_id = ?1 AND round IS NULL', [optionId]),
       rdxBind(db, 'DELETE FROM mockup_options WHERE id = ?1 AND round IS NULL', [optionId]),
       auditStatement(db, { at: now, ...actor, clientId: Number(m.client_id), entity: 'mockup', entityId: String(m.id), action: 'mockup.option_remove', after: { label: o.label, files: keys.length } }),
@@ -911,7 +918,7 @@ export async function deleteMockupFile(db, args) {
   if (!MOCKUP_TODO_STATUSES.includes(m.status)) throw fail('WRONG_STATUS', 'Files can only be removed while the mockup is new or returned', { status: m.status });
   try {
     await runBatch(db, [
-      guardStmt(db, `EXISTS (SELECT 1 FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id WHERE f.id = ?1 AND f.mockup_id = ?2
+      guardStmt(db, `EXISTS (SELECT 1 FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id ${LIVE_MOCKUP_PROJECT} WHERE f.id = ?1 AND f.mockup_id = ?2
         AND f.round IS NULL AND m.status IN ('todo', 'returned'))`, [fileId, mockupId]),
       auditStatement(db, {
         at: now, ...actor, clientId: Number(m.client_id), entity: 'mockup', entityId: String(mockupId), action: 'mockup.file_remove', after: { round: Number(m.round) + 1 },
@@ -1081,7 +1088,7 @@ async function loadForDecision(db, args, cap) {
   return { m, clientId, customerId, mockupId, round };
 }
 const DECIDE_GUARD = `${BOUND_SQL} AND m.client_id = ?2 AND m.status = 'submitted' AND m.round = ?3 AND m.content_hash = ?4)
-  AND EXISTS (SELECT 1 FROM mockups m JOIN client_projects p ON p.project_no = m.project_no WHERE m.id = ?1 AND p.phase = 'SELECTION_CONFIRMED')`;
+  AND EXISTS (SELECT 1 FROM mockups m ${LIVE_MOCKUP_PROJECT} WHERE m.id = ?1 AND p.phase = 'SELECTION_CONFIRMED')`;
 
 /** The options of a submitted round: real rows, or (a design submitted before options existed) none. */
 async function roundOptions(db, mockupId, round) {
@@ -1183,7 +1190,7 @@ export async function pickMockup(db, args) {
     guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'submitted' AND round = ?2 AND picked_option_id = ?3 AND picked_at = ?4)", [mockupId, round, pickedId, now]),
   ];
   try { await runBatch(db, statements); } catch (e) { throw await pickFailure(db, e, mockupId, clientId, round, m); }
-  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  const project = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(m.project_no).first();
   await touch(db, m.project_no, args?.actorName, 'mockup_picked', `Design option ${picked.label} picked, not approved yet (round ${round})`, 'client');
   return {
     mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'submitted', round, pickedOptionId: pickedId },
@@ -1242,7 +1249,7 @@ export async function approveMockup(db, args) {
     guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'approved' AND round = ?2 AND decided_by = ?3)", [mockupId, round, customerId]),
   ];
   try { await runBatch(db, statements); } catch (e) { throw await decisionFailure(db, e, mockupId, clientId, round, m); }
-  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  const project = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(m.project_no).first();
   await touch(db, m.project_no, args?.actorName, 'mockup_approved', picked && picked.label ? `Design option ${picked.label} approved (round ${round})` : `Design approved (round ${round})`, 'client');
   return {
     mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'approved', round, decidedAt: now, pickedOptionId: pickedId },
@@ -1274,7 +1281,7 @@ export async function unapproveMockup(db, args) {
     guardStmt(db, "EXISTS (SELECT 1 FROM mockups WHERE id = ?1 AND status = 'submitted' AND round = ?2 AND updated_at = ?3)", [mockupId, round, now]),
   ];
   try { await runBatch(db, statements); } catch (e) { throw await pickFailure(db, e, mockupId, clientId, round, m); }
-  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  const project = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(m.project_no).first();
   await touch(db, m.project_no, args?.actorName, 'mockup_unapproved', `Design approval taken back (round ${round})`, 'client');
   return {
     mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'submitted', round, pickedOptionId: m.picked_option_id == null ? null : Number(m.picked_option_id) },
@@ -1316,7 +1323,7 @@ export async function returnMockup(db, args) {
     for (const k of keys) await dropObject(args.bucket, k);
     throw await decisionFailure(db, e, mockupId, clientId, round, m);
   }
-  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(m.project_no).first();
+  const project = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(m.project_no).first();
   await touch(db, m.project_no, args?.actorName, 'mockup_returned', `Design returned (round ${round})`, 'client');
   return {
     mockup: { id: mockupId, projectNo: m.project_no, productId: m.product_id, status: 'returned', round, decidedAt: now },
@@ -1422,13 +1429,13 @@ export async function uploadAsset(db, args) {
   const now = args?.now || nowIso();
   const upload = await inspectUpload(args?.bytes);
   requireBucket(args?.bucket);
-  const project = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+  const project = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, clientId).first();
   if (!project) throw notFound('Project not found');
   if (project.phase === 'CANCELLED') throw fail('WRONG_PHASE', 'The project is closed', { phase: project.phase });
   const key = newKey(`assets/${clientId}/${projectNo}`, upload.sniffed.ext);
   await storeObject(args.bucket, key, upload);
   const statements = [
-    guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND phase <> 'CANCELLED')
+    guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase <> 'CANCELLED')
       AND (SELECT COUNT(*) FROM project_assets WHERE project_no = ?1 AND client_id = ?2) < ?3`, [projectNo, clientId, MOCKUP_LIMITS.ASSETS_PER_PROJECT]),
     rdxBind(db, `INSERT INTO project_assets (project_no, client_id, r2_key, content_type, size_bytes, file_name, uploaded_by, created_at)
       VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)`, [projectNo, clientId, key, upload.sniffed.type, upload.size, fileName, actor.actorId, now]),
@@ -1469,7 +1476,7 @@ async function assetsByProject(db, projectNos) {
   const out = new Map();
   if (!projectNos.length) return out;
   const rows = await inChunks(projectNos, async (part) => (await db.prepare(`SELECT id, project_no, client_id, content_type, size_bytes, file_name, uploaded_by, created_at
-    FROM project_assets WHERE project_no IN (${marks(part.length)}) ORDER BY id`).bind(...part).all()).results || []);
+    FROM project_assets WHERE ${LIVE_ASSET_PROJECT} AND project_no IN (${marks(part.length)}) ORDER BY id`).bind(...part).all()).results || []);
   const names = await namesOf(db, rows);
   for (const r of rows) {
     const mine = new Map([...names].filter(([, v]) => v.clientId === Number(r.client_id)).map(([k, v]) => [k, v.name]));
@@ -1482,7 +1489,7 @@ export async function listAssets(db, args) {
   await prep(db);
   const who = readerOf(args);
   const projectNo = projectNoOf(args?.projectNo);
-  const sql = who.clientId == null ? 'SELECT 1 AS x FROM client_projects WHERE project_no = ?1' : 'SELECT 1 AS x FROM client_projects WHERE project_no = ?1 AND client_id = ?2';
+  const sql = who.clientId == null ? "SELECT 1 AS x FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1" : "SELECT 1 AS x FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2";
   const own = await (who.clientId == null ? db.prepare(sql).bind(projectNo) : db.prepare(sql).bind(projectNo, who.clientId)).first();
   if (!own) throw notFound('Project not found');
   return { assets: (await assetsByProject(db, [projectNo])).get(projectNo) || [] };
@@ -1506,7 +1513,7 @@ export async function getFileForRead(db, args) {
     const scope = who.admin
       ? (who.clientId == null ? '' : ' AND m.client_id = ?2')
       : " AND m.client_id = ?2 AND m.status <> 'todo'";
-    const sql = `SELECT i.r2_key, i.content_type, i.size_bytes, i.sha256 FROM mockup_comment_images i JOIN mockups m ON m.id = i.mockup_id
+    const sql = `SELECT i.r2_key, i.content_type, i.size_bytes, i.sha256 FROM mockup_comment_images i JOIN mockups m ON m.id = i.mockup_id ${LIVE_MOCKUP_PROJECT}
       WHERE i.id = ?1 AND i.client_id = m.client_id${scope}`;
     row = await (who.clientId == null ? db.prepare(sql).bind(fileId) : db.prepare(sql).bind(fileId, who.clientId)).first();
   } else if (args.kind === 'mockup') {
@@ -1514,10 +1521,10 @@ export async function getFileForRead(db, args) {
     const scope = who.admin
       ? ` AND (f.round <= m.round OR f.round IS NULL)${who.clientId == null ? '' : ' AND m.client_id = ?2'}`
       : " AND m.client_id = ?2 AND f.round IS NOT NULL AND f.round <= m.round AND m.status <> 'todo'";
-    const sql = `SELECT f.r2_key, f.content_type, f.size_bytes, f.sha256 FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id WHERE f.id = ?1${scope}`;
+    const sql = `SELECT f.r2_key, f.content_type, f.size_bytes, f.sha256 FROM mockup_files f JOIN mockups m ON m.id = f.mockup_id ${LIVE_MOCKUP_PROJECT} WHERE f.id = ?1${scope}`;
     row = await (who.clientId == null ? db.prepare(sql).bind(fileId) : db.prepare(sql).bind(fileId, who.clientId)).first();
   } else {
-    const sql = `SELECT r2_key, content_type, size_bytes, file_name FROM project_assets WHERE id = ?1${who.clientId == null ? '' : ' AND client_id = ?2'}`;
+    const sql = `SELECT r2_key, content_type, size_bytes, file_name FROM project_assets WHERE ${LIVE_ASSET_PROJECT} AND id = ?1${who.clientId == null ? '' : ' AND client_id = ?2'}`;
     row = await (who.clientId == null ? db.prepare(sql).bind(fileId) : db.prepare(sql).bind(fileId, who.clientId)).first();
   }
   if (!row) throw notFound('File not found');

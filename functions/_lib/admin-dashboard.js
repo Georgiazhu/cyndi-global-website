@@ -1,4 +1,4 @@
-// The "Needs Cyndi" Dashboard: ten cards of things only Cyndi can do, aggregated across the clients.
+// The "Needs Cyndi" Dashboard: ten standard cards and an invoice card for imported orders.
 //
 //   getAdminDashboard(db, { now?, countOnly? }) -> { counts, cards[10], waiting, truncated, unavailable }
 //
@@ -11,7 +11,8 @@ import { GENERIC_NEEDS, OPEN_PROJECT_SQL } from './admin-project-steps.js';
 import { loadAdminOverview, runStatements, SHIP_COND, TRACK_COND, TRACKING_STALE_DAYS } from './admin-project-overview.js';
 
 export const ROWS_PER_CARD = 5;
-const OPEN = `${OPEN_PROJECT_SQL} AND p.client_id IS NOT NULL`;
+const OPEN = `${OPEN_PROJECT_SQL} AND p.client_id IS NOT NULL
+  AND NOT EXISTS (SELECT 1 FROM offline_orders oi WHERE oi.project_no = p.project_no AND oi.client_id = p.client_id)`;
 const EXCERPT = 120;
 
 export const CARDS = Object.freeze([
@@ -26,7 +27,9 @@ export const CARDS = Object.freeze([
   { key: 'tracking_gap', title: 'Tracking to update', hint: `Shipped without a tracking number, or no update for ${TRACKING_STALE_DAYS} days.`, needs: ['tracking_gap'] },
   { key: 'other_cyndi', title: 'Other Cyndi work', hint: 'Projects where Cyndi is next but no card above applies.', needs: GENERIC_NEEDS },
 ]);
-const CARD_OF_NEED = new Map(CARDS.flatMap((c) => c.needs.map((k) => [k, c.key])));
+const INVOICES = { key: 'invoice_pending', title: 'Orders awaiting invoices', hint: 'Orders placed offline that still need an invoice.',
+  href: '/admin/projects.html?step=invoice', needs: ['invoice_pending'] };
+const CARD_OF_NEED = new Map([...CARDS, INVOICES].flatMap((c) => c.needs.map((k) => [k, c.key])));
 const NEED_STEP_OF_CARD = Object.freeze({ product_requests: 'showcase', showcase_missing: 'showcase', mockups_todo: 'mockups', mockups_returned: 'mockups', client_comments: 'mockups',
   orders_to_price: 'order', price_questioned: 'order', orders_to_ship: 'order', tracking_gap: 'order' });
 
@@ -100,7 +103,9 @@ function previewRows(results) {
 export async function getAdminDashboard(db, { now = new Date(), countOnly = false } = {}) {
   const overview = await loadAdminOverview(db, { now });
   const { projects } = overview;
-  const cards = CARDS.map((c) => ({ key: c.key, title: c.title, hint: c.hint, href: c.href || `/admin/projects.html?needs=${c.needs.join(',')}`, items: 0, projects: 0, rows: [], available: true }));
+  const invoiceProjects = projects.filter(({ row }) => row.offline);
+  const definitions = invoiceProjects.length ? [...CARDS, INVOICES] : CARDS;
+  const cards = definitions.map((c) => ({ key: c.key, title: c.title, hint: c.hint, href: c.href || `/admin/projects.html?needs=${c.needs.join(',')}`, items: 0, projects: 0, rows: [], available: true }));
   const cardOf = new Map(cards.map((c) => [c.key, c]));
   const projectSets = new Map(cards.map((c) => [c.key, new Map()])); // card -> project_no -> step
   const waiting = { shortlistToSubmit: 0, designsToApprove: 0, pricesToAccept: 0, ordersToPlace: 0 };
@@ -119,7 +124,7 @@ export async function getAdminDashboard(db, { now = new Date(), countOnly = fals
       const need = view.needs.find((x) => GENERIC_NEEDS.includes(x.key));
       generic.push({ projectNo: r.project_no, projectTitle: r.title, clientName: r.client_name || '', label: need.text, at: r.updated_at, link: { step: need.step } });
     }
-    if (view.waitingOn === 'closed' || view.waitingOn === 'completed' || facts.clientId === null) continue;
+    if (r.offline || view.waitingOn === 'closed' || view.waitingOn === 'completed' || facts.clientId === null) continue;
     const m = facts.mockups;
     if (facts.sheet && facts.sheet.status === 'draft' && facts.sheet.lines > 0) waiting.shortlistToSubmit += 1;
     waiting.designsToApprove += m.submitted;
@@ -145,6 +150,8 @@ export async function getAdminDashboard(db, { now = new Date(), countOnly = fals
   const items = await runStatements(db, itemStatements(now));
   const rows = previewRows(items.results);
   rows.showcase_missing = showcaseRows;
+  rows.invoice_pending = invoiceProjects.slice().reverse().slice(0, ROWS_PER_CARD)
+    .map(({ row: r }) => row({ ...r, project_title: r.title }, 'Awaiting invoice', r.updated_at, { step: 'invoice' }));
   rows.other_cyndi = generic.sort((a, b) => String(a.at).localeCompare(String(b.at))).slice(0, ROWS_PER_CARD);
   for (const c of cards) c.rows = rows[c.key] || [];
   // a card whose item query could not run (missing table) says so instead of failing the page

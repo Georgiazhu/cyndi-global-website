@@ -5,10 +5,11 @@
 // The six steps, needs and "Waiting on" come from the same loader the Projects list and the Dashboard use (loadAdminOverview restricted to
 // one project), so the page cannot disagree with them. Extra reads for this page, in one batch: the full project row, the company's
 // categories, the order counts that decide which lifecycle buttons are offered, the newest 12 activity rows and, on request,
-// the catalogue products the Showcase editor can pick from. Read only; no prices.
+// the catalogue products the Showcase editor can pick from. Only an imported order detail includes prices.
 import { loadAdminOverview } from './admin-project-overview.js';
 import { lifecycleActions } from './admin-project-status.js';
 import { ensureActivitySchema } from './project-activity.js';
+import { offlineRecord } from './offline-view.js';
 
 export const ACTIVITY_ROWS = 12;
 export const CATALOG_ROWS = 500;
@@ -40,8 +41,10 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
   await ensureActivitySchema(db);
   const clientId = entry.facts.clientId;
   const list = [
-    db.prepare(`SELECT project_no, title, brief, categories_json, qty_estimate, needed_by, budget_note, delivery_city, phase, status, created_by,
-      created_at, updated_at, mockups_json FROM client_projects WHERE project_no = ?1`).bind(projectNo),
+    db.prepare(`SELECT p.project_no, p.title, p.brief, p.categories_json, p.qty_estimate, p.needed_by, p.budget_note, p.delivery_city, p.phase, p.status,
+      p.created_by, p.created_at, p.updated_at, p.mockups_json, i.record_json, i.project_no IS NOT NULL AS offline
+      FROM client_projects p LEFT JOIN offline_orders i ON i.project_no = p.project_no AND i.client_id = p.client_id
+      WHERE p.project_no = ?1 AND COALESCE(p.status, '') <> 'test_archive'`).bind(projectNo),
     db.prepare(`SELECT COUNT(*) AS orders,
       COALESCE(SUM(CASE WHEN order_no LIKE 'ORD-%' AND LOWER(COALESCE(status, '')) <> 'cancelled' THEN 1 ELSE 0 END), 0) AS live,
       COALESCE(SUM(CASE WHEN LOWER(COALESCE(status, '')) NOT IN ('cancelled', 'delivered') THEN 1 ELSE 0 END), 0) AS active
@@ -51,14 +54,14 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
   ];
   if (clientId !== null) {
     list.push(db.prepare('SELECT id, name FROM showcase_categories WHERE client_id = ?1 ORDER BY sort ASC, name ASC LIMIT 200').bind(clientId));
-    if (catalog) {
+    if (catalog && !entry.row.offline) {
       list.push(db.prepare(`SELECT id, sku, name, image FROM showcase_products WHERE client_id = ?1 AND COALESCE(hidden, 0) = 0
         ORDER BY sort ASC, name ASC LIMIT ${CATALOG_ROWS}`).bind(clientId));
     }
   }
   const res = await db.batch(list);
   const row = res[0].results?.[0];
-  if (!row) return null;
+  if (!row || !!row.offline !== !!entry.row.offline) return null;
   const o = res[1].results?.[0] || {};
   const counts = { orders: num(o.orders), liveOrders: num(o.live), activeOrders: num(o.active), pendingRequests: entry.facts.needsFacts.requests };
   const categoryOptions = clientId !== null ? (res[3].results || []).map((c) => ({ id: c.id, name: String(c.name || '') })) : [];
@@ -80,6 +83,11 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
     counts,
     actions: lifecycleActions({ phase: row.phase, status: row.status, clientId }, counts),
   };
-  if (catalog) out.catalog = clientId === null ? [] : (res[4].results || []).map((p) => ({ sku: p.sku || p.id, name: p.name || '', image: p.image || '' }));
+  if (row.offline) {
+    out.project.offline = true;
+    out.defaultStep = 'invoice';
+    out.offlineRecord = offlineRecord(row.record_json, { admin: true });
+    out.actions = { canComplete: false, canCancel: false, canDelete: false, canReopen: false, readOnly: true, reasons: {} };
+  } else if (catalog) out.catalog = clientId === null ? [] : (res[4].results || []).map((p) => ({ sku: p.sku || p.id, name: p.name || '', image: p.image || '' }));
   return out;
 }

@@ -12,8 +12,8 @@
   var doc = global.document;
   var URL_LIST = '/api/admin/project-list';
   var TABS = [['all', 'All open'], ['cyndi', 'Action needed'], ['client', 'Pending client'], ['completed', 'Completed'], ['closed', 'Closed']];
-  var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order'];
-  var STEP_NAMES = { brief: 'Brief', showcase: 'Showcase', shortlist: 'Shortlist', mockups: 'Mockups', order: 'Purchase order' };
+  var STEP_KEYS = ['brief', 'showcase', 'shortlist', 'mockups', 'order', 'invoice'];
+  var STEP_NAMES = { brief: 'Brief', showcase: 'Showcase', shortlist: 'Shortlist', mockups: 'Mockups', order: 'Purchase order', invoice: 'Invoice' };
   var SORTS = [['updated', 'Updated'], ['created', 'Created'], ['client', 'Client'], ['step', 'Step']];
   var WAITING = ['cyndi', 'client', 'completed', 'closed'];
   var NEEDS_KEYS = ['showcase_missing', 'product_requests', 'mockups_todo', 'mockups_returned', 'client_comments', 'orders_to_price', 'price_questioned', 'orders_to_ship', 'tracking_gap', 'ready_to_complete', 'step_waiting'];
@@ -45,7 +45,8 @@
   }
   // The step a project opens on: the first Action needed step, else the first Pending client step, else the last finished one.
   function defaultStep(p) {
-    var steps = (p.steps || []).filter(function (s) { return STEP_KEYS.indexOf(s.key) >= 0; });
+    if (p.offline) return 'invoice';
+    var steps = (p.steps || []).filter(function (s) { return s.key !== 'invoice' && STEP_KEYS.indexOf(s.key) >= 0; });
     var cur = steps.filter(function (s) { return s.state === 'current'; })[0] || steps.filter(function (s) { return s.state === 'waiting'; })[0];
     if (cur) return cur.key;
     var done = steps.filter(function (s) { return s.state === 'done'; });
@@ -135,7 +136,10 @@
       if (userView) q.push('view=' + userView);
       try { if (global.history && global.history.replaceState) global.history.replaceState(null, '', (global.location.pathname || '/admin/projects.html') + (q.length ? '?' + q.join('&') : '')); } catch { /* not essential */ }
     }
-    function rowUrl(p) { return shell() ? shell().projectUrl(p.projectNo, defaultStep(p), {}) : '/admin/projects.html'; }
+    function rowUrl(p) {
+      if (p.offline) return '/admin/project.html?project=' + encodeURIComponent(p.projectNo) + '&step=invoice';
+      return shell() ? shell().projectUrl(p.projectNo, defaultStep(p), {}) : '/admin/projects.html';
+    }
     function clientCell(p) {
       return p.noClient ? el('span', { class: 'as-tag' }, 'No client') : doc.createTextNode(String(p.clientName || ''));
     }
@@ -196,7 +200,8 @@
       segList.className = view === 'list' ? 'on' : ''; segBoard.className = view === 'board' ? 'on' : '';
       segList.setAttribute('aria-pressed', view === 'list' ? 'true' : 'false'); segBoard.setAttribute('aria-pressed', view === 'board' ? 'true' : 'false');
       optionList(clientSel, [['', 'All clients']].concat(data.clients.map(function (x) { return [String(x.id), x.name]; })).concat([['none', 'No client']]), st.client);
-      optionList(stepSel, [['', 'Any step']].concat(STEP_KEYS.map(function (k) { return [k, STEP_NAMES[k]]; })), st.step);
+      var includeInvoice = st.step === 'invoice' || data.projects.some(function (p) { return p.offline; });
+      optionList(stepSel, [['', 'Any step']].concat(STEP_KEYS.filter(function (k) { return k !== 'invoice' || includeInvoice; }).map(function (k) { return [k, STEP_NAMES[k]]; })), st.step);
       optionList(sortSel, SORTS, st.sort || 'updated');
       clear(chips);
       st.needs.forEach(function (k) {

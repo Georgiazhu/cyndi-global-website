@@ -4,17 +4,21 @@
 //   getClientProject(db, { clientId, caps, companyName, projectNo })  -> { project, summary, activity }   (null: not this company's)
 //
 // The company is always the caller's (clientId comes from the membership row). Every query is scoped by client_id and runs ONCE for the
-// whole list (no per-project query). Prices are never part of the payload; mockup counts and file data only with mockup.view.
+// whole list (no per-project query). Prices never appear in lists. Imported records in detail responses are filtered by capability.
 import { ensureSelectionSchema } from './selection-schema.js';
 import { listActivity } from './project-activity.js';
 import { projectSteps, projectTasks } from './project-steps.js';
 import { orderProgress, orderStage } from './order-progress.js';
 import { gate2Summary } from './mockups.js';
+import { ensureOffline } from './offline-schema.js';
+import { offlineRecord, offlineSteps } from './offline-view.js';
 
 export const MAX_PROJECTS = 200;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
-const PROJECT_SQL = `SELECT project_no, title, phase, status, created_by, created_at, updated_at, brief, delivery_city, needed_by, qty_estimate
-  FROM client_projects WHERE client_id = ?1`;
+const projectSql = (detail = false) => `SELECT p.project_no, p.title, p.phase, p.status, p.created_by, p.created_at, p.updated_at,
+    p.brief, p.delivery_city, p.needed_by, p.qty_estimate, o.project_no IS NOT NULL AS offline${detail ? ', o.record_json' : ''}
+  FROM client_projects p LEFT JOIN offline_orders o ON o.project_no = p.project_no AND o.client_id = p.client_id
+  WHERE p.client_id = ?1 AND COALESCE(p.status, '') <> 'test_archive'`;
 // Activity lines whose text carries an amount ("$123.00 · 600 pcs") are dropped without price.view and order.view.
 const PRICED_ACTIVITY = new Set(['order_created', 'order_priced']);
 
@@ -58,7 +62,7 @@ async function loadFacts(db, clientId, projectRows, only) {
     return null;
   });
   // Gate 2 for projects at the order step, with the same predicate the server uses when an order is placed.
-  const gate = Promise.all(projectRows.filter((r) => r.phase === 'MOCKUP_APPROVED' || r.phase === 'ORDER_CONFIRMED')
+  const gate = Promise.all(projectRows.filter((r) => !r.offline && (r.phase === 'MOCKUP_APPROVED' || r.phase === 'ORDER_CONFIRMED'))
     .map(async (r) => { facts.get(r.project_no).gate2 = await gate2Summary(db, r.project_no); }));
   const [m, o] = await Promise.all([main, orders, gate]);
   each(rowsOf(m[0]), (f, r) => { f.showcase = { published: true, itemCount: Number(r.n) || 0 }; });
@@ -75,13 +79,14 @@ async function loadFacts(db, clientId, projectRows, only) {
   return facts;
 }
 function shapeProject(r, facts, caps, companyName) {
-  const steps = projectSteps(facts, caps);
+  const steps = r.offline ? offlineSteps() : projectSteps(facts, caps);
   const project = {
     projectNo: r.project_no, title: r.title, company: companyName || '', phase: steps.phase, stage: steps.stage,
     createdAt: r.created_at, updatedAt: r.updated_at, neededBy: r.needed_by || null,
     steps: steps.steps, waitingOn: steps.waitingOn, badge: steps.badge, nextAction: steps.nextAction, waitingText: steps.waitingText,
     progress: steps.progress, closed: steps.closed,
   };
+  if (r.offline) return { ...project, offline: true };
   // Order progress ("Order confirmed · Shipped", several orders aggregated): status and counts only, no amounts, for every member with project access.
   const progress = orderProgress(facts.orderStatus);
   if (progress) project.orderProgress = progress;
@@ -90,15 +95,16 @@ function shapeProject(r, facts, caps, companyName) {
   return project;
 }
 
-async function ready(db) { await ensureSelectionSchema(db); }
+async function ready(db) { await ensureSelectionSchema(db); await ensureOffline(db); }
 
 export async function listClientProjects(db, { clientId, caps, companyName }) {
   await ready(db);
   const cid = Number(clientId);
-  const projectRows = await rows(db, `${PROJECT_SQL} ORDER BY updated_at DESC, project_no DESC LIMIT ?2`, cid, MAX_PROJECTS + 1);
+  const projectRows = await rows(db, `${projectSql()} ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ?2`, cid, MAX_PROJECTS + 1);
   const truncated = projectRows.length > MAX_PROJECTS;
   const page = projectRows.slice(0, MAX_PROJECTS);
-  const facts = await loadFacts(db, cid, page);
+  const online = page.filter((r) => !r.offline);
+  const facts = online.length ? await loadFacts(db, cid, online) : new Map();
   const projects = page.map((r) => shapeProject(r, facts.get(r.project_no), caps, companyName));
   const tasks = projects.flatMap((p) => projectTasks(p));
   return { projects, tasks, truncated };
@@ -108,9 +114,20 @@ export async function getClientProject(db, { clientId, caps, companyName, projec
   if (!PROJECT_NO_RE.test(String(projectNo || ''))) return null;
   await ready(db);
   const cid = Number(clientId);
-  const r = (await rows(db, `${PROJECT_SQL} AND project_no = ?2`, cid, String(projectNo)))[0];
+  const r = (await rows(db, `${projectSql(true)} AND p.project_no = ?2`, cid, String(projectNo)))[0];
   if (!r) return null;
   const priced = caps.has('price.view') && caps.has('order.view');
+  if (r.offline) {
+    const project = shapeProject(r, null, caps, companyName);
+    const record = offlineRecord(r.record_json, { caps });
+    const summary = {
+      products: new Set(record.lines.map((line) => line.sku || line.name)).size, lines: record.lines.length,
+      ...(record.pieces != null ? { units: record.pieces } : {}), deliveryTarget: r.needed_by || null,
+    };
+    const activity = (await listActivity(db, [r.project_no], 8)).filter((a) => a.action === 'offline_import')
+      .map((a) => ({ actor: 'Cyndi Global', action: a.action, detail: a.detail, at: a.at }));
+    return { project, summary, activity, offlineRecord: record };
+  }
   // Facts, the product count and the activity are independent: one round of parallel reads.
   const [factsMap, prodRow, acts] = await Promise.all([
     loadFacts(db, cid, [r], r.project_no),

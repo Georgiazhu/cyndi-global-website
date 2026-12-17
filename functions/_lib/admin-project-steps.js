@@ -24,7 +24,7 @@ export const NEED_STEP = Object.freeze({
 });
 export const GENERIC_NEEDS = Object.freeze(['step_waiting', 'ready_to_complete']);
 /** SQL twin of !isClosed && !isCompleted, for alias `p` over client_projects. A table-driven test keeps both equal. */
-export const OPEN_PROJECT_SQL = `COALESCE(p.phase, 'BRIEF') NOT IN ('CANCELLED', 'COMPLETED') AND COALESCE(p.status, '') NOT IN ('cancelled', 'archived')
+export const OPEN_PROJECT_SQL = `COALESCE(p.phase, 'BRIEF') NOT IN ('CANCELLED', 'COMPLETED') AND COALESCE(p.status, '') NOT IN ('cancelled', 'archived', 'test_archive')
   AND NOT (COALESCE(p.status, '') = 'completed' AND COALESCE(p.phase, 'BRIEF') <> 'ORDER_CONFIRMED')`;
 
 const n = (v) => (Number.isFinite(Number(v)) && Number(v) > 0 ? Math.floor(Number(v)) : 0);
@@ -34,7 +34,7 @@ const lowerFirst = (s) => (s ? s.charAt(0).toLowerCase() + s.slice(1) : s);
 export function isClosed(facts) {
   const f = facts || {};
   const s = String(f.status || '');
-  return String(f.phase || 'BRIEF') === 'CANCELLED' || s === 'cancelled' || s === 'archived';
+  return String(f.phase || 'BRIEF') === 'CANCELLED' || s === 'cancelled' || s === 'archived' || s === 'test_archive';
 }
 export function isCompleted(facts) {
   const f = facts || {};

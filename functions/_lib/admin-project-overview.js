@@ -13,6 +13,8 @@ import { adminProjectSteps } from './admin-project-steps.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { ensureProductRequestSchema } from './product-requests.js';
 import { ensureMockupSchema } from './selection-schema.js';
+import { ensureOffline } from './offline-schema.js';
+import { offlineSteps } from './offline-view.js';
 
 export const MAX_ADMIN_PROJECTS = 500;
 export const TRACKING_STALE_DAYS = 7;
@@ -36,8 +38,11 @@ export function overviewStatements(now = new Date(), only = null) {
   const one = (col, joiner = 'WHERE') => (only ? ` ${joiner} ${col} = ?1` : '');
   const bind = only ? [only] : [];
   return [
-    ['projects', `SELECT p.project_no, p.title, p.phase, p.status, p.client_id, p.created_by, p.created_at, p.updated_at, p.needed_by, p.delivery_city, c.name AS client_name
-      FROM client_projects p LEFT JOIN clients c ON c.id = p.client_id${one('p.project_no')} ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ${MAX_ADMIN_PROJECTS + 1}`, bind],
+    ['projects', `SELECT p.project_no, p.title, p.phase, p.status, p.client_id, p.created_by, p.created_at, p.updated_at, p.needed_by, p.delivery_city,
+      c.name AS client_name, i.project_no IS NOT NULL AS offline
+      FROM client_projects p LEFT JOIN clients c ON c.id = p.client_id
+      LEFT JOIN offline_orders i ON i.project_no = p.project_no AND i.client_id = p.client_id
+      WHERE COALESCE(p.status, '') <> 'test_archive'${one('p.project_no', 'AND')} ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ${MAX_ADMIN_PROJECTS + 1}`, bind],
     ['showcase', `SELECT ps.project_no, ps.status, (SELECT COUNT(*) FROM project_showcase_items i WHERE i.project_no = ps.project_no) AS n FROM project_showcases ps${one('ps.project_no')}`, bind],
     ['sheets', `SELECT s.project_no, s.status, s.revision, (SELECT COUNT(*) FROM selection_sheet_lines l WHERE l.project_no = s.project_no) AS lines FROM selection_sheets s${one('s.project_no')}`, bind],
     ['mockups', `SELECT project_no, status, COUNT(*) AS n, SUM(CASE WHEN status = 'submitted' AND picked_option_id IS NOT NULL THEN 1 ELSE 0 END) AS picked
@@ -79,6 +84,7 @@ export async function loadAdminOverview(db, { now = new Date(), projectNo = null
   await ensureMockupSchema(db);
   await ensureProductRequestSchema(db);
   await ensureOrderPricingSchema(db);
+  await ensureOffline(db);
   const list = overviewStatements(now, projectNo);
   const { results, unavailable } = await runStatements(db, list);
   const [projectRows, showcaseRows, sheetRows, mockupRows, commentRows, orderRows, shipRows, requestRows] = results;
@@ -115,13 +121,17 @@ export async function loadAdminOverview(db, { now = new Date(), projectNo = null
   });
   each(shipRows, (f, r) => { if (r.kind === 'ship') f.needsFacts.toShip += nn(r.n); else if (r.kind === 'track') f.needsFacts.trackingGap += nn(r.n); });
   each(requestRows, (f, r) => { f.needsFacts.requests = nn(r.n); });
-  const projects = page.map((r) => { const e = byNo.get(r.project_no); return { row: r, facts: e.facts, view: adminProjectSteps(e.facts) }; });
+  const projects = page.map((r) => {
+    const e = byNo.get(r.project_no);
+    return { row: r, facts: e.facts, view: r.offline ? offlineSteps(true) : adminProjectSteps(e.facts) };
+  });
   return { projects, truncated, unavailable };
 }
 
 /** One row of the Projects list. No prices, no personal data beyond the client and project names. */
 export function shapeListRow({ row, facts, view }) {
   return {
+    ...(row.offline ? { offline: true } : {}),
     projectNo: row.project_no, title: row.title, clientId: facts.clientId, clientName: row.client_name || '', noClient: facts.clientId === null,
     phase: view.phase, stage: view.stage, steps: view.steps, waitingOn: view.waitingOn, badge: view.badge, needs: view.needs,
     nextText: view.nextText, closed: view.closed, progress: view.progress, neededBy: row.needed_by || null, deliveryCity: row.delivery_city || '',

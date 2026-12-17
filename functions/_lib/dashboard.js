@@ -331,15 +331,15 @@ export async function loadDashboard(db, user, scope = null) {
   const withCatalogue = !scope || caps.has('catalog.view');
   const cataloguePromise = withCatalogue ? showcaseForDashboard(db, id, scope) : Promise.resolve([]);
   const pPromise = !withProjects ? { results: [] } : scope
-    ? db.prepare('SELECT * FROM client_projects WHERE client_id = ?1 ORDER BY created_at DESC').bind(Number(scope.clientId)).all()
-    : db.prepare('SELECT * FROM client_projects WHERE user_id = ?1 ORDER BY created_at DESC').bind(id).all();
+    ? db.prepare("SELECT * FROM client_projects WHERE status <> 'test_archive' AND client_id = ?1 ORDER BY created_at DESC").bind(Number(scope.clientId)).all()
+    : db.prepare("SELECT * FROM client_projects WHERE status <> 'test_archive' AND user_id = ?1 ORDER BY created_at DESC").bind(id).all();
   // Orders carry amounts: the section needs order.view AND price.view (no role has the first without the second).
   const withOrders = !scope || (caps.has('order.view') && hasPrice(caps));
   // Stock is no longer netted from the orders: GET /api/client/inventory reads the real stock (item 11).
   const oPromise = !withOrders ? { results: [] }
     : scope
-      ? db.prepare("SELECT * FROM orders WHERE client_id = ?1 AND COALESCE(order_channel, 'M1') <> 'M5' ORDER BY created_at DESC LIMIT 200").bind(Number(scope.clientId)).all()
-      : db.prepare("SELECT * FROM orders WHERE customer_id = ?1 AND COALESCE(order_channel, 'M1') <> 'M5' ORDER BY created_at DESC LIMIT 200").bind(Number(id)).all();
+      ? db.prepare("SELECT * FROM orders WHERE client_id = ?1 AND NOT EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = orders.project_no AND p.status = 'test_archive') AND COALESCE(order_channel, 'M1') <> 'M5' ORDER BY created_at DESC LIMIT 200").bind(Number(scope.clientId)).all()
+      : db.prepare("SELECT * FROM orders WHERE customer_id = ?1 AND NOT EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = orders.project_no AND p.status = 'test_archive') AND COALESCE(order_channel, 'M1') <> 'M5' ORDER BY created_at DESC LIMIT 200").bind(Number(id)).all();
   const [pRes, oRes] = await Promise.all([pPromise, oPromise]);
   // Orders Cyndi created for the client (the audit rows); the client sees that it was done on their behalf, not which admin did it.
   const behalf = scope && withOrders && (oRes.results || []).some((r) => String(r.order_no || '').startsWith('ORD-'))
@@ -438,12 +438,13 @@ export async function loadDashboard(db, user, scope = null) {
     ...(scope ? { capabilities: [...caps].sort() } : {}),
     showcase: pickable,
     ...(withOrders ? { orders } : {}),
-    showcases: scope && !caps.has('shortlist.view') ? [] : [
+    // The static examples are for legacy, unscoped previews only. Company members see live records.
+    showcases: scope ? [] : [
       ['Cyndi Design | Global Onboarding', '74', '04/08/2026'],
       ['Brand Refresh | Holiday Event', '73', '04/02/2026'],
       ['EMEA Client Gifts | Swag', '143', '03/25/2026'],
     ],
-    portals: scope && !caps.has('shortlist.view') ? [] : [
+    portals: scope ? [] : [
       'New Hire Kits (/newhire-welcome)',
       'Employee Swag (/employeeswag)',
       'Client Gifts (/clientgifts)',
@@ -456,8 +457,8 @@ export async function loadDashboard(db, user, scope = null) {
 // a project of another company is a plain 404 (same as an unknown number). Legacy callers: by user_id.
 async function getProject(db, user, projectNo, scope = null) {
   const r = scope
-    ? await db.prepare('SELECT * FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, Number(scope.clientId)).first()
-    : await db.prepare('SELECT * FROM client_projects WHERE project_no = ?1 AND user_id = ?2').bind(projectNo, uid(user)).first();
+    ? await db.prepare("SELECT * FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, Number(scope.clientId)).first()
+    : await db.prepare("SELECT * FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND user_id = ?2").bind(projectNo, uid(user)).first();
   if (!r) throw Object.assign(new Error('Project not found'), { status: 404 });
   return r;
 }
@@ -576,7 +577,7 @@ async function checkOrderGates(db, projectNo, clientId) {
   await ensureSelectionSchema(db);
   await ensureOrderChannelSchema(db);
   // Re-read the phase here (the row the caller has may be a moment old).
-  const phase = (await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first())?.phase;
+  const phase = (await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, clientId).first())?.phase;
   if (phase === 'COMPLETED') throw orderError(409, 'PROJECT_COMPLETED', 'This project is completed; no further orders can be placed', { phase });
   const g1 = await assertGate1(db, projectNo, { clientId });
   if (!g1.ok) throw orderError(409, g1.code, g1.message);
@@ -602,7 +603,7 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
     const orderNo = await orderNoForProject(db, projectNo, new Date(ts));
     const itemsJson = JSON.stringify(snapshot);
     // ?1 project, ?2 client, ?3 revision, ?4 hash, ?9 the items of the new order. The same text is the guard and the WHERE of the INSERT.
-    const gates = `EXISTS (SELECT 1 FROM client_projects cp WHERE cp.project_no = ?1 AND cp.client_id = ?2 AND cp.phase IN ('MOCKUP_APPROVED', 'ORDER_CONFIRMED'))
+    const gates = `EXISTS (SELECT 1 FROM client_projects cp WHERE cp.status <> 'test_archive' AND cp.project_no = ?1 AND cp.client_id = ?2 AND cp.phase IN ('MOCKUP_APPROVED', 'ORDER_CONFIRMED'))
       AND ${gate2ConditionSql('?1', '?3', '?4')}
       AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
         SELECT 1 FROM showcase_products p WHERE p.id = l.product_id AND p.client_id = ?2 AND COALESCE(p.hidden, 0) = 0))
@@ -661,7 +662,7 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
  */
 async function completeProject(db, { projectNo, clientId, actor, now: ts, activity }) {
   await ensureSelectionSchema(db);
-  const phase = (await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first())?.phase;
+  const phase = (await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, clientId).first())?.phase;
   if (!phase) throw orderError(404, 'NOT_FOUND', 'Project not found');
   if (phase === 'COMPLETED') throw orderError(409, 'ALREADY_COMPLETED', 'This project is already completed', { phase });
   const open = "EXISTS (SELECT 1 FROM orders WHERE project_no = ?1 AND order_no LIKE 'ORD-%' AND LOWER(COALESCE(status, '')) <> 'cancelled')";
@@ -670,7 +671,7 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
   if (!Number(hasOrder?.ok)) throw orderError(409, 'NO_ORDERS', 'Place at least one purchase order before completing the project');
   try {
     await db.batch([
-      guardStmt(db, `${open} AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED')`, [projectNo, clientId]),
+      guardStmt(db, `${open} AND EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED')`, [projectNo, clientId]),
       phaseStmt(db, { projectNo, clientId, from: ['ORDER_CONFIRMED'], to: 'COMPLETED', now: ts }),
       rdxBind(db, "UPDATE client_projects SET status = 'completed' WHERE project_no = ?1 AND client_id = ?2 AND phase = 'COMPLETED'", [projectNo, clientId]),
       phaseAuditStmt(db, { projectNo, clientId, actor: { actorKind: actor.kind, actorId: actor.id }, from: 'ORDER_CONFIRMED', to: 'COMPLETED', now: ts }),
@@ -682,7 +683,7 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
     ]);
   } catch (e) {
     if (isBatchGuardError(e)) {
-      const again = (await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first())?.phase;
+      const again = (await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first())?.phase;
       if (again === 'COMPLETED') throw orderError(409, 'ALREADY_COMPLETED', 'This project is already completed', { phase: again });
       throw orderError(409, 'STALE_VERSION', 'The project changed meanwhile; reload and try again');
     }
@@ -717,7 +718,7 @@ async function completeProjectForClient(db, user, { scope, row, now: ts }) {
   });
 }
 async function adminOrderProject(db, projectNo) {
-  const row = await db.prepare('SELECT project_no, client_id, user_id, title FROM client_projects WHERE project_no = ?1').bind(String(projectNo || '')).first();
+  const row = await db.prepare("SELECT project_no, client_id, user_id, title FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(String(projectNo || '')).first();
   if (!row) throw orderError(404, 'NOT_FOUND', 'Project not found');
   if (row.client_id == null) throw orderError(409, 'PROJECT_NO_CLIENT', 'This project is not assigned to a company yet');
   return row;
@@ -796,10 +797,11 @@ export async function listAdminProjects(db) {
   await ensureDashboardSchema(db);
   const res = await db.prepare(`SELECT p.*, c.email AS owner_email, c.display_name AS owner_name, c.username AS owner_username
     FROM client_projects p LEFT JOIN customers c ON CAST(c.id AS TEXT) = p.user_id
+    WHERE p.status <> 'test_archive'
     ORDER BY p.updated_at DESC, p.created_at DESC`).all();
   const rows = res.results || [];
   const orderRes = await db.prepare(
-    'SELECT * FROM orders WHERE project_no IS NOT NULL ORDER BY created_at DESC LIMIT 200'
+    "SELECT * FROM orders WHERE project_no IS NOT NULL AND NOT EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = orders.project_no AND p.status = 'test_archive') ORDER BY created_at DESC LIMIT 200"
   ).all();
   const ordersByProject = new Map();
   const behalf = await onBehalfMarkers(db);
@@ -888,8 +890,8 @@ export async function adminUpdateProject(db, projectNo, data, adminName) {
   if (deliveryCity) { sets.push('delivery_city=?'); binds.push(deliveryCity); }
   sets.push('updated_at=?'); binds.push(now());
   binds.push(projectNo);
-  const res = await db.prepare(`UPDATE client_projects SET ${sets.join(',')} WHERE project_no=?`).bind(...binds).run();
-  if (!res?.success && !res?.changes) throw Object.assign(new Error('Project not found'), { status: 404 });
+  const res = await db.prepare(`UPDATE client_projects SET ${sets.join(',')} WHERE project_no=? AND status <> 'test_archive'`).bind(...binds).run();
+  if (!Number(res?.meta?.changes ?? res?.changes ?? 0)) throw Object.assign(new Error('Project not found'), { status: 404 });
   await logActivity(db, projectNo, adminName, 'project_updated', title ? `Title set to ${title}` : 'Brief updated', 'admin');
   return { ok: true };
 }
@@ -910,7 +912,7 @@ export async function adminCreateOrder() {
  */
 export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opts = {}) {
   await ensureDashboardSchema(db);
-  const row = await db.prepare('SELECT * FROM orders WHERE order_no = ?1').bind(orderNo).first();
+  const row = await db.prepare("SELECT * FROM orders WHERE order_no = ?1 AND NOT EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = orders.project_no AND p.status = 'test_archive')").bind(orderNo).first();
   if (!row) throw Object.assign(new Error('Order not found'), { status: 404 });
   // Only project purchase orders (ORD-) can be repriced; SHOWCASE-/SW-/RDM- numbers belong to other flows.
   if (!/^ORD-/.test(String(row.order_no || ''))) {
@@ -980,7 +982,7 @@ export async function adminDeleteProject(db, projectNo, adminName, actorId = '')
   // Delete only when no order references the project. The check, the audit row and the delete are one batch: when an order appears
   // meanwhile the guard fails, nothing is written and the project stays.
   let row = null;
-  try { row = await db.prepare('SELECT client_id, phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first(); } catch (e) {
+  try { row = await db.prepare("SELECT client_id, phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first(); } catch (e) {
     if (!/no such (table|column)/i.test(String(e?.message))) throw e;
   }
   const noOrders = 'NOT EXISTS (SELECT 1 FROM orders WHERE project_no = ?1)';
@@ -988,12 +990,12 @@ export async function adminDeleteProject(db, projectNo, adminName, actorId = '')
   if (row) {
     try {
       await db.batch([
-        guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1) AND ${noOrders}`, [projectNo]),
+        guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1) AND ${noOrders}`, [projectNo]),
         auditStatement(db, {
           actorKind: 'cyndi_admin', actorId: String(actorId || adminName || 'admin'), clientId: row.client_id == null ? null : Number(row.client_id),
           entity: 'project', entityId: projectNo, action: 'project.delete', before: { phase: row.phase },
-        }, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?12) AND ${noOrders.replace('?1', '?12')}`, [projectNo]),
-        rdxBind(db, `DELETE FROM client_projects WHERE project_no = ?1 AND ${noOrders}`, [projectNo]),
+        }, `EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?12) AND ${noOrders.replace('?1', '?12')}`, [projectNo]),
+        rdxBind(db, `DELETE FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND ${noOrders}`, [projectNo]),
       ]);
       removed = true;
     } catch (e) {
@@ -1001,14 +1003,14 @@ export async function adminDeleteProject(db, projectNo, adminName, actorId = '')
         throw Object.assign(new Error('This project has a Showcase list, Shortlist or other documents and cannot be deleted. Cancel it instead.'), { status: 409, code: 'HAS_DOCUMENTS' });
       }
       if (!isBatchGuardError(e)) throw e;
-      const still = await db.prepare('SELECT project_no FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+      const still = await db.prepare("SELECT project_no FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first();
       if (still) throw Object.assign(new Error('Project has orders and cannot be deleted'), { status: 409, code: 'HAS_ORDERS' });
       return { ok: true };
     }
   } else {
-    const res = await db.prepare(`DELETE FROM client_projects WHERE project_no = ?1 AND ${noOrders}`).bind(projectNo).run();
+    const res = await db.prepare(`DELETE FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND ${noOrders}`).bind(projectNo).run();
     if (!Number(res?.meta?.changes || 0)) {
-      const still = await db.prepare('SELECT project_no FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+      const still = await db.prepare("SELECT project_no FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first();
       if (still) throw Object.assign(new Error('Project has orders and cannot be deleted'), { status: 409, code: 'HAS_ORDERS' });
       return { ok: true };
     }

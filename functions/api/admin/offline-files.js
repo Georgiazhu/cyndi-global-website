@@ -18,7 +18,7 @@ export async function onRequestGet({ request, env }) {
 export async function onRequestPost({ request, env }) {
   let staff;
   try { staff = await requireCyndiAdmin(request, env); } catch (e) { return authErrorResponse(e); }
-  if (!sameOriginOk(request) || !request.headers.has('Origin')) {
+  if (!sameOriginOk(request) || !request.headers.get('Origin')) {
     return json({ error: 'Upload from the admin site' }, 403, CLIENT_NO_STORE);
   }
   try {

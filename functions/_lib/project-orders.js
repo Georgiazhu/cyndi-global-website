@@ -173,7 +173,7 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   await ensureSelectionSchema(db);
   await ensureOrderPricingSchema(db);
   const cid = Number(clientId);
-  const p = await db.prepare('SELECT project_no, title, phase, client_id FROM client_projects WHERE client_id = ?1 AND project_no = ?2').bind(cid, String(projectNo)).first();
+  const p = await db.prepare("SELECT project_no, title, phase, client_id FROM client_projects WHERE status <> 'test_archive' AND client_id = ?1 AND project_no = ?2").bind(cid, String(projectNo)).first();
   if (!p) return null;
   const detail = caps.has('order.view');
   const amounts = detail && caps.has('price.view');

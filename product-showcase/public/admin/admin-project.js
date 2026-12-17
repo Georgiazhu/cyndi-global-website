@@ -5,7 +5,7 @@
  *   POST /api/admin/projects {action:'deleteProject'} -> Delete project (More menu, empty projects only)
  * The staff actions of the current step are done in place: Brief (edit form), Showcase (list curation, publish, product requests) and
  * Shortlist (read only) through the shared panels of project-tabs.js (CyndiTabs.adminPanels). Mockups is the staff workspace of admin-mockups.js (queue, rounds, options, thread);
- * Purchase order is the order workspace of admin-orders-panel.js (orders, fees, final price, status pipeline, shipments). Invoice is greyed.
+ * Purchase order is the order workspace of admin-orders-panel.js. Imported offline orders use a read-only record on every step, including Invoice.
  * Every server value goes in with textContent or an attribute, never innerHTML.
  *   CyndiAdminProject.start(root).begin()    .parseQuery(search), .stepHref(no, step), .confirmCopy(action, data)
  */
@@ -37,6 +37,7 @@
     return out;
   }
   function stepHref(no, step) { return '/admin/project.html?project=' + encodeURIComponent(no) + (step ? '&step=' + encodeURIComponent(step) : ''); }
+  function imported(data) { return !!(data.offlineRecord || data.project.offline); }
   // What the confirm dialog says each action does (the effect, in one or two sentences).
   function confirmCopy(action, data) {
     var no = data && data.project ? data.project.projectNo : '';
@@ -66,7 +67,7 @@
     var seq = 0;
 
     function say(text) { live.textContent = text || ''; }
-    function stepUrl(step, extra) { return shell() ? shell().projectUrl(q.project, step, extra || {}) : stepHref(q.project, step); }
+    function stepUrl(step, extra) { return step !== 'invoice' && shell() ? shell().projectUrl(q.project, step, extra || {}) : stepHref(q.project, step); }
     function notFound() {
       clear(root);
       root.appendChild(el('div', { class: 'as-card as-empty' }, [el('div', null, 'Project not found'), el('a', { class: 'as-btn ghost', href: '/admin/projects.html' }, 'Back to Projects')]));
@@ -130,13 +131,14 @@
       var p = d.project;
       var parts = [el('span', null, p.projectNo)];
       parts.push(d.client ? el('a', { href: '/admin/users.html?company=' + encodeURIComponent(d.client.id) }, d.client.name || 'Client') : el('span', { class: 'as-tag' }, 'No client'));
-      parts.push(el('span', null, 'Delivery target: ' + (p.neededBy ? p.neededBy : 'not set')));
+      if (p.neededBy || !imported(d)) parts.push(el('span', null, 'Delivery target: ' + (p.neededBy || 'not set')));
       if (p.deliveryCity) parts.push(el('span', null, p.deliveryCity));
       var line = el('div', { class: 'as-meta' });
       parts.forEach(function (n, i) { if (i) line.appendChild(doc.createTextNode(' · ')); line.appendChild(n); });
       return line;
     }
     function actionButtons(d) {
+      if (imported(d)) return [];
       var a = d.actions || {};
       var phase = d.project.phase;
       var box = el('div', { class: 'as-hactions' });
@@ -149,6 +151,9 @@
       if (phase !== 'COMPLETED' && phase !== 'CANCELLED') add('Mark completed', '', 'complete', !!a.canComplete, a.reasons && a.reasons.complete);
       if (a.canReopen) add('Reopen project', '', 'reopen', true);
       if (phase !== 'COMPLETED' && phase !== 'CANCELLED') add('Cancel project', 'ghost', 'cancel', !!a.canCancel, a.reasons && a.reasons.cancel);
+      if (phase === 'BRIEF' && d.client && !a.readOnly && !d.closed && d.counts && !d.counts.orders && !d.counts.pendingRequests) {
+        box.appendChild(el('a', { class: 'as-btn ghost sm', href: '/admin/offline-import?project=' + encodeURIComponent(d.project.projectNo) }, 'Import offline order'));
+      }
       var more = el('details', { class: 'as-more' }, [el('summary', { class: 'as-btn ghost' }, 'More')]);
       var del = el('button', { type: 'button', class: 'as-btn ghost', 'data-action': 'delete' }, 'Delete project');
       if (a.canDelete) del.addEventListener('click', function () { dialog('delete', d); }); else { del.disabled = true; del.setAttribute('title', (a.reasons && a.reasons.delete) || ''); }
@@ -161,9 +166,10 @@
       d.steps.forEach(function (s) {
         var on = (st.step || d.defaultStep) === s.key;
         var cls = 'as-st ' + s.state + (on ? ' on' : '');
-        var inner = [el('span', { class: 'as-sdot ' + s.state, 'aria-hidden': 'true' }), el('span', { class: 'as-sname' }, STEP_NAMES[s.key] || s.label), el('span', { class: 'as-sstate' }, STATE_TEXT[s.state] || '')];
+        var label = s.key === 'invoice' && imported(d) && s.state !== 'done' ? 'Awaiting invoice' : STATE_TEXT[s.state];
+        var inner = [el('span', { class: 'as-sdot ' + s.state, 'aria-hidden': 'true' }), el('span', { class: 'as-sname' }, STEP_NAMES[s.key] || s.label), el('span', { class: 'as-sstate' }, label || '')];
         var item;
-        if (s.key === 'invoice') item = el('span', { class: 'as-slink', 'aria-disabled': 'true', title: 'Not available yet' }, inner);
+        if (s.key === 'invoice' && !imported(d)) item = el('span', { class: 'as-slink', 'aria-disabled': 'true', title: 'Not available yet' }, inner);
         else { item = el('a', { class: 'as-slink', href: stepUrl(s.key), 'data-step': s.key }, inner); if (on) item.setAttribute('aria-current', 'step'); }
         ol.appendChild(el('li', { class: cls }, item));
       });
@@ -185,7 +191,7 @@
     function header(d) {
       var top = el('div', { class: 'as-phead-top' }, [el('div', null, [el('h1', { class: 'as-h1' }, d.project.title || d.project.projectNo), metaLine(d)]),
         el('div', { class: 'as-phead-side' }, [pillFor(d)].concat(actionButtons(d)))]);
-      return el('section', { class: 'as-card as-phead' }, [top, needChips(d), stepper(d), legend()]);
+      return el('section', { class: 'as-card as-phead' }, imported(d) ? [top, stepper(d)] : [top, needChips(d), stepper(d), legend()]);
     }
     function side(d) {
       var list = el('ul', { class: 'as-activity' });
@@ -195,9 +201,28 @@
       if (!(d.activity || []).length) list.appendChild(el('li', { class: 'as-muted' }, 'No activity yet'));
       return el('aside', { class: 'as-card as-side', 'aria-label': 'Latest actions' }, [el('h2', { class: 'as-h2' }, 'Latest actions'), list]);
     }
+    function showImportedBrief(panel, p) {
+      var summary = el('dl', { class: 'as-dl' });
+      var categories = (p.categories || []).map(function (c) { return c.name || c.id; }).join(', ');
+      [['Brief', p.brief], ['Categories', categories], ['Quantity', p.qtyEstimate], ['Delivery city', p.deliveryCity],
+        ['Delivery target', p.neededBy], ['Budget note', p.budgetNote], ['Project created', when(p.createdAt)]].forEach(function (field) {
+        if (!field[1]) return;
+        summary.appendChild(el('dt', null, field[0]));
+        summary.appendChild(el('dd', { class: 'as-pre' }, String(field[1])));
+      });
+      panel.appendChild(el('h2', { class: 'as-h2' }, 'Project brief'));
+      panel.appendChild(summary);
+    }
     function renderPanel(d, panel) {
       clear(panel);
       var step = st.step || d.defaultStep;
+      if (imported(d)) {
+        if (step === 'brief') showImportedBrief(panel, d.project);
+        else if (d.offlineRecord && global.CyndiOffline && typeof global.CyndiOffline.render === 'function') {
+          global.CyndiOffline.render(panel, d.offlineRecord, step);
+        } else panel.appendChild(el('p', { class: 'as-note err', role: 'alert' }, 'Could not load the order record. Reload the page to try again.'));
+        return;
+      }
       var T = global.CyndiTabs;
       var readOnly = !!(d.actions && d.actions.readOnly);
       if (step === 'brief') { global.CyndiAdminBrief.render(panel, d, { call: call, onSaved: function () { load(true); } }); return; }
@@ -262,6 +287,11 @@
         if (r.status === 404) { notFound(); return; }
         if (!(r.ok && r.data && r.data.project)) { if (st.data && again) { say('Could not refresh the page. The last good data stays on screen.'); return; } failBox(function () { load(); }); return; }
         st.data = r.data;
+        if (imported(r.data)) {
+          st.step = q.step || 'invoice';
+          render();
+          return;
+        }
         if (!st.step || st.step === 'invoice') st.step = r.data.defaultStep;
         if (st.step === 'showcase' && r.data.catalog === undefined) { load(again); return; }
         // a refresh that must not disturb the open panel (an open shipment editor, typed fees) only redraws the header, the chips and the side panel

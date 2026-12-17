@@ -267,7 +267,7 @@ export function phaseStmt(db, { projectNo, clientId, from, to, now, cond, condBi
   const stage = legacyStageForPhase(to);
   const stageSet = stage == null ? '' : `stage = ${Number(stage)}, `;
   return rdxBind(db, `UPDATE client_projects SET phase = ?3, ${stageSet}updated_at = ?4
-    WHERE project_no = ?1 AND client_id = ?2 AND phase IN (${phaseList(from)})${cond ? ` AND ${cond}` : ''}`, [projectNo, clientId, to, now, ...condBinds]);
+    WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase IN (${phaseList(from)})${cond ? ` AND ${cond}` : ''}`, [projectNo, clientId, to, now, ...condBinds]);
 }
 export function phaseAuditStmt(db, { projectNo, clientId, actor, from, to, now }) {
   return auditStatement(db, {
@@ -280,11 +280,11 @@ export function phaseAuditStmt(db, { projectNo, clientId, actor, from, to, now }
 export async function syncLegacyStage(db, projectNo) {
   await prep(db);
   const no = projectNoOf(projectNo);
-  const row = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(no).first();
+  const row = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(no).first();
   if (!row) throw notFound('Project not found');
   const stage = legacyStageForPhase(row.phase);
   if (stage != null) {
-    await db.prepare('UPDATE client_projects SET stage = ?2 WHERE project_no = ?1 AND stage <> ?2').bind(no, stage).run();
+    await db.prepare("UPDATE client_projects SET stage = ?2 WHERE status <> 'test_archive' AND project_no = ?1 AND stage <> ?2").bind(no, stage).run();
   }
   return { projectNo: no, phase: row.phase, stage };
 }
@@ -398,13 +398,13 @@ export function awaitsShowcaseList(project, publishedNos) {
 }
 const PROJECT_COLS = 'project_no, client_id, title, phase, status, created_by, created_at, updated_at, shortlist_json';
 async function loadProject(db, projectNo, clientId) {
-  const row = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE project_no = ?1 AND client_id = ?2`)
+  const row = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2`)
     .bind(projectNo, clientId).first();
   if (!row) throw notFound('Project not found');
   return row;
 }
 async function loadProjectAdmin(db, projectNo) {
-  const row = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE project_no = ?1`).bind(projectNo).first();
+  const row = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1`).bind(projectNo).first();
   if (!row) throw notFound('Project not found');
   if (row.client_id == null) throw fail('PROJECT_NO_CLIENT', 'The project has no client yet; assign a client first');
   return row;
@@ -412,7 +412,7 @@ async function loadProjectAdmin(db, projectNo) {
 /** client_id of a project (admin screens that call the client-scoped list functions), or null. */
 export async function adminProjectClientId(db, projectNo) {
   await prep(db);
-  const row = await db.prepare('SELECT client_id FROM client_projects WHERE project_no = ?1').bind(projectNoOf(projectNo)).first();
+  const row = await db.prepare("SELECT client_id FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNoOf(projectNo)).first();
   return row?.client_id == null ? null : Number(row.client_id);
 }
 
@@ -451,7 +451,7 @@ async function showcaseProject(db, args, { open = true } = {}) {
   return { projectNo, project, clientId: Number(project.client_id) };
 }
 // SQL pieces. ?1 project_no, ?2 client_id are fixed by every statement that uses them.
-const SC_PROJECT_OPEN_SQL = () => `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND phase IN (${OPEN_PHASES_SQL()}))
+const SC_PROJECT_OPEN_SQL = () => `EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase IN (${OPEN_PHASES_SQL()}))
   AND NOT EXISTS (SELECT 1 FROM project_showcases WHERE project_no = ?1 AND client_id <> ?2)`;
 const SC_ENSURE_ROW_SQL = `INSERT INTO project_showcases (project_no, client_id, status, updated_at, updated_by)
   SELECT ?1, ?2, 'draft', ?3, ?4 WHERE NOT EXISTS (SELECT 1 FROM project_showcases WHERE project_no = ?1)`;
@@ -835,7 +835,7 @@ async function requireDraft(db, projectNo, clientId, expectedRevision) {
 // The SQL form of "the sheet may still be edited": used as the first statement of every line write.
 // ?1 project_no, ?2 client_id, ?3 the revision the caller read.
 const DRAFT_EDITABLE_SQL = `EXISTS (SELECT 1 FROM selection_sheets s JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
-  WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'draft' AND s.revision = ?3 AND p.phase = 'SHOWCASE')`;
+  WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'draft' AND s.revision = ?3 AND p.status <> 'test_archive' AND p.phase = 'SHOWCASE')`;
 // Every line write also moves updated_at of the (draft) sheet. ?1 project_no, ?2 now.
 const TOUCH_SHEET_SQL = "UPDATE selection_sheets SET updated_at = ?2 WHERE project_no = ?1 AND status = 'draft'";
 
@@ -863,7 +863,7 @@ async function createDraft(db, args, { reuse }) {
   if (existing && existing.status === 'confirmed') throw fail('ALREADY_CONFIRMED', 'The selection is confirmed; reopen it to change it');
   try {
     await runBatch(db, [
-      guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND phase = 'SHOWCASE')
+      guardStmt(db, `EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase = 'SHOWCASE')
         AND EXISTS (SELECT 1 FROM project_showcases WHERE project_no = ?1 AND client_id = ?2 AND status = 'published')
         AND NOT EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?1)`,
       [projectNo, clientId]),
@@ -969,7 +969,7 @@ async function diagnoseDraftChange(db, projectNo, clientId, sheet) {
   const now = await draftSheet(db, projectNo, clientId);
   if (!now) throw guardFailureToDraftError();
   if (Number(now.revision) !== Number(sheet.revision)) throw fail('STALE_VERSION', 'The selection sheet changed, please reload', { currentRevision: Number(now.revision) });
-  const proj = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+  const proj = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, clientId).first();
   if (!proj || proj.phase !== 'SHOWCASE') throw fail('WRONG_PHASE', 'The selection can no longer be changed');
 }
 
@@ -1094,7 +1094,7 @@ export async function confirmSheet(db, args) {
   const payload = JSON.stringify(lines.map((l) => ({ p: l.product_id, n: l.note })));
   // ?1 project_no, ?2 client_id, ?3 revision read, ?4 line count, ?5 lines payload
   const guard = `EXISTS (SELECT 1 FROM selection_sheets s WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'draft' AND s.revision = ?3)
-    AND EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = ?1 AND p.client_id = ?2 AND p.phase = 'SHOWCASE')
+    AND EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = ?1 AND p.client_id = ?2 AND p.status <> 'test_archive' AND p.phase = 'SHOWCASE')
     AND ?4 >= 1 AND (SELECT COUNT(*) FROM selection_sheet_lines WHERE project_no = ?1) = ?4
     AND NOT EXISTS (SELECT 1 FROM json_each(?5) j WHERE NOT EXISTS (
       SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND l.product_id = json_extract(j.value, '$.p')
@@ -1134,7 +1134,7 @@ export async function confirmSheet(db, args) {
     mockupSyncAuditStatement(db, { projectNo, clientId, actor, revision, plan, now }),
     // Result check: sheet confirmed, and the mockups are exactly right (a product without a live mockup rolls the confirmation back too).
     guardStmt(db, `EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?1 AND status = 'confirmed' AND content_hash = ?2 AND revision = ?3)
-      AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))
+      AND EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))
       AND ${mockupsConsistentSql('?1', '?3', '?2')}`, [projectNo, hash, revision]),
   ];
   try { await runBatch(db, statements); } catch (e) {
@@ -1149,7 +1149,7 @@ export async function confirmSheet(db, args) {
   }
   await logActivity(db, projectNo, args?.actorName || 'Client', 'selection_confirmed', `Selection confirmed (revision ${revision})`, 'client');
   const row = await db.prepare(`SELECT ${SHEET_COLS} FROM selection_sheets WHERE project_no = ?1`).bind(projectNo).first();
-  const after = await db.prepare('SELECT phase FROM client_projects WHERE project_no = ?1').bind(projectNo).first();
+  const after = await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first();
   return {
     sheet: sheetBrief(row, lines, hash),
     // SELECTION_CONFIRMED, or MOCKUP_APPROVED when the re-confirmation left every live mockup approved (D34, D35)
@@ -1190,7 +1190,7 @@ export async function reopenSheet(db, args) {
   const revision = Number(old.revision) + 1;
   const lineCount = Number((await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first()).n);
   // ?1 project_no, ?2 client_id, ?3 the confirmed revision read
-  const cond = `EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = ?1 AND p.client_id = ?2 AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))
+  const cond = `EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = ?1 AND p.client_id = ?2 AND p.status <> 'test_archive' AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED'))
     AND EXISTS (SELECT 1 FROM selection_sheets s WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'confirmed' AND s.revision = ?3)
     AND NOT EXISTS (SELECT 1 FROM orders WHERE project_no = ?1 AND order_no LIKE 'ORD-%' AND status <> 'cancelled')
     ${hasQuotes ? "AND NOT EXISTS (SELECT 1 FROM quotes WHERE project_no = ?1 AND status = 'confirmed')" : ''}`;
@@ -1215,7 +1215,7 @@ export async function reopenSheet(db, args) {
     }, "EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?12 AND status = 'draft' AND revision = ?13)", [projectNo, revision]),
     phaseAuditStmt(db, { projectNo, clientId, actor, from: project.phase, to: 'SHOWCASE', now }),
     guardStmt(db, `EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?1 AND status = 'draft' AND revision = ?2)
-      AND EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND phase = 'SHOWCASE')`, [projectNo, revision]),
+      AND EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND phase = 'SHOWCASE')`, [projectNo, revision]),
   );
   try { await runBatch(db, statements); } catch (e) {
     if (e instanceof GuardFailure || (e instanceof SelectionError && e.code === 'CONFLICT')) {
@@ -1237,7 +1237,8 @@ export async function reopenSheet(db, args) {
  */
 export function gate1ConditionSql(projectNoParam, revisionParam, hashParam) {
   for (const p of [projectNoParam, revisionParam, hashParam]) if (!/^\?\d{1,3}$/.test(String(p))) throw new Error('gate1ConditionSql: placeholders only');
-  return `EXISTS (SELECT 1 FROM selection_sheets s WHERE s.project_no = ${projectNoParam}
+  return `EXISTS (SELECT 1 FROM selection_sheets s JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
+    WHERE p.status <> 'test_archive' AND s.project_no = ${projectNoParam}
     AND s.status = 'confirmed' AND s.revision = ${revisionParam} AND s.content_hash = ${hashParam})`;
 }
 /**
@@ -1250,8 +1251,9 @@ export async function assertGate1(db, projectNo, opts = {}) {
   await prep(db);
   const closed = { ok: false, code: 'GATE1_NOT_CONFIRMED', status: 409, message: 'The selection sheet is not confirmed (Gate 1)' };
   if (typeof projectNo !== 'string' || !PROJECT_NO_RE.test(projectNo)) return closed;
-  const row = await db.prepare(`SELECT revision, content_hash, client_id FROM selection_sheets
-    WHERE project_no = ?1 AND status = 'confirmed'`).bind(projectNo).first();
+  const row = await db.prepare(`SELECT s.revision, s.content_hash, s.client_id FROM selection_sheets s
+    JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
+    WHERE s.project_no = ?1 AND s.status = 'confirmed' AND p.status <> 'test_archive'`).bind(projectNo).first();
   if (!row) return closed;
   if (opts.revision !== undefined && Number(opts.revision) !== Number(row.revision)) return closed;
   if (opts.contentHash !== undefined && opts.contentHash !== row.content_hash) return closed;
@@ -1286,7 +1288,7 @@ export async function listShortlist(db, args) {
   if (status !== null && !SHEET_STATUSES.includes(status)) throw invalid('status', 'enum', 'Unknown status');
   const scopeProject = projectNo ? ' AND project_no = ?2' : '';
   const sbind = projectNo ? [clientId, projectNo] : [clientId];
-  const projects = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE client_id = ?1${scopeProject}
+  const projects = await db.prepare(`SELECT ${PROJECT_COLS} FROM client_projects WHERE status <> 'test_archive' AND client_id = ?1${scopeProject}
     ORDER BY updated_at DESC, project_no DESC`).bind(...sbind).all();
   const projectRows = projects.results || [];
   if (projectNo && !projectRows.length) throw notFound('Project not found');
@@ -1524,7 +1526,7 @@ export async function listPickableProjects(db, args) {
     FROM client_projects p
     JOIN project_showcases sc ON sc.project_no = p.project_no AND sc.client_id = p.client_id AND sc.status = 'published'
     LEFT JOIN selection_sheets s ON s.project_no = p.project_no AND s.client_id = p.client_id
-    WHERE p.client_id = ?1 AND p.phase = 'SHOWCASE' AND (s.project_no IS NULL OR s.status = 'draft') ${filterSql}
+    WHERE p.client_id = ?1 AND p.status <> 'test_archive' AND p.phase = 'SHOWCASE' AND (s.project_no IS NULL OR s.status = 'draft') ${filterSql}
     ORDER BY p.updated_at DESC, p.project_no DESC LIMIT ?2`).bind(...binds).all();
   const rows = res.results || [];
   return {

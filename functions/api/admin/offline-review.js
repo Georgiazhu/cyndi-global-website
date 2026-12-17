@@ -10,7 +10,7 @@ export async function onRequestGet({request,env}) {
   if(!/^PRJ-\d{2}-\d{3,}$/.test(no)) return reply({error:'Choose a project.'},400);
   const db=env.DB;
   const p=await db.prepare(`SELECT a.project_no,a.title,a.phase,a.client_id,c.name,c.code,a.user_id,a.qty_estimate
-    FROM client_projects a JOIN clients c ON c.id=a.client_id WHERE a.project_no=?1`).bind(no).first();
+    FROM client_projects a JOIN clients c ON c.id=a.client_id WHERE a.project_no=?1 AND a.status<>'test_archive'`).bind(no).first();
   if(!p) return reply({error:'Project not found.'},404);
   await ensureOffline(db);
   const queries = {

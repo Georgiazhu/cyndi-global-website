@@ -63,6 +63,9 @@ const asDto = (r) => ({
   note: r.note || '', status: r.status, createdAt: r.created_at, resolvedAt: r.resolved_at || null, resolvedBy: r.resolved_by || null,
 });
 const openMarks = () => OPEN_REQUEST_PHASES.map((p) => `'${p}'`).join(', ');
+// Re-check the parent on reads and at write time. Requests outlive the active project.
+const LIVE_REQUEST = `EXISTS (SELECT 1 FROM client_projects pr WHERE pr.project_no = r.project_no
+  AND pr.client_id = r.client_id AND pr.status <> 'test_archive')`;
 /**
  * What the Catalog needs: the company's open projects and the pending requests. { projects:[{projectNo,title,phase}], requests:[{id,projectNo,productId,createdAt}] }.
  * Newest project first, at most 100. Requests of the whole company (a colleague's pending request counts: it stops a duplicate).
@@ -71,10 +74,10 @@ export async function listRequestable(db, { clientId }) {
   await ensureProductRequestSchema(db);
   const cid = Number(clientId);
   if (!Number.isInteger(cid) || cid < 1) throw invalid('clientId', 'required');
-  const projects = await db.prepare(`SELECT project_no, title, phase FROM client_projects WHERE client_id = ?1 AND phase IN (${openMarks()})
+  const projects = await db.prepare(`SELECT project_no, title, phase FROM client_projects WHERE status <> 'test_archive' AND client_id = ?1 AND phase IN (${openMarks()})
     ORDER BY updated_at DESC, project_no DESC LIMIT 100`).bind(cid).all();
-  const requests = await db.prepare(`SELECT id, project_no, product_id, created_at FROM project_product_requests
-    WHERE client_id = ?1 AND status = 'pending' ORDER BY id DESC LIMIT 500`).bind(cid).all();
+  const requests = await db.prepare(`SELECT id, project_no, product_id, created_at FROM project_product_requests r
+    WHERE ${LIVE_REQUEST} AND client_id = ?1 AND status = 'pending' ORDER BY id DESC LIMIT 500`).bind(cid).all();
   return {
     projects: (projects.results || []).map((r) => ({ projectNo: r.project_no, title: r.title || r.project_no, phase: r.phase })),
     requests: (requests.results || []).map((r) => ({ id: Number(r.id), projectNo: r.project_no, productId: r.product_id, createdAt: r.created_at })),
@@ -90,7 +93,7 @@ export async function createProductRequest(db, args) {
   const productId = args?.productId;
   if (typeof productId !== 'string' || !productId || productId.length > 80) throw invalid('productId', 'required');
   const note = cleanNote(args?.note);
-  const project = await db.prepare('SELECT project_no, phase FROM client_projects WHERE project_no = ?1 AND client_id = ?2').bind(projectNo, clientId).first();
+  const project = await db.prepare("SELECT project_no, phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2").bind(projectNo, clientId).first();
   if (!project) throw new SelectionError('NOT_FOUND', 'Project not found');
   if (!OPEN_REQUEST_PHASES.includes(project.phase)) throw new SelectionError('PROJECT_CLOSED', 'The project is closed');
   const found = await loadClientProductsById(db, clientId, [productId], 'id, name');
@@ -106,7 +109,7 @@ export async function createProductRequest(db, args) {
     // The unique index (one pending request per project and product) decides a race; the check below only picks the clear error.
     const res = await db.prepare(`INSERT INTO project_product_requests (project_no, client_id, product_id, product_name, requested_by, requester, note, status, created_at)
       SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8
-      WHERE EXISTS (SELECT 1 FROM client_projects WHERE project_no = ?1 AND client_id = ?2 AND phase IN (${openMarks()}))
+      WHERE EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase IN (${openMarks()}))
         AND NOT EXISTS (SELECT 1 FROM project_product_requests WHERE project_no = ?1 AND product_id = ?3 AND status = 'pending')`)
       .bind(projectNo, clientId, productId, String(product.name || '').slice(0, 200), Number.isInteger(customerId) ? customerId : null, requester, note, now).run();
     if (!res?.meta?.changes) throw fail('ALREADY_REQUESTED', 'This product has already been requested for this project');
@@ -123,14 +126,14 @@ export async function createProductRequest(db, args) {
 export async function adminListProjectRequests(db, { projectNo }) {
   await ensureProductRequestSchema(db);
   if (typeof projectNo !== 'string' || !PROJECT_NO_RE.test(projectNo)) throw invalid('projectNo', 'format');
-  const pending = await db.prepare(`SELECT * FROM project_product_requests WHERE project_no = ?1 AND status = 'pending' ORDER BY id ASC LIMIT 100`).bind(projectNo).all();
-  const handled = await db.prepare(`SELECT * FROM project_product_requests WHERE project_no = ?1 AND status <> 'pending' ORDER BY id DESC LIMIT 20`).bind(projectNo).all();
+  const pending = await db.prepare(`SELECT * FROM project_product_requests r WHERE ${LIVE_REQUEST} AND project_no = ?1 AND status = 'pending' ORDER BY id ASC LIMIT 100`).bind(projectNo).all();
+  const handled = await db.prepare(`SELECT * FROM project_product_requests r WHERE ${LIVE_REQUEST} AND project_no = ?1 AND status <> 'pending' ORDER BY id DESC LIMIT 20`).bind(projectNo).all();
   return { requests: (pending.results || []).map(asDto), handled: (handled.results || []).map(asDto) };
 }
 /** Pending requests across the companies: the total and per project (for the badge and the project list). */
 export async function adminRequestCounts(db) {
   await ensureProductRequestSchema(db);
-  const res = await db.prepare(`SELECT project_no, COUNT(*) AS n FROM project_product_requests WHERE status = 'pending' GROUP BY project_no ORDER BY project_no`).all();
+  const res = await db.prepare(`SELECT project_no, COUNT(*) AS n FROM project_product_requests r WHERE ${LIVE_REQUEST} AND status = 'pending' GROUP BY project_no ORDER BY project_no`).all();
   const projects = (res.results || []).map((r) => ({ projectNo: r.project_no, count: Number(r.n) }));
   return { total: projects.reduce((n, p) => n + p.count, 0), projects };
 }
@@ -153,7 +156,7 @@ export async function adminListPendingRequests(db, opts = {}) {
   if (status !== 'pending') throw invalid('status', 'value');
   const limit = intIn(opts.limit, 'limit', 1, ADMIN_REQUEST_LIMIT_MAX, 20);
   const offset = intIn(opts.offset, 'offset', 0, 100000, 0);
-  const where = ["r.status = 'pending'"];
+  const where = ["r.status = 'pending'", LIVE_REQUEST];
   const args = [];
   if (opts.clientId !== undefined && opts.clientId !== null && opts.clientId !== '') {
     const cid = Number(opts.clientId);
@@ -174,7 +177,7 @@ export async function adminListPendingRequests(db, opts = {}) {
     LEFT JOIN showcase_products sp ON sp.id = r.product_id AND sp.client_id = r.client_id
     WHERE ${cond} ORDER BY r.id DESC LIMIT ?${args.length + 1} OFFSET ?${args.length + 2}`).bind(...args, limit, offset).all();
   const cl = await db.prepare(`SELECT r.client_id AS id, c.name AS name FROM project_product_requests r LEFT JOIN clients c ON c.id = r.client_id
-    WHERE r.status = 'pending' GROUP BY r.client_id ORDER BY c.name`).all();
+    WHERE r.status = 'pending' AND ${LIVE_REQUEST} GROUP BY r.client_id ORDER BY c.name`).all();
   const requests = (rows.results || []).map((r) => ({
     id: Number(r.id), projectNo: r.project_no, projectTitle: r.project_title || r.project_no, clientId: Number(r.client_id), clientName: r.client_name || '',
     productId: r.product_id, productName: r.product_name || '', sku: r.sku || r.product_id, requester: r.requester || '', note: r.note || '',
@@ -193,7 +196,7 @@ export async function adminResolveRequest(db, { projectNo, id, action, admin, no
   if (typeof projectNo !== 'string' || !PROJECT_NO_RE.test(projectNo)) throw invalid('projectNo', 'format');
   if (!Number.isInteger(id) || id < 1) throw invalid('id', 'range');
   if (action !== 'add' && action !== 'dismiss') throw invalid('action', 'value');
-  const row = await db.prepare('SELECT * FROM project_product_requests WHERE id = ?1 AND project_no = ?2').bind(id, projectNo).first();
+  const row = await db.prepare(`SELECT * FROM project_product_requests r WHERE id = ?1 AND project_no = ?2 AND ${LIVE_REQUEST}`).bind(id, projectNo).first();
   if (!row) throw new SelectionError('NOT_FOUND', 'Request not found');
   if (row.status !== 'pending') throw fail('REQUEST_NOT_PENDING', 'This request has already been handled');
   const at = now || new Date().toISOString();
@@ -204,7 +207,7 @@ export async function adminResolveRequest(db, { projectNo, id, action, admin, no
     added = out.added;
   }
   const status = action === 'add' ? 'added' : 'dismissed';
-  const res = await db.prepare(`UPDATE project_product_requests SET status = ?1, resolved_at = ?2, resolved_by = ?3 WHERE id = ?4 AND project_no = ?5 AND status = 'pending'`)
+  const res = await db.prepare(`UPDATE project_product_requests AS r SET status = ?1, resolved_at = ?2, resolved_by = ?3 WHERE ${LIVE_REQUEST} AND id = ?4 AND project_no = ?5 AND status = 'pending'`)
     .bind(status, at, by, id, projectNo).run();
   if (!res?.meta?.changes) throw fail('REQUEST_NOT_PENDING', 'This request has already been handled');
   await logActivity(db, projectNo, 'Cyndi Global', action === 'add' ? 'product_request_added' : 'product_request_closed',
