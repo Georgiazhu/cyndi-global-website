@@ -19,6 +19,37 @@ img{display:block;width:140px;aspect-ratio:4/3;object-fit:contain}img+img{width:
 details{margin-top:12px}summary{cursor:pointer}#library{display:grid;grid-template-columns:repeat(auto-fill,minmax(142px,1fr));gap:6px}
 figure{margin:0;background:white;padding:8px}figure img{width:100%}figcaption{font-size:12px}output{font-weight:600}
 article:has(input:valid:not(:placeholder-shown)){border-color:#f08743}#status{max-width:440px}
+#grid{display:grid;grid-template-columns:1fr;gap:16px 24px;padding-bottom:28px}
+#grid[hidden],#rows[hidden]{display:none}
+#grid figure{border-radius:16px;border:1px solid #e7e9ee;display:flex;flex-direction:column;padding:12px;min-width:0}
+#grid figcaption{font-size:14px;font-weight:600;line-height:1.4;margin:14px 0 2px;overflow-wrap:anywhere}
+#grid img{padding:0}
+#grid .detail-wrapper{overflow:hidden;border-radius:12px}
+#grid img[src^="https:"]{padding:min(6%,18px) min(8%,24px)}
+#view{background:#fff;color:#191919;border:1px solid #ddd}
+@media(min-width:640px){#grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(min-width:1024px){#grid{grid-template-columns:repeat(3,minmax(0,1fr))}}
+@media(min-width:1280px){#grid{grid-template-columns:repeat(4,minmax(0,1fr))}}
+.sc-uniform .sc-compact .detail-wrapper {
+  width: min(100%, 306.667px);
+  aspect-ratio: 4 / 3;
+  align-self: center;
+  min-height: 0;
+  flex: none;
+  background: white;
+}
+.sc-uniform .detail-wrapper > div,
+.sc-uniform .detail-wrapper button.cursor-zoom-in,
+.sc-uniform .sc-compact .detail-wrapper img,
+.sc-uniform .sc-compact .sc-noimg {
+  width: 100%;
+  height: 100%;
+  max-height: none;
+  object-fit: contain;
+  object-position: center;
+}
+.sc-uniform .detail-wrapper img { display: block; }
+
 </style>
 </head>
 <body>
@@ -27,8 +58,9 @@ article:has(input:valid:not(:placeholder-shown)){border-color:#f08743}#status{ma
 <p>Choose a cover file, then enter the image numbers in display order. Leave a row blank to keep it unchanged. Existing photos follow the new images.</p>
 <input type="file" id="file" accept=".json">
 <details><summary>Image index</summary><div id="library"></div></details>
-<div class="bar"><output id="status" aria-live="polite"></output><button id="apply" disabled>Save selected covers</button></div>
+<div class="bar"><output id="status" aria-live="polite"></output><button id="view">Preview grid</button><button id="apply" disabled>Save selected covers</button></div>
 <div id="rows"></div>
+<div id="grid" class="sc-uniform" hidden></div>
 </main>
 <script src="/admin/admin-auth.js"></script>
 <script>
@@ -66,7 +98,26 @@ function count() {
   el('apply').disabled = busy || invalid || !selected.length
   return selected
 }
+function preview(open) {
+  el('rows').hidden = open
+  el('grid').hidden = !open
+  el('view').textContent = open ? 'Back to list' : 'Preview grid'
+  el('grid').replaceChildren()
+  if (!open) return
+  for (const p of products) {
+    const fig = tag('figure'), stage = tag('div'), inside = tag('div')
+    fig.className = 'sc-compact'
+    stage.className = 'detail-wrapper'
+    const src = p.picks?.length ? 'data:image/webp;base64,' + p.picks[0].webp : p.image || p.gallery[0]
+    if (src) inside.append(photo(src,p.name))
+    stage.append(inside)
+    fig.append(stage,tag('figcaption',p.name),tag('small',p.sku || p.id))
+    el('grid').append(fig)
+  }
+}
+el('view').onclick = () => preview(el('grid').hidden)
 function render() {
+  preview(false)
   el('rows').replaceChildren()
   for (const p of products) {
     const row = tag('article'), text = tag('div'), strip = tag('div'), label = tag('label','New images')
@@ -132,7 +183,9 @@ el('apply').onclick = async () => {
   try {
     for (const p of list) {
       el('status').textContent = 'Saving ' + p.name
-      const result = await query({id:p.id, version:p.updated_at, covers:p.picks.map(a=>a.webp)})
+      const frameOf = p.picks[0].frameOf
+      if (frameOf && (frameOf !== p.image || p.picks.length !== 1)) throw new Error('The original photo does not match.')
+      const result = await query({id:p.id, version:p.updated_at, covers:p.picks.map(a=>a.webp), frameOf})
       p.image = result.image
       p.gallery = result.gallery
       p.updated_at = result.version

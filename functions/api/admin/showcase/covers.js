@@ -78,7 +78,11 @@ export async function onRequestPost({ request, env }) {
     const unique = [...new Set(covers)];
     const keys = unique.map(() => 'cv-' + crypto.randomUUID());
     const urls = keys.map(k => '/api/showcase/media?id=' + k);
-    const next = [...new Set([...urls, current.image, ...gallery].filter(Boolean))];
+    // A reframed thumbnail represents the first high-resolution photo, so
+    // zoom opens that original and the carousel doesn't show it twice.
+    const reframed = body.frameOf != null;
+    if (reframed && (!current.image || body.frameOf !== current.image || covers.length !== 1)) return conflict();
+    const next = [...new Set([...(reframed ? [] : urls), current.image, ...gallery].filter(Boolean))];
     // One D1 transaction per product. Media inserts only run if the guarded
     // update won, so concurrent edits cannot overwrite a gallery or leak files.
     const update = db.prepare(
