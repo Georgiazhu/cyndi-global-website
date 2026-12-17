@@ -356,3 +356,45 @@ body .mainnav .um-list{position:fixed;left:var(--rail);right:auto;bottom:12px;wi
 }
 @media(min-width:960px){body .mainnav .um-btn .user-meta{display:block}}
 body .wrap .sl-footer{background:#fff}
+
+/* Public links: communicate availability in the status and note, not QR contrast. */
+#puRoot .pu-qr .pu-qr-svg {
+  opacity: 1;
+  filter: none;
+  background: #fff;
+  width: 120px;
+  height: 120px;
+}
+#puRoot .pu-qr .pu-qr-dl {
+  gap: 6px;
+  margin-top: 6px;
+  align-items: stretch;
+}
+#puRoot .pu-qr .pu-qr-btn {
+  background: #fff !important;
+  color: #232639;
+  border: 1px solid #bfc5d3 !important;
+  border-radius: 8px;
+  padding: 6px 12px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 18px;
+  text-decoration: none;
+  min-height: 32px;
+}
+#puRoot .pu-qr .pu-qr-btn:hover {
+  background: #f0eeff !important;
+  border-color: #7164cf !important;
+  color: #40349d;
+  filter: none;
+}
+#puRoot .pu-qr .pu-qr-btn:focus-visible {
+  outline: 2px solid #5145be;
+  outline-offset: 2px;
+}
+@media (max-width: 450px) {
+  #puRoot .pu-qr .pu-qr-svg { width: 100px; height: 100px; }
+  #puRoot .pu-qr { flex-wrap: wrap; }
+  #puRoot .pu-qr-side { flex: 1 1 128px; }
+}
