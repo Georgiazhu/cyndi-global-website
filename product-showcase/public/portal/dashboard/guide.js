@@ -64,14 +64,13 @@
     dialog.setAttribute('aria-labelledby','cg-title');
     dialog.innerHTML = `
       <div class="cg-row"><strong id="cg-title">Video Guide</strong>
-      <button type="button" aria-label="Close video" title="Close" autofocus class="cg-close">×</button></div>
-      <video playsinline controls preload="none" aria-label="Portal tutorial with English captions"></video>
-      <div role="status" hidden>Video unavailable. Please close and try again.</div>
-      <div class="cg-row">
         <select aria-label="Jump to chapter"></select>
         <button type="button" aria-label="Back 10 seconds" title="Back 10 seconds" data-skip="-10">−10s</button>
         <button type="button" aria-label="Forward 10 seconds" title="Forward 10 seconds" data-skip="10">+10s</button>
-      </div>`;
+        <button type="button" aria-label="Close video" title="Close" autofocus class="cg-close">×</button></div>
+      <video playsinline controls preload="none" aria-label="Portal tutorial with English captions"></video>
+      <div role="status" hidden>Video unavailable. Please close and try again.</div>
+`;
     document.body.append(dialog);
     video = dialog.querySelector('video');
     const menu = dialog.querySelector('select');
@@ -105,6 +104,7 @@
     dialog.showModal();
     if (!video.src || video.error) {
       dialog.querySelector('[role=status]').hidden = true;
+      video.defaultPlaybackRate = 1.09;
       video.src = '/portal/dashboard/portal-guide-v3.mp4';
     }
     video.play().catch(() => {}); // Native play remains available if autoplay is blocked.
