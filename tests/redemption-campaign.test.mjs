@@ -11,6 +11,8 @@ import * as portalsRoute from '../functions/api/portal/portals.js';
 import * as dashboardRoute from '../functions/api/portal/dashboard.js';
 import * as adminDashboardRoute from '../functions/api/admin/dashboard.js';
 import * as publicRoute from '../functions/api/public/redeem.js';
+import * as inventoryRoute from '../functions/api/client/inventory.js';
+import * as shippingRoute from '../functions/api/portal/shipping-orders.js';
 import {
   MAX_PEOPLE_PER_CAMPAIGN, closeCampaign, createPortal, getInviteTokens, getPortal, getPublicRedemption, importInvites, listInvites,
   listInvitesPage, peopleSummary, replaceInviteEmail, revokeInvite, setPortalItems, updatePortal, exportInvitesCsv,
@@ -690,4 +692,96 @@ test('the campaign page payload: stock check with counts only, canApprove, peopl
   assert.equal(r.json.invites.find((p) => p.order).word, 'Action needed');
   assert.equal(r.json.pending.length, 1);
   assert.equal((await w.call(null, 'viewer', { method: 'GET' })).status, 403);
+});
+
+// ---------------- expiry before stock reads and approvals (I11, R13, R08, R07) ----------------
+const PAST = '2020-01-01T00:00:00.000Z';
+const expireOrder = (w, token) => w.sqlite.prepare('UPDATE orders SET pending_expires_at = ? WHERE order_no = ?').run(PAST, order(w, token).order_no);
+const inventoryOf = async (w, who = 'admin') => (await (await inventoryRoute.onRequestGet({ request: req('/api/client/inventory', { cookie: w.cookies[who] }), env: w.env, waitUntil: () => {} })).json()).stock;
+test('I11: the client inventory releases an overdue reservation first (5 available, 0 reserved)', async () => {
+  const w = await campaignWorld({ people: people(1), approval: true });
+  await w.submit(w.tokens[0].token);
+  expireOrder(w, w.tokens[0].token);
+  const row = (await inventoryOf(w)).find((r) => r.sku === 'HD-01-BLK-S');
+  assert.deepEqual([row.inStock, row.reserved], [50, 0]);
+  assert.equal(order(w, w.tokens[0].token).approval_status, 'REJECTED');
+});
+test('I11: a direct shipping order of the full stock succeeds without opening the campaign page', async () => {
+  const w = await campaignWorld({ people: people(1), approval: true });
+  await w.submit(w.tokens[0].token);
+  expireOrder(w, w.tokens[0].token);
+  const body = { action: 'create', requestKey: 'key-i11-000001-abcdefghij', destination: { name: 'Rita Recipient', phone: '+1 555 0100', countryCode: 'US', state: 'CA', city: 'Springfield', postalCode: '90001', address1: '12 Example Street', address2: '' },
+    lines: [{ productId: 'pa1', colorId: 'blk', size: 'S', quantity: 50 }] };
+  const res = await shippingRoute.onRequestPost({ request: req('/api/portal/shipping-orders', { method: 'POST', cookie: w.cookies.admin, body }), env: w.env, waitUntil: (p) => w.waits.push(p) });
+  await w.settle();
+  assert.equal(res.status, 200, JSON.stringify(await res.clone().json()));
+  assert.deepEqual(w.stock('HD-01-BLK-S'), { available: 0, reserved: 50 });
+});
+test('I11: an expiry run for one company never touches another company\'s requests', async () => {
+  const w = await campaignWorld({ people: people(1), approval: true });
+  await w.submit(w.tokens[0].token);
+  expireOrder(w, w.tokens[0].token);
+  await inventoryOf(w, 'adminB');
+  assert.equal(order(w, w.tokens[0].token).approval_status, 'PENDING', 'company B reading its stock leaves company A alone');
+  assert.equal(w.stock('HD-01-BLK-S').reserved, 1);
+  await inventoryOf(w, 'admin');
+  assert.equal(order(w, w.tokens[0].token).approval_status, 'REJECTED');
+});
+test('R13: the first detail read already shows pending 0, used 0, ordered 0, expired 1', async () => {
+  const w = await campaignWorld({ people: people(1), approval: true });
+  await w.submit(w.tokens[0].token);
+  expireOrder(w, w.tokens[0].token);
+  const { status, json } = await w.call(null, 'admin', { method: 'GET', qs: `?portalId=${w.portalId}` });
+  assert.equal(status, 200);
+  assert.equal(json.pending.length, 0);
+  assert.equal(json.portal.pendingCount, 0);
+  assert.equal(json.portal.liveOrderCount, 0);
+  assert.equal(json.portal.unitsUsed, 0);
+  assert.equal(json.counters.actionNeeded, 0);
+  assert.equal(json.counters.ordersUsed, 0);
+  assert.equal(json.counters.unitsUsed, 0);
+  assert.equal(json.counters.expired, 1);
+});
+test('R08: approving an overdue request is refused with 409 EXPIRED and the request is expired (single and bulk)', async () => {
+  const w = await campaignWorld({ people: people(2), approval: true });
+  await w.submit(w.tokens[0].token);
+  await w.submit(w.tokens[1].token);
+  expireOrder(w, w.tokens[0].token);
+  expireOrder(w, w.tokens[1].token);
+  const [a, b] = [order(w, w.tokens[0].token).order_no, order(w, w.tokens[1].token).order_no];
+  await assert.rejects(() => reviewRedemptionOrder(w.db, a, 'APPROVE', 'admin-a', '', { role: 'client', customerId: '6', clientId: 7 }),
+    (e) => e.status === 409 && e.code === 'EXPIRED' && /refresh/i.test(e.message));
+  assert.equal(order(w, w.tokens[0].token).approval_status, 'REJECTED');
+  const bulk = await w.call({ action: 'reviewBulk', orderNos: [b], decision: 'APPROVE' });
+  assert.equal(bulk.status, 200);
+  assert.equal(bulk.json.approved, 0);
+  assert.deepEqual(bulk.json.failed, [{ orderNo: b, code: 'EXPIRED' }]);
+  assert.equal(order(w, w.tokens[1].token).approval_status, 'REJECTED');
+  assert.equal(w.stock('HD-01-BLK-S').reserved, 0);
+});
+test('R08: a request that is not overdue is still approved, and another company cannot expire or approve it', async () => {
+  const w = await campaignWorld({ people: people(2), approval: true });
+  await w.submit(w.tokens[0].token);
+  await w.submit(w.tokens[1].token);
+  expireOrder(w, w.tokens[1].token);
+  const [a, b] = [order(w, w.tokens[0].token).order_no, order(w, w.tokens[1].token).order_no];
+  await reviewRedemptionOrder(w.db, a, 'APPROVE', 'admin-a', '', { role: 'client', customerId: '6', clientId: 7 });
+  assert.equal(order(w, w.tokens[0].token).approval_status, 'APPROVED');
+  await assert.rejects(() => reviewRedemptionOrder(w.db, b, 'APPROVE', 'admin-b', '', { role: 'client', customerId: '10', clientId: 8 }), (e) => e.status === 404);
+  assert.equal(order(w, w.tokens[1].token).approval_status, 'PENDING', 'a refused foreign approval does not expire the request');
+});
+test('R07: a campaign whose every product is out of stock cannot be activated (409 naming the products)', async () => {
+  const w = await campaignWorld({ people: people(1) });
+  await updatePortal(w.db, ADMIN, w.portalId, { status: 'PAUSED' }, 'admin-a', {});
+  w.sqlite.prepare("UPDATE inventory SET available = 0 WHERE product_id IN ('pa1','pa2')").run();
+  await assert.rejects(() => updatePortal(w.db, ADMIN, w.portalId, { status: 'ACTIVE' }, 'admin-a', {}),
+    (e) => e.status === 409 && e.code === 'OUT_OF_STOCK' && /Hoodie/.test(e.message));
+  assert.equal((await getPortal(w.db, ADMIN, w.portalId)).status, 'PAUSED');
+  w.sqlite.prepare("UPDATE inventory SET available = 3 WHERE sku = 'HD-01-BLK-S'").run();
+  await updatePortal(w.db, ADMIN, w.portalId, { status: 'ACTIVE' }, 'admin-a', {});
+  assert.equal((await getPortal(w.db, ADMIN, w.portalId)).status, 'ACTIVE');
+});
+test('R07: the stock check note does not claim that out-of-stock sizes are flagged to recipients', () => {
+  const src = readFileSync(new URL('../product-showcase/public/portal/dashboard/personal-links-tab.js', import.meta.url), 'utf8');
+  assert.ok(!/show as Out of stock/.test(src));
 });

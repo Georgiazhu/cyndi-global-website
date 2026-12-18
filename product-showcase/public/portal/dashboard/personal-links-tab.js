@@ -243,7 +243,7 @@
       h('thead', null, h('tr', null, ['Product', 'Variants with stock', 'Units in stock'].map(function (t) { return h('th', { scope: 'col', text: t }); }))),
       h('tbody', null, list.map(function (s) {
         var warn = s.inStock < s.variants;
-        return h('tr', null, [h('td', { text: s.name }), h('td', { class: warn ? 'pl-warn' : '', text: s.inStock + ' of ' + s.variants + (warn ? ' (the others show as Out of stock)' : '') }), h('td', { class: 'pl-num', text: fmt(s.units) })]);
+        return h('tr', null, [h('td', { text: s.name }), h('td', { class: warn ? 'pl-warn' : '', text: s.inStock + ' of ' + s.variants + (warn ? ' (the others cannot be ordered until they are back in stock)' : '') }), h('td', { class: 'pl-num', text: fmt(s.units) })]);
       })),
     ]))]);
   }

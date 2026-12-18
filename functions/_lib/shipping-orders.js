@@ -18,7 +18,7 @@ import { INV_ORDER_NO_BURST_ATTEMPTS, invClassifyError, invOrderNoPause, invLoad
 import { CHANNELS } from './order-channels.js';
 import { IDEM_KEY_RE, throttleHit } from './public-guard.js';
 import { notifyShippingCreated, runAfterResponse } from './redemption-mail.js';
-import { shippingCountries } from './redemption.js';
+import { expireDueReservations, shippingCountries } from './redemption.js';
 import { ensureShippingOrderSchema } from './shipping-order-schema.js';
 
 export const SHIPPING_LIMITS = Object.freeze({
@@ -199,8 +199,10 @@ const shortageList = (rows) => rows.filter((r) => r.status !== 'ok').map((r) => 
 }));
 const unitsOf = (rows) => rows.reduce((n, r) => n + r.quantity, 0);
 
-async function prepareOrder(db, ctx, body) {
+async function prepareOrder(db, ctx, body, env, params = {}) {
   await ensureShippingOrderSchema(db);
+  // Overdue pending reservations of this company are released before the stock is checked.
+  await expireDueReservations(db, env, { clientId: Number(ctx.clientId) }, params);
   const destination = validateDestination(body?.destination);
   const lines = parseShippingLines(body?.lines);
   const rows = await resolveShippingLines(db, ctx.clientId, lines);
@@ -290,7 +292,7 @@ export async function createShippingOrder(db, env, ctx, body, params = {}) {
   if (!key) throw fail(400, 'INVALID', 'Missing or invalid request key.');
   const replay = await findReplay(db, ctx.clientId, key);
   if (replay) return replayAnswer(db, ctx, replay, body);
-  const { destination: d, rows } = await prepareOrder(db, ctx, body);
+  const { destination: d, rows } = await prepareOrder(db, ctx, body, env, params);
   const bad = rows.filter((r) => r.status !== 'ok');
   if (bad.length) {
     throw fail(409, bad.some((r) => r.status === 'unavailable') ? 'UNAVAILABLE' : 'INSUFFICIENT_STOCK',
@@ -414,7 +416,8 @@ export async function cancelShippingOrder(db, ctx, orderNoRaw) {
 // ---------------- Portal reads ----------------
 
 /** The company's own variants with stock, grouped by product. Includes variants a stock receipt created (hidden from the Catalog). */
-export async function listShippingStock(db, clientId) {
+export async function listShippingStock(db, clientId, env, params = {}) {
+  await expireDueReservations(db, env, { clientId: Number(clientId) }, params);
   await ensureShippingOrderSchema(db);
   let res;
   try {

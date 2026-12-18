@@ -45,7 +45,7 @@ import { mailConfigured } from '../../_lib/mailer.js';
 import { mailBaseUrl, previewInviteEmail, sendPortalInvites, sendPreviewMail } from '../../_lib/redemption-mail.js';
 import { sameOriginOk, turnstileConfigured } from '../../_lib/public-guard.js';
 import {
-  createPortal, listPortals, getPortal, updatePortal, setPortalItems,
+  expireDueReservations, createPortal, listPortals, getPortal, updatePortal, setPortalItems,
   importInvites, listInvitesPage, getInviteTokens, markInvitesSent, revokeInvite, replaceInviteEmail, closeCampaign,
   exportInvitesCsv, exportOrderedItemsCsv, exportShippedItemsCsv, shippedItemLines, orderedItemsSummary, peopleSummary, campaignStockCheck, exportRequestsCsv, campaignCounters, listRequestsPage, reviewOrdersBulk,
   listPendingApprovals, reviewRedemptionOrder, shippingCountries, rotateOpenToken, issuePreviewLink, ensureRedemptionSchema, parseInviteEmailFields,
@@ -96,6 +96,8 @@ export async function onRequestGet(reqCtx) {
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil, clientId: ctx0.clientId };
     // once here, not once per branch below (the branches ran the same schema work side by side)
     await ensureRedemptionSchema(env.DB);
+    // Release overdue requests of this company once, before the list, counters and stock are read side by side.
+    await expireDueReservations(env.DB, env, { clientId: Number(ctx0.clientId) }, ctx);
     if (portalId && url.searchParams.get('export') === 'items') {
       let csv;
       try { csv = await exportOrderedItemsCsv(env.DB, s.customer, portalId); } catch (e) {

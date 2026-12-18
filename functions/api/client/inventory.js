@@ -5,9 +5,10 @@
 import { json } from '../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../_lib/client-auth.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
+import { mailBaseUrl } from '../../_lib/redemption-mail.js';
 import { clientInventory } from '../../_lib/stock-receipts.js';
 export async function onRequestGet(reqCtx) {
-  return withDbTiming(reqCtx, async ({ request, env }) => {
+  return withDbTiming(reqCtx, async ({ request, env, waitUntil }) => {
     let ctx;
     try {
       ctx = await requireClientCapability(request, env, 'inventory.view');
@@ -15,7 +16,7 @@ export async function onRequestGet(reqCtx) {
       return authErrorResponse(e);
     }
     try {
-      return json(await clientInventory(env.DB, ctx.clientId, new URL(request.url).searchParams.get('order') || ''), 200, CLIENT_NO_STORE);
+      return json(await clientInventory(env.DB, ctx.clientId, new URL(request.url).searchParams.get('order') || '', { env, waitUntil, baseUrl: mailBaseUrl(env, request.url) }), 200, CLIENT_NO_STORE);
     } catch (e) {
       console.error('client inventory:', String(e?.message || e).slice(0, 160));
       return json({ error: 'Could not load your inventory', code: 'SERVER_ERROR' }, 500, CLIENT_NO_STORE);

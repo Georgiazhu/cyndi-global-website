@@ -168,9 +168,14 @@ test('expiry runs on the public page, the client lists and the queue; stock is r
   expire(late.orderNo);
   await listPortals(w.db, w.customer);
   assert.equal(w.row(late.orderNo).approval_status, 'PENDING');
-  await reviewRedemptionOrder(w.db, late.orderNo, 'APPROVE', 'x', '', CLIENT);
+  // Approving an overdue request is refused and releases it (R08); an approved order never expires.
+  await assert.rejects(() => reviewRedemptionOrder(w.db, late.orderNo, 'APPROVE', 'x', '', CLIENT), (e) => e.status === 409 && e.code === 'EXPIRED');
+  assert.equal(w.row(late.orderNo).approval_status, 'REJECTED');
+  const fresh = await w.submit(100);
+  await reviewRedemptionOrder(w.db, fresh.orderNo, 'APPROVE', 'x', '', CLIENT);
+  expire(fresh.orderNo);
   await listPortals(w.db, w.customer, ctx);
-  assert.equal(w.row(late.orderNo).approval_status, 'APPROVED');
+  assert.equal(w.row(fresh.orderNo).approval_status, 'APPROVED');
 });
 test('deadline: after the end date the page says so and a submit is refused (410), a request already made stays', async () => {
   const w = await world();

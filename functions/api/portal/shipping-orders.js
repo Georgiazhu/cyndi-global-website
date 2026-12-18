@@ -31,7 +31,7 @@ function errorReply(e, action) {
 }
 
 export async function onRequestGet(reqCtx) {
-  return withDbTiming(reqCtx, async ({ request, env }) => {
+  return withDbTiming(reqCtx, async ({ request, env, waitUntil }) => {
     let ctx;
     try {
       ctx = await requireClientCapability(request, env, 'redemption.manage');
@@ -45,7 +45,7 @@ export async function onRequestGet(reqCtx) {
         const order = await getShippingOrder(env.DB, ctx.clientId, orderNo);
         return order ? json({ order }, 200, CLIENT_NO_STORE) : json({ error: 'Shipping order not found', code: 'NOT_FOUND' }, 404, CLIENT_NO_STORE);
       }
-      const [stock, orders] = await Promise.all([listShippingStock(env.DB, ctx.clientId), listShippingOrders(env.DB, ctx.clientId)]);
+      const [stock, orders] = await Promise.all([listShippingStock(env.DB, ctx.clientId, env, { waitUntil, baseUrl: mailBaseUrl(env, request.url) }), listShippingOrders(env.DB, ctx.clientId)]);
       return json({
         stock, orders, countries: shippingCountries(),
         limits: { maxLines: SHIPPING_LIMITS.maxLines, maxUnits: SHIPPING_LIMITS.maxUnits },

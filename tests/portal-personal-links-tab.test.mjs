@@ -135,7 +135,7 @@ test('a campaign page: counters, stock check, recipients with the status words, 
   assert.match(detail.url, /offset=0&limit=50/);
   assert.deepEqual(b.root.querySelectorAll('[data-counter]').map((c) => text(c)), ['5Recipients', '1Not sent', '1Waiting for recipient', '1Action needed', '0Pending Cyndi', '2Shipped', '0Delivered', '0Closed']);
   assert.match(text(b.root), /Deadline: until the end of 2099-01-31 \(UTC\).*Most 3 items per person.*You approve each order/);
-  assert.match(text(find(b.root, '.pl-stock')), /Hoodie2 of 3 \(the others show as Out of stock\)480/);
+  assert.match(text(find(b.root, '.pl-stock')), /Hoodie2 of 3 \(the others cannot be ordered until they are back in stock\)480/);
   for (const [id, re] of [['IN-1', /Action needed/], ['IN-2', /Shipped/], ['IN-4', /Sent 1 Dec.*—/], ['IN-5', /Not sent.*—/]]) assert.match(text(rowOf(b, id)), re, id);
   assert.ok(text(rowOf(b, 'IN-1')).includes(EVIL));
   assert.match(text(rowOf(b, 'IN-2')), /RDM-00022 · 1 item TestCarrier TRK1/);

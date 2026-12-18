@@ -500,10 +500,31 @@ export async function createPortal(db, customer, data, actor) {
 async function lazyExpiry(db, ctx, scope) {
   if (!ctx?.env) return;
   try {
-    await expirePending(db, ctx.env, { limit: 25, baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl, waitUntil: ctx.waitUntil, ...scope });
+    await expireDueReservations(db, ctx.env, scope, ctx);
   } catch (e) { console.error('screen expiry:', String(e?.message || e).slice(0, 120)); }
 }
 
+/**
+ * Release every overdue pending reservation of one scope ({ clientId } | { customerId } | { portalId }) before stock is read or allocated.
+ * Loops expirePending (25 per pass) until a pass finds nothing, with a cap; one indexed SELECT when nothing is due.
+ */
+export const EXPIRE_PASS_LIMIT = 25;
+export const EXPIRE_PASS_CAP = 8;
+export async function expireDueReservations(db, env, scope = {}, ctx = {}) {
+  let total = 0;
+  for (let pass = 0; pass < EXPIRE_PASS_CAP; pass++) {
+    let res;
+    try {
+      res = await expirePending(db, env || {}, { ...scope, limit: EXPIRE_PASS_LIMIT, baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl, waitUntil: ctx.waitUntil });
+    } catch (e) {
+      console.error('expire due reservations:', String(e?.message || e).slice(0, 120));
+      break;
+    }
+    total += res.expired;
+    if (res.expired < EXPIRE_PASS_LIMIT) break;
+  }
+  return { expired: total };
+}
 export async function listPortals(db, customer, ctx = {}) {
   await ensureRedemptionSchema(db);
   const scoped = customer?.clientId != null;
@@ -575,6 +596,14 @@ export async function campaignStockCheck(db, customer, portalId) {
   });
 }
 
+/** Names of the chosen products when NO variant of the whole campaign has stock left (empty list when anything can still be ordered). */
+async function outOfStockProducts(db, portalId) {
+  const items = await portalItems(db, portalId);
+  if (!items.length) return [];
+  const rows = await invLoadForProducts(db, items.map((r) => String(r.id)));
+  if (rows.some((r) => int(r.available, 0) > 0)) return [];
+  return items.map((p) => String(p.name || p.id));
+}
 // DRAFT -> ACTIVE and PAUSED -> ACTIVE need stock rows; first activation of an open portal also needs Turnstile keys.
 async function changePortalStatus(db, customer, current, to, actor, env) {
   const from = normStatus(current.status);
@@ -596,6 +625,11 @@ async function changePortalStatus(db, customer, current, to, actor, env) {
     } else if (stock.missing.length) {
       throw err('Some products have no stock record yet. Ask Cyndi to add stock rows for them first.', 409,
         { code: 'MISSING_STOCK_ROWS', details: stock.missing.slice(0, 20) });
+    }
+    const dry = await outOfStockProducts(db, current.id);
+    if (dry.length) {
+      throw err(`Every chosen variant is out of stock (${dry.slice(0, 5).join(', ')}${dry.length > 5 ? ', ...' : ''}). Ask Cyndi to add stock before this goes live.`, 409,
+        { code: 'OUT_OF_STOCK', details: dry.slice(0, 20) });
     }
     if (from === 'DRAFT' && current.type === 'OPEN_PORTAL') {
       if (!turnstileConfigured(env)) {
@@ -1748,7 +1782,7 @@ async function approvalRows(db, build, binds) {
 export async function listPendingApprovals(db, customerId, ctx = {}) {
   await ensureRedemptionSchema(db);
   // Lazy expiry (Pages Functions have no scheduler): opening the queue releases overdue approvals first.
-  await expirePending(db, ctx.env || {}, { customerId, limit: 25, ...ctx });
+  await expireDueReservations(db, ctx.env, ctx.clientId != null ? { clientId: Number(ctx.clientId) } : { customerId }, ctx);
   // Client tier: ctx.clientId scopes the queue to the company (every member sees the whole queue).
   const byClient = ctx.clientId != null;
   const where = byClient ? 'AND p.client_id = ?1' : (customerId ? 'AND p.customer_id = ?1' : '');
@@ -1848,6 +1882,11 @@ export async function reviewRedemptionOrder(db, orderNo, decision, actor, note =
   const actorId = role === 'admin' ? text(options?.adminUser || actor, 120) : String(options?.customerId ?? actor);
   const ctx = { baseUrl: options.baseUrl, fetchImpl: options.fetchImpl };
   const ts = now();
+  if (decision === 'APPROVE' && order.pending_expires_at && Date.parse(order.pending_expires_at) < Date.parse(ts)) {
+    // An overdue request is released first (system actor, stock back); the approver is told to refresh. Ownership was checked above.
+    await expirePending(db, options.env || {}, { portalId: order.portal_id, orderNo: order.order_no, limit: 1, baseUrl: options.baseUrl, fetchImpl: options.fetchImpl, waitUntil: options.waitUntil });
+    throw err('This request has expired and was released. Refresh the list.', 409, { code: 'EXPIRED' });
+  }
   if (decision === 'APPROVE') {
     // Stock was already reserved on submit: approval must NOT deduct again.
     const clientId = await auditClientIdForCustomer(db, order.portal_customer);
@@ -1883,6 +1922,7 @@ export async function expirePending(db, env, options = {}) {
   const binds = [now()];
   let scope = '';
   if (options.portalId) { binds.push(options.portalId); scope += ` AND o.portal_id = ?${binds.length}`; }
+  if (options.orderNo) { binds.push(String(options.orderNo)); scope += ` AND o.order_no = ?${binds.length}`; }
   if (options.clientId != null) { binds.push(Number(options.clientId)); scope += ` AND p.client_id = ?${binds.length}`; }
   else if (options.customerId) { binds.push(String(options.customerId)); scope += ` AND p.customer_id = ?${binds.length}`; }
   binds.push(limit);
@@ -2024,7 +2064,7 @@ export async function reviewOrdersBulk(db, orderNos, decision, reason, actor, op
       await reviewRedemptionOrder(db, orderNo, dec, actor, note, options);
       results.push({ orderNo, ok: true });
     } catch (e) {
-      let code = e?.status === 404 ? 'NOT_FOUND' : e?.status === 403 ? 'FORBIDDEN' : e?.status === 409 ? 'ALREADY_REVIEWED' : 'ERROR';
+      let code = e?.status === 404 ? 'NOT_FOUND' : e?.status === 403 ? 'FORBIDDEN' : e?.status === 409 ? (e.code === 'EXPIRED' ? 'EXPIRED' : 'ALREADY_REVIEWED') : 'ERROR';
       // A row someone else already decided is not "missing" for the client that owns it (another client still sees "not found").
       if (code === 'NOT_FOUND' && await ownsReviewedOrder(db, orderNo, options)) code = 'ALREADY_REVIEWED';
       if (code === 'ERROR') console.error('bulk review:', String(e?.message || e).slice(0, 120));

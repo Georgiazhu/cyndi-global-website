@@ -18,6 +18,7 @@ import { invClassifyError, invSkuCode, invSkuProductPart } from './inventory.js'
 import { lowerStatus } from './order-progress.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { parseLines } from './project-orders.js';
+import { expireDueReservations } from './redemption.js';
 import { TRACKING_FROM_KEY, ensureStockReceiptSchema } from './stock-receipt-schema.js';
 
 export const RECEIVABLE_STATUSES = Object.freeze(['shipped', 'in_transit', 'delivered']);
@@ -555,7 +556,9 @@ function colourName(colorsJson, colorId) {
  * GET /api/client/inventory for one client (the id comes from the session). Selected through showcase_products.client_id only, so another
  * client's stock or orders can never appear. No damaged, incoming, threshold, discrepancy, reason, receiver or money.
  */
-export async function clientInventory(db, clientId, orderNoRaw = '') {
+export async function clientInventory(db, clientId, orderNoRaw = '', ctx = {}) {
+  // Overdue pending reservations are released first, so the numbers shown are the ones a shipping order can use.
+  await expireDueReservations(db, ctx.env, { clientId: Number(clientId) }, ctx);
   // Optional order filter: only the variants that are lines of this order, and only when the order belongs to this client (anything else is an empty list).
   const wanted = String(orderNoRaw || '').trim().toUpperCase();
   let orderKeys = null;
