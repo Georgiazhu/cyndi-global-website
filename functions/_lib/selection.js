@@ -115,6 +115,7 @@ import { auditStatement } from './audit.js';
 import { logActivity } from './project-activity.js';
 import { loadClientProductsById } from './client-scope.js';
 import { ensureSelectionSchema } from './selection-schema.js';
+import { stagedStatements } from './review-staging.js';
 import { gate2ConditionSql, mockupSyncAuditStatement, mockupSyncStatements, mockupsConsistentSql, planMockupSync } from './mockup-sql.js';
 import { humanizeField, tooLongMessage } from './text-limits.js';
 
@@ -1141,6 +1142,7 @@ export async function confirmSheet(db, args) {
       after: { status: 'confirmed', revision, hash, count: lines.length }, ipHash,
     }, "EXISTS (SELECT 1 FROM selection_sheets WHERE project_no = ?12 AND status = 'confirmed' AND content_hash = ?13 AND revision = ?14)", [projectNo, hash, revision]),
     ...mockupSyncStatements(db, { projectNo, clientId, revision, hash, now }),
+    ...(revision === 2 ? await stagedStatements(db, { projectNo, clientId, lines, now }) : []),
     // Gate 2 is recomputed here (D34): when no product is new and every kept mockup was approved, the project goes straight on.
     phaseStmt(db, {
       projectNo, clientId, from: 'SELECTION_CONFIRMED', to: 'MOCKUP_APPROVED', now,

@@ -1,4 +1,4 @@
-// Records a prior offline approval only. No session delegation or purchase.
+// Publish draft product previews only. No approval or purchase.
 import { json } from '../../_lib/auth.js';
 import { requireCyndiAdmin, authErrorResponse, CLIENT_NO_STORE } from '../../_lib/client-auth.js';
 import { sameOriginOk } from '../../_lib/public-guard.js';
@@ -19,9 +19,9 @@ export async function onRequestPost({request,env}) {
   try {
     form=await request.formData();
     const raw=form.get('manifest');
-    if(form.get('attested')!=='yes'||typeof raw!=='string'||raw.length>65536)throw new Error();
+    if(form.get('intent')!=='stage-review'||typeof raw!=='string'||raw.length>65536)throw new Error();
     manifest=JSON.parse(raw);
-  } catch {return reply({error:'Include the selection file and confirm the prior approval.'},400);}
+  } catch {return reply({error:'Include the selection file and review intent.'},400);}
   try {return reply(await recordApproval(env,manifest,form,staff.username));}
   catch(e){
     if(e?.invalidApproval)return reply({error:e.message},409);

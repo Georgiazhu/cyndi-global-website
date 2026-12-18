@@ -1,3 +1,4 @@
+import { reviewImage } from '../../_lib/review-staging.js';
 // Verify the same project and inventory readers used by the portal. No borrowed client session.
 import { requireCyndiAdmin, authErrorResponse, CLIENT_NO_STORE } from '../../_lib/client-auth.js';
 import { json } from '../../_lib/auth.js';
@@ -25,6 +26,25 @@ export async function onRequestGet({request,env}){
   if(detail){
     summary.push(detail.project.title+' · '+detail.project.steps.map(x=>x.label+' '+x.state).join(', '));
     const r=detail.offlineRecord;
+    if(!r && detail.project.phase==='SHOWCASE' && detail.reviewPreviews?.length){
+      const art=detail.reviewPreviews.flatMap(l=>l.images);
+      const state=await db.prepare(`SELECT status,confirmed_by,confirmed_at,
+        (SELECT count(*) FROM mockups WHERE project_no=?1 AND decided_by IS NOT NULL) AS decisions,
+        (SELECT count(*) FROM orders WHERE project_no=?1) AS orders FROM selection_sheets WHERE project_no=?1 AND client_id=?2`).bind(no,clientId).first();
+      checks.push('Shortlist: '+state.status+' · Products: '+detail.summary.products+' · Client confirmation: '+(state.confirmed_by||state.confirmed_at?'yes':'none')+' · Design decisions: '+state.decisions+' · Purchase orders: '+state.orders);
+      let passed=0;
+      for(const img of art.slice(0,24)){
+        const url=new URL(img.url,request.url);
+        const res=await reviewImage(env,url,ctx);
+        if(res.ok && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await res.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')===url.searchParams.get('image'))passed++;
+      }
+      checks.push('Verified client images: '+passed+' / '+art.length+' · '+detail.reviewPreviews.map(x=>x.sku+' ('+x.images.length+')').join(', '));
+      if(art.length){
+        const url=new URL(art[0].url,request.url);
+        const viewer=await reviewImage(env,url,{...ctx,caps:capsForRole('client_viewer')});
+        checks.push('Viewer image restriction: '+(viewer.status===404?'verified':'check required'));
+      }
+    }
     if(!r && detail.project.phase==='MOCKUP_APPROVED'){
       const view=await getProjectOrders(db,ctx);
       const ready=view.ordering;

@@ -1,3 +1,4 @@
+import { reviewPreviews } from './review-staging.js';
 // Read side of the Portal project pages: the facts of a company's projects, batched, run through projectSteps().
 //
 //   listClientProjects(db, { clientId, caps, companyName })           -> { projects[], tasks[], truncated }
@@ -143,5 +144,6 @@ export async function getClientProject(db, { clientId, caps, companyName, projec
   const activity = acts
     .filter((a) => priced || !PRICED_ACTIVITY.has(a.action))
     .map((a) => ({ actor: String(a.actor || '').startsWith('admin') ? 'Cyndi Global' : a.actor, action: a.action, detail: a.detail, at: a.at }));
-  return { project, summary, activity };
+  const previews = r.phase === 'SHOWCASE' && sheet?.status === 'draft' ? await reviewPreviews(db, r.project_no, cid, { caps }) : [];
+  return { project, summary, activity, ...(previews.length ? { reviewPreviews: previews } : {}) };
 }

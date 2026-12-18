@@ -2,7 +2,7 @@
 import { requireCyndiAdmin, authErrorResponse } from '../../_lib/client-auth.js';
 import { json } from '../../_lib/auth.js';
 
-import { approvalAccount, offered } from '../../_lib/record-approval.js';
+import { offered } from '../../_lib/record-approval.js';
 import { ensureOffline } from '../../_lib/offline-schema.js';
 const reply = (body,status=200) => json(body,status,{'Cache-Control':'private, no-store',Vary:'Cookie'});
 export async function onRequestGet({request,env}) {
@@ -27,7 +27,6 @@ export async function onRequestGet({request,env}) {
   };
   const data={project:p};
   if(p.phase==='SHOWCASE'){
-    p.account_name=(await approvalAccount(db,p.client_id))?.display_name||'';
     data.showcase=await offered(db,no,p.client_id);
   }
   for(const [k,sql] of Object.entries(queries)){

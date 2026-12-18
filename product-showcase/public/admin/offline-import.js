@@ -23,10 +23,10 @@ async function review(){
   const p=data.project,root=$('review'); root.replaceChildren();
   node('h2',root,p.name+' · '+p.title);
   node('p',root,p.project_no+' · '+p.phase+' · '+(p.qty_estimate||'No estimate')+' units');
-  if(p.phase==='SHOWCASE')node('p',root,'Project owner · '+(p.owner_name||'Unassigned')+' · Company account · '+(p.account_name||'Unavailable'));
+  if(p.phase==='SHOWCASE')node('p',root,'Project owner · '+(p.owner_name||'Unassigned'));
   for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',shipments:'Linked shipments',receipts:'Warehouse receipts',ownership:'Order references',movements:'Stock movements',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Current project records'}))table(root,label,data[k]);
   $('actions').replaceChildren();
-  await portalCheck(data);addApprovedMockups(data);addUpload(data);addArtwork(data);await archiveControls(data);
+  await portalCheck(data);addReviewPackage(data);addUpload(data);addArtwork(data);await archiveControls(data);
 }
 review().catch(e=>{$('notice').textContent=e.message;$('notice').className='error';});
 function button(parent,label,fn) {
@@ -149,56 +149,53 @@ async function checkSelection(files,p,count,showcase){
   if(used.size!==pages.size||Math.max(...used)!==pages.size)throw Error('Check for missing or extra pages. Number pages consecutively from 01.');
   return {data,pages,rows};
 }
-function addApprovedMockups({project:p,protections,showcase}){
+function addReviewPackage({project:p,protections,showcase}){
   const count=key=>protections?.find(row=>row.source===key)?.records;
   const products=count('project_showcase_items');
-  if(p.phase!=='SHOWCASE'||!p.owner_name||!p.account_name||!Number.isInteger(products)||products<1||
+  if(p.phase!=='SHOWCASE'||!p.owner_name||!Number.isInteger(products)||products<1||
     !Array.isArray(showcase)||showcase.length!==products||count('project_showcases')!==1||
     ['selection_sheets','selection_sheet_lines','orders','mockups','project_product_requests','offline_orders'].some(k=>count(k)!==0))return;
   const box=node('section',$('actions'));
-  node('h2',box,'Record approved mockups');
-  node('p',box,'Select selection.json and the numbered WebP pages for this project. This records prior approval and leaves the project ready for a purchase order. No order will be created.');
-  const input=node('input',node('label',box,'Approved mockup package '));
+  node('h2',box,'Share product mockups for review');
+  node('p',box,'Select selection.json and the numbered WebP pages for this project. The client will confirm the shortlist and review each design online. This does not confirm anything or place an order.');
+  const input=node('input',node('label',box,'Review package '));
   input.type='file';input.multiple=true;input.accept='.json,.webp';
-  const preview=node('div',box),note=node('output',box),label=node('label',box),check=node('input',label);
-  check.type='checkbox';check.disabled=true;
-  label.append(' I verified that '+p.name+' approved this selection and these mockups offline. Record the approval under the company account '+p.account_name+' ('+p.code+').');
-  const submit=node('button',box,'Record offline approval');
+  const preview=node('div',box),note=node('output',box);
+  const submit=node('button',box,'Publish for review');
   submit.type='button';submit.disabled=true;
   let batch;
-  check.onchange=()=>{submit.disabled=!batch||!check.checked||input.disabled;};
   input.onchange=async()=>{
-    input.disabled=true;batch=null;check.disabled=true;check.checked=false;submit.disabled=true;
+    input.disabled=true;batch=null;submit.disabled=true;
     preview.replaceChildren();note.className='';note.textContent='';
     try{
       if(!input.files.length)return;
       note.textContent='Checking files…';
       batch=await checkSelection(input.files,p,products,showcase);
-      node('strong',preview,p.title+' · '+p.project_no+' · Project owner '+p.owner_name+' · Company account '+p.account_name+' ('+p.code+')');
+      node('strong',preview,p.title+' · '+p.project_no+' · Project owner '+p.owner_name);
       table(preview,'Review products and pages',batch.rows);
       preview.querySelector('details').open=true;
       note.textContent=products+' products · '+batch.pages.size+' pages verified';
-      check.disabled=false;
+      submit.disabled=false;
     }catch(e){note.className='error';note.textContent=e.message;}
     finally{input.disabled=false;}
   };
   submit.onclick=async()=>{
-    if(!batch||submit.disabled||!check.checked)return;
-    input.disabled=true;check.disabled=true;submit.disabled=true;
-    note.className='';note.textContent='Recording approved mockups…';
+    if(!batch||submit.disabled)return;
+    input.disabled=true;submit.disabled=true;
+    note.className='';note.textContent='Uploading previews…';
     try{
       const body=new FormData();
-      body.set('manifest',JSON.stringify(batch.data));body.set('attested','yes');
+      body.set('manifest',JSON.stringify(batch.data));body.set('intent','stage-review');
       for(const [n,file] of batch.pages)body.set('page'+String(n).padStart(2,'0'),file);
       const result=await request('approved-mockups',{method:'POST',body});
       if(!result.ok||result.products!==products||result.pages!==batch.pages.size)
         throw Error('Could not verify the saved counts. Review the project before trying again.');
-      note.textContent='Approval recorded · '+result.products+' products · '+result.pages+' pages · No order created';
-      label.remove();submit.remove();
-      node('a',box,'View approved mockups').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=mockups';
+      note.textContent='Ready for client review · '+result.products+' products · '+result.pages+' pages · No order created';
+      submit.remove();
+      node('a',box,'View shortlist').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=shortlist';
     }catch(e){
       note.className='error';note.textContent=e.message;
-      input.disabled=false;check.disabled=false;check.checked=false;
+      input.disabled=false;submit.disabled=false;
     }
   };
 }

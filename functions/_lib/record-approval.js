@@ -1,10 +1,9 @@
-// Import a completed, off-portal selection and design review into a published
-// Showcase. The actor is always staff. No client session, signature or order.
+// Staff may supply a draft with private previews. Never confirm on behalf of a client.
+import { reviewDDL } from './review-staging.js';
 import { guardStmt, isBatchGuardError } from './batch-guard.js';
 import { auditStatement } from './audit.js';
 import { ensureMockupSchema } from './selection-schema.js';
-import { computeContentHash, phaseStmt, phaseAuditStmt } from './selection.js';
-import { gate2ConditionSql, mockupSyncStatements } from './mockup-sql.js';
+import { computeContentHash } from './selection.js';
 import { sniffImageType } from './upload-sniff.js';
 
 const hex = /^[a-f0-9]{64}$/;
@@ -14,19 +13,6 @@ function check(ok, message) {
   if (!ok) throw Object.assign(new Error(message), { invalidApproval: true });
 }
 
-// Only a dedicated, active company account may be named on the existing
-// non-null foreign keys. Never attribute an import to an individual employee.
-const accountSQL = `SELECT c.id, c.display_name FROM customers c
-  JOIN clients cl ON cl.id=c.client_id JOIN client_users u ON u.customer_id=c.id AND u.client_id=c.client_id
-  WHERE cl.id=?1 AND cl.status='active' AND c.status='active' AND u.status='active'
-    AND u.role='client_admin' AND lower(c.display_name)=lower(cl.code) AND lower(c.username)=lower(cl.code)
-    AND lower(c.email) LIKE '%@clients.cyndiglobal.invalid'
-    AND (COALESCE(u.expires_at,'')='' OR julianday(u.expires_at)>julianday('now'))`;
-
-export async function approvalAccount(db, cid) {
-  const found = (await db.prepare(accountSQL).bind(cid).all()).results || [];
-  return found.length === 1 ? found[0] : null;
-}
 export async function offered(db, no, cid) {
   return (await db.prepare(`SELECT i.product_id, s.sku, s.name, i.note
     FROM project_showcase_items i JOIN showcase_products s ON s.id=i.product_id AND s.client_id=i.client_id
@@ -61,8 +47,6 @@ export async function recordApproval(env, manifest, form, username) {
   const p = await db.prepare("SELECT client_id,user_id,updated_at FROM client_projects WHERE project_no=?1 AND phase='SHOWCASE' AND status='active'").bind(no).first();
   check(p, 'Review the project. This action only applies before the first shortlist.');
   const cid = Number(p.client_id);
-  const account = await approvalAccount(db,cid);
-  check(account && Number.isInteger(account.id), 'A dedicated company account is required.');
   const live = await offered(db,no,cid);
   check(live.length===products.length && new Set(products.map(l=>l?.sku)).size===products.length, 'Check the published product list.');
   const lines = [], pages = [], used = new Set();
@@ -83,7 +67,7 @@ export async function recordApproval(env, manifest, form, username) {
       pages.push({key,raw});
       files.push({key,sha:image.sha256,label:image.label,size:file.size});
     }
-    const line={productId:product.product_id,sku:product.sku,note:product.note,files};
+    const line={productId:product.product_id,sku:product.sku,name:product.name,note:product.note,files};
     line.linesHash=await computeContentHash([line]);
     line.designHash=await sha(new TextEncoder().encode(JSON.stringify(['mk3',1,[['A',line.note,files.map(f=>f.sha)]]])));
     lines.push(line);
@@ -93,46 +77,24 @@ export async function recordApproval(env, manifest, form, username) {
   const hash=await computeContentHash(lines), payload=JSON.stringify(lines);
   const args=[no,cid,manifest.title,manifest.clientCode,manifest.ownerName,p.user_id,p.updated_at,payload];
   check((await db.prepare('SELECT ('+eligible+') AS ok').bind(...args).first())?.ok, 'The project is no longer empty or its details changed.');
-  const phase=(from,to)=>[phaseStmt(db,{projectNo:no,clientId:cid,from,to,now}),phaseAuditStmt(db,{projectNo:no,clientId:cid,from,to,now,actor})];
+  await db.prepare(reviewDDL).run();
   const stmts=[
     guardStmt(db,eligible,args),
-    guardStmt(db,'EXISTS ('+accountSQL+' AND c.id=?2)',[cid,account.id]),
     db.prepare(`INSERT INTO selection_sheets(project_no,client_id,status,revision,created_by,created_at,updated_at)
       VALUES(?1,?2,'draft',1,?3,?4,?4)`).bind(no,cid,username,now),
     db.prepare(`INSERT INTO selection_sheet_lines(project_no,line_no,product_id,note)
       SELECT ?1,CAST(key AS INTEGER)+1,json_extract(value,'$.productId'),json_extract(value,'$.note') FROM json_each(?2)`).bind(no,payload),
-    db.prepare(`UPDATE selection_sheets SET status='confirmed',revision=2,content_hash=?2,confirmed_by=?3,confirmed_at=?4,updated_at=?4
-      WHERE project_no=?1 AND status='draft' AND revision=1`).bind(no,hash,account.id,now),
-    ...phase('SHOWCASE','SELECTION_CONFIRMED'),
-    ...mockupSyncStatements(db,{projectNo:no,clientId:cid,revision:2,hash,now}),
-    db.prepare(`INSERT INTO mockup_options(mockup_id,label,description,position,created_by,created_at)
-      SELECT m.id,'A',l.note,1,?2,?3 FROM mockups m JOIN selection_sheet_lines l ON l.project_no=m.project_no AND l.product_id=m.product_id
-      WHERE m.project_no=?1 AND m.status='todo'`).bind(no,username,now),
-    db.prepare(`INSERT INTO mockup_files(mockup_id,option_id,label,r2_key,content_type,size_bytes,sha256,position,uploaded_by,created_at)
-      SELECT m.id,o.id,json_extract(f.value,'$.label'),json_extract(f.value,'$.key'),'image/webp',json_extract(f.value,'$.size'),
-        json_extract(f.value,'$.sha'),CAST(f.key AS INTEGER)+1,?3,?4
-      FROM json_each(?2) j JOIN mockups m ON m.product_id=json_extract(j.value,'$.productId') AND m.project_no=?1
-      JOIN mockup_options o ON o.mockup_id=m.id JOIN json_each(j.value,'$.files') f`).bind(no,payload,username,now),
-    db.prepare(`UPDATE mockups SET status='submitted',round=1,submitted_at=?3,updated_at=?3,
-      note='Approved offline. Recorded by Cyndi Global.',
-      content_hash=(SELECT json_extract(value,'$.designHash') FROM json_each(?2) WHERE json_extract(value,'$.productId')=mockups.product_id),
-      lines_hash=(SELECT json_extract(value,'$.linesHash') FROM json_each(?2) WHERE json_extract(value,'$.productId')=mockups.product_id)
-      WHERE project_no=?1 AND status='todo' AND round=0`).bind(no,payload,now),
-    db.prepare('UPDATE mockup_files SET round=1 WHERE round IS NULL AND mockup_id IN (SELECT id FROM mockups WHERE project_no=?1)').bind(no),
-    db.prepare('UPDATE mockup_options SET round=1 WHERE round IS NULL AND mockup_id IN (SELECT id FROM mockups WHERE project_no=?1)').bind(no),
-    db.prepare(`UPDATE mockups SET status='approved',decided_by=?2,decided_at=?3,updated_at=?3,picked_by=?2,picked_at=?3,
-      picked_option_id=(SELECT id FROM mockup_options o WHERE o.mockup_id=mockups.id AND o.round=1)
-      WHERE project_no=?1 AND status='submitted' AND round=1`).bind(no,account.id,now),
-    guardStmt(db,gate2ConditionSql('?1','?2','?3'),[no,2,hash]),
-    ...phase('SELECTION_CONFIRMED','MOCKUP_APPROVED'),
+    db.prepare(`INSERT INTO shortlist_previews(project_no,client_id,lines_json,uploaded_by,uploaded_at)
+      VALUES(?1,?2,?3,?4,?5)`).bind(no,cid,payload,username,now),
+    db.prepare("UPDATE client_projects SET updated_at=?3 WHERE project_no=?1 AND client_id=?2 AND phase='SHOWCASE'").bind(no,cid,now),
     db.prepare(`INSERT INTO client_project_activity(project_no,actor,actor_role,action,detail,created_at)
-      VALUES(?1,'Cyndi Global','admin','offline_approval','Product selection and mockups approved offline. Recorded by Cyndi Global.',?2)`).bind(no,now),
-    auditStatement(db,{at:now,...actor,clientId:cid,entity:'project',entityId:no,action:'project.record_offline_approval',
-      after:{companyAccountId:account.id,selectionHash:hash,products:lines.length,pages:pages.length,sourceSha256:manifest.sourceSha256}}),
-    guardStmt(db,`EXISTS (SELECT 1 FROM client_projects WHERE project_no=?1 AND client_id=?2 AND phase='MOCKUP_APPROVED')
-      AND (SELECT count(*) FROM mockups WHERE project_no=?1 AND status='approved' AND picked_option_id IS NOT NULL)=?3
-      AND (SELECT count(*) FROM mockup_files f JOIN mockups m ON m.id=f.mockup_id AND f.option_id=m.picked_option_id WHERE m.project_no=?1 AND f.round=1)=?4
-      AND NOT EXISTS (SELECT 1 FROM orders WHERE project_no=?1)`,[no,cid,lines.length,pages.length])
+      VALUES(?1,'Cyndi Global','admin','previews_published','Product shortlist and mockups shared for review.',?2)`).bind(no,now),
+    auditStatement(db,{at:now,...actor,clientId:cid,entity:'project',entityId:no,action:'project.stage_previews',
+      after:{selectionHash:hash,products:lines.length,pages:pages.length,sourceSha256:manifest.sourceSha256}}),
+    guardStmt(db,`EXISTS (SELECT 1 FROM selection_sheets WHERE project_no=?1 AND client_id=?2 AND status='draft' AND confirmed_by IS NULL)
+      AND (SELECT count(*) FROM selection_sheet_lines WHERE project_no=?1)=?3
+      AND NOT EXISTS (SELECT 1 FROM mockups WHERE project_no=?1)
+      AND NOT EXISTS (SELECT 1 FROM orders WHERE project_no=?1)`,[no,cid,lines.length])
   ];
   const stored=[];
   const cleanup=()=>Promise.all(stored.map(k=>env.MEDIA.delete(k).catch(()=>{})));

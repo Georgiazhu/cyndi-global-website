@@ -1,3 +1,4 @@
+import { reviewPreviews } from './review-staging.js';
 // GET /api/admin/projects/:projectNo : everything the staff project page draws, from one function.
 //
 //   getAdminProjectDetail(db, projectNo, { catalog?, now? }) -> payload | null (unknown project)
@@ -89,5 +90,6 @@ export async function getAdminProjectDetail(db, projectNo, { catalog = false, no
     out.offlineRecord = offlineRecord(row.record_json, { admin: true, artwork: await artworkFor(db, projectNo, clientId) });
     out.actions = { canComplete: false, canCancel: false, canDelete: false, canReopen: false, readOnly: true, reasons: {} };
   } else if (catalog) out.catalog = clientId === null ? [] : (res[4].results || []).map((p) => ({ sku: p.sku || p.id, name: p.name || '', image: p.image || '' }));
+  if (clientId && row.phase === 'SHOWCASE' && !row.offline) out.reviewPreviews = await reviewPreviews(db, projectNo, clientId, { admin: true });
   return out;
 }

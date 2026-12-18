@@ -237,6 +237,12 @@
         });
         return;
       }
+      if ((step === 'shortlist' || step === 'mockups') && d.reviewPreviews && d.reviewPreviews.length && global.CyndiPreviews) {
+        var previews = el('div', { class: 'as-previews' });
+        panel.appendChild(previews);
+        global.CyndiPreviews.render(previews, d.reviewPreviews, true);
+        if (step === 'mockups') return;
+      }
       if (step === 'mockups') {
         if (!global.CyndiAdminMockups) { panel.appendChild(el('p', { class: 'as-note err' }, 'This panel could not be loaded. Reload the page.')); return; }
         global.CyndiAdminMockups.render(panel, d, { mockup: q.mockup });

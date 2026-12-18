@@ -887,6 +887,11 @@
     if (asked !== 'order' && !S.orders[p.projectNo] && can('order.confirm') && p.orderProgress && p.orderProgress.active > 0) loadOrders(p.projectNo); // the header button needs to know if the project can be completed
     var step = asked === 'overview' ? currentStepKey(p) : asked; // no step in the address: show the step the project is at, right under the stepper
     renderHeader(p, asked, step);
+    if (d.reviewPreviews?.length && (step === 'shortlist' || step === 'mockups') && global.CyndiPreviews && nodeOf('projectHeader')) {
+      var art = h('div', { class: 'ps-review' });
+      nodeOf('projectHeader').appendChild(art);
+      global.CyndiPreviews.render(art, d.reviewPreviews, false);
+    }
     var s = stepOf(p, step);
     var live = s && (s.state === 'done' || s.state === 'current');
     var key = p.projectNo + '|' + step;
