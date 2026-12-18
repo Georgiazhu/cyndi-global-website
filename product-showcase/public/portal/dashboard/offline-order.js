@@ -235,6 +235,9 @@
   function items(root, record, lines, money, step) {
     const order = step === 'order';
     const shortlist = step === 'shortlist';
+    const direct = lines.length && lines.every(l => /^Delivery date · /.test(l.delivery));
+    const dateLabel = direct ? 'Delivery date' : 'Est. warehouse arrival';
+    const dateText = value => direct ? String(value).replace(/^Delivery date · /, '') : arrival(value);
     const table = el('table', 'items');
     table.setAttribute('aria-label', shortlist ? 'Approved selections' : 'Order items');
     const cols = [];
@@ -250,7 +253,7 @@
       column('unit', 'Base / unit', money.format, 'amount');
       column('print', 'Customization / unit', money.format, 'amount');
       column('setup', 'One-time fee', money.format, 'amount');
-    } else if (!shortlist) column('delivery', 'Est. warehouse arrival', arrival, 'detail');
+    } else if (!shortlist) column('delivery', dateLabel, dateText, 'detail');
     if (!shortlist) column('amount', 'Total', money.format, 'amount');
     const head = el('thead');
     const headers = el('tr');
@@ -271,7 +274,7 @@
       identity.append(el('strong', 'name', line.name));
       if (line.variant) identity.append(el('span', 'variant', line.variant));
       if ((order || shortlist) && line.spec) identity.append(el('span', 'spec', line.spec));
-      if (order && line.delivery) identity.append(el('span', 'spec', 'Est. warehouse arrival · ' + arrival(line.delivery)));
+      if (order && line.delivery) identity.append(el('span', 'spec', dateLabel + ' · ' + dateText(line.delivery)));
       if (order && Array.isArray(line.parts) && line.parts.length > 1) {
         const breakdown = el('details', 'breakdown');
         breakdown.append(el('summary', '', 'Quantity breakdown'));

@@ -67,6 +67,8 @@ function addUpload(data){
     if(qty!==r.pieces||Math.round(r.total*100)!==cents||p.qty_estimate&&qty!==p.qty_estimate)throw Error('Order totals do not match the project.');
     table(preview,'Order lines',rows);preview.querySelector('details').open=true;
     node('strong',preview,p.name+' · '+p.project_no+' · '+qty.toLocaleString('en-US')+' units · USD '+r.total.toFixed(2)+' · Awaiting invoice');
+    const privateItems=r.lines.filter(l=>l.privateProduct);
+    if(privateItems.length)node('p',preview,'New private SKUs for this company only · '+privateItems.map(l=>l.sku).join(', ')+'. These styles stay hidden from the live catalog.');
     record=r;files=[...slots];button(actions,'Stage encrypted files',upload);
   }
   input.onchange=()=>inspect().catch(e=>{notice.textContent=e.message;});

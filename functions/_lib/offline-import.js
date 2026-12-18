@@ -106,6 +106,31 @@ export async function importPlacedOrder(db,body,username){
   const skus=[...new Set(record.lines.map(l=>l.sku))];
   const products=(await db.prepare(`SELECT id,name,sku,colors_json,category_id FROM showcase_products
     WHERE client_id=?1 AND COALESCE(hidden,0)=0 AND sku IN (SELECT value FROM json_each(?2))`).bind(cid,JSON.stringify(skus)).all()).results||[];
+  // A made-to-order style may be absent from this company's regular range.
+  // Only an explicit new SKU is allowed. Never repurpose a hidden item.
+  const bespoke=[];
+  for(const [i,line] of record.lines.entries()){
+    const spec=body.record.lines[i].privateProduct;
+    if(spec==null)continue;
+    check(spec && typeof spec==='object' && /^[a-z0-9_-]{1,80}$/i.test(spec.categoryId||'') &&
+      typeof spec.categoryId==='string' && /^[a-z0-9][a-z0-9._-]{0,63}$/i.test(line.sku) &&
+      line.parts.every(p=>p.size.length<=40) && record.lines.filter(x=>norm(x.sku)===norm(line.sku)).length===1,
+      'Use one line per private product, with an existing category and a new SKU.');
+    const id='custom-'+crypto.randomUUID();
+    const colors_json=JSON.stringify([{id:'v1',name:line.variant}]);
+    const sizes_json=JSON.stringify(line.parts.map(x=>x.size));
+    const entry={id,sku:line.sku,name:line.name,category_id:spec.categoryId,colors_json,sizes_json};
+    bespoke.push(entry);
+  }
+  const privateRows=JSON.stringify(bespoke);
+  const canAdd=`NOT EXISTS (SELECT 1 FROM json_each(?2) j WHERE
+    NOT EXISTS (SELECT 1 FROM showcase_categories c WHERE c.client_id=?1 AND c.id=json_extract(j.value,'$.category_id'))
+    OR EXISTS (SELECT 1 FROM showcase_products p WHERE p.client_id=?1 AND lower(trim(p.sku))=lower(json_extract(j.value,'$.sku'))))`;
+  if(bespoke.length) {
+    check((await db.prepare('SELECT ('+canAdd+') AS ok').bind(cid,privateRows).first())?.ok,
+      'Verify the client category and choose a new SKU for each private product.',409);
+    products.push(...bespoke);
+  }
   const bySku=new Map(products.map(x=>[x.sku,x]));
   check(bySku.size===skus.length&&products.length===skus.length,'Check the active catalog SKUs for this company.',409);
   const items=await orderItems(record,bySku);
@@ -125,7 +150,17 @@ export async function importPlacedOrder(db,body,username){
   }
   const batch=[
     guardStmt(db,clean,[no,cid,p.updated_at,p.user_id]),
-    guardStmt(db,`(SELECT count(*) FROM showcase_products WHERE client_id=?1 AND COALESCE(hidden,0)=0 AND id IN (SELECT value FROM json_each(?2)))=json_array_length(?2)`,[cid,ids]),
+    ...(bespoke.length ? [
+      guardStmt(db,canAdd,[cid,privateRows]),
+      db.prepare(`INSERT INTO showcase_products(id,client_id,category_id,sku,name,hidden,colors_json,sizes_json,updated_at)
+        SELECT json_extract(value,'$.id'),?1,json_extract(value,'$.category_id'),json_extract(value,'$.sku'),
+          json_extract(value,'$.name'),1,json_extract(value,'$.colors_json'),json_extract(value,'$.sizes_json'),?3 FROM json_each(?2)`)
+        .bind(cid,privateRows,now),
+      auditStatement(db,{...actor,entity:'project',entityId:no,action:'order.add_private_styles',
+        after:{productIds:bespoke.map(x=>x.id),hidden:true}})
+    ]:[]),
+    guardStmt(db,`(SELECT count(*) FROM showcase_products WHERE client_id=?1 AND id IN (SELECT value FROM json_each(?2))
+      AND COALESCE(hidden,0)=CASE WHEN id IN (SELECT json_extract(value,'$.id') FROM json_each(?3)) THEN 1 ELSE 0 END)=json_array_length(?2)`,[cid,ids,privateRows]),
     db.prepare(`INSERT INTO project_showcases(project_no,client_id,status,updated_at,updated_by)
       VALUES(?1,?2,'draft',?3,?4) ON CONFLICT(project_no) DO NOTHING`).bind(no,cid,now,username),
     db.prepare(`INSERT INTO project_showcase_items(project_no,client_id,product_id,note,sort_order,created_at)
