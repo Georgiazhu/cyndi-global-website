@@ -61,7 +61,8 @@ test('UI-11: Portal scripts (everything except the dashboard page itself) build 
 test('UI-11: inline handlers in dashboard/index.html are the three static ones; no handler attribute is built from data in any script string', () => {
   const page = read('dashboard/index.html');
   const handlers = [...page.matchAll(/\son(\w+)="([^"]*)"/g)].map((m) => m[2]).sort();
-  assert.deepEqual(handlers, ['backToProjects()', 'confirmOrder()', 'portalExit(event)', 'portalExit(event)'].sort());
+  // A09: the Dashboard logo is a plain link to the workspace now; only the Log out control calls portalExit.
+  assert.deepEqual(handlers, ['backToProjects()', 'confirmOrder()', 'portalExit(event)'].sort());
   const scripts = [...page.matchAll(/<script>([\s\S]*?)<\/script>/g)].map((m) => m[1]).join('\n');
   assert.ok(!/['"`][^'"`\n]*<[a-z][^'"`\n]*\son\w+\s*=/i.test(scripts), 'no template string with an on* attribute');
   assert.match(scripts, /CLICK_ACTIONS\s*=\s*\{openOrderForm\}/, 'dispatch is from an allow-list');
