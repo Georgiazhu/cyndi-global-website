@@ -76,9 +76,9 @@ export async function onRequestGet({request,env}){
       const files=[r.designUrl,r.quoteUrl,r.sheetUrl,...r.lines.map(x=>x.previewUrl),...proofUrls];
       const detailOrders=await getProjectOrders(db,ctx);
       const legacy=detailOrders?.orders?.find(o=>o.orderNo===r.orderNo)?.lines||[];
-      const paired=x=>x.proofs?.some(p=>p.kind==='product'&&p.url)&&x.proofs.some(p=>p.kind==='packaging'&&p.url);
-      checks.push('Design pages: '+proofUrls.size+' · Product and packaging: '+r.lines.filter(paired).length+'/'+r.lines.length+' lines');
-      checks.push('Order images: '+legacy.filter(x=>x.image&&paired(x)).length+'/'+lines.length+' variants');
+      const hasArt=(x,kind)=>x.proofs?.some(p=>p.kind===kind&&p.url);
+      checks.push('Design pages: '+proofUrls.size+' · Product previews: '+r.lines.filter(x=>x.previewUrl||hasArt(x,'product')).length+'/'+r.lines.length+' lines · Packaging artwork: '+r.lines.filter(x=>hasArt(x,'packaging')).length+' lines');
+      checks.push('Order images: '+legacy.filter(x=>x.image).length+'/'+lines.length+' variants');
       let good=0;
       async function verify(url){
         const id=new URL(url,request.url).searchParams.get('id');
