@@ -14,7 +14,7 @@
   var root = doc.getElementById('invRoot');
   var view = doc.getElementById('view-inventory');
   if (!root || !view) return;
-  var state = { loaded: false, loading: false, data: null, error: '', q: '', order: '', loadedFor: '', keep: false };
+  var state = { loaded: false, loading: false, data: null, error: '', q: '', order: '', loadedFor: '', keep: false, epoch: 0 };
   var ORDER_RE = /^ORD-[0-9A-Z-]{3,40}$/;
   function orderFromUrl() {
     try { var o = String(new URLSearchParams(location.search).get('order') || '').trim().toUpperCase(); return ORDER_RE.test(o) ? o : ''; } catch { return ''; }
@@ -178,17 +178,19 @@
   function load(force) {
     if (state.loading || (state.loaded && !force && state.loadedFor === state.order)) return Promise.resolve();
     state.loading = true; state.error = '';
-    var asked = state.order;
+    var asked = state.order, epoch = state.epoch;
     render();
     return read().then(function (x) {
       state.loading = false;
       if (asked !== state.order) { return load(true); } // the filter changed while this read was out
       if (x.status === 401) { location.replace('/portal/login/?next=/portal/dashboard/%3Fview%3Dinventory'); return; }
-      if (x.ok && x.data && Array.isArray(x.data.stock)) { state.data = x.data; state.loaded = true; state.loadedFor = asked; state.error = ''; }
+      if (x.ok && x.data && Array.isArray(x.data.stock)) { state.data = x.data; state.loaded = epoch === state.epoch; state.loadedFor = asked; state.error = ''; }
       else state.error = x.status === 403 ? 'Your role cannot see the inventory.' : 'The inventory could not be loaded right now.';
       render();
     });
   }
+  // Other tabs change the stock (a shipping order reserves it, a cancel returns it): the next visit reads again, also when a read was already out.
+  function invalidate() { state.epoch += 1; state.loaded = false; }
   function active() { return view.classList && view.classList.contains('active'); }
   var nav = doc.querySelector('.mainnav [data-view="inventory"]');
   // Opening Inventory from the nav shows everything; the "View in Inventory" link on an order sets the filter first (showOrder) and then clicks the nav.
@@ -204,5 +206,5 @@
   if (active()) load(false);
   else render();
   root.setAttribute('data-ready', '1');
-  if (typeof window !== 'undefined') window.CyndiPortalInventory = { showOrder: showOrder, load: load, render: render, state: state };
+  if (typeof window !== 'undefined') window.CyndiPortalInventory = { invalidate: invalidate, showOrder: showOrder, load: load, render: render, state: state };
 })();

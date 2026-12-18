@@ -172,3 +172,20 @@ test('only In stock, Reserved and On the way headers carry an explanation (aria-
     fire(lab, 'mouseleave'); assert.ok(!tip.classList.contains('open'));
   });
 });
+test('I06: invalidate() makes the next visit read again; a read that was out when it was called does not count as fresh', async () => {
+  const b = await open({ active: true });
+  assert.equal(b.gets().length, 1);
+  click(b.btn); await flush();
+  assert.equal(b.gets().length, 1, 'still fresh');
+  b.sandbox.window.CyndiPortalInventory.invalidate();
+  click(b.btn); await flush();
+  assert.equal(b.gets().length, 2, 'the numbers were changed elsewhere: read again');
+  // a read in flight while the stock changes
+  let release;
+  const slow = await open({ reply: () => new Promise((res) => { release = () => res(J(SAMPLE)); }) });
+  click(slow.btn); await flush();
+  slow.sandbox.window.CyndiPortalInventory.invalidate();
+  release(); await flush();
+  click(slow.btn); await flush();
+  assert.equal(slow.gets().length, 2, 'the answer that was out before the change is not trusted');
+});

@@ -128,7 +128,8 @@ test('a failed request keeps the form and reuses the same request key on the ret
   const b = await open({ post: () => (++n === 1 ? { network: true } : J({ receipt: { receiptNo: 'RCV-1' }, order: {}, replayed: true }, 200)) });
   click(b.btn(/^Receive into stock$/));
   click(b.btn(/^Confirm receipt$/)); await flush();
-  assert.match(b.msg(), /Could not reach the server\. Nothing was changed\./);
+  assert.match(b.msg(), /no new receipt/i, 'the record was checked first');
+  assert.doesNotMatch(b.msg(), /Nothing was changed/);
   assert.ok(b.host.querySelector('.as-rcv-form'), 'the typed numbers are still there');
   click(b.btn(/^Confirm receipt$/)); await flush();
   const keys = b.writes().map((c) => c.body.requestKey);
@@ -164,4 +165,57 @@ test('server text stays inert: a product name with markup is text, and the scrip
   const code = readFileSync(new URL('../product-showcase/public/admin/admin-receipts-panel.js', import.meta.url), 'utf8').replace(/\/\*[\s\S]*?\*\//g, '');
   assert.ok(!/innerHTML|outerHTML|insertAdjacentHTML|document\.write|\beval\(|new Function/.test(code));
   assert.ok(!/\.on(click|change|input)\s*=[^=]|setAttribute\(\s*'on/i.test(code));
+});
+
+const PAST = { receiptNo: 'RCV-26-014-01-1', receivedOn: '2026-05-01', receivedBy: 'admin:ops-a', closesShort: false, hasDiscrepancy: false, note: '', good: 11, damaged: 0, lines: [] };
+const partly = (extra = {}) => formOf({ arrived: 11, remaining: 4, receiptState: 'partly', receipts: [PAST],
+  lines: [line({ arrived: 10, remaining: 0 }), line({ productId: 'p3', colorId: '', size: '', name: 'Tote', colour: '', sizeLabel: '', ordered: 5, arrived: 1, remaining: 4, tracked: true, onHand: 1 })], ...extra });
+test('I04: with earlier receipts, Close order as short with every quantity 0 enables Confirm, asks for a reason and posts no lines; without an earlier receipt it stays disabled', async () => {
+  const b = await open({ data: partly() });
+  click(b.btn(/^Receive into stock$/));
+  b.type('p3||', 0, 0);
+  assert.equal(b.btn(/^Confirm receipt$/).disabled, true, 'nothing to save yet');
+  const close = b.host.querySelector('#rcvClose'); close.checked = true; fire(close, 'change');
+  assert.equal(b.btn(/^Confirm receipt$/).disabled, false);
+  click(b.btn(/^Confirm receipt$/)); await flush();
+  assert.equal(b.writes().length, 0, 'a reason is needed first');
+  assert.match(b.msg(), /reason/i);
+  b.host.querySelector('#rcvNote').value = 'Supplier will not ship the last 4';
+  click(b.btn(/^Confirm receipt$/)); await flush();
+  assert.equal(b.writes().length, 1);
+  const w = b.writes()[0].body;
+  assert.deepEqual([w.lines, w.closeShort, w.note], [[], true, 'Supplier will not ship the last 4']);
+  assert.match(b.asked[0], /short/i);
+  const first = await open();
+  click(first.btn(/^Receive into stock$/));
+  first.type('p1|blk|S', 0, 0); first.type('p3||', 0, 0);
+  const c2 = first.host.querySelector('#rcvClose'); c2.checked = true; fire(c2, 'change');
+  assert.equal(first.btn(/^Confirm receipt$/).disabled, true, 'the first receipt needs goods');
+});
+test('I05: a lost answer says the result is unknown, re-reads the receipts and shows the saved receipt; a retry without a saved receipt reuses the key', async () => {
+  const b = await open({ post: (body, st) => { st.data = partly(); return { network: true }; } });
+  click(b.btn(/^Receive into stock$/));
+  const key = () => b.writes().map((c) => c.body.requestKey);
+  click(b.btn(/^Confirm receipt$/)); await flush();
+  assert.doesNotMatch(b.msg(), /Nothing was changed/);
+  assert.match(b.msg(), /RCV-26-014-01-1/);
+  assert.match(b.msg(), /saved/i);
+  assert.equal(b.calls.filter((c) => c.method === 'GET').length, 2, 'the receipts of the order were read again');
+  assert.equal(b.host.querySelector('.as-rcv-form'), null, 'no second receipt can be sent from the old form');
+  assert.equal(b.writes().length, 1, 'nothing was sent again on its own');
+  assert.equal(b.changes.length, 1, 'the order list is told');
+  assert.equal(key().length, 1);
+  // an unreadable answer (200 without a body) is the same case
+  const u = await open({ post: (body, st) => { st.data = partly(); return { status: 200, json: null }; } });
+  click(u.btn(/^Receive into stock$/)); click(u.btn(/^Confirm receipt$/)); await flush();
+  assert.match(u.msg(), /RCV-26-014-01-1/);
+  // the write did not land: the form stays and the retry carries the same key
+  let n = 0;
+  const r = await open({ post: () => (++n === 1 ? { network: true } : J({ receipt: { receiptNo: 'RCV-1' }, order: {}, replayed: true }, 200)) });
+  click(r.btn(/^Receive into stock$/)); click(r.btn(/^Confirm receipt$/)); await flush();
+  assert.match(r.msg(), /no new receipt/i);
+  assert.ok(r.host.querySelector('.as-rcv-form'));
+  click(r.btn(/^Confirm receipt$/)); await flush();
+  const keys = r.writes().map((c) => c.body.requestKey);
+  assert.equal(keys[0], keys[1]);
 });

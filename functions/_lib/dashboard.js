@@ -140,6 +140,12 @@ function shapeOrderItems(raw) {
     ];
   });
 }
+// The size of a stored line is its variant key: a fee save writes back what was stored, so an empty size does not turn into 'OS'.
+// Only a line stored without any size field (or as an array) takes the display value.
+function variantSize(keep, shown) {
+  if (typeof keep.selectedSize === 'string' && keep.selectedSize) return keep.selectedSize;
+  return typeof keep.size === 'string' ? keep.size : shown;
+}
 function units(items) { return items.reduce((sum, it) => sum + int(it[3], 0), 0); }
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 function orderTotal(items) { return round2(items.reduce((sum, it) => sum + (Number(it[6]) || 0), 0)); }
@@ -988,8 +994,9 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opt
   const itemsJson = JSON.stringify(items.map((it, i) => {
     const keep = original[i] && !Array.isArray(original[i]) ? original[i] : {};
     return {
-      ...(keep.productId ? { productId: keep.productId } : {}), ...(keep.colorId ? { colorId: keep.colorId } : {}), ...(keep.note ? { note: keep.note } : {}),
-      name: it[0], sku: it[1], size: it[2], quantity: it[3], color: it[4],
+      ...(keep.productId ? { productId: keep.productId } : {}), ...(typeof keep.colorId === 'string' ? { colorId: keep.colorId } : {}), ...(keep.note ? { note: keep.note } : {}),
+      ...(keep.offlineVariant === true ? { offlineVariant: true } : {}),
+      name: it[0], sku: it[1], size: variantSize(keep, it[2]), quantity: it[3], color: it[4],
       unitPrice: it[5], lineTotal: it[6], setupFee: it[7], printFee: it[8], decoration: it[9],
     };
   }));

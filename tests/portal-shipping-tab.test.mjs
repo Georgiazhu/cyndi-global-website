@@ -312,3 +312,34 @@ test('the list, detail and New order flow have typed buttons, no <a href="#">, a
   everyButtonTyped(b.root); noHashLinks(b.root);
   noJump(calls);
 });
+// QA I06: a submitted or cancelled shipping order changes the stock the Inventory tab shows, so that tab must read again.
+test('I06: a created shipping order and a cancelled one each tell the Inventory tab its numbers are out of date', async () => {
+  const b = await open({
+    routes: {
+      preview: (body) => J({ ok: true, units: 5, lineCount: 1, warnings: [], shortages: [], lines: body.lines.map((l, i) => ({ n: i + 1, ...l, name: 'Hoodie', colorName: 'Black', available: 50, status: 'ok' })) }),
+      create: () => J({ ok: true, replayed: false, orderNo: 'RDM-00008', status: 'processing', statusWord: 'Pending Cyndi', units: 5 }),
+      cancel: () => J({ ok: true, orderNo: 'RDM-00007', status: 'cancelled', statusWord: 'Closed' }),
+    },
+  });
+  let stale = 0;
+  b.sandbox.window.CyndiPortalInventory = { invalidate: () => { stale += 1; } };
+  click(b.newBtn); await flush();
+  setValue(qtyInputs(b.root)[0], '5');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  fillDestination(b.root);
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  assert.equal(stale, 0, 'nothing changed before the order is created');
+  click(buttonsWithText(b.root, /Generate shipping order/)[0]); await flush();
+  assert.equal(stale, 1, 'created');
+  click(buttonsWithText(b.root, /^View$/)[0]); await flush();
+  click(buttonsWithText(b.root, /Cancel this order/)[0]); await flush();
+  assert.equal(stale, 2, 'cancelled');
+});
+test('I06: a refused cancel changes nothing, so the Inventory tab is not told', async () => {
+  const b = await open({ routes: { cancel: () => J({ error: 'No' }, 409) } });
+  let stale = 0;
+  b.sandbox.window.CyndiPortalInventory = { invalidate: () => { stale += 1; } };
+  click(buttonsWithText(b.root, /^View$/)[0]); await flush();
+  click(buttonsWithText(b.root, /Cancel this order/)[0]); await flush();
+  assert.equal(stale, 0);
+});

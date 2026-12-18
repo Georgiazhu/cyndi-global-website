@@ -118,6 +118,15 @@ async function receiptTotals(db, orderNos) {
   return { arrived, meta };
 }
 
+/** True when at least one receipt exists for the order (a database without the receipt tables has none). */
+export async function orderHasReceipts(db, orderNo) {
+  try {
+    return !!(await db.prepare('SELECT 1 AS n FROM stock_receipts WHERE order_no = ?1 LIMIT 1').bind(orderNo).first());
+  } catch (e) {
+    if (isMissingTable(e)) return false;
+    throw e;
+  }
+}
 /** Map orderNo -> { state, arrived, ordered, remaining } for order rows ({ order_no, status, items_json, status_updated_at }). */
 export async function receiptSummaries(db, orderRows) {
   const out = new Map();
@@ -165,7 +174,8 @@ export function parseReceiveBody(body, now = Date.now()) {
     if (!Number.isInteger(body.shipmentId) || body.shipmentId < 1) throw fail(400, 'BAD_SHIPMENT', 'Invalid shipment');
     shipmentId = body.shipmentId;
   }
-  if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > MAX_LINES) throw fail(400, 'BAD_LINES', `Send 1 to ${MAX_LINES} lines`);
+  // closing an order short needs no new quantity: the lines may then be empty (or all zero)
+  if (!Array.isArray(body.lines) || (body.lines.length < 1 && body.closeShort !== true) || body.lines.length > MAX_LINES) throw fail(400, 'BAD_LINES', `Send 1 to ${MAX_LINES} lines`);
   const seen = new Set();
   const lines = [];
   for (const raw of body.lines) {
@@ -186,7 +196,8 @@ export function parseReceiveBody(body, now = Date.now()) {
     if (good + damaged === 0) continue; // zero lines are not stored
     lines.push({ key, productId, colorId, size, good, damaged, overOk: raw.overOk === true });
   }
-  if (!lines.length) throw fail(400, 'BAD_QUANTITY', 'Enter a quantity for at least one line');
+  if (!lines.length && body.closeShort !== true) throw fail(400, 'BAD_QUANTITY', 'Enter a quantity for at least one line');
+  if (!lines.length && !note) throw fail(400, 'BAD_NOTE', 'Give the reason for closing the order as short');
   return { orderNo, requestKey, receivedOn, note, closeShort: body.closeShort === true, shipmentId, lines };
 }
 
@@ -393,6 +404,8 @@ export async function receiveStock(db, { username, body, now = Date.now() }) {
     const [totals, past] = await Promise.all([receiptTotals(db, [req.orderNo]), db.prepare('SELECT COUNT(*) AS n FROM stock_receipts WHERE order_no = ?1').bind(req.orderNo).first()]);
     const meta = totals.meta.get(req.orderNo) || {};
     if (meta.closed) throw fail(409, 'ORDER_CLOSED', 'This order was closed as short');
+    // a short close without a new quantity only follows an earlier receipt; the first receipt needs goods
+    if (!req.lines.length && !num(past?.n)) throw fail(400, 'BAD_QUANTITY', 'Enter a quantity for at least one line');
     const arrived = totals.arrived.get(req.orderNo) || new Map();
     if (req.shipmentId !== null) {
       let ok = null;
@@ -447,6 +460,7 @@ export async function receiveStock(db, { username, body, now = Date.now() }) {
       const l = req.lines.find((x) => x.key === ol.key);
       remainingAfter += Math.max(0, ol.ordered - (arrived.get(ol.key) || 0) - (l ? l.good + l.damaged : 0));
     }
+    if (!req.lines.length && remainingAfter <= 0) throw fail(409, 'NOTHING_TO_CLOSE', 'Everything ordered has arrived; there is nothing to close');
     const closesShort = req.closeShort && remainingAfter > 0;
     const totalGood = req.lines.reduce((n, l) => n + l.good, 0);
     const totalDamaged = req.lines.reduce((n, l) => n + l.damaged, 0);

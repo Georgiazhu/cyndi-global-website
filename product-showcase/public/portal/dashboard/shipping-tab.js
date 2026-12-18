@@ -336,6 +336,7 @@
       if (x.status === 401) { location.replace(loginUrl()); return; }
       if (x.ok && x.data && x.data.orderNo) {
         state.done = x.data; state.mode = 'list'; state.review = null; state.shortages = [];
+        staleInventory();
         load(true); return;
       }
       if (x.status === 409 && x.data && x.data.details && x.data.details.shortages) {
@@ -357,10 +358,12 @@
       render();
     });
   }
+  // A created or cancelled order reserves or returns stock: the Inventory tab must read its numbers again on the next visit.
+  function staleInventory() { var inv = window.CyndiPortalInventory; if (inv && typeof inv.invalidate === 'function') inv.invalidate(); }
   function cancelOrder(no) {
     if (typeof window.confirm === 'function' && !window.confirm('Cancel shipping order ' + no + '? The reserved stock goes back to your inventory.')) return;
     call('POST', '/api/portal/shipping-orders', { action: 'cancel', orderNo: no }).then(function (x) {
-      if (x.ok) { state.mode = 'list'; state.detail = null; load(true); return; }
+      if (x.ok) { state.mode = 'list'; state.detail = null; staleInventory(); load(true); return; }
       state.cancelError = x.message || 'Could not cancel this order.'; render();
     });
   }

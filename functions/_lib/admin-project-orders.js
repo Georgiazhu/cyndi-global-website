@@ -94,6 +94,7 @@ function shapeOrder(r, behalf, offers, shipment, receipt) {
   const b = breakdownOf(r.items_json);
   const shipping = round2(r.shipping_charge);
   const cancelled = status === 'cancelled';
+  const hasReceipts = !!receipt && (receipt.state === 'partly' || receipt.state === 'received'); // goods counted into stock: no roll-back, no cancel
   const q = priceState === 'questioned' ? offers.find((o) => o.status === 'questioned') : null;
   const acc = priceState === 'accepted' ? offers.find((o) => o.status === 'accepted') : null;
   const order = {
@@ -111,7 +112,7 @@ function shapeOrder(r, behalf, offers, shipment, receipt) {
     totals: { goods: b.goods, fees: b.fees, shipping, total: round2(b.goods + b.fees + shipping) },
     shippingCharge: shipping,
     offers,
-    allowedNext: allowedNext(status).map((value) => ({ value, label: statusLabel(value), warning: statusMoveWarning({ status, priceState }, value) })),
+    allowedNext: allowedNext(status).filter((value) => !(hasReceipts && (value === 'processing' || value === 'cancelled'))).map((value) => ({ value, label: statusLabel(value), warning: statusMoveWarning({ status, priceState }, value) })),
     shipment: shipment || { count: 0, withTracking: 0 },
     receipt: receipt ? { state: receipt.state, label: RECEIPT_STATE_LABEL[receipt.state] || '', arrived: receipt.arrived, ordered: receipt.ordered, remaining: receipt.remaining } : { state: 'none', label: '', arrived: 0, ordered: 0, remaining: 0 },
     shipTo: r.shipping_name ? { name: r.shipping_name, city: r.shipping_city || '', state: r.shipping_state || '', countryCode: r.shipping_country_code || '' } : null,

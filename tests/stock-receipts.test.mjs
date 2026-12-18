@@ -6,6 +6,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import { HOODIE, TOTE, jsonOf, receiptsWorld } from './helpers/receipts-world.mjs';
 import { getAdminProjectOrders } from '../functions/_lib/admin-project-orders.js';
+import { adminUpdateOrderPricing } from '../functions/_lib/dashboard.js';
 const rowsOf = (w, sql, ...b) => w.sqlite.prepare(sql).all(...b);
 const state = async (w) => (await jsonOf(await w.orders())).orders.find((o) => o.orderNo === w.orderNo).receipt;
 
@@ -326,4 +327,106 @@ test('reserve, release and ship of old Showcase-style orders are untouched by a 
   assert.deepEqual([w.stock('HD-01-BLK-S').available, w.stock('HD-01-BLK-S').reserved], [12, 4]);
   await w.db.batch(invTransitionStatements(w.db, { effect: 'release', orderNo: 'SW-20261201-AAA', now: 't', actor: 'system', guardSql: '1 = 1' }));
   assert.deepEqual([w.stock('HD-01-BLK-S').available, w.stock('HD-01-BLK-S').reserved], [15, 1]);
+});
+// ---- QA I01, I03, I04: fee saves keep the variant key, receipts block a roll-back, a short close needs no new quantity -------------------------
+const saveFees = (w, lines = [{ index: 1, setupFee: 25, printFee: 1, decoration: 'print' }]) => adminUpdateOrderPricing(w.db, w.orderNo, lines, 'Cyndi Global', { actorId: 'ops-a' });
+const itemsOf = (w) => JSON.parse(w.row().items_json);
+test('I01: a fee save keeps the empty size, the colour id and the other keys of the line; the first receipt of 3 of 5 then works', async () => {
+  const w = await receiptsWorld();
+  await saveFees(w);
+  w.sqlite.prepare("UPDATE orders SET price_state = 'accepted' WHERE order_no = ?").run(w.orderNo); // the client accepted the price
+  const tote = itemsOf(w)[1];
+  assert.equal(tote.size, '', 'an empty size is not rewritten to OS');
+  assert.deepEqual([tote.productId, tote.colorId, tote.setupFee, tote.printFee], ['p3', '', 25, 1]);
+  const res = await w.receive(w.body([w.line(TOTE, 3)]));
+  assert.equal(res.status, 201, JSON.stringify(await jsonOf(res)));
+  assert.equal(w.variantRow(TOTE).available, 3);
+  const inv = (await jsonOf(await w.portal())).stock.find((s) => s.productId === 'p3');
+  assert.deepEqual([inv.inStock, inv.onTheWay], [3, 2]);
+});
+test('I01: a fee save keeps an offline variant flag and a real OS size', async () => {
+  const w = await receiptsWorld();
+  const items = itemsOf(w);
+  items[1] = { ...items[1], size: 'OS', offlineVariant: true };
+  w.sqlite.prepare('UPDATE orders SET items_json = ? WHERE order_no = ?').run(JSON.stringify(items), w.orderNo);
+  await saveFees(w);
+  assert.deepEqual([itemsOf(w)[1].size, itemsOf(w)[1].offlineVariant], ['OS', true]);
+});
+test('I01: an order already rewritten to OS behaves as before: the empty size is unknown, OS is not a variant of the product', async () => {
+  const w = await receiptsWorld();
+  const items = itemsOf(w);
+  items[1].size = 'OS';
+  w.sqlite.prepare('UPDATE orders SET items_json = ? WHERE order_no = ?').run(JSON.stringify(items), w.orderNo);
+  await saveFees(w);
+  assert.equal(itemsOf(w)[1].size, 'OS');
+  const a = await w.receive(w.body([w.line(TOTE, 1)]));
+  assert.equal((await jsonOf(a)).code, 'UNKNOWN_LINE');
+  const b = await w.receive(w.body([w.line({ ...TOTE, size: 'OS' }, 1)]));
+  assert.equal((await jsonOf(b)).code, 'VARIANT_NOT_IN_PRODUCT');
+});
+test('I03: an order with receipts cannot go back to processing or be cancelled (409 HAS_RECEIPTS); the option list leaves both out; without receipts both stay', async () => {
+  const w = await receiptsWorld();
+  const none = (await jsonOf(await w.orders())).orders[0];
+  assert.ok(none.allowedNext.some((o) => o.value === 'processing'));
+  assert.equal((await w.receive(w.body([w.line(HOODIE, 6)]))).status, 201);
+  const list = (await jsonOf(await w.orders())).orders[0].allowedNext.map((o) => o.value);
+  assert.ok(!list.includes('processing') && !list.includes('cancelled'), list.join());
+  const back = await w.status(w.orderNo, 'processing', 'shipped');
+  assert.equal(back.status, 409);
+  const body = await jsonOf(back);
+  assert.equal(body.code, 'HAS_RECEIPTS');
+  assert.match(body.error, /close the rest as short/i);
+  assert.equal(w.row().status, 'shipped');
+  w.setStatus('processing');
+  const cancel = await w.status(w.orderNo, 'cancelled', 'processing');
+  assert.equal(cancel.status, 409);
+  assert.equal((await jsonOf(cancel)).code, 'HAS_RECEIPTS');
+  assert.equal(w.row().status, 'processing');
+  assert.equal(w.count('stock_receipt_lines'), 1, 'the real received quantity stays');
+  // a move that keeps the goods on the way is still allowed
+  w.setStatus('in_transit');
+  assert.equal((await w.status(w.orderNo, 'shipped', 'in_transit')).status, 200);
+});
+test('I03: an order without receipts can still go back to processing', async () => {
+  const w = await receiptsWorld();
+  assert.equal((await w.status(w.orderNo, 'processing', 'shipped')).status, 200);
+});
+test('I04: close as short with no new quantity writes a head row, changes no stock and clears the way-in-transit (short 4, to receive 0)', async () => {
+  const w = await receiptsWorld();
+  assert.equal((await w.receive(w.body([w.line(HOODIE, 10), w.line(TOTE, 1)]))).status, 201);
+  const before = [w.stock('HD-01-BLK-S').available, w.variantRow(TOTE).available, w.count('inventory_movements')];
+  const res = await w.receive(w.body([], { closeShort: true, note: 'Supplier confirmed 4 will not ship' }));
+  assert.equal(res.status, 201, JSON.stringify(await jsonOf(res)));
+  const head = w.sqlite.prepare('SELECT * FROM stock_receipts ORDER BY id DESC').get();
+  assert.deepEqual([head.closes_short, head.note, head.has_discrepancy], [1, 'Supplier confirmed 4 will not ship', 1]);
+  assert.deepEqual([w.stock('HD-01-BLK-S').available, w.variantRow(TOTE).available, w.count('inventory_movements')], before);
+  assert.equal(w.count('stock_receipt_lines'), 2);
+  const s = await state(w);
+  assert.deepEqual([s.state, s.remaining], ['received', 4]);
+  const inv = (await jsonOf(await w.portal())).stock.find((x) => x.productId === 'p3');
+  assert.equal(inv.onTheWay, 0);
+  assert.equal((await w.receive(w.body([w.line(TOTE, 1)]))).status, 409, 'closed orders take nothing more');
+});
+test('I04: a short close needs a reason, an earlier receipt and something still to come; a plain empty save is still refused', async () => {
+  const w = await receiptsWorld();
+  const code = async (b) => { const r = await w.receive(b); return [r.status, (await jsonOf(r)).code]; };
+  assert.deepEqual(await code(w.body([], { closeShort: true, note: 'x' })), [400, 'BAD_QUANTITY'], 'no receipt yet: the first receipt needs a quantity');
+  assert.equal((await w.receive(w.body([w.line(HOODIE, 4)]))).status, 201);
+  assert.deepEqual(await code(w.body([], { closeShort: true })), [400, 'BAD_NOTE']);
+  assert.deepEqual(await code(w.body([], { closeShort: true, note: '  ' })), [400, 'BAD_NOTE']);
+  assert.deepEqual(await code(w.body([])), [400, 'BAD_LINES']);
+  assert.deepEqual(await code(w.body([w.line(HOODIE, 0)])), [400, 'BAD_QUANTITY']);
+  assert.equal(w.count('stock_receipts'), 1);
+  assert.equal((await w.receive(w.body([w.line(HOODIE, 6), w.line(TOTE, 5)]))).status, 201);
+  assert.deepEqual(await code(w.body([], { closeShort: true, note: 'nothing left' })), [409, 'NOTHING_TO_CLOSE']);
+});
+test('I04: the short close replays by request key and a client cannot reach it (admin only)', async () => {
+  const w = await receiptsWorld();
+  assert.equal((await w.receive(w.body([w.line(HOODIE, 4)]))).status, 201);
+  const b = w.body([], { closeShort: true, note: 'rest cancelled' });
+  assert.equal((await w.receive(b)).status, 201);
+  const again = await w.receive(b);
+  assert.equal(again.status, 200);
+  assert.equal(w.count('stock_receipts'), 2);
+  assert.equal((await w.receive(w.body([], { closeShort: true, note: 'x' }), w.cookies.admin)).status, 401);
 });

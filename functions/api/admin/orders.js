@@ -3,6 +3,7 @@ import { ORDER_STATUSES, allowedNext, statusLabel, transitionError } from '../..
 import {
   REDEMPTION_ORDER_NO_RE, SHOWCASE_ORDERS_WHERE, SHOWCASE_ORDER_NO_RE, isProjectOrderNo, isRedemptionOrderNo, isShowcaseOrderNo,
 } from '../../_lib/orders.js';
+import { orderHasReceipts } from '../../_lib/stock-receipts.js';
 import { withDbTiming } from '../../_lib/db-timing.js';
 import { logActivity } from '../../_lib/project-activity.js';
 import { invClassifyError, invStockEffect, invTransitionStatements } from '../../_lib/inventory.js';
@@ -468,6 +469,14 @@ async function handlePost({ request, env }) {
 
     const invalid = transitionError(from, to);
     if (invalid) return reply({ error: invalid }, 400);
+    // Goods already counted into stock: the order cannot be rolled back or cancelled; the rest is closed as short on the receive form.
+    if ((to === 'processing' || to === 'cancelled') && await orderHasReceipts(env.DB, no)) {
+      return reply({
+        code: 'HAS_RECEIPTS',
+        error: 'Goods of this order are already received into stock, so it cannot be moved back or cancelled. Close the rest as short on the receive form instead.',
+        order: rowToDetail(row),
+      }, 409);
+    }
     // TEST orders never reserved stock and must never ship.
     if (Number(row.is_test) === 1 && ['shipped', 'in_transit', 'delivered'].includes(to)) {
       return reply({ error: 'This is a TEST order. It cannot be shipped.', order: rowToDetail(row) }, 409);
