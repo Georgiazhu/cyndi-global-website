@@ -13,7 +13,7 @@ let seq = 0;
 function addOrder(sqlite, portalId, { status = 'processing', approval = 'APPROVED', isTest = 0, items = [line()], reviewedBy = '' } = {}) {
   const no = `T-${++seq}`;
   sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, portal_id, is_test, approval_status, reviewed_by)
-    VALUES (?, 1, 'Pat Person', 'pat@example.test', ?, ?, 0, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?, ?, ?, ?)`)
+    VALUES (?, 1, 'Pat Person', 'pat@example.invalid', ?, ?, 0, ?, '2026-01-01T00:00:00Z', '2026-01-01T00:00:00Z', ?, ?, ?, ?)`)
     .run(no, JSON.stringify(items), items.reduce((n, i) => n + i.quantity, 0), status, portalId, isTest, approval, reviewedBy);
   return no;
 }
@@ -125,12 +125,12 @@ test('request list rows: country and city, units, status word and tracking; deci
   const open = await makeChannel(fx.db, fx.customer, { items: [{ productId: 'p1', maxQty: null }] });
   const waiting = addOrder(fx.sqlite, open.portalId, { approval: 'PENDING', items: [line({ quantity: 2 })] });
   const shipped = addOrder(fx.sqlite, open.portalId, { status: 'shipped', items: [line({ quantity: 3 })] });
-  fx.sqlite.prepare(`UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street', shipping_phone = '+1 555 0100', shipping_email = 'pat@example.test' WHERE order_no IN (?, ?)`).run(waiting, shipped);
+  fx.sqlite.prepare(`UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street', shipping_phone = '+1 555 0100', shipping_email = 'pat@example.invalid' WHERE order_no IN (?, ?)`).run(waiting, shipped);
   fx.sqlite.prepare(`INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, created_at, updated_at) VALUES (?, 'TestCarrier', 'TRK123', 'https://track.example.test/TRK123', 'in_transit', '2026-01-01', '2026-01-01')`).run(shipped);
   const { requests } = await listRequestsPage(fx.db, fx.customer, open.portalId, {});
   const w = requests.find((r) => r.orderNo === waiting), d = requests.find((r) => r.orderNo === shipped);
   assert.equal(w.shipping.address1, '1 Example Street', 'the approver needs the address of a waiting request');
-  assert.equal(w.email, 'pat@example.test');
+  assert.equal(w.email, 'pat@example.invalid');
   assert.deepEqual({ name: d.name, city: d.shipping.city, country: d.shipping.countryCode, units: d.itemCount, word: d.statusWord, carrier: d.carrier, trackingNo: d.trackingNo, url: d.trackingUrl },
     { name: 'Pat Person', city: 'Springfield', country: 'US', units: 3, word: 'Shipped', carrier: 'TestCarrier', trackingNo: 'TRK123', url: 'https://track.example.test/TRK123' });
   assert.deepEqual({ e: d.email, a: d.shipping.address1, p: d.phone, sp: d.shipping.phone, se: d.shipping.email }, { e: '', a: '', p: '', sp: '', se: '' });
@@ -153,7 +153,7 @@ async function shippedWorld() {
   return { ...fx, open, foreign };
 }
 const ship = (sqlite, no, { url = 'https://track.example.test/TRK1', carrier = 'TestCarrier', tn = 'TRK1' } = {}) => {
-  sqlite.prepare("UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street', shipping_phone = '+1 555 0100', shipping_email = 'pat@example.test' WHERE order_no = ?").run(no);
+  sqlite.prepare("UPDATE orders SET shipping_city = 'Springfield', shipping_country_code = 'US', shipping_address_line1 = '1 Example Street', shipping_phone = '+1 555 0100', shipping_email = 'pat@example.invalid' WHERE order_no = ?").run(no);
   sqlite.prepare("INSERT INTO shipments (order_no, carrier, tracking_no, tracking_url, status, shipped_at, created_at, updated_at) VALUES (?, ?, ?, ?, 'shipped', '2026-01-02T00:00:00Z', '2026-01-01', '2026-01-01')").run(no, carrier, tn, url);
 };
 test('shipped lines: only shipped, in transit or delivered orders; per order and item; no street, phone or e-mail; test, rejected and waiting orders left out; one query', async () => {
@@ -204,7 +204,7 @@ test('shipped CSV: BOM, CRLF, every cell quoted, formulas defused, 14 columns; a
 // ---- R11: summary, list and exports read every row (5001 rows give 5001 lines everywhere) ----
 function bulkOrders(sqlite, portalId, count, { status = 'shipped', approval = 'APPROVED' } = {}) {
   const ins = sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, portal_id, is_test, approval_status, reviewed_by, source_type)
-    VALUES (?, 1, 'Pat Person', 'pat@example.test', ?, 1, 0, ?, ?, ?, ?, 0, ?, '', 'OPEN_PORTAL')`);
+    VALUES (?, 1, 'Pat Person', 'pat@example.invalid', ?, 1, 0, ?, ?, ?, ?, 0, ?, '', 'OPEN_PORTAL')`);
   const items = JSON.stringify([line()]);
   sqlite.exec('BEGIN');
   for (let i = 0; i < count; i++) {
