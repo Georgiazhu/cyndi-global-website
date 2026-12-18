@@ -324,3 +324,55 @@ test('F-10: Personal / Public link orders retry an order-number collision with a
   db.batch = realBatch;
   assert.equal((await getPublicRedemption(db, { token: invites[1].token })).redeemed, false, 'the link is still usable');
 });
+test('R02 personal link: a retry with the same key and the same choice returns the saved order with its lines and address', async () => {
+  const { db, customer } = await fixture();
+  const ch = await makeChannel(db, customer, { type: 'PERSONAL_LINK' });
+  const jane = ch.invites.find((i) => i.email === 'jane@example.com') || ch.invites[0];
+  const k = idem();
+  const body = { token: jane.token, contact: { name: 'Jane' }, shipping: addr(), items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }], idemKey: k };
+  const first = await submitRedemption(db, {}, body);
+  const again = await submitRedemption(db, {}, body);
+  assert.equal(again.replayed, true);
+  assert.equal(again.orderNo, first.orderNo);
+  assert.deepEqual(again.lines.map((l) => [l.name, l.colorName, l.size, l.quantity]), [['Hoodie', 'Black', 'S', 1]]);
+  assert.equal(again.address.address1, '1 Broadway');
+});
+test('R02 personal link: the same key with another size, quantity or address is a 409 REQUEST_CONFLICT showing the saved order; nothing else is reserved', async () => {
+  const { db, customer } = await fixture();
+  const ch = await makeChannel(db, customer, { type: 'PERSONAL_LINK' });
+  const jane = ch.invites[0];
+  const k = idem();
+  const first = await submitRedemption(db, {}, { token: jane.token, contact: { name: 'Jane' }, shipping: addr(), items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }], idemKey: k });
+  const retry = { token: jane.token, contact: { name: 'Jane' }, shipping: addr({ address1: '9 Elsewhere Lane', city: 'Boston', state: 'MA' }), items: [{ productId: 'p1', colorId: 'blk', size: 'M', qty: 2 }], idemKey: k };
+  await assert.rejects(() => submitRedemption(db, {}, retry), (e) => {
+    assert.equal(e.status, 409);
+    assert.equal(e.code, 'REQUEST_CONFLICT');
+    assert.equal(e.saved.orderNo, first.orderNo);
+    assert.deepEqual(e.saved.lines.map((l) => [l.size, l.quantity]), [['S', 1]]);
+    assert.equal(e.saved.address.address1, '1 Broadway');
+    return true;
+  });
+  await assert.rejects(() => submitRedemption(db, {}, { ...retry, shipping: addr() }), (e) => e.code === 'REQUEST_CONFLICT', 'only the choice changed');
+  await assert.rejects(() => submitRedemption(db, {}, { ...retry, items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }] }), (e) => e.code === 'REQUEST_CONFLICT', 'only the address changed');
+  assert.deepEqual({ ...(await stockOf(db, 'HD-01-BLK-S')) }, { available: 4, reserved: 1 });
+  assert.deepEqual({ ...(await stockOf(db, 'HD-01-BLK-M')) }, { available: 2, reserved: 0 });
+});
+test('R02 public link: the same key with another choice is a 409 REQUEST_CONFLICT; another portal with that key finds nothing', async () => {
+  const { db, customer } = await fixture();
+  const a = await makeChannel(db, customer, { type: 'OPEN_PORTAL' });
+  const b = await makeChannel(db, customer, { type: 'OPEN_PORTAL' });
+  const k = idem();
+  const mine = { open: a.openToken, contact: { name: 'Ann', email: 'ann@example.test' }, shipping: addr({ email: 'ann@example.test' }), items: [{ productId: 'p1', colorId: 'blk', size: 'S', qty: 1 }], idemKey: k };
+  const first = await submitRedemption(db, {}, mine);
+  const same = await submitRedemption(db, {}, mine);
+  assert.equal(same.replayed, true);
+  assert.equal(same.lines[0].quantity, 1);
+  await assert.rejects(() => submitRedemption(db, {}, { ...mine, items: [{ productId: 'p1', colorId: 'blk', size: 'M', qty: 2 }], shipping: addr({ email: 'ann@example.test', address1: '5 New Street' }) }),
+    (e) => e.status === 409 && e.code === 'REQUEST_CONFLICT' && e.saved.orderNo === first.orderNo && e.saved.lines[0].size === 'S');
+  assert.deepEqual({ ...(await stockOf(db, 'HD-01-BLK-M')) }, { available: 2, reserved: 0 });
+  // the key of another portal is not a replay here: it makes its own order and shows nothing of the first one
+  const other = await submitRedemption(db, {}, { ...mine, open: b.openToken, contact: { name: 'Bo', email: 'bo@example.test' }, shipping: addr({ email: 'bo@example.test', address1: '2 Other Road' }), items: [{ productId: 'p2', size: 'OS', qty: 1 }] });
+  assert.notEqual(other.replayed, true);
+  assert.notEqual(other.orderNo, first.orderNo);
+  assert.equal(JSON.stringify(other).includes('1 Broadway'), false);
+});

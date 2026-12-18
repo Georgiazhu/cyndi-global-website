@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createCustomerSession } from '../functions/_lib/customer-auth.js';
 import { onRequestGet as redeemGet, onRequestPost as redeemPost } from '../functions/api/public/redeem.js';
 import { onRequestGet as portalsGet, onRequestPost as portalsPost } from '../functions/api/portal/portals.js';
-import { addr, count, fixture, idem, makeChannel, stockOf, submitRedemption, withTenancy } from './helpers/redemption-fixture.mjs';
+import { addr, count, fixture, idem, issueTicket, makeChannel, stockOf, submitRedemption, withTenancy } from './helpers/redemption-fixture.mjs';
 
 const BASE = 'https://app.example.com';
 const JSON_H = { 'Content-Type': 'application/json' };
@@ -412,4 +412,30 @@ test('no personal data in the audit log or the console after a full request, che
     assert.ok(!audit.includes(piece), `audit: ${piece}`);
     assert.ok(!logs.includes(piece), `console: ${piece}`);
   }
+});
+test('R02 public endpoint: a lost response then a changed request is a 409 REQUEST_CONFLICT with the saved order; the same request replays it', async () => {
+  const w = await world();
+  try {
+    const open = w.ch.openToken;
+    const email = 'ann.person@example.test';
+    const k = idem();
+    const ticket = await issueTicket(w.db, w.env, open, email);
+    const body = { open, contact: { name: 'Ann', email }, shipping: addr({ email }), items: [P2], idemKey: k, ticket };
+    const first = await (await w.post(body)).json();
+    const replay = await w.post(body);
+    assert.equal(replay.status, 200);
+    const same = await replay.json();
+    assert.equal(same.replayed, true);
+    assert.equal(same.orderNo, first.orderNo);
+    assert.equal(same.address.address1, '1 Broadway');
+    const changed = await w.post({ ...body, shipping: addr({ email, address1: '5 New Street' }), items: [{ ...P2, qty: 3 }] });
+    const c = await changed.json();
+    assert.equal(changed.status, 409);
+    assert.equal(c.code, 'REQUEST_CONFLICT');
+    assert.equal(c.saved.orderNo, first.orderNo);
+    assert.equal(c.saved.lines[0].quantity, 1);
+    assert.equal(c.saved.address.address1, '1 Broadway');
+    assert.equal(await count(w.db, 'orders'), 1);
+    assert.deepEqual({ ...(await stockOf(w.db, 'CP-02-OS')) }, { available: 9, reserved: 1 });
+  } finally { w.restore(); }
 });

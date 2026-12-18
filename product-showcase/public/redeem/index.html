@@ -998,10 +998,12 @@ $('redeemForm').addEventListener('submit',async e=>{
         address2:v('fAddress2'),city:v('fCity'),postalCode:v('fPostal')},
       items:items.map(i=>({productId:i.productId,colorId:i.colorId,size:i.size,qty:i.qty})),
     })});
-    const d=await r.json().catch(()=>({}));
+    let d=await r.json().catch(()=>({}));
+    // The same request key with other details: show the order that was really saved, not what was typed this time.
+    if(r.status===409&&d.code==='REQUEST_CONFLICT'&&d.saved){d=Object.assign({},d.saved,{ok:true,message:d.error});toast(d.message);}
     // 2xx and 409 are final answers: the key is spent. Network errors, 429 and 5xx keep it, so a retry replays.
     if(r.ok||r.status===409)clearIdemKey();
-    if(!r.ok){const e=new Error(d.error||('HTTP '+r.status));e.code=d.code;e.field=d.field;throw e;}
+    if(!r.ok&&!d.ok){const e=new Error(d.error||('HTTP '+r.status));e.code=d.code;e.field=d.field;throw e;}
     lastItems=items;
     $('content').classList.add('hidden');
     const waiting=d.approvalStatus==='PENDING';
@@ -1011,7 +1013,8 @@ $('redeemForm').addEventListener('submit',async e=>{
     $('receiptText').textContent=waiting?T.receiptWaiting:(d.preview?T.receiptThanks:(d.message||T.receiptThanks));
     $('receiptOrder').textContent=d.orderNo||'';
     const ul=clear($('receiptItems'));
-    lastItems.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
+    const shown=Array.isArray(d.lines)&&d.lines.length?d.lines.map(l=>({qty:l.quantity,name:l.name,colorName:l.colorName,size:l.size})):lastItems;
+    shown.forEach(i=>ul.appendChild(h('li',{text:i.qty+' × '+i.name+[i.colorName,i.size==='OS'?'':i.size].filter(Boolean).map((x,k)=>(k?' / ':' · ')+x).join('')})));
     $('receiptNote').textContent=T.receiptNote;
     if(d.preview){$('receiptPreview').textContent=T.previewDone;$('receiptPreview').classList.remove('hidden');}
     if(d.trackToken){const a=$('receiptTrack');a.href='/redeem/?track='+encodeURIComponent(d.trackToken);a.classList.remove('hidden');}

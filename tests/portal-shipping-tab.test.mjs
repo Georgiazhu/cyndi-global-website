@@ -343,3 +343,52 @@ test('I06: a refused cancel changes nothing, so the Inventory tab is not told', 
   click(buttonsWithText(b.root, /Cancel this order/)[0]); await flush();
   assert.equal(stale, 0);
 });
+const PREVIEW = (body) => J({ ok: true, units: 5, lineCount: 1, warnings: [], shortages: [], lines: body.lines.map((l, i) => ({ n: i + 1, ...l, name: 'Hoodie', colorName: 'Black', available: 50, status: 'ok' })) });
+const MADE = { ok: true, replayed: false, orderNo: 'RDM-00008', status: 'processing', statusWord: 'Pending Cyndi', units: 5, address: { name: 'Rita Example', address1: '1 Example Street', city: 'Springfield', state: '', postalCode: '', countryCode: 'US' } };
+async function fillAndGenerate(b, over = {}) {
+  setValue(qtyInputs(b.root)[0], '5');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  fillDestination(b.root, over);
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  click(buttonsWithText(b.root, /Generate shipping order/)[0]); await flush();
+}
+test('R03: a new order starts with an empty recipient, address, reference and note', async () => {
+  const b = await open({ routes: { preview: PREVIEW, create: () => J(MADE) } });
+  click(b.newBtn); await flush();
+  await fillAndGenerate(b, { reference: 'GIFT-7', note: 'Call first', address2: 'Suite 4' });
+  click(b.newBtn); await flush();
+  setValue(qtyInputs(b.root)[0], '1');
+  click(buttonsWithText(b.root, /^Next/)[0]); await flush();
+  for (const f of ['name', 'phone', 'city', 'address1', 'address2', 'reference', 'note']) assert.equal(find(b.root, '#ship-f-' + f).value, '', f);
+  assert.equal(find(b.root, '#ship-f-countryCode').value, '');
+});
+test('R05: a failed list read after a successful create keeps the order number and offers Retry, not "No shipping orders yet"', async () => {
+  let reads = 0;
+  const b = await open({ routes: { get: () => { reads += 1; return reads === 1 ? J({ ...SAMPLE, orders: [] }) : reads === 2 ? J({ error: 'boom' }, 500) : J({ ...SAMPLE, orders: [ORDER] }); }, preview: PREVIEW, create: () => J(MADE) } });
+  click(b.newBtn); await flush();
+  await fillAndGenerate(b);
+  const shown = text(b.root);
+  assert.match(shown, /RDM-00008/);
+  assert.match(shown, /Could not refresh the list/);
+  assert.doesNotMatch(shown, /No shipping orders yet/);
+  click(buttonsWithText(b.root, /^Retry$/)[0]); await flush();
+  assert.doesNotMatch(text(b.root), /Could not refresh the list/);
+  assert.match(text(b.root), /RDM-00007/);
+});
+test('R01: the success notice shows the order number and the address the server saved', async () => {
+  const b = await open({ routes: { preview: PREVIEW, create: () => J({ ...MADE, replayed: true, address: { ...MADE.address, address1: '9 Saved Road' } }) } });
+  click(b.newBtn); await flush();
+  await fillAndGenerate(b);
+  assert.match(text(b.root), /RDM-00008.*9 Saved Road/);
+  assert.doesNotMatch(text(b.root), /1 Example Street/);
+});
+test('R01: a REQUEST_CONFLICT names the saved order and address and a button opens that order', async () => {
+  const conflict = { error: 'This request was already saved as RDM-00008. Start a new order for different details.', code: 'REQUEST_CONFLICT', details: { orderNo: 'RDM-00008', units: 5, summary: '9 Saved Road, Springfield, US', address: { address1: '9 Saved Road' }, lines: [] } };
+  const b = await open({ routes: { preview: PREVIEW, create: () => J(conflict, 409) } });
+  click(b.newBtn); await flush();
+  await fillAndGenerate(b);
+  assert.match(text(b.root), /This request was already saved as RDM-00008 \(address 9 Saved Road, Springfield, US\)\. Start a new order for different details\./);
+  const before = b.api.length;
+  click(buttonsWithText(b.root, /Open RDM-00008/)[0]); await flush();
+  assert.ok(b.api.slice(before).some((c) => c.method === 'GET' && c.url.includes('orderNo=RDM-00008')));
+});

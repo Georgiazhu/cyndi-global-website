@@ -809,3 +809,17 @@ test('preview: an expired or unknown preview shows the normal not-available mess
   assert.equal(page.get('content').classList.contains('hidden'), true);
   assert.equal(page.get('previewBar').classList.contains('hidden'), true);
 });
+test('R02 page: a 409 REQUEST_CONFLICT shows the saved order (its number and lines), not what was typed this time', async () => {
+  const saved = { orderNo: 'RDM-00007', trackToken: 'b'.repeat(32), approvalStatus: 'NOT_REQUIRED', lines: [{ name: 'Hoodie', colorName: 'Black', size: 'M', quantity: 2 }], address: { address1: '1 Saved Street' } };
+  const page = makePage({ search: TOKEN, responses: [{ status: 200, body: PERSONAL }, { status: 409, body: { error: 'This request was already saved as RDM-00007. Start a new request for different details.', code: 'REQUEST_CONFLICT', saved } }] });
+  await flush();
+  await chooseOne(page, { size: 'S', qty: '1' });
+  await page.next();
+  await fillDelivery(page, { fPhone: '' });
+  await page.next();
+  await page.next();
+  assert.equal(page.get('receipt').classList.contains('hidden'), false);
+  assert.equal(page.get('receiptOrder').textContent, 'RDM-00007');
+  assert.match(text(page.get('receiptItems')), /^2 × Hoodie.*Black \/ M$/);
+  assert.match(page.get('receiptText').textContent, /already saved as RDM-00007/);
+});

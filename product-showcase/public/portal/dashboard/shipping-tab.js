@@ -95,13 +95,29 @@
     var label = [s.carrier, s.trackingNo].filter(Boolean).join(' ') || 'Shipped';
     return link ? h('a', { href: link, target: '_blank', rel: 'noopener noreferrer', text: label }) : h('span', { text: label });
   }
+  // One text line for the address the server saved (never built from what is typed in the form).
+  function addressLine(a) {
+    if (!a) return '';
+    return [a.name, [a.address1, a.address2].filter(Boolean).join(', '), [a.postalCode, a.city].filter(Boolean).join(' '), a.state, a.countryCode].filter(Boolean).join(', ');
+  }
   // ---------- list ----------
   function renderList() {
     var d = state.data;
     if (state.done) {
+      var to = addressLine(state.done.address);
       root.appendChild(h('div', { class: 'info ship-done', role: 'status', 'data-state': 'done' }, [
-        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + state.done.statusWord.toLowerCase() + '.',
+        h('b', { text: 'Shipping order ' + state.done.orderNo }), ' was created and is ' + String(state.done.statusWord || 'pending cyndi').toLowerCase() + '.' + (to ? ' Ships to ' + to + '.' : ''),
       ]));
+    }
+    if (state.error) {
+      var again = btn('Retry', 'gray ship-retry', function () { load(true); });
+      root.appendChild(h('div', { class: 'info', role: 'alert', 'data-state': 'error' }, ['Could not refresh the list. ', again]));
+      if (state.done) {
+        var open = btn('Open ' + state.done.orderNo, 'gray small', function () { openDetail(state.done.orderNo); });
+        open.setAttribute('data-order', state.done.orderNo);
+        root.appendChild(open);
+      }
+      return;
     }
     var rows = (d.orders || []).map(function (o) {
       var view = btn('View', 'gray small', function () { openDetail(o.orderNo); });
@@ -290,7 +306,8 @@
       h('h3', { text: 'Items (' + fmt(r.units) + ' unit(s))' }),
       h('table', { class: 'ship-table' }, [h('thead', null, h('tr', null, ['Product', 'Colour', 'Size', 'Quantity', 'Stock now'].map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows)]),
       state.message ? h('div', { class: 'np-error', role: 'alert', text: state.message }) : null,
-      h('div', { class: 'footbar' }, [btn('Back', 'gray', function () { state.step = 2; state.message = ''; render(); }), go]),
+      state.conflict ? btn('Open ' + state.conflict, 'gray small', function () { var no = state.conflict; state.conflict = null; state.message = ''; openDetail(no); }) : null,
+      h('div', { class: 'footbar' }, [btn('Back', 'gray', function () { state.step = 2; state.message = ''; state.conflict = null; render(); }), go]),
     ])]);
   }
   function renderWizard() {
@@ -302,7 +319,7 @@
   // ---------- actions ----------
   function startNew() {
     if (state.mode === 'list') pushStep();
-    state.mode = 'wizard'; state.step = 1; state.qty = {}; state.q = ''; state.shortages = []; state.fieldErrors = {}; state.message = ''; state.done = null; state.review = null; state.key = '';
+    state.mode = 'wizard'; state.step = 1; state.qty = {}; state.q = ''; state.shortages = []; state.fieldErrors = {}; state.message = ''; state.done = null; state.review = null; state.key = ''; state.dest = {}; state.conflict = null;
     if (!state.loaded) { load(true); return; }
     render();
   }
@@ -342,6 +359,13 @@
       if (x.status === 409 && x.data && x.data.details && x.data.details.shortages) {
         state.shortages = x.data.details.shortages; state.step = 1; state.message = '';
         load(true); return; // fresh stock numbers; the quantities you typed are kept
+      }
+      if (x.status === 409 && x.code === 'REQUEST_CONFLICT' && x.data && x.data.details && x.data.details.orderNo) {
+        var c = x.data.details;
+        state.conflict = c.orderNo;
+        state.message = 'This request was already saved as ' + c.orderNo + (c.summary ? ' (address ' + c.summary + ')' : '') + '. Start a new order for different details.';
+        render();
+        return;
       }
       applyServerErrors(x);
       render();

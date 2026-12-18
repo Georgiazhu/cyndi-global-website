@@ -232,13 +232,54 @@ function shippingOrderNo(db) {
 }
 
 async function findReplay(db, clientId, key) {
-  return db.prepare(`SELECT order_no, status, item_count FROM orders WHERE client_id = ?1 AND request_key = ?2`).bind(Number(clientId), key).first();
+  return db.prepare(`SELECT order_no, status, item_count, items_json, shipping_name, shipping_phone, shipping_country_code, shipping_state,
+      shipping_city, shipping_postal_code, shipping_address_line1, shipping_address_line2, client_ref, notes
+    FROM orders WHERE client_id = ?1 AND request_key = ?2`).bind(Number(clientId), key).first();
 }
-const created = (row, replayed) => ({
-  ok: true, replayed, orderNo: row.order_no, status: row.status || 'processing', statusWord: shippingStatusWord(row.status || 'processing'),
-  units: num(row.item_count),
+const addressOfRow = (r) => ({
+  name: r.shipping_name || '', phone: r.shipping_phone || '', countryCode: r.shipping_country_code || '', state: r.shipping_state || '',
+  city: r.shipping_city || '', postalCode: r.shipping_postal_code || '', address1: r.shipping_address_line1 || '', address2: r.shipping_address_line2 || '',
+  reference: r.client_ref || '', note: r.notes || '',
 });
-
+const addressSummary = (a) => [a.address1, a.address2, [a.postalCode, a.city].filter(Boolean).join(' '), a.state, a.countryCode].filter(Boolean).join(', ');
+// The saved lines of an order, in the shape the Portal shows. The colour id comes from the product's own colour list.
+async function savedLines(db, clientId, row) {
+  const snap = parseArray(row.items_json);
+  const products = await loadOwnedProducts(db, clientId, [...new Set(snap.map((l) => String(l?.productId || '')).filter(Boolean))]);
+  return snap.map((l, i) => {
+    const colors = parseArray(products.get(String(l.productId))?.colors_json);
+    const color = Number.isInteger(l.colorIndex) ? colors[l.colorIndex] : null;
+    return {
+      n: i + 1, productId: String(l.productId || ''), colorId: color?.id ? String(color.id) : '', size: String(l.size || ''),
+      name: String(l.name || ''), colorName: String(l.colorName || ''), colorHex: String(l.colorHex || ''), quantity: num(l.quantity),
+    };
+  });
+}
+const lineKey = (l) => JSON.stringify([l.productId, l.colorId, l.size, l.quantity]);
+const sameLines = (a, b) => a.length === b.length && JSON.stringify(a.map(lineKey).sort()) === JSON.stringify(b.map(lineKey).sort());
+const sameAddress = (a, b) => SHIPPING_FIELDS.every((f) => String(a[f] || '') === String(b[f] || ''));
+const created = (row, replayed, extra = {}) => ({
+  ok: true, replayed, orderNo: row.order_no, status: row.status || 'processing', statusWord: shippingStatusWord(row.status || 'processing'),
+  units: num(row.item_count), ...extra,
+});
+/**
+ * A request key that was already used by this company: the saved order is the answer. The same content returns it with its real address and
+ * lines. Changed content is a 409 that names the saved order and creates nothing. The lookup is scoped by the session's client id.
+ */
+async function replayAnswer(db, ctx, row, body) {
+  const saved = { address: addressOfRow(row), lines: await savedLines(db, ctx.clientId, row) };
+  const submittedAddress = validateDestination(body?.destination);
+  const submittedLines = parseShippingLines(body?.lines);
+  const sent = submittedLines.map((l) => ({ productId: l.productId, colorId: l.colorId, size: l.size, quantity: l.quantity }));
+  const same = sameAddress(saved.address, submittedAddress) && sameLines(saved.lines, sent);
+  if (!same) {
+    throw fail(409, 'REQUEST_CONFLICT', `This request was already saved as ${row.order_no}. Start a new order for different details.`, {
+      orderNo: row.order_no, status: row.status || 'processing', units: num(row.item_count), address: saved.address, summary: addressSummary(saved.address),
+      lines: saved.lines,
+    });
+  }
+  return created(row, true, saved);
+}
 /**
  * Create one shipping order. Never partial: if any line is short nothing is written. The request key (from the page) makes a repeat
  * (double click, lost answer) return the first order. params: { waitUntil, baseUrl, fetchImpl }.
@@ -248,7 +289,7 @@ export async function createShippingOrder(db, env, ctx, body, params = {}) {
   const key = typeof body?.requestKey === 'string' && IDEM_KEY_RE.test(body.requestKey) ? body.requestKey : null;
   if (!key) throw fail(400, 'INVALID', 'Missing or invalid request key.');
   const replay = await findReplay(db, ctx.clientId, key);
-  if (replay) return created(replay, true);
+  if (replay) return replayAnswer(db, ctx, replay, body);
   const { destination: d, rows } = await prepareOrder(db, ctx, body);
   const bad = rows.filter((r) => r.status !== 'ok');
   if (bad.length) {
@@ -305,7 +346,7 @@ export async function createShippingOrder(db, env, ctx, body, params = {}) {
       const msg = `${String(e?.message || e)} ${String(e?.cause?.message || '')}`;
       if (/orders\.request_key|ux_orders_request_key/.test(msg)) {
         const again = await findReplay(db, ctx.clientId, key);
-        if (again) return created(again, true);
+        if (again) return replayAnswer(db, ctx, again, body);
       }
       if (kind === 'order_no_taken') {
         if (attempt < INV_ORDER_NO_BURST_ATTEMPTS) { await invOrderNoPause(attempt); continue; }
@@ -322,7 +363,10 @@ export async function createShippingOrder(db, env, ctx, body, params = {}) {
     }
   }
   await runAfterResponse(params.waitUntil, notifyShippingCreated(db, env, orderNo, { baseUrl: params.baseUrl || '', fetchImpl: params.fetchImpl }));
-  return { ok: true, replayed: false, orderNo, status: 'processing', statusWord: shippingStatusWord('processing'), units };
+  return {
+    ok: true, replayed: false, orderNo, status: 'processing', statusWord: shippingStatusWord('processing'), units, address: d,
+    lines: rows.map((r) => ({ n: r.n, productId: r.productId, colorId: r.colorId, size: r.size, name: r.name, colorName: r.colorName, colorHex: r.colorHex, quantity: r.quantity })),
+  };
 }
 
 const OWN_PROCESSING = `EXISTS (SELECT 1 FROM orders o WHERE o.order_no = ?1 AND o.status = 'processing' AND o.source_type = 'SHIPPING_ORDER' AND o.client_id = ?4)`;

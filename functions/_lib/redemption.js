@@ -1325,22 +1325,62 @@ function nextOrderNo(db) {
   })();
 }
 
+// What the recipient sees of a saved order: the lines and the delivery address they submitted. Nothing else (no stock, no e-mail).
+function savedOrderView(row) {
+  const lines = arrayOf(parseJson(row.items_json, [])).map((l) => ({
+    name: String(l?.name || ''), colorName: String(l?.colorName || ''), size: String(l?.size || ''), quantity: int(l?.quantity, 0),
+  }));
+  const address = {
+    name: row.shipping_name || '', address1: row.shipping_address_line1 || '', address2: row.shipping_address_line2 || '',
+    city: row.shipping_city || '', state: row.shipping_state || '', postalCode: row.shipping_postal_code || '', countryCode: row.shipping_country_code || '',
+  };
+  return { lines, address };
+}
 function replayResult(row) {
   const pending = row.approval_status === 'PENDING';
   return {
     ok: true, replayed: true, orderNo: row.order_no, status: row.status, approvalStatus: row.approval_status,
     fulfilmentStatus: row.fulfilment_status, trackToken: row.track_token, isTest: int(row.is_test, 0) === 1,
     message: pending ? 'Your request is submitted and waiting for admin approval.' : 'Your order is submitted and will be prepared for dispatch.',
+    ...savedOrderView(row),
   };
 }
-
 async function findReplay(db, portalId, idemKey) {
   if (!idemKey) return null;
-  return db.prepare(`SELECT c.order_no, c.track_token, o.status, o.approval_status, o.fulfilment_status, o.is_test
+  return db.prepare(`SELECT c.order_no, c.track_token, o.status, o.approval_status, o.fulfilment_status, o.is_test, o.items_json,
+      o.shipping_name, o.shipping_phone, o.shipping_country_code, o.shipping_state, o.shipping_city, o.shipping_postal_code,
+      o.shipping_address_line1, o.shipping_address_line2
     FROM redemption_claims c JOIN orders o ON o.order_no = c.order_no
     WHERE c.portal_id = ?1 AND c.idem_key = ?2`).bind(portalId, idemKey).first();
 }
-
+/**
+ * The key was used before on this portal. Same choice and address: the saved order is the answer. Anything different is a 409
+ * REQUEST_CONFLICT that carries the saved order (so the page shows what is really booked) and writes nothing.
+ */
+async function replayAnswer(db, portal, row, { contact, shipping, items }) {
+  const allowed = new Map((await portalItems(db, portal.id)).map((r) => [String(r.id), r]));
+  const sent = arrayOf(items).map((l) => {
+    const src = allowed.get(trimmed(l?.productId));
+    if (!src) return 'x';
+    const colors = arrayOf(parseJson(src.colors_json, []));
+    const sizes = arrayOf(parseJson(src.sizes_json, [])).filter((x) => typeof x === 'string');
+    const colorIndex = colors.findIndex((c) => String(c?.id || '') === trimmed(l?.colorId));
+    return JSON.stringify([src.id, colorIndex >= 0 ? colorIndex : null, trimmed(l?.size) || (sizes[0] || 'OS'), l?.qty]);
+  }).sort();
+  const saved = arrayOf(parseJson(row.items_json, [])).map((l) => JSON.stringify([l?.productId, l?.colorIndex ?? null, l?.size, l?.quantity])).sort();
+  const t = (k) => trimmed(shipping?.[k]);
+  const sameAddress = (trimmed(shipping?.name) || trimmed(contact?.name)) === String(row.shipping_name || '')
+    && t('phone') === String(row.shipping_phone || '') && t('countryCode').toUpperCase() === String(row.shipping_country_code || '')
+    && t('state') === String(row.shipping_state || '') && t('city') === String(row.shipping_city || '')
+    && t('postalCode') === String(row.shipping_postal_code || '') && t('address1') === String(row.shipping_address_line1 || '')
+    && t('address2') === String(row.shipping_address_line2 || '');
+  if (!sameAddress || JSON.stringify(sent) !== JSON.stringify(saved)) {
+    throw err(`This request was already saved as ${row.order_no}. Start a new request for different details.`, 409, {
+      code: 'REQUEST_CONFLICT', saved: { orderNo: row.order_no, trackToken: row.track_token, approvalStatus: row.approval_status, ...savedOrderView(row) },
+    });
+  }
+  return replayResult(row);
+}
 // Why did the claim / guard statements refuse? Priority: link used, e-mail used, cap reached, channel not live.
 async function diagnoseRefusal(db, { portal, invite, emailNorm, emailKey, itemCount = 0, resolvedStatus, fallback = true }) {
   if (invite) {
@@ -1398,7 +1438,7 @@ export async function submitRedemption(db, env, params) {
 
   // A retry of the same submission (double click, lost response) returns the first result.
   const replay = isPreview ? null : await findReplay(db, portal.id, idem);
-  if (replay) return replayResult(replay);
+  if (replay) return replayAnswer(db, portal, replay, { contact, shipping, items });
 
   const usedLink = invite || previewInvite;
   if (usedLink && Number(usedLink.is_redeemed) === 1) throw err('This link has already been redeemed', 409, { code: 'ALREADY_REDEEMED' });
@@ -1620,7 +1660,7 @@ export async function submitRedemption(db, env, params) {
       }
       if (claimKind === 'claim') {
         const again = await findReplay(db, portal.id, idem);
-        if (again) return replayResult(again);
+        if (again) return replayAnswer(db, portal, again, { contact, shipping, items });
         if (ticketInfo) {
           // A ticket that was used or expired between the check and the batch: the same generic answer as no ticket.
           await checkTicket(db, env, { portal, email, ticket });
@@ -1647,6 +1687,10 @@ export async function submitRedemption(db, env, params) {
 
   return {
     ok: true, orderNo, status: orderStatus, approvalStatus, fulfilmentStatus, trackToken, isTest: false,
+    ...savedOrderView({
+      items_json: JSON.stringify(snapshot), shipping_name: ship.name, shipping_address_line1: ship.address1, shipping_address_line2: ship.address2,
+      shipping_city: ship.city, shipping_state: ship.state, shipping_postal_code: ship.postalCode, shipping_country_code: ship.countryCode,
+    }),
     message: needsApproval
       ? 'Your request is submitted and waiting for admin approval.'
       : 'Your order is submitted and will be prepared for dispatch.',
