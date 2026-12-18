@@ -27,8 +27,9 @@ export const SHIPPING_LIMITS = Object.freeze({
   maxItemsJsonBytes: 200 * 1024,
   maxBodyBytes: 128 * 1024,
   perHour: 30,
-  maxStock: 2000,
-  maxOrders: 200,
+  stockPage: 500, // variants read per query: the list itself is not capped
+  maxOrders: 200, // default page of the order list
+  maxOrdersPage: 500,
 });
 const FIELD_RULES = Object.freeze({
   name: { max: 120, required: true, label: 'Contact name' },
@@ -419,17 +420,23 @@ export async function cancelShippingOrder(db, ctx, orderNoRaw) {
 export async function listShippingStock(db, clientId, env, params = {}) {
   await expireDueReservations(db, env, { clientId: Number(clientId) }, params);
   await ensureShippingOrderSchema(db);
-  let res;
+  const rows = [];
   try {
-    res = await db.prepare(`SELECT i.sku AS stock_sku, i.product_id, i.color_id, i.size, i.available, p.name, p.image, p.sku AS product_sku, p.colors_json
-      FROM inventory i JOIN showcase_products p ON p.id = i.product_id
-      WHERE p.client_id = ?1 AND i.available > 0 ORDER BY p.name, i.color_id, i.size LIMIT ?2`).bind(Number(clientId), SHIPPING_LIMITS.maxStock).all();
+    // Every variant with stock, read page by page (no silent cut-off).
+    for (let offset = 0; ; offset += SHIPPING_LIMITS.stockPage) {
+      const res = await db.prepare(`SELECT i.sku AS stock_sku, i.product_id, i.color_id, i.size, i.available, p.name, p.image, p.sku AS product_sku, p.colors_json
+        FROM inventory i JOIN showcase_products p ON p.id = i.product_id
+        WHERE p.client_id = ?1 AND i.available > 0 ORDER BY p.name, p.id, i.color_id, i.size LIMIT ?2 OFFSET ?3`).bind(Number(clientId), SHIPPING_LIMITS.stockPage, offset).all();
+      const part = res.results || [];
+      rows.push(...part);
+      if (part.length < SHIPPING_LIMITS.stockPage) break;
+    }
   } catch (e) {
     if (invClassifyError(e) === 'missing_table') return [];
     throw e;
   }
   const byProduct = new Map();
-  for (const r of res.results || []) {
+  for (const r of rows) {
     let p = byProduct.get(r.product_id);
     if (!p) {
       p = { productId: r.product_id, name: r.name || '', sku: r.product_sku || '', image: r.image || '', variants: [] };
@@ -470,15 +477,29 @@ function summary(r) {
   };
 }
 
-export async function listShippingOrders(db, clientId) {
+/**
+ * One page of the company's shipping orders: orders waiting for Cyndi first, then newest first. { orders, total } where total counts every
+ * order that matches (the whole company, or the search). `q` matches the number, the recipient, the city or the reference.
+ */
+export async function listShippingOrders(db, clientId, { offset = 0, limit = SHIPPING_LIMITS.maxOrders, q = '' } = {}) {
   await ensureShippingOrderSchema(db);
+  const off = Number.isInteger(offset) && offset > 0 ? offset : 0;
+  const lim = Number.isInteger(limit) && limit > 0 ? Math.min(limit, SHIPPING_LIMITS.maxOrdersPage) : SHIPPING_LIMITS.maxOrders;
+  const needle = String(q || '').trim().toLowerCase().slice(0, 80);
+  const binds = [Number(clientId)];
+  let where = "o.client_id = ?1 AND o.source_type = 'SHIPPING_ORDER'";
+  if (needle) {
+    binds.push(needle);
+    where += ` AND (instr(lower(o.order_no), ?2) > 0 OR instr(lower(COALESCE(o.shipping_name, '')), ?2) > 0
+      OR instr(lower(COALESCE(o.shipping_city, '')), ?2) > 0 OR instr(lower(COALESCE(o.client_ref, '')), ?2) > 0)`;
+  }
+  const total = await db.prepare(`SELECT COUNT(*) AS n FROM orders o WHERE ${where}`).bind(...binds).first();
   const res = await withShipments(db, (withShip) => db.prepare(`SELECT o.order_no, o.created_at, o.status, o.item_count, o.shipping_name, o.shipping_city,
       o.shipping_country_code, o.client_ref${withShip ? `, ${SHIPMENT_SUB}` : ''}
-    FROM orders o WHERE o.client_id = ?1 AND o.source_type = 'SHIPPING_ORDER' ORDER BY o.created_at DESC, o.order_no DESC LIMIT ?2`)
-    .bind(Number(clientId), SHIPPING_LIMITS.maxOrders).all());
-  return (res.results || []).map(summary);
+    FROM orders o WHERE ${where} ORDER BY CASE WHEN o.status = 'processing' THEN 0 ELSE 1 END, o.created_at DESC, o.order_no DESC
+    LIMIT ${lim} OFFSET ${off}`).bind(...binds).all());
+  return { orders: (res.results || []).map(summary), total: num(total?.n) };
 }
-
 /** The thumbnail of each line from the company's own product (colour picture first). The ids are then dropped: only the picture is added. */
 async function addLineImages(db, clientId, lines) {
   const ids = [...new Set(lines.map((l) => l.productId).filter(Boolean))].slice(0, 400);

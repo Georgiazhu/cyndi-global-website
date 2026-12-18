@@ -12,8 +12,10 @@ import { orderProgress, orderStage } from '../functions/_lib/order-progress.js';
 import { getProjectOrders } from '../functions/_lib/project-orders.js';
 import { listClientProjects } from '../functions/_lib/project-overview.js';
 import * as cOrders from '../functions/api/client/projects/[projectNo]/orders.js';
+import * as cProjects from '../functions/api/client/projects.js';
 import { CLIENT_A, CLIENT_B, jsonOf, keysOf, selHttpWorld } from './helpers/selection-http-fixture.mjs';
 import { insertLegacyOrder } from './helpers/legacy-order-fixture.mjs';
+import { cloneOrders } from './helpers/bulk-orders.mjs';
 const get = (w, who, no) => w.call(cOrders.onRequestGet, `/api/client/projects/${no}/orders`, { cookie: w.cookies[who], params: { projectNo: no } });
 const USER = { id: 6, displayName: 'Mia Chen', email: 'mia@example.test' };
 async function world() {
@@ -208,4 +210,62 @@ test('receipt state on the client orders: partly / received (closed short counts
   const viewer = await jsonOf(await get(w, 'viewer', w.projectNo));
   assert.deepEqual(Object.fromEntries(viewer.orders.map((o) => [o.orderNo, o.receipt])), by);
   assert.equal((await get(w, 'admin', w.other)).status, 404);
+});
+
+// ---- O09: more than 200 orders in one project: pending orders first, totals over all, a next page ----
+const PAGE_ITEMS = [{ name: 'Hoodie', sku: 'HD-1', size: 'M', color: 'Black', quantity: 10, unitPrice: 20 }];
+async function bigWorld(count = 201) {
+  const w = await selHttpWorld();
+  await insertLegacyOrder(w.db, { orderNo: 'ORD-26-100-01', projectNo: w.projectNo, user: USER, clientId: CLIENT_A, ts: '2026-03-01T00:00:00.000Z', items: PAGE_ITEMS });
+  cloneOrders(w.sqlite, 'ORD-26-100-01', count - 1, (i) => ({ order_no: `ORD-26-${String(101 + i).padStart(3, '0')}-01`, created_at: `2026-03-02T00:00:00.${String(i).padStart(3, '0')}Z` }));
+  const last = `ORD-26-${String(101 + count - 2).padStart(3, '0')}-01`;
+  w.sqlite.prepare("UPDATE orders SET price_state = 'offered' WHERE order_no = ?").run(last); // the newest order has a final price waiting
+  w.last = last;
+  return w;
+}
+const getPage = (w, query = '', who = 'admin') => w.call(cOrders.onRequestGet, `/api/client/projects/${w.projectNo}/orders${query}`, { cookie: w.cookies[who], params: { projectNo: w.projectNo } });
+test('O09: 201 orders, a final price on the 201st: page 1 lists it first, the totals count all 201 orders and 2010 pieces', async () => {
+  const w = await bigWorld();
+  w.sqlite.prepare("UPDATE client_projects SET phase = 'ORDER_CONFIRMED' WHERE project_no = ?").run(w.projectNo);
+  const body = await jsonOf(await getPage(w));
+  assert.equal(body.ordering.pieces.ordered, 2010, 'pieces ordered count every order, not the page');
+  assert.equal(body.orders[0].orderNo, w.last, 'the order that needs an answer comes first');
+  assert.equal(body.orders[0].stage.key, 'final_ready');
+  assert.equal(body.orders.length, 200);
+  assert.deepEqual(body.page, { count: 201, offset: 0, limit: 200, more: true });
+  assert.equal(body.summary.orders, 201);
+  assert.equal(body.summary.pieces, 2010);
+  assert.equal(body.summary.stages.final_ready, 1);
+  assert.equal(body.progress.orders, 201);
+});
+test('O09: the next page holds the rest, without repeats; a bad offset or limit falls back', async () => {
+  const w = await bigWorld();
+  const one = await jsonOf(await getPage(w));
+  const two = await jsonOf(await getPage(w, '?offset=200'));
+  assert.equal(two.orders.length, 1);
+  assert.deepEqual(two.page, { count: 201, offset: 200, limit: 200, more: false });
+  const seen = new Set([...one.orders, ...two.orders].map((o) => o.orderNo));
+  assert.equal(seen.size, 201);
+  const odd = await jsonOf(await getPage(w, '?offset=-3&limit=zzz'));
+  assert.equal(odd.page.offset, 0);
+  assert.equal(odd.orders.length, 200);
+  assert.equal((await jsonOf(await getPage(w, '?limit=10'))).orders.length, 10);
+});
+test('O09: the overview shows the pending price and the orders page reaches the order behind it', async () => {
+  const w = await bigWorld();
+  w.sqlite.prepare("UPDATE client_projects SET phase = 'ORDER_CONFIRMED' WHERE project_no = ?").run(w.projectNo);
+  const list = await jsonOf(await w.call(cProjects.onRequestGet, '/api/client/projects', { cookie: w.cookies.admin }));
+  const project = list.projects.find((p) => p.projectNo === w.projectNo);
+  assert.equal(project.nextAction.label, 'Accept final price');
+  assert.equal(project.orderProgress.orders, 201);
+  const first = (await jsonOf(await getPage(w))).orders[0];
+  assert.equal(first.orderNo, w.last);
+});
+test('O09: another company cannot read a page of this project, and a page keeps the role limits', async () => {
+  const w = await bigWorld(5);
+  assert.equal((await getPage(w, '?offset=0', 'adminB')).status, 404);
+  assert.equal((await getPage(w, '?offset=0', 'designer')).status, 403);
+  const viewerBody = await jsonOf(await getPage(w, '?offset=2', 'viewer'));
+  assert.ok(viewerBody.orders.every((o) => o.lines === undefined && o.totals === undefined), 'no lines or amounts without the capabilities');
+  assert.deepEqual([...keysOf(viewerBody)].filter((k) => PRICE_KEY_RE.test(k)), [], 'no money keys for a viewer');
 });

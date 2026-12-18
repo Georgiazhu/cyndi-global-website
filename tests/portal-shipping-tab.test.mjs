@@ -392,3 +392,31 @@ test('R01: a REQUEST_CONFLICT names the saved order and address and a button ope
   click(buttonsWithText(b.root, /Open RDM-00008/)[0]); await flush();
   assert.ok(b.api.slice(before).some((c) => c.method === 'GET' && c.url.includes('orderNo=RDM-00008')));
 });
+
+test('R10: more orders than the first page: the list says how many there are and Show more adds the next page (no duplicates)', async () => {
+  const more = { ...ORDER, orderNo: 'RDM-00001', created: '2026-01-01' };
+  const b = await open({ routes: { get: () => J({ ...SAMPLE, ordersTotal: 4 }) } });
+  assert.match(text(b.root), /Showing 3 of 4/);
+  const calls = b.api.length;
+  b.state.get = () => J({ orders: [ORDER, more], ordersTotal: 4 }); // the server repeats one row and adds one
+  const button = buttonsWithText(b.root, /Show more/)[0];
+  assert.ok(button, 'a text button in the existing style');
+  await click(button); await flush();
+  const asked = b.api.slice(calls).filter((c) => c.method === 'GET').map((c) => c.url);
+  assert.deepEqual(asked, ['/api/portal/shipping-orders?offset=3']);
+  assert.equal(b.root.querySelectorAll('tbody tr').length, 4);
+  assert.equal(buttonsWithText(b.root, /Show more/).length, 0, 'all rows are loaded');
+});
+test('R10: a list that fits shows no Show more button and no count line', async () => {
+  const b = await open();
+  assert.equal(buttonsWithText(b.root, /Show more/).length, 0);
+  assert.ok(!/Showing/.test(text(b.root)));
+});
+test('R10: a failed Show more keeps the rows and says so with a retry', async () => {
+  const b = await open({ routes: { get: () => J({ ...SAMPLE, ordersTotal: 9 }) } });
+  b.state.get = () => J({ error: 'x' }, 500);
+  await click(buttonsWithText(b.root, /Show more/)[0]); await flush();
+  assert.equal(b.root.querySelectorAll('tbody tr').length, 3);
+  assert.match(text(b.root), /Could not load more/);
+  assert.equal(buttonsWithText(b.root, /Show more/).length, 1, 'it can be tried again');
+});

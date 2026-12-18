@@ -24,7 +24,7 @@
   ];
   var state = {
     loaded: false, loading: false, data: null, error: '', mode: 'list', step: 1, q: '', qty: {}, dest: {}, fieldErrors: {}, lineErrors: [], shortages: [],
-    review: null, key: '', busy: false, message: '', detail: null, done: null, cancelError: '',
+    review: null, key: '', busy: false, message: '', detail: null, done: null, cancelError: '', moreBusy: false, moreError: '',
   };
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
@@ -133,6 +133,30 @@
     root.appendChild(h('div', { class: 'section' }, [h('h2', { text: 'Shipping orders' }), h('div', { class: 'body tight' }, h('table', { class: 'ship-table' }, [
       h('thead', null, h('tr', null, heads.map(function (t) { return h('th', { scope: 'col', text: t }); }))), h('tbody', null, rows),
     ]))]));
+    var shown = (d.orders || []).length, total = n(d.ordersTotal);
+    if (total > shown) {
+      var more = btn(state.moreBusy ? 'Loading\u2026' : 'Show more', 'gray small ship-more', showMore);
+      if (state.moreBusy) more.setAttribute('disabled', 'disabled');
+      root.appendChild(h('div', { class: 'info ship-count', role: 'status' }, ['Showing ' + fmt(shown) + ' of ' + fmt(total) + '. ', more, state.moreError ? ' ' + state.moreError : '']));
+    }
+  }
+  // The next page of the list: appended after the rows already shown (an order already listed is not added twice).
+  function showMore() {
+    var d = state.data;
+    if (!d || state.moreBusy) return;
+    state.moreBusy = true; state.moreError = '';
+    render();
+    call('GET', '/api/portal/shipping-orders?offset=' + (d.orders || []).length).then(function (x) {
+      state.moreBusy = false;
+      if (x.status === 401) { location.replace(loginUrl()); return; }
+      if (x.ok && x.data && Array.isArray(x.data.orders)) {
+        var have = {};
+        d.orders.forEach(function (o) { have[o.orderNo] = 1; });
+        d.orders = d.orders.concat(x.data.orders.filter(function (o) { return !have[o.orderNo]; }));
+        if (typeof x.data.ordersTotal === 'number') d.ordersTotal = x.data.ordersTotal;
+      } else state.moreError = 'Could not load more orders. Try again.';
+      render();
+    });
   }
   // ---------- detail ----------
   function renderDetail() {

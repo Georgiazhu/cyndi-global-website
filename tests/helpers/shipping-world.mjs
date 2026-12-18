@@ -37,7 +37,7 @@ export async function shippingWorld({ migrate = true, extraEnv = {} } = {}) {
     request: req(path, { method, cookie, body, headers }), env: w.env, params, waitUntil,
   });
   w.run = run;
-  w.list = (who = 'admin') => run(portal.onRequestGet, '/api/portal/shipping-orders', { cookie: w.cookies[who] });
+  w.list = (who = 'admin', query = '') => run(portal.onRequestGet, `/api/portal/shipping-orders${query}`, { cookie: w.cookies[who] });
   w.detail = (orderNo, who = 'admin') => run(portal.onRequestGet, `/api/portal/shipping-orders?orderNo=${orderNo}`, { cookie: w.cookies[who] });
   w.post = (body, who = 'admin', opts = {}) => run(portal.onRequestPost, '/api/portal/shipping-orders', { cookie: w.cookies[who], method: 'POST', body, ...opts });
   w.body = (lines, over = {}) => ({ action: 'create', requestKey: key(), destination: DEST(), lines, ...over });

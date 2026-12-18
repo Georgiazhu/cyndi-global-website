@@ -1,6 +1,8 @@
 // Purchase orders of one project, as the Portal's "Purchase order" step shows them (read only).
 //
-//   getProjectOrders(db, { clientId, caps, projectNo }) -> { project, access: { lines, money }, ordering, orders[], progress } | null (not this company's project)
+//   getProjectOrders(db, { clientId, caps, projectNo, offset?, limit? }) -> { project, access: { lines, money }, ordering, orders[], progress, page, summary } | null (not this company's project)
+//     orders: one page (200 at most), orders with a final price waiting first, then oldest first; page: { count, offset, limit, more }; summary: { orders, pieces, stages }
+//     counts every live order of the project, not only the page (progress and ordering.pieces too)
 //     ordering: { phase, completed, canOrder, canComplete, gate2?: { ok, approved, total }, pieces: { ordered }, products? }  what may happen next;
 //     products (order.view, project open): the approved Shortlist products with their colours, sizes and (price.view) quantity tiers, for the order
 //     drawer. There is no cap and no "remaining" quantity. canOrder / canComplete also need order.confirm; the server checks every action again.
@@ -25,7 +27,8 @@ import { receiptSummaries } from './stock-receipts.js';
 import { ensureOffline } from './offline-schema.js';
 import { artworkFor, offlineRecord } from './offline-view.js';
 
-const MAX_ORDERS = 200;
+const MAX_ORDERS = 200; // default and largest page of the order list; the totals run over every order
+const SUMMARY_PAGE = 500;
 const PROJECT_NO_RE = /^PRJ-\d{2}-\d{3,}$/;
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
@@ -125,10 +128,10 @@ async function addReceiptStates(db, rows, orders) {
     o.receipt = st === 'partly' || st === 'received' ? st : null;
   });
 }
-async function orderingOf(p, caps, orders, gate2, products) {
+async function orderingOf(p, caps, summary, gate2, products) {
   const phase = String(p.phase || '');
   const open = phase === 'MOCKUP_APPROVED' || phase === 'ORDER_CONFIRMED';
-  const live = orders.some((o) => o.status !== 'cancelled');
+  const live = summary.orders > 0;
   const out = { phase, completed: phase === 'COMPLETED', canOrder: false, canComplete: false };
   const mayAct = caps.has('order.confirm');
   if (p.offline || (!open && phase !== 'COMPLETED')) return out;
@@ -137,7 +140,7 @@ async function orderingOf(p, caps, orders, gate2, products) {
   out.canOrder = open && mayAct && out.gate2.ok;
   out.canComplete = phase === 'ORDER_CONFIRMED' && mayAct && live;
   // piece counts only (no amounts, no lines): every member sees "p pieces ordered"
-  out.pieces = { ordered: orders.filter((o) => o.status !== 'cancelled').reduce((n, o) => n + o.pieces, 0) };
+  out.pieces = { ordered: summary.pieces };
   if (products) out.products = products;
   return out;
 }
@@ -189,7 +192,27 @@ async function addRecordedVisuals(db, p, cid, orders, caps) {
     if (record.designUrl) line.designUrl = record.designUrl;
   }
 }
-export async function getProjectOrders(db, { clientId, caps, projectNo }) {
+// Counts over EVERY order of the project (the page of orders is only a window): live orders, their pieces and the combined stage of each.
+async function summaryOf(db, cid, projectNo, loaded, total) {
+  const out = { orders: 0, pieces: 0, stages: {}, all: {} };
+  const add = (r) => {
+    const stage = orderStage(r.status, r.price_state).key;
+    out.all[stage] = (out.all[stage] || 0) + 1;
+    if (lower(r.status) === 'cancelled') return;
+    out.orders += 1;
+    out.stages[stage] = (out.stages[stage] || 0) + 1;
+    out.pieces += parseLines(r.items_json).reduce((n, l) => n + l.qty, 0) || Number(r.item_count) || 0;
+  };
+  if (loaded) { loaded.forEach(add); return out; }
+  for (let offset = 0; offset < total; offset += SUMMARY_PAGE) {
+    const res = await db.prepare(`SELECT status, price_state, items_json, item_count FROM orders WHERE client_id = ?1 AND project_no = ?2 AND order_no LIKE 'ORD-%'
+      ORDER BY order_no LIMIT ${SUMMARY_PAGE} OFFSET ${offset}`).bind(cid, projectNo).all();
+    (res.results || []).forEach(add);
+  }
+  return out;
+}
+const wholeNumber = (v, fallback) => { const n = Number.parseInt(String(v ?? ''), 10); return Number.isInteger(n) && n >= 0 ? n : fallback; };
+export async function getProjectOrders(db, { clientId, caps, projectNo, offset = 0, limit = MAX_ORDERS }) {
   if (!PROJECT_NO_RE.test(String(projectNo || ''))) return null;
   await ensureSelectionSchema(db);
   await ensureOrderPricingSchema(db);
@@ -204,19 +227,30 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
   if (!p) return null;
   const amounts = detail && caps.has('price.view');
   const open = !p.offline && (p.phase === 'MOCKUP_APPROVED' || p.phase === 'ORDER_CONFIRMED');
+  const off = wholeNumber(offset, 0);
+  const lim = Math.min(MAX_ORDERS, Math.max(1, wholeNumber(limit, MAX_ORDERS)));
+  const missingTable = (e) => /no such table|no such column/i.test(String(e?.message)); // a database without orders: the project has none
+  const readTotal = async () => {
+    try {
+      return Number((await db.prepare(`SELECT COUNT(*) AS n FROM orders WHERE client_id = ?1 AND project_no = ?2 AND order_no LIKE 'ORD-%'`).bind(cid, p.project_no).first())?.n) || 0;
+    } catch (e) { if (!missingTable(e)) throw e; return 0; }
+  };
+  // A final price waiting for the client's answer comes first, then the oldest order first.
   const readOrders = async () => {
     try {
       const res = await db.prepare(`SELECT ${ORDER_COLUMNS} FROM orders WHERE client_id = ?1 AND project_no = ?2 AND order_no LIKE 'ORD-%'
-        ORDER BY created_at ASC, order_no ASC LIMIT ?3`).bind(cid, p.project_no, MAX_ORDERS).all();
+        ORDER BY CASE WHEN price_state = 'offered' AND lower(COALESCE(status, '')) <> 'cancelled' THEN 0 ELSE 1 END, created_at ASC, order_no ASC LIMIT ?3 OFFSET ?4`)
+        .bind(cid, p.project_no, lim, off).all();
       return res.results || [];
     } catch (e) {
-      if (!/no such table|no such column/i.test(String(e?.message))) throw e; // a database without orders: the project has none
+      if (!missingTable(e)) throw e;
       return [];
     }
   };
   // The order rows, Gate 2 and the orderable products do not depend on each other: read them together.
-  const [rows, gate2, products] = await Promise.all([
+  const [rows, total, gate2, products] = await Promise.all([
     readOrders(),
+    readTotal(),
     open ? gate2Summary(db, p.project_no) : null,
     detail && open ? orderableProducts(db, p.project_no, p.client_id, { withPrice: caps.has('price.view'), withDesign: caps.has('mockup.view') }) : null,
   ]);
@@ -233,12 +267,13 @@ export async function getProjectOrders(db, { clientId, caps, projectNo }) {
     detail ? addLineVisuals(db, p.project_no, cid, orders, !p.offline && caps.has('mockup.view')) : null,
   ]);
   if (p.offline && canViewProofs) await addRecordedVisuals(db, p, cid, orders, caps);
-  const byStatus = {};
-  for (const o of orders) byStatus[o.stage.key] = (byStatus[o.stage.key] || 0) + 1;
+  const summary = await summaryOf(db, cid, p.project_no, off === 0 && total <= rows.length ? rows : null, total);
   return {
     project: { projectNo: p.project_no, title: p.title },
     access: { lines: detail, money: amounts },
-    ordering: await orderingOf(p, caps, orders, gate2, products),
-    orders, progress: orderProgress(byStatus),
+    ordering: await orderingOf(p, caps, summary, gate2, products),
+    orders, progress: orderProgress(summary.all),
+    page: { count: total, offset: off, limit: lim, more: off + rows.length < total },
+    summary: { orders: summary.orders, pieces: summary.pieces, stages: summary.stages },
   };
 }

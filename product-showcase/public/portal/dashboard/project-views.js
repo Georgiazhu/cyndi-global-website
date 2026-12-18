@@ -32,7 +32,7 @@
   var CYNDI_TIP = 'Cyndi is working on this';
   var STEP_STATE_TEXT = { done: 'done', current: 'action needed', waiting: 'pending Cyndi', locked: 'not open yet', unavailable: 'not available yet' };
   var STEP_SUB = { done: 'Done', current: 'Action needed', waiting: 'Pending Cyndi', locked: 'Not open yet', unavailable: 'Not available yet' };
-  var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, orders: {}, ordersBusy: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
+  var S = { caps: null, known: false, list: null, listFailed: false, listLoaded: 0, tab: 'all', q: '', view: '', detail: {}, orders: {}, ordersBusy: {}, moreBusy: {}, moreFailed: {}, cur: null, mounted: '', seq: 0, listSeq: 0, userKey: '', ui: {} };
 
   function can(c) { return !!S.caps && S.caps.has(c); }
   // The design team (approves mockups, has no Projects): its one screen is Mockups. Every project, step and view address opens it.
@@ -237,9 +237,37 @@
       if (S.cur && S.cur.no === no && S.detail[no]) draw(S.detail[no]);
     });
   }
+  // The next page of orders, appended to the loaded ones (an order already listed is not added twice).
+  function loadMoreOrders(no) {
+    var os = S.orders[no], data = os && os.data;
+    if (!data || S.moreBusy[no]) return;
+    S.moreBusy[no] = true; S.moreFailed[no] = false;
+    if (S.cur && S.cur.no === no && S.detail[no]) draw(S.detail[no]);
+    T.request('GET', '/api/client/projects/' + enc(no) + '/orders?offset=' + data.orders.length).then(function (r) {
+      S.moreBusy[no] = false;
+      if (r.kind === 'auth') { T.goLogin(); return; }
+      var cur = S.orders[no] && S.orders[no].data;
+      if (cur === data && r.kind === 'ok' && r.data && Array.isArray(r.data.orders)) {
+        var have = {};
+        data.orders.forEach(function (o) { have[o.orderNo] = 1; });
+        data.orders = data.orders.concat(r.data.orders.filter(function (o) { return !have[o.orderNo]; }));
+        data.page = r.data.page; data.summary = r.data.summary || data.summary;
+      } else if (cur === data) S.moreFailed[no] = true;
+      if (S.cur && S.cur.no === no && S.detail[no]) draw(S.detail[no]);
+    });
+  }
   function plural(n, one, many) { return n + ' ' + (n === 1 ? one : many); }
   // Progress: "n orders · k shipped · p pieces ordered" (counts only, every member). Orders have no cap, so there is no ratio.
   function progressOf(data) {
+    var sm = data.summary;
+    // Totals of EVERY order come from the server (the list holds one page only); an older answer without them is counted from the list.
+    if (sm && sm.stages && typeof sm.orders === 'number') {
+      var st = sm.stages, c = function (k) { return Number(st[k]) || 0; };
+      return {
+        orders: sm.orders, ordered: Number(sm.pieces) || 0, shipped: c('shipped') + c('in_transit'), delivered: c('delivered'), pricing: c('pricing_pending'),
+        ready: c('final_ready'), questioned: c('questioned'), production: c('in_production')
+      };
+    }
     var live = data.orders.filter(function (o) { return o.status !== 'cancelled'; });
     return {
       orders: live.length,
@@ -326,10 +354,19 @@
     nodes.push(progressCard(p, data));
     // newest first, cancelled orders greyed at the end
     var list = data.orders.slice().reverse();
-    list = list.filter(function (o) { return o.status !== 'cancelled'; }).concat(list.filter(function (o) { return o.status === 'cancelled'; }));
-    nodes.push(panel('Purchase orders', list.length
+    var live = list.filter(function (o) { return o.status !== 'cancelled'; });
+    // an order whose final price waits for an answer is on top (it is always on the first page the server sends)
+    list = live.filter(function (o) { return stageOf(o).key === 'final_ready'; }).concat(live.filter(function (o) { return stageOf(o).key !== 'final_ready'; }), list.filter(function (o) { return o.status === 'cancelled'; }));
+    var body = list.length
       ? [h('div', { class: 'ps-ocards' }, list.map(function (o) { return orderCard(p, o, money, canOpen); }))]
-      : [h('p', { class: 'hint', text: 'No purchase order has been placed for this project yet.' })]));
+      : [h('p', { class: 'hint', text: 'No purchase order has been placed for this project yet.' })];
+    var pg = data.page, total = pg && Number(pg.count) || 0;
+    if (pg && pg.more && total > data.orders.length) {
+      var busy = !!S.moreBusy[p.projectNo];
+      var more = h('button', { type: 'button', class: 'btn gray small', text: busy ? 'Loading\u2026' : 'Show more', disabled: busy, onclick: function () { loadMoreOrders(p.projectNo); } });
+      body.push(h('p', { class: 'hint', role: 'status' }, ['Showing ' + data.orders.length + ' of ' + total + ' orders. ', more, S.moreFailed[p.projectNo] ? ' Could not load more orders. Try again.' : '']));
+    }
+    nodes.push(panel('Purchase orders', body));
     if (!canOpen) nodes.push(h('p', { class: 'hint', text: 'Products and amounts are visible to your company admin.' }));
     return nodes;
   }

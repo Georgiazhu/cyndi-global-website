@@ -1,5 +1,6 @@
 // /api/portal/shipping-orders: the client's "Shipping order" page (send goods from the Cyndi warehouse stock to one address).
-//  GET                     -> { stock, orders, countries, limits }
+//  GET                     -> { stock, orders, ordersTotal, countries, limits }   (orders: pending first, then newest; the first page)
+//  GET ?offset=&limit=&q=  -> { orders, ordersTotal }   a further page, or a search over the whole company's list
 //  GET ?orderNo=RDM-00012  -> { order }   (address, lines, shipment; the member's own company only)
 //  POST { action: 'preview' | 'create' | 'cancel', ... }
 //     preview { destination, lines }                       dry run, writes nothing
@@ -45,9 +46,16 @@ export async function onRequestGet(reqCtx) {
         const order = await getShippingOrder(env.DB, ctx.clientId, orderNo);
         return order ? json({ order }, 200, CLIENT_NO_STORE) : json({ error: 'Shipping order not found', code: 'NOT_FOUND' }, 404, CLIENT_NO_STORE);
       }
-      const [stock, orders] = await Promise.all([listShippingStock(env.DB, ctx.clientId, env, { waitUntil, baseUrl: mailBaseUrl(env, request.url) }), listShippingOrders(env.DB, ctx.clientId)]);
+      const params = new URL(request.url).searchParams;
+      const paging = { offset: Number.parseInt(params.get('offset') || '0', 10), limit: Number.parseInt(params.get('limit') || '', 10), q: params.get('q') || '' };
+      // A page of the order list (more, or a search): only the orders and the total, no stock.
+      if (params.has('offset') || params.has('limit') || params.has('q')) {
+        const page = await listShippingOrders(env.DB, ctx.clientId, paging);
+        return json({ orders: page.orders, ordersTotal: page.total }, 200, CLIENT_NO_STORE);
+      }
+      const [stock, page] = await Promise.all([listShippingStock(env.DB, ctx.clientId, env, { waitUntil, baseUrl: mailBaseUrl(env, request.url) }), listShippingOrders(env.DB, ctx.clientId)]);
       return json({
-        stock, orders, countries: shippingCountries(),
+        stock, orders: page.orders, ordersTotal: page.total, countries: shippingCountries(),
         limits: { maxLines: SHIPPING_LIMITS.maxLines, maxUnits: SHIPPING_LIMITS.maxUnits },
         canCancel: ctx.caps.has('redemption.approve'),
       }, 200, CLIENT_NO_STORE);

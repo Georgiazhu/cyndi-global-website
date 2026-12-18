@@ -1778,7 +1778,18 @@ async function approvalRows(db, build, binds) {
     return db.prepare(build(APPROVAL_SELECT)).bind(...binds).all();
   }
 }
-
+// Every row of a list, read page by page (D1 answers are kept small; no silent cut-off). `build(sel)` must end in a total order.
+const READ_PAGE = 500;
+async function approvalRowsAll(db, build, binds) {
+  const results = [];
+  for (let offset = 0; ; offset += READ_PAGE) {
+    const res = await approvalRows(db, (sel) => `${build(sel)} LIMIT ${READ_PAGE} OFFSET ${offset}`, binds);
+    const part = res.results || [];
+    results.push(...part);
+    if (part.length < READ_PAGE) break;
+  }
+  return { results };
+}
 export async function listPendingApprovals(db, customerId, ctx = {}) {
   await ensureRedemptionSchema(db);
   // Lazy expiry (Pages Functions have no scheduler): opening the queue releases overdue approvals first.
@@ -1793,9 +1804,9 @@ export async function listPendingApprovals(db, customerId, ctx = {}) {
       clientId: byClient ? Number(ctx.clientId) : undefined, baseUrl: ctx.baseUrl, fetchImpl: ctx.fetchImpl,
     }));
   }
-  const res = await approvalRows(db, (sel) => `${sel}
+  const res = await approvalRowsAll(db, (sel) => `${sel}
     WHERE o.approval_status = 'PENDING' AND o.is_test = 0 ${where}
-    ORDER BY o.created_at ASC LIMIT 500`, binds);
+    ORDER BY o.created_at ASC, o.order_no ASC`, binds);
   return (res.results || []).map(shapeApprovalRow);
 }
 
@@ -1805,9 +1816,9 @@ export async function listRedemptionOrders(db, customerId, ctx = {}) {
   await lazyExpiry(db, ctx, customerId ? { customerId: String(customerId) } : {});
   const where = customerId ? 'AND p.customer_id = ?1' : '';
   const binds = customerId ? [String(customerId)] : [];
-  const res = await approvalRows(db, (sel) => `${sel}
+  const res = await approvalRowsAll(db, (sel) => `${sel}
     WHERE o.source_type IN ('PERSONAL_LINK','OPEN_PORTAL') ${where}
-    ORDER BY o.created_at DESC LIMIT 500`, binds);
+    ORDER BY o.created_at DESC, o.order_no DESC`, binds);
   return (res.results || []).map(shapeApprovalRow);
 }
 
@@ -2085,13 +2096,24 @@ export async function reviewOrdersBulk(db, orderNos, decision, reason, actor, op
 export async function exportRequestsCsv(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
-  const build = (ship) => `SELECT o.order_no, o.created_at, o.customer_name, o.customer_email, o.shipping_country_code, o.shipping_city,
+  // Keyset pages (created_at, order_no) until the campaign is exhausted: the file holds every request, however many there are.
+  const build = (ship, keyset) => `SELECT o.order_no, o.created_at, o.customer_name, o.customer_email, o.shipping_country_code, o.shipping_city,
       o.item_count, o.items_json, o.status, o.approval_status, o.reviewed_by${ship}
-    FROM orders o WHERE o.portal_id = ?1 AND o.is_test = 0 ORDER BY o.created_at ASC LIMIT 5000`;
-  let rows;
-  try { rows = (await db.prepare(build(SHIP_SELECT_ON)).bind(portal.id).all()).results || []; } catch (e) {
-    if (!/no such table|no such column/i.test(e?.message || '')) throw e;
-    rows = (await db.prepare(build(SHIP_SELECT_OFF)).bind(portal.id).all()).results || [];
+    FROM orders o WHERE o.portal_id = ?1 AND o.is_test = 0${keyset ? ' AND (o.created_at > ?2 OR (o.created_at = ?2 AND o.order_no > ?3))' : ''}
+    ORDER BY o.created_at ASC, o.order_no ASC LIMIT ${READ_PAGE}`;
+  const rows = [];
+  let ship = SHIP_SELECT_ON;
+  for (let after = null; ;) {
+    const binds = after ? [portal.id, after.created_at, after.order_no] : [portal.id];
+    let part;
+    try { part = (await db.prepare(build(ship, !!after)).bind(...binds).all()).results || []; } catch (e) {
+      if (ship === SHIP_SELECT_OFF || !/no such table|no such column/i.test(e?.message || '')) throw e;
+      ship = SHIP_SELECT_OFF;
+      continue;
+    }
+    rows.push(...part);
+    if (part.length < READ_PAGE) break;
+    after = part[part.length - 1];
   }
   const head = ['Order', 'Date', 'Status', 'Name', 'E-mail', 'Country', 'City', 'Units', 'Items', 'Carrier', 'Tracking number'];
   const lines = [head.map(csvCell).join(',')];
@@ -2171,20 +2193,30 @@ export async function exportOrderedItemsCsv(db, customer, portalId) {
 export async function shippedItemLines(db, customer, portalId) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
-  const build = (ship) => `SELECT o.order_no, o.customer_name, o.shipping_city, o.shipping_country_code, o.status,
+  const build = (ship, offset) => `SELECT o.order_no, o.customer_name, o.shipping_city, o.shipping_country_code, o.status,
       COALESCE(json_extract(j.value, '$.productId'), '') AS product_id, COALESCE(json_extract(j.value, '$.name'), '') AS name,
       COALESCE(json_extract(j.value, '$.sku'), '') AS sku, COALESCE(json_extract(j.value, '$.colorName'), '') AS color_name,
       COALESCE(json_extract(j.value, '$.size'), '') AS size, CAST(json_extract(j.value, '$.quantity') AS INTEGER) AS quantity${ship}
     FROM orders o, json_each(o.items_json) j
     WHERE o.portal_id = ?1 AND o.is_test = 0 AND COALESCE(o.approval_status, '') NOT IN ('PENDING', 'REJECTED')
       AND COALESCE(o.status, '') IN ('shipped', 'in_transit', 'delivered')
-    ORDER BY product_id, color_name COLLATE NOCASE, size, o.order_no LIMIT 5000`;
+    ORDER BY product_id, color_name COLLATE NOCASE, size, o.order_no, j.key LIMIT ${READ_PAGE} OFFSET ${offset}`;
   const on = `${SHIP_SELECT_ON},
     (SELECT s.shipped_at FROM shipments s WHERE s.order_no = o.order_no ORDER BY s.id LIMIT 1) AS shipped_at`;
-  let rows;
-  try { rows = (await db.prepare(build(on)).bind(portal.id).all()).results || []; } catch (e) {
-    if (!/no such table|no such column/i.test(e?.message || '')) throw e;
-    rows = (await db.prepare(build(`${SHIP_SELECT_OFF}, NULL AS shipped_at`)).bind(portal.id).all()).results || [];
+  const off = `${SHIP_SELECT_OFF}, NULL AS shipped_at`;
+  // Page by page over one total order (the line index breaks ties inside an order) until the campaign is exhausted: every line, no cut-off.
+  const rows = [];
+  let ship = on;
+  for (let offset = 0; ;) {
+    let part;
+    try { part = (await db.prepare(build(ship, offset)).bind(portal.id).all()).results || []; } catch (e) {
+      if (ship === off || !/no such table|no such column/i.test(e?.message || '')) throw e;
+      ship = off;
+      continue;
+    }
+    rows.push(...part);
+    if (part.length < READ_PAGE) break;
+    offset += READ_PAGE;
   }
   return rows.map((r) => ({
     productId: String(r.product_id), name: r.name || '', sku: r.sku || '', colorName: r.color_name || '', size: r.size || 'OS',
@@ -2245,7 +2277,7 @@ export const REQUEST_PAGE_MAX = 100;
 export async function listRequestsPage(db, customer, portalId, { status = '', olderThanDays = 0, q = '', offset = 0, limit = 50 } = {}) {
   await ensureRedemptionSchema(db);
   const portal = await ownedPortal(db, customer, portalId);
-  const res = await approvalRows(db, (sel) => `${sel} WHERE o.portal_id = ?1 AND o.is_test = 0 ORDER BY o.created_at DESC LIMIT 1000`, [portal.id]);
+  const res = await approvalRowsAll(db, (sel) => `${sel} WHERE o.portal_id = ?1 AND o.is_test = 0 ORDER BY o.created_at DESC, o.order_no DESC`, [portal.id]);
   const want = String(status || '');
   const cutoff = int(olderThanDays, 0) > 0 ? Date.now() - int(olderThanDays, 0) * 86400000 : 0;
   const needle = String(q || '').trim().toLowerCase().slice(0, 80);

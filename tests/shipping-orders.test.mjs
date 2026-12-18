@@ -7,6 +7,7 @@ import { CAP, DEST, HOODIE_M, HOODIE_S, OTHER_TOTE, jsonOf, key, shippingWorld }
 import { MEMBERS } from './helpers/tenancy-fixture.mjs';
 import { SHIPPING_LIMITS, shippingStatusWord, validateDestination } from '../functions/_lib/shipping-orders.js';
 import { CHANNELS, allowedNextStatuses, orderKind } from '../functions/_lib/order-channels.js';
+import { cloneOrders } from './helpers/bulk-orders.mjs';
 
 const L = (v, quantity) => ({ ...v, quantity });
 const created = async (w, lines = [L(HOODIE_S, 5)], who = 'admin', over = {}) => {
@@ -645,4 +646,65 @@ test('R01 replay: another company never sees the saved order of a key it does no
   assert.equal(body.replayed, false);
   assert.notEqual(body.orderNo, first.orderNo);
   assert.equal(JSON.stringify(body).includes('12 Example Street'), false);
+});
+// ---- R10: the Portal list is complete, paged, searchable and says its total ----
+const rdm = (i) => `RDM-${String(60000 + i)}`;
+const day = (i) => `2026-11-${String(1 + (i % 28)).padStart(2, '0')}T10:00:00.000Z`;
+async function manyShipping(count = 200) {
+  const w = await shippingWorld();
+  const first = await created(w, [L(HOODIE_S, 1)]);
+  cloneOrders(w.sqlite, first.orderNo, count, (i) => ({ order_no: rdm(i), request_key: null, status: 'shipped', created_at: day(i), shipping_name: `Name ${i}`, client_ref: `REF-${i}` }));
+  w.sqlite.prepare("UPDATE orders SET status = 'shipped', created_at = '2026-01-01T00:00:00.000Z', shipping_name = 'Olga Oldest' WHERE order_no = ?").run(first.orderNo);
+  w.first = first.orderNo;
+  return w;
+}
+test('R10: 201 shipping orders: the list reports the total, no order is dropped, and the next page holds the rest', async () => {
+  const w = await manyShipping(200);
+  const page1 = await jsonOf(await w.list());
+  assert.equal(page1.ordersTotal, 201);
+  assert.equal(page1.orders.length, 200);
+  const page2 = await jsonOf(await w.list('admin', '?offset=200'));
+  assert.equal(page2.ordersTotal, 201);
+  assert.deepEqual(page2.orders.map((o) => o.orderNo), [w.first], 'the oldest order is on the last page, not lost');
+  assert.equal(page2.stock, undefined, 'a page read carries no stock');
+  const seen = new Set([...page1.orders, ...page2.orders].map((o) => o.orderNo));
+  assert.equal(seen.size, 201);
+});
+test('R10: orders waiting for Cyndi come first, whatever their age', async () => {
+  const w = await manyShipping(200);
+  w.sqlite.prepare("UPDATE orders SET status = 'processing' WHERE order_no = ?").run(w.first);
+  const page1 = await jsonOf(await w.list());
+  assert.equal(page1.orders[0].orderNo, w.first);
+  assert.equal(page1.orders[0].statusWord, 'Pending Cyndi');
+});
+test('R10: a search finds an old order on the server, with its own total, and stays inside the company', async () => {
+  const w = await manyShipping(200);
+  const hit = await jsonOf(await w.list('admin', '?q=olga'));
+  assert.deepEqual(hit.orders.map((o) => o.orderNo), [w.first]);
+  assert.equal(hit.ordersTotal, 1);
+  const byRef = await jsonOf(await w.list('admin', '?q=REF-199'));
+  assert.deepEqual(byRef.orders.map((o) => o.to.name), ['Name 199']);
+  assert.equal((await jsonOf(await w.list('adminB', '?q=olga'))).ordersTotal, 0, 'another company finds nothing');
+  assert.equal((await jsonOf(await w.list('adminB', '?offset=0'))).ordersTotal, 0);
+  assert.equal((await w.list('viewer', '?offset=0')).status, 403, 'the role check applies to page reads too');
+  assert.equal((await w.list(null, '?offset=0')).status, 401);
+});
+test('R10: paging inputs are bounded: a bad offset or limit falls back, a huge limit is cut to the page maximum', async () => {
+  const w = await manyShipping(10);
+  const odd = await jsonOf(await w.list('admin', '?offset=-5&limit=abc'));
+  assert.equal(odd.orders.length, 11);
+  const one = await jsonOf(await w.list('admin', '?limit=1'));
+  assert.equal(one.orders.length, 1);
+  assert.equal(one.ordersTotal, 11);
+  assert.ok((await jsonOf(await w.list('admin', '?limit=999999'))).orders.length <= 500);
+});
+test('R10: 2001 shippable variants are all listed', async () => {
+  const w = await shippingWorld();
+  const ins = w.sqlite.prepare("INSERT INTO inventory (sku, product_id, color_id, size, available, reserved, incoming, damaged, created_by, created_at, updated_at) VALUES (?, 'pa1', 'blk', ?, 5, 0, 0, 0, 'admin', 't', 't')");
+  w.sqlite.exec('BEGIN');
+  for (let i = 0; i < 2001; i++) ins.run(`HD-01-BLK-X${i}`, `X${i}`);
+  w.sqlite.exec('COMMIT');
+  const stock = (await jsonOf(await w.list())).stock;
+  const variants = stock.filter((p) => p.productId === 'pa1').reduce((n, p) => n + p.variants.length, 0);
+  assert.equal(variants, 2001 + 2, 'two variants from the fixture plus 2001 new ones');
 });

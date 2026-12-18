@@ -4,7 +4,9 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createCustomerSession } from '../functions/_lib/customer-auth.js';
 import { onRequestGet as portalsGet } from '../functions/api/portal/portals.js';
-import { exportOrderedItemsCsv, exportShippedItemsCsv, shippedItemLines, listInvitesPage, listRequestsPage, orderedItemsSummary } from '../functions/_lib/redemption.js';
+import {
+  exportOrderedItemsCsv, exportRequestsCsv, exportShippedItemsCsv, shippedItemLines, listInvitesPage, listPendingApprovals, listRedemptionOrders, listRequestsPage, orderedItemsSummary,
+} from '../functions/_lib/redemption.js';
 import { fixture, makeChannel, withTenancy } from './helpers/redemption-fixture.mjs';
 const line = (over = {}) => ({ productId: 'p1', sku: 'HD-01', name: 'Hoodie', colorName: 'Black', colorHex: '#000000', size: 'S', quantity: 1, image: '/img/h.jpg', unitPrice: 0, stockSku: 'HD-01-BLK-S', ...over });
 let seq = 0;
@@ -197,4 +199,52 @@ test('shipped CSV: BOM, CRLF, every cell quoted, formulas defused, 14 columns; a
   assert.equal(file.status, 200); assert.match(file.headers.get('Content-Disposition'), /shipped-items-/);
   assert.equal((await get(`?portalId=${w.foreign.portalId}&shipped=1`)).status, 404);
   assert.equal((await get(`?portalId=${w.foreign.portalId}&export=shipped`)).status, 404);
+});
+
+// ---- R11: summary, list and exports read every row (5001 rows give 5001 lines everywhere) ----
+function bulkOrders(sqlite, portalId, count, { status = 'shipped', approval = 'APPROVED' } = {}) {
+  const ins = sqlite.prepare(`INSERT INTO orders (order_no, customer_id, customer_name, customer_email, items_json, item_count, total, status, created_at, status_updated_at, portal_id, is_test, approval_status, reviewed_by, source_type)
+    VALUES (?, 1, 'Pat Person', 'pat@example.test', ?, 1, 0, ?, ?, ?, ?, 0, ?, '', 'OPEN_PORTAL')`);
+  const items = JSON.stringify([line()]);
+  sqlite.exec('BEGIN');
+  for (let i = 0; i < count; i++) {
+    const at = `2026-01-01T00:${String(Math.floor(i / 60) % 60).padStart(2, '0')}:${String(i % 60).padStart(2, '0')}Z`;
+    ins.run(`B-${String(i).padStart(6, '0')}`, items, status, at, at, portalId, approval);
+  }
+  sqlite.exec('COMMIT');
+}
+const dataRows = (csv) => csv.replace(/^\uFEFF/, '').split('\r\n').filter(Boolean).length - 1;
+test('R11: 5001 shipped requests: the summary, the shipped lines, the shipped CSV and the requests CSV all have 5001', async () => {
+  const w = await shippedWorld();
+  const id = w.open.portalId;
+  bulkOrders(w.sqlite, id, 5001);
+  assert.equal((await orderedItemsSummary(w.db, w.customer, id)).totals.shipped, 5001);
+  assert.equal((await shippedItemLines(w.db, w.customer, id)).length, 5001);
+  assert.equal(dataRows(await exportShippedItemsCsv(w.db, w.customer, id)), 5001);
+  const requests = await exportRequestsCsv(w.db, w.customer, id);
+  assert.equal(dataRows(requests), 5001);
+  const audit = await w.db.prepare("SELECT after_json FROM audit_log WHERE action = 'campaign.export'").first();
+  assert.equal(audit.after_json, '{"rows":5001}');
+});
+test('R11: the requests list reports the real total and can page to the last row of 1001 requests', async () => {
+  const w = await shippedWorld();
+  bulkOrders(w.sqlite, w.open.portalId, 1001);
+  const first = await listRequestsPage(w.db, w.customer, w.open.portalId, { limit: 100 });
+  assert.equal(first.total, 1001);
+  const last = await listRequestsPage(w.db, w.customer, w.open.portalId, { offset: 1000, limit: 100 });
+  assert.equal(last.requests.length, 1);
+  assert.equal(last.requests[0].orderNo, 'B-000000', 'the oldest request is reachable');
+});
+test('R11: 501 requests waiting for approval are all in the queue; 501 orders are all in the admin list', async () => {
+  const w = await shippedWorld();
+  bulkOrders(w.sqlite, w.open.portalId, 501, { status: 'processing', approval: 'PENDING' });
+  assert.equal((await listPendingApprovals(w.db, undefined, {})).length, 501);
+  assert.equal((await listRedemptionOrders(w.db, undefined, {})).length, 501);
+});
+test('R11: an export of another company stays a 404 and a request page of another company is refused', async () => {
+  const w = await shippedWorld();
+  bulkOrders(w.sqlite, w.open.portalId, 3);
+  await assert.rejects(() => exportRequestsCsv(w.db, w.other, w.open.portalId), (e) => e.status === 404);
+  await assert.rejects(() => exportShippedItemsCsv(w.db, w.other, w.open.portalId), (e) => e.status === 404);
+  await assert.rejects(() => listRequestsPage(w.db, w.other, w.open.portalId, {}), (e) => e.status === 404);
 });

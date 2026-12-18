@@ -1290,3 +1290,23 @@ test('opening a project address: the project read starts at once (before the who
   await flush();
   assert.equal(ctx.calls.filter((c) => c.url === detailUrl).length, 2);
 });
+
+test('O09: more orders than one page: the progress counts all of them, an order with a final price waiting is on top, Show more adds the next page', async () => {
+  const data = ORDERS({ page: { count: 4, offset: 0, limit: 200, more: true }, summary: { orders: 4, pieces: 70, stages: { delivered: 1, shipped: 1, final_ready: 1, in_production: 1 } } });
+  data.orders.unshift({ ...data.orders[1], orderNo: 'ORD-26-004-00', status: 'confirmed', statusLabel: 'Final price ready', stage: { key: 'final_ready', label: 'Final price ready', tone: 'action' }, createdAt: '2026-03-30', pieces: 20, shipment: null });
+  data.page.count = 4;
+  const more = { ...data.orders[2], orderNo: 'ORD-26-004-09', createdAt: '2026-03-31' };
+  const ctx = await orderPage(ADMIN, data, '?project=PRJ-26-004&step=order', (url) => (url === '/api/client/projects/PRJ-26-004/orders?offset=3'
+    ? J({ ...data, orders: [more], page: { count: 4, offset: 3, limit: 200, more: false } }) : undefined));
+  ctx.P.go('PRJ-26-004', 'order'); await flush();
+  assert.match(texts(ctx.project), /4 orders .*1 final price ready.*70 pieces ordered/, 'the line comes from the totals of all orders');
+  assert.equal(cards(ctx)[0].attrs['data-order'], 'ORD-26-004-00', 'the order waiting for the answer comes first');
+  assert.match(texts(ctx.project), /Showing 3 of 4 orders/);
+  const btn = buttonsWithText(ctx.project, /^Show more$/)[0];
+  assert.ok(btn, 'a text button');
+  click(btn); await flush();
+  assert.ok(ctx.fetches().includes('/api/client/projects/PRJ-26-004/orders?offset=3'));
+  assert.equal(cards(ctx).length, 4);
+  assert.equal(buttonsWithText(ctx.project, /^Show more$/).length, 0);
+  assert.doesNotMatch(texts(ctx.project), /Showing/);
+});

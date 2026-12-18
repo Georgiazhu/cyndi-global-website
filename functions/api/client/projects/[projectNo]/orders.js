@@ -4,6 +4,7 @@
 //   shortlist.view        order number, status, date, pieces, placed by the client or by Cyndi on the client's behalf
 //   + order.view          lines (product, colour, size, quantity) and the delivery address
 //   + order.view and price.view   unit prices, setup / print / additional fee per line, line and order totals
+// ?offset= and ?limit= (at most 200) read a further page; orders with a final price waiting come first and { page, summary } carry the totals of all orders.
 // 404 NOT_FOUND for a project of another company or an unknown number. Read only; never cached.
 import { json } from '../../../../_lib/auth.js';
 import { CLIENT_NO_STORE, authErrorResponse, requireClientCapability } from '../../../../_lib/client-auth.js';
@@ -21,7 +22,8 @@ export async function onRequestGet(reqCtx) {
     const projectNo = projectNoFrom(params);
     if (!projectNo) return notFoundResponse();
     try {
-      const out = await getProjectOrders(env.DB, { clientId: ctx.clientId, caps: ctx.caps, projectNo });
+      const q = new URL(request.url).searchParams;
+      const out = await getProjectOrders(env.DB, { clientId: ctx.clientId, caps: ctx.caps, projectNo, offset: q.get('offset'), limit: q.get('limit') });
       return out ? json(out, 200, CLIENT_NO_STORE) : notFoundResponse();
     } catch (e) {
       console.error('client project orders:', String(e?.message || e).slice(0, 160));

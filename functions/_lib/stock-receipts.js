@@ -30,7 +30,9 @@ const MAX_LINES = 100;
 const MAX_NOTE = 500;
 const MAX_WAITING = 200;
 const MAX_HISTORY = 100;
-const MAX_PORTAL_ORDERS = 200;
+const PORTAL_PAGE = 200; // orders read per page for the on-the-way totals: the totals run over all pages
+const WAITING_PAGE = 600;
+const IN_CHUNK = 80; // D1 binds at most 100 values per statement
 const RECEIVE_ATTEMPTS = 3;
 const DAY_MS = 86400000;
 
@@ -44,6 +46,7 @@ export class ReceiptError extends Error {
 }
 const fail = (status, code, message, details) => new ReceiptError(status, code, message, details);
 const marks = (list, from = 1) => list.map((_, i) => `?${i + from}`).join(',');
+const chunksOf = (list, size = IN_CHUNK) => { const out = []; for (let i = 0; i < list.length; i += size) out.push(list.slice(i, i + size)); return out; };
 const num = (v) => { const n = Number(v); return Number.isFinite(n) ? n : 0; };
 const keyOf = (productId, colorId, size) => JSON.stringify([productId, colorId || '', size || '']);
 const isMissingTable = (e) => /no such table|no such column/i.test(String(e?.message || e));
@@ -96,23 +99,25 @@ async function trackingFromOf(db) {
   }
 }
 
-/** { arrived: Map orderNo -> Map key -> pieces, meta: Map orderNo -> { receipts, closed } } for the given orders: 2 statements however many orders. */
+/** { arrived: Map orderNo -> Map key -> pieces, meta: Map orderNo -> { receipts, closed } } for the given orders: 2 statements per 80 orders. */
 async function receiptTotals(db, orderNos) {
   const arrived = new Map();
   const meta = new Map();
   if (!orderNos.length) return { arrived, meta };
   try {
-    const [lines, heads] = await db.batch([
-      db.prepare(`SELECT order_no, product_id, color_id, size, SUM(good_qty + damaged_qty) AS n FROM stock_receipt_lines
-        WHERE order_no IN (${marks(orderNos)}) GROUP BY order_no, product_id, color_id, size`).bind(...orderNos),
-      db.prepare(`SELECT order_no, COUNT(*) AS n, MAX(closes_short) AS closed FROM stock_receipts
-        WHERE order_no IN (${marks(orderNos)}) GROUP BY order_no`).bind(...orderNos),
-    ]);
-    for (const r of lines.results || []) {
-      if (!arrived.has(r.order_no)) arrived.set(r.order_no, new Map());
-      arrived.get(r.order_no).set(keyOf(r.product_id, r.color_id, r.size), num(r.n));
+    for (const part of chunksOf(orderNos)) {
+      const [lines, heads] = await db.batch([
+        db.prepare(`SELECT order_no, product_id, color_id, size, SUM(good_qty + damaged_qty) AS n FROM stock_receipt_lines
+          WHERE order_no IN (${marks(part)}) GROUP BY order_no, product_id, color_id, size`).bind(...part),
+        db.prepare(`SELECT order_no, COUNT(*) AS n, MAX(closes_short) AS closed FROM stock_receipts
+          WHERE order_no IN (${marks(part)}) GROUP BY order_no`).bind(...part),
+      ]);
+      for (const r of lines.results || []) {
+        if (!arrived.has(r.order_no)) arrived.set(r.order_no, new Map());
+        arrived.get(r.order_no).set(keyOf(r.product_id, r.color_id, r.size), num(r.n));
+      }
+      for (const r of heads.results || []) meta.set(r.order_no, { receipts: num(r.n), closed: num(r.closed) === 1 });
     }
-    for (const r of heads.results || []) meta.set(r.order_no, { receipts: num(r.n), closed: num(r.closed) === 1 });
   } catch (e) {
     if (!isMissingTable(e)) throw e; // a database without receipts: nothing has been received
   }
@@ -212,9 +217,11 @@ async function loadOrder(db, orderNo) {
 async function loadProducts(db, ids) {
   const out = new Map();
   if (!ids.length) return out;
-  const res = await db.prepare(`SELECT id, sku, name, colors_json, sizes_json, client_id, image FROM showcase_products
-    WHERE id IN (${marks(ids)})`).bind(...ids).all();
-  for (const r of res.results || []) out.set(r.id, r);
+  for (const part of chunksOf(ids)) {
+    const res = await db.prepare(`SELECT id, sku, name, colors_json, sizes_json, client_id, image FROM showcase_products
+      WHERE id IN (${marks(part)})`).bind(...part).all();
+    for (const r of res.results || []) out.set(r.id, r);
+  }
   return out;
 }
 
@@ -223,9 +230,11 @@ const parseJsonArray = (raw) => { try { const v = JSON.parse(raw || '[]'); retur
 async function loadStockRows(db, ids) {
   const out = new Map();
   if (!ids.length) return { byKey: out };
-  const res = await db.prepare(`SELECT sku, product_id, color_id, size, available, reserved, damaged FROM inventory
-    WHERE product_id IN (${marks(ids)})`).bind(...ids).all();
-  for (const r of res.results || []) out.set(keyOf(r.product_id, r.color_id, r.size), r);
+  for (const part of chunksOf(ids)) {
+    const res = await db.prepare(`SELECT sku, product_id, color_id, size, available, reserved, damaged FROM inventory
+      WHERE product_id IN (${marks(part)})`).bind(...part).all();
+    for (const r of res.results || []) out.set(keyOf(r.product_id, r.color_id, r.size), r);
+  }
   return { byKey: out };
 }
 
@@ -496,24 +505,37 @@ export async function receiveStock(db, { username, body, now = Date.now() }) {
 /** Orders still to receive (status shipped / in transit / delivered, not fully received, not closed short, not untracked): delivered first. */
 export async function waitingReceipts(db, { clientId = null } = {}) {
   await ensureStockReceiptSchema(db);
-  const binds = [];
-  let where = "o.order_no LIKE 'ORD-%' AND lower(o.status) IN ('shipped', 'in_transit', 'delivered')";
-  if (clientId !== null) { binds.push(clientId); where += ' AND o.client_id = ?1'; }
-  const rows = (await db.prepare(`SELECT o.order_no, o.status, o.items_json, o.project_no, o.client_id, o.status_updated_at, c.name AS client_name
-    FROM orders o LEFT JOIN clients c ON c.id = o.client_id WHERE ${where} ORDER BY o.status_updated_at ASC, o.order_no ASC LIMIT 600`).bind(...binds).all()).results || [];
-  const sums = await receiptSummaries(db, rows);
   const list = [];
-  for (const r of rows) {
-    const s = sums.get(r.order_no);
-    if (!s || (s.state !== 'not_received' && s.state !== 'partly')) continue;
-    list.push({
-      orderNo: r.order_no, projectNo: r.project_no || '', clientId: r.client_id == null ? null : Number(r.client_id), clientName: r.client_name || '',
-      status: lowerStatus(r.status), receiptState: s.state, receiptLabel: RECEIPT_STATE_LABEL[s.state], ordered: s.ordered, arrived: s.arrived, remaining: s.remaining,
-      since: r.status_updated_at || '',
-    });
+  // Read in keyset pages (oldest status change first) and apply the receipt filter to every page, so old orders that need nothing never crowd out new ones.
+  let afterAt = null;
+  let afterNo = '';
+  for (;;) {
+    const binds = [];
+    let where = "o.order_no LIKE 'ORD-%' AND lower(o.status) IN ('shipped', 'in_transit', 'delivered')";
+    if (clientId !== null) { binds.push(clientId); where += ` AND o.client_id = ?${binds.length}`; }
+    if (afterAt !== null) {
+      binds.push(afterAt, afterNo);
+      where += ` AND (COALESCE(o.status_updated_at, '') > ?${binds.length - 1} OR (COALESCE(o.status_updated_at, '') = ?${binds.length - 1} AND o.order_no > ?${binds.length}))`;
+    }
+    const rows = (await db.prepare(`SELECT o.order_no, o.status, o.items_json, o.project_no, o.client_id, o.status_updated_at, c.name AS client_name
+      FROM orders o LEFT JOIN clients c ON c.id = o.client_id WHERE ${where} ORDER BY COALESCE(o.status_updated_at, '') ASC, o.order_no ASC LIMIT ${WAITING_PAGE}`).bind(...binds).all()).results || [];
+    const sums = await receiptSummaries(db, rows);
+    for (const r of rows) {
+      const s = sums.get(r.order_no);
+      if (!s || (s.state !== 'not_received' && s.state !== 'partly')) continue;
+      list.push({
+        orderNo: r.order_no, projectNo: r.project_no || '', clientId: r.client_id == null ? null : Number(r.client_id), clientName: r.client_name || '',
+        status: lowerStatus(r.status), receiptState: s.state, receiptLabel: RECEIPT_STATE_LABEL[s.state], ordered: s.ordered, arrived: s.arrived, remaining: s.remaining,
+        since: r.status_updated_at || '',
+      });
+    }
+    if (rows.length < WAITING_PAGE) break;
+    const last = rows[rows.length - 1];
+    afterAt = last.status_updated_at || '';
+    afterNo = last.order_no;
   }
   list.sort((a, b) => (a.status === 'delivered' ? 0 : 1) - (b.status === 'delivered' ? 0 : 1));
-  return { orders: list.slice(0, MAX_WAITING), truncated: list.length > MAX_WAITING };
+  return { orders: list.slice(0, MAX_WAITING), total: list.length, truncated: list.length > MAX_WAITING };
 }
 
 /** The newest receipts (admin: includes damaged and flags). `q` matches the receipt, order or project number with instr(). */
@@ -573,32 +595,41 @@ export async function clientInventory(db, clientId, orderNoRaw = '', ctx = {}) {
   await ensureStockReceiptSchema(db);
   await ensureOrderPricingSchema(db);
   const cid = Number(clientId);
-  const [stockRes, orderRes, from] = await Promise.all([
+  const [stockRes, from] = await Promise.all([
     db.prepare(`SELECT i.sku, i.product_id, i.color_id, i.size, i.available, i.reserved, p.name, p.image, p.colors_json
       FROM inventory i JOIN showcase_products p ON p.id = i.product_id WHERE p.client_id = ?1 ORDER BY p.name, i.color_id, i.size`).bind(cid).all(),
-    db.prepare(`SELECT order_no, status, items_json, project_no, price_state, status_updated_at, created_at FROM orders
-      WHERE client_id = ?1 AND order_no LIKE 'ORD-%' AND lower(status) <> 'cancelled' AND price_state IN ('accepted', 'fixed')
-      ORDER BY created_at DESC LIMIT ?2`).bind(cid, MAX_PORTAL_ORDERS).all(),
     trackingFromOf(db),
   ]);
-  const orders = orderRes.results || [];
-  const totals = await receiptTotals(db, orders.map((o) => o.order_no));
   const wayByVariant = new Map();
   const meta = new Map();
-  for (const o of orders) {
-    // An imported order waiting for an invoice has no goods in transit before dispatch.
-    if (!RECEIVABLE_STATUSES.includes(lowerStatus(o.status)) && parseJsonArray(o.items_json).some(x => x?.offlineVariant === true)) continue;
-    const lines = rcpOrderLines(o.items_json);
-    const s = rcpStateOf({ status: o.status, statusUpdatedAt: o.status_updated_at }, lines, totals.arrived.get(o.order_no) || new Map(),
-      totals.meta.get(o.order_no) || {}, from);
-    if (s.state === 'received' || s.untracked || s.remaining <= 0) continue;
-    const arrived = totals.arrived.get(o.order_no) || new Map();
-    for (const l of lines.values()) {
-      const qty = Math.max(0, l.ordered - (arrived.get(l.key) || 0));
-      if (!qty) continue;
-      wayByVariant.set(l.key, (wayByVariant.get(l.key) || 0) + qty);
-      meta.set(l.key, { productId: l.productId, colorId: l.colorId, size: l.size, name: l.name, colour: l.color });
+  // The on-the-way totals run over ALL qualifying orders, newest first, one page at a time (a total must never depend on a page size).
+  let afterAt = null;
+  let afterNo = '';
+  for (;;) {
+    const keyset = afterAt === null ? '' : ' AND (created_at < ?2 OR (created_at = ?2 AND order_no < ?3))';
+    const page = (await db.prepare(`SELECT order_no, status, items_json, project_no, price_state, status_updated_at, created_at FROM orders
+      WHERE client_id = ?1 AND order_no LIKE 'ORD-%' AND lower(status) <> 'cancelled' AND price_state IN ('accepted', 'fixed')${keyset}
+      ORDER BY created_at DESC, order_no DESC LIMIT ${PORTAL_PAGE}`).bind(...(afterAt === null ? [cid] : [cid, afterAt, afterNo])).all()).results || [];
+    const totals = await receiptTotals(db, page.map((o) => o.order_no));
+    for (const o of page) {
+      // An imported order waiting for an invoice has no goods in transit before dispatch.
+      if (!RECEIVABLE_STATUSES.includes(lowerStatus(o.status)) && parseJsonArray(o.items_json).some(x => x?.offlineVariant === true)) continue;
+      const lines = rcpOrderLines(o.items_json);
+      const s = rcpStateOf({ status: o.status, statusUpdatedAt: o.status_updated_at }, lines, totals.arrived.get(o.order_no) || new Map(),
+        totals.meta.get(o.order_no) || {}, from);
+      if (s.state === 'received' || s.untracked || s.remaining <= 0) continue;
+      const arrived = totals.arrived.get(o.order_no) || new Map();
+      for (const l of lines.values()) {
+        const qty = Math.max(0, l.ordered - (arrived.get(l.key) || 0));
+        if (!qty) continue;
+        wayByVariant.set(l.key, (wayByVariant.get(l.key) || 0) + qty);
+        meta.set(l.key, { productId: l.productId, colorId: l.colorId, size: l.size, name: l.name, colour: l.color });
+      }
     }
+    if (page.length < PORTAL_PAGE) break;
+    const last = page[page.length - 1];
+    afterAt = last.created_at || '';
+    afterNo = last.order_no;
   }
   for (const l of orderLines.values()) {
     if (!meta.has(l.key)) meta.set(l.key, { productId: l.productId, colorId: l.colorId, size: l.size, name: l.name, colour: l.color });

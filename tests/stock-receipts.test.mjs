@@ -7,6 +7,7 @@ import { readFileSync } from 'node:fs';
 import { HOODIE, TOTE, jsonOf, receiptsWorld } from './helpers/receipts-world.mjs';
 import { getAdminProjectOrders } from '../functions/_lib/admin-project-orders.js';
 import { adminUpdateOrderPricing } from '../functions/_lib/dashboard.js';
+import { cloneOrders, orderNoOf } from './helpers/bulk-orders.mjs';
 const rowsOf = (w, sql, ...b) => w.sqlite.prepare(sql).all(...b);
 const state = async (w) => (await jsonOf(await w.orders())).orders.find((o) => o.orderNo === w.orderNo).receipt;
 
@@ -429,4 +430,44 @@ test('I04: the short close replays by request key and a client cannot reach it (
   assert.equal(again.status, 200);
   assert.equal(w.count('stock_receipts'), 2);
   assert.equal((await w.receive(w.body([], { closeShort: true, note: 'x' }), w.cookies.admin)).status, 401);
+});
+// ---- Lists and totals do not depend on silent caps or the 100-parameter limit (I07, I08, I09) ----
+const manyOrders = (w, count, change = () => ({})) => cloneOrders(w.sqlite, w.orderNo, count, (i) => ({ order_no: orderNoOf(i), project_no: null, ...change(i) }));
+test('I07: 100 and 101 related orders both answer the waiting list and the Portal inventory with a database that allows 100 bound values', async () => {
+  for (const total of [100, 101]) {
+    const w = await receiptsWorld({ priceState: 'accepted' });
+    manyOrders(w, total - 1);
+    w.db.limits.maxParams = 100;
+    const waiting = await w.view('view=waiting');
+    assert.equal(waiting.status, 200, `waiting with ${total} orders`);
+    assert.equal((await jsonOf(waiting)).orders.length, total);
+    const portal = await w.portal();
+    assert.equal(portal.status, 200, `inventory with ${total} orders`);
+    assert.equal((await jsonOf(portal)).stock.find((r) => r.sku === 'HD-01-BLK-S').onTheWay, total * 10);
+  }
+});
+test('I08: the Portal on-the-way total counts every qualifying order (201 orders x 10 = 2010), not only the newest 200', async () => {
+  const w = await receiptsWorld({ priceState: 'accepted' });
+  manyOrders(w, 200, (i) => ({ created_at: `2026-12-01T00:${String(i % 60).padStart(2, '0')}:00.000Z` }));
+  w.sqlite.prepare("UPDATE orders SET created_at = '2020-01-01T00:00:00.000Z' WHERE order_no = ?").run(w.orderNo); // the oldest one
+  assert.equal(w.count('orders', "order_no LIKE 'ORD-%'"), 201);
+  const hood = (await jsonOf(await w.portal())).stock.find((r) => r.sku === 'HD-01-BLK-S');
+  assert.equal(hood.onTheWay, 2010);
+});
+test('I09: 600 old untracked delivered orders do not hide one new order waiting for receipt', async () => {
+  const w = await receiptsWorld({ status: 'delivered' });
+  w.setStatus('delivered', w.orderNo, '2030-01-01T00:00:00.000Z'); // the new one, after go-live
+  manyOrders(w, 600, (i) => ({ status: 'delivered', status_updated_at: `2020-01-01T00:00:${String(i % 60).padStart(2, '0')}.000Z`, created_at: '2020-01-01T00:00:00.000Z' }));
+  const waiting = await jsonOf(await w.view('view=waiting'));
+  assert.deepEqual(waiting.orders.map((o) => o.orderNo), [w.orderNo]);
+  assert.equal(waiting.total, 1);
+  assert.equal(waiting.truncated, false);
+});
+test('I09: more waiting orders than the page shows: the list says how many there are in total', async () => {
+  const w = await receiptsWorld({ status: 'shipped' });
+  manyOrders(w, 250);
+  const waiting = await jsonOf(await w.view('view=waiting'));
+  assert.equal(waiting.orders.length, 200);
+  assert.equal(waiting.total, 251);
+  assert.equal(waiting.truncated, true);
 });
