@@ -371,17 +371,25 @@ function receiptReply(summary, receipt) {
 }
 
 async function loadReceiptByKey(db, requestKey) {
-  const head = await db.prepare('SELECT id, receipt_no, order_no, received_on FROM stock_receipts WHERE request_key = ?1').bind(requestKey).first();
+  const head = await db.prepare('SELECT id, receipt_no, order_no, received_on, closes_short FROM stock_receipts WHERE request_key = ?1').bind(requestKey).first();
   if (!head) return null;
   const lines = (await db.prepare(`SELECT product_id, color_id, size, sku, good_qty, damaged_qty FROM stock_receipt_lines WHERE receipt_id = ?1 ORDER BY id`)
     .bind(head.id).all()).results || [];
   return {
-    receiptNo: head.receipt_no, orderNo: head.order_no, receivedOn: head.received_on,
+    receiptNo: head.receipt_no, orderNo: head.order_no, receivedOn: head.received_on, closesShort: head.closes_short === 1,
     lines: lines.map((l) => ({ productId: l.product_id, colorId: l.color_id, size: l.size, sku: l.sku, good: l.good_qty, damaged: l.damaged_qty })),
     totals: { good: lines.reduce((n, l) => n + l.good_qty, 0), damaged: lines.reduce((n, l) => n + l.damaged_qty, 0) },
   };
 }
 
+// A replay is only the same request when the lines, the date (when one was sent) and the close-short choice match the saved receipt.
+function sameReceiptRequest(saved, req, body) {
+  if (body.receivedOn && body.receivedOn !== saved.receivedOn) return false;
+  if (saved.closesShort && !req.closeShort) return false;
+  const saw = new Map(saved.lines.map((l) => [keyOf(l.productId, l.colorId, l.size), l]));
+  if (saw.size !== req.lines.length) return false;
+  return req.lines.every((l) => { const o = saw.get(l.key); return o && o.good === l.good && o.damaged === l.damaged; });
+}
 async function summaryOf(db, orderNo) {
   const order = await loadOrder(db, orderNo);
   const totals = await receiptTotals(db, [orderNo]);
@@ -401,6 +409,7 @@ export async function receiveStock(db, { username, body, now = Date.now() }) {
     const replay = await loadReceiptByKey(db, req.requestKey);
     if (replay) {
       if (replay.orderNo !== req.orderNo) throw fail(409, 'REQUEST_KEY_USED', 'This request key belongs to another receipt');
+      if (!sameReceiptRequest(replay, req, body)) throw fail(409, 'REQUEST_CONFLICT', 'This request key was already used for a receipt with different content');
       return { replayed: true, status: 200, ...receiptReply(await summaryOf(db, req.orderNo), replay) };
     }
     const order = await loadOrder(db, req.orderNo);

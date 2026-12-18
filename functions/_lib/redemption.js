@@ -1288,7 +1288,7 @@ export async function getPublicRedemption(db, { token, open, preview }, env = {}
   const { portal, invite, preview: isPreview } = await loadPublicPortal(db, { token, open, preview });
   // No scheduler exists: a visit to the page of a Public link also releases its overdue requests. A preview writes nothing.
   if (portal.type === 'OPEN_PORTAL' && !isPreview) {
-    try { await expirePending(db, env, { portalId: portal.id, limit: 25, ...ctx }); } catch (e) {
+    try { await expireDueReservations(db, env, { portalId: portal.id }, ctx); } catch (e) {
       console.error('page expiry:', String(e?.message || e).slice(0, 120));
     }
   }
@@ -1468,7 +1468,7 @@ export async function submitRedemption(db, env, params) {
   if (idemKey && !idem) throw err('Invalid request key', 400);
 
   // Overdue approvals release their stock first, so a freed unit can be ordered right away.
-  if (approvalRequired(portal) && !isPreview) await expirePending(db, env, { portalId: portal.id, limit: 25, baseUrl, fetchImpl, waitUntil });
+  if (approvalRequired(portal) && !isPreview) await expireDueReservations(db, env, { portalId: portal.id }, { baseUrl, fetchImpl, waitUntil });
 
   // A retry of the same submission (double click, lost response) returns the first result.
   const replay = isPreview ? null : await findReplay(db, portal.id, idem);

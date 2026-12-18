@@ -122,6 +122,21 @@ test('the same requestKey twice: stock changes once, the second call replays the
   assert.equal(w.variantRow(TOTE).available, 3, 'a double click received once');
 });
 
+test('a replayed requestKey with other lines, another date or no close-short answers 409 REQUEST_CONFLICT and changes nothing', async () => {
+  const w = await receiptsWorld();
+  const key = 'conflict-key-000000001';
+  const [d1, d2] = [0, 1].map((n) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10)); // today, then tomorrow
+  assert.equal((await w.receive(w.body([w.line(TOTE, 2)], { requestKey: key, receivedOn: d1 }))).status, 201);
+  for (const body of [w.body([w.line(TOTE, 3)], { requestKey: key, receivedOn: d1 }), w.body([w.line(TOTE, 2), w.line(HOODIE, 1)], { requestKey: key, receivedOn: d1 }),
+    w.body([w.line(TOTE, 2)], { requestKey: key, receivedOn: d2 })]) {
+    const res = await w.receive(body);
+    assert.equal(res.status, 409);
+    assert.equal((await jsonOf(res)).code, 'REQUEST_CONFLICT');
+  }
+  assert.equal((await w.receive(w.body([w.line(TOTE, 2)], { requestKey: key }))).status, 200, 'same lines without a date still replay');
+  assert.equal(w.count('stock_receipts'), 1);
+  assert.equal(w.variantRow(TOTE).available, 2);
+});
 test('close short: the order becomes Received, leaves the waiting list, and takes no more receipts; the flags say short', async () => {
   const w = await receiptsWorld();
   assert.equal((await jsonOf(await w.view('view=waiting'))).orders.length, 1);

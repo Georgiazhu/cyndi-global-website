@@ -727,6 +727,15 @@ test('I11: an expiry run for one company never touches another company\'s reques
   await inventoryOf(w, 'admin');
   assert.equal(order(w, w.tokens[0].token).approval_status, 'REJECTED');
 });
+test('I11: a submit with more than 25 overdue requests in the campaign releases all of them before the stock check', async () => {
+  const w = await campaignWorld({ people: people(31), approval: true });
+  for (let i = 0; i < 30; i++) await w.submit(w.tokens[i].token);
+  w.sqlite.prepare('UPDATE orders SET pending_expires_at = ? WHERE approval_status = ?').run(PAST, 'PENDING');
+  assert.equal(w.stock('HD-01-BLK-S').reserved, 30);
+  await w.submit(w.tokens[30].token, { items: [{ ...HOODIE_S, qty: 50 }] });
+  assert.equal(w.count('orders', "approval_status = 'REJECTED'"), 30, 'every overdue request was released, not only the first 25');
+  assert.equal(w.stock('HD-01-BLK-S').reserved, 50);
+});
 test('R13: the first detail read already shows pending 0, used 0, ordered 0, expired 1', async () => {
   const w = await campaignWorld({ people: people(1), approval: true });
   await w.submit(w.tokens[0].token);
