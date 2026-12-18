@@ -205,7 +205,7 @@ function assertBound(m, sheet) {
 const BOUND_SQL = `EXISTS (SELECT 1 FROM mockups m JOIN selection_sheets s ON s.project_no = m.project_no AND s.status = 'confirmed'
   AND s.revision = m.selection_revision AND s.content_hash = m.selection_hash
   ${LIVE_MOCKUP_PROJECT} AND p.phase IN ('SELECTION_CONFIRMED', 'MOCKUP_APPROVED') WHERE m.id = ?1`;
-const productLines = async (db, projectNo, productId) => (await db.prepare(`SELECT product_id, note FROM selection_sheet_lines
+const productLines = async (db, projectNo, productId) => (await db.prepare(`SELECT product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines
   WHERE project_no = ?1 AND product_id = ?2 ORDER BY line_no`).bind(projectNo, productId).all()).results || [];
 const touch = async (db, projectNo, actorName, kind, detail, side) => logActivity(db, projectNo, actorName || (side === 'admin' ? 'Cyndi' : 'Client'), kind, detail, side);
 
@@ -401,7 +401,7 @@ async function buildViews(db, rows, { admin }) {
     // products are looked up per client, never across clients
     Promise.all([...byClient].map(([cid, set]) => inChunks([...set], async (part) => (await db.prepare(`SELECT id, sku, name, image, colors_json FROM showcase_products
       WHERE client_id = ?1 AND id IN (${marks(part.length, 2)})`).bind(cid, ...part).all()).results || []).then((list) => list.map((r) => [cid, r])))),
-    inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, note FROM selection_sheet_lines
+    inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines
     WHERE project_no IN (${marks(part.length)}) ORDER BY project_no, line_no`).bind(...part).all()).results || []),
     // the variant rows of a migrated Shortlist (migration 0025): a mockup submitted before it stored the hash of those rows
     inChunks(projects, async (part) => (await db.prepare(`SELECT project_no, product_id, color_id, size, qty, note FROM selection_line_archive
@@ -476,7 +476,10 @@ async function buildViews(db, rows, { admin }) {
       contentHash: admin || r.status === 'submitted' || r.status === 'approved' ? r.content_hash || null : null,
       // computed, not stored: the product's lines changed after the mockup was submitted (D35)
       linesChanged: r.lines_hash ? hash !== r.lines_hash && legacy !== r.lines_hash : false,
-      lines: lines.map((l) => ({ note: l.note })),
+      lines: lines.map(l => {
+        const colors = JSON.parse(l.picked_colors_json || '[]').map(c => c.name);
+        return { note: colors.length ? ['Colors: ' + colors.join(', '), l.note].filter(Boolean).join(' · ') : l.note };
+      }),
       files: (byFile.get(Number(r.id)) || []).map((f) => fileOut(f, admin)),
       // the LATEST design both sides preview: the first file of the highest SUBMITTED round (never a file still in preparation).
       // Only ids and metadata; the bytes are read through the access-checked file routes, never from a public URL.

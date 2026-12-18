@@ -34,7 +34,7 @@ test('portal: clients cannot create projects: no new-project form, no create cal
   assert.match(views, /Projects are set up by Cyndi Global/);
   assert.match(tab, /Pick products in Showcase/);
   assert.match(tab, /Pick more products/);
-  assert.match(tab, /Colours, sizes and quantities are chosen later, when you place a purchase order\./);
+  assert.match(tab, /Sizes and quantities are chosen later, when you place a purchase order\./);
 });
 test('portal: the Showcase step links to the Showcase with that project (the list stays Cyndi-curated; the app enforces it)', () => {
   assert.match(views, /T\.showcaseUrl\(no, stepUrl\(no, 'overview'\)\)/);
@@ -43,7 +43,8 @@ test('portal: the Showcase step links to the Showcase with that project (the lis
 test('portal: the Shortlist tab uses the real endpoints and the real field names', () => {
   const code = stripComments(tab);
   for (const needle of ['/api/client/shortlist', '/selection', "'/confirm'", "'/reopen'", "op: 'update'", "op: 'remove'", 'LINE_NOT_OFFERED', 'confirmedByName', 'legacyShortlist', 'notOffered']) assert.ok(code.includes(needle), needle);
-  assert.ok(!/priceSubtotal|unitPrice|qty|colorId/.test(code), 'products and notes only: no quantity, colour or price on the Shortlist');
+  assert.match(code, /op\.colorIds/);
+  assert.ok(!/priceSubtotal|unitPrice|qty|op\.size\b/.test(code), 'no quantity, size or price on the Shortlist');
   assert.ok(!/contentHash: sheet\.contentHash, lines/.test(code), 'PUT no longer sends the old whole-sheet body');
   assert.ok(!/innerHTML|onclick=|onchange=/.test(code));
   assert.ok(!/\b(stock|inventory|onHand)\b/i.test(code), 'stock never in the Shortlist tab');

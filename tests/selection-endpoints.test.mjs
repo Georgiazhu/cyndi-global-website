@@ -1012,7 +1012,7 @@ test('C14: a save made on an older draft is refused 409 STALE_VERSION with the o
   const out = await jsonOf(b);
   assert.equal(out.code, 'STALE_VERSION');
   assert.equal(out.currentRevision, 1);
-  assert.deepEqual(out.currentLines.find((l) => l.lineNo === 1), { lineNo: 1, productId: 'p1', note: 'Front logo' }, 'the answer carries the other person\'s text');
+  assert.deepEqual(out.currentLines.find((l) => l.lineNo === 1), { lineNo: 1, productId: 'p1', colorIds: ['blk'], colorNames: ['Black'], note: 'Front logo' }, 'the answer carries the other person\'s text');
   assert.equal(snapshot(w), before, 'the refused save changed nothing');
   // the second window reloads (new hash) and saves again
   const c = await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'Front and back logo' }], { revision: 1, baseHash: afterA.contentHash });
@@ -1041,4 +1041,21 @@ test('C14: the base hash is checked once per request (several operations after o
     assert.doesNotMatch(JSON.stringify(await jsonOf(r)), /currentLines/);
   }
   assert.deepEqual(lineRows(w).slice(0, 2).map((l) => l.note), ['one', 'two']);
+});
+
+test('Shortlist colors: validate against the catalog, keep notes separate and bind confirmation to colors', async () => {
+  const w = await selHttpWorld();
+  const addTee = colorIds => put(w, 'admin', [{op:'add', productId:'p5', colorIds, note:'Logo'}]);
+  for (const ids of [[], ['invalid'], ['red','red'], undefined]) assert.equal((await addTee(ids)).status, 400);
+  const first = (await jsonOf(await addTee(['red','blu']))).sheet;
+  assert.deepEqual(first.lines[0].colorNames, ['Red','Blue']);
+  const result = await put(w, 'admin', [{op:'update', lineNo:1, colorIds:['blu']}], {baseHash:first.contentHash});
+  const sheet = (await jsonOf(result)).sheet;
+  assert.notEqual(first.contentHash, sheet.contentHash);
+  assert.equal(sheet.lines[0].note, 'Logo');
+  assert.deepEqual(sheet.lines[0].colorNames, ['Blue']);
+  assert.equal((await confirm(w,'admin',{revision:sheet.revision,contentHash:first.contentHash})).status,409);
+  assert.equal((await confirm(w,'admin',{revision:sheet.revision,contentHash:sheet.contentHash})).status,200);
+  const group = (await jsonOf(await list(w,'admin','?projectNo='+w.projectNo))).projects[0];
+  assert.deepEqual(group.sheet.lines[0].colorIds,['blu']);
 });

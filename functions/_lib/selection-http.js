@@ -97,6 +97,10 @@ const exactKeys = (obj, allowed, field) => {
  * qty, colorId, size on an update): they are checked for type and then ignored.
  * Strict: unknown keys, wrong types and an empty update are INVALID_INPUT; the domain re-checks every value against the data.
  */
+function parseColors(ids, field) {
+  if (!Array.isArray(ids) || ids.length > 300) throw bad(field, 'count');
+  return ids.map(id => textField(id, field, LIMITS.COLOUR_ID));
+}
 export function parseLineOps(body) {
   exactKeys(body, ['revision', 'baseHash', 'lines'], 'body');
   const expectedRevision = body.revision === undefined ? undefined : wholeNumber(body.revision, 'revision', 1, 2147483647);
@@ -107,22 +111,25 @@ export function parseLineOps(body) {
     const f = `lines[${i}]`;
     if (!isObj(raw)) throw bad(f, 'type');
     if (raw.op === 'add') {
-      exactKeys(raw, ['op', 'productId', 'colorId', 'size', 'qty', 'note', 'useDefaults'], f);
+      exactKeys(raw, ['op', 'productId', 'colorIds', 'colorId', 'size', 'qty', 'note', 'useDefaults'], f);
       if (raw.useDefaults !== undefined && raw.useDefaults !== true) throw bad(`${f}.useDefaults`, 'type');
       if (raw.qty !== undefined) wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY);
       if (raw.colorId !== undefined) textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
       if (raw.size !== undefined) textField(raw.size, `${f}.size`, LIMITS.SIZE);
       const out = { op: 'add', productId: textField(raw.productId, `${f}.productId`, LIMITS.PRODUCT_ID) };
+      if (raw.colorIds === undefined) out.colorIds = raw.colorId ? [raw.colorId] : [];
       if (!out.productId) throw bad(`${f}.productId`, 'required');
+      if (raw.colorIds !== undefined) out.colorIds = parseColors(raw.colorIds, f + '.colorIds');
       if (raw.note !== undefined) out.note = textField(raw.note, `${f}.note`, LIMITS.NOTE * 2);
       return out;
     }
     if (raw.op === 'update') {
-      exactKeys(raw, ['op', 'lineNo', 'qty', 'note', 'colorId', 'size'], f);
+      exactKeys(raw, ['op', 'lineNo', 'colorIds', 'qty', 'note', 'colorId', 'size'], f);
       if (raw.qty !== undefined) wholeNumber(raw.qty, `${f}.qty`, 1, LIMITS.QTY);
       if (raw.colorId !== undefined) textField(raw.colorId, `${f}.colorId`, LIMITS.COLOUR_ID);
       if (raw.size !== undefined) textField(raw.size, `${f}.size`, LIMITS.SIZE);
       const out = { op: 'update', lineNo: wholeNumber(raw.lineNo, `${f}.lineNo`, 1, 2147483647) };
+      if (raw.colorIds !== undefined) out.colorIds = parseColors(raw.colorIds, f + '.colorIds');
       if (raw.note !== undefined) out.note = textField(raw.note, `${f}.note`, LIMITS.NOTE * 2);
       if (Object.keys(out).length === 2) throw bad(f, 'empty');
       return out;

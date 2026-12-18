@@ -320,7 +320,7 @@ test('legacyShortlistToDraft (client side conversion): a hidden product is skipp
 const SHOWCASE_SELECTION = new URL('../showcase/src/data/selection.js', import.meta.url);
 const haveShowcase = existsSync(SHOWCASE_SELECTION);
 const app = haveShowcase ? await import(SHOWCASE_SELECTION.href) : null;
-test('showcase app project mode: fetchProjectShowcase drops a flagged item, projectItemToProduct gives it no card, addSelectionLine sends no add for it', { skip: !haveShowcase }, async () => {
+test('showcase app project mode: fetchProjectShowcase drops a flagged item, projectItemToProduct gives it no card, pickProduct sends no add for it', { skip: !haveShowcase }, async () => {
   const realFetch = globalThis.fetch;
   const calls = [];
   const items = [{ productId: 'p1', name: 'Hoodie' }, { productId: 'p2', name: 'Cap', hidden: true }, { productId: 'p3', name: 'Tote', hidden: 1 }, { productId: 'p5', name: 'Tee', hidden: false }];
@@ -333,9 +333,10 @@ test('showcase app project mode: fetchProjectShowcase drops a flagged item, proj
     assert.equal(app.projectItemToProduct(items[0]).id, 'p1');
     assert.equal(app.isHiddenProduct({ hidden: true }) && app.isHiddenProduct({ hidden: 1 }) && !app.isHiddenProduct({ hidden: 0 }) && !app.isHiddenProduct({}), true);
     calls.length = 0;
-    await assert.rejects(app.addSelectionLine('PRJ-26-001', { productId: 'p2', qty: 1, hidden: true }), (e) => e.code === 'NOT_IN_SHOWCASE');
+    const { pickProduct } = await import('../showcase/src/data/picking.js');
+    await assert.rejects(pickProduct('PRJ-26-001', items[1]), (e) => e.code === 'NOT_IN_SHOWCASE');
     assert.equal(calls.length, 0, 'no request was made for a hidden product');
-    await app.addSelectionLine('PRJ-26-001', { productId: 'p1', qty: 1 });
+    await pickProduct('PRJ-26-001', items[0]);
     assert.equal(calls.length, 1);
   } finally { globalThis.fetch = realFetch; }
 });

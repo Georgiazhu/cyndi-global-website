@@ -262,8 +262,16 @@ async function assertNotOldShape(db, list = SEL_OLD_SHAPE_COLUMNS) {
   }
 }
 
+// Optional color choices for one product. Old lines and their hashes are untouched.
+const SHORTLIST_COLORS = `CREATE TABLE IF NOT EXISTS shortlist_colors (
+  project_no TEXT NOT NULL,
+  product_id TEXT NOT NULL,
+  colors_json TEXT NOT NULL,
+  PRIMARY KEY (project_no, product_id),
+  FOREIGN KEY (project_no, product_id) REFERENCES selection_sheet_lines(project_no, product_id) ON DELETE CASCADE
+)`;
 const SELECTION_PROBE = {
-  objects: ddlObjectNames([...SHARED_FROM_0019, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS, ...MOCKUP_OPTIONS_DDL]),
+  objects: ddlObjectNames([...SHARED_FROM_0019, SHORTLIST_COLORS, ...SEL_TABLES_DDL, ...SEL_MOCKUPS_DDL, ...SEL_INDEXES_AFTER_COLUMNS, ...MOCKUP_OPTIONS_DDL]),
   columns: [...SEL_COLUMNS, ...MOCKUP_OPTION_COLUMNS.filter(([t]) => t === 'mockups')].map(([t, c]) => `${t}.${c}`),
   absent: SEL_OLD_SHAPE_COLUMNS.map(([t, c]) => `${t}.${c}`),
 };
@@ -288,6 +296,7 @@ export function ensureSelectionSchema(db) {
       for (const sql of SHARED_FROM_0019) await db.prepare(sql).run();
       await assertNotOldShape(db); // before the DDL: an index on a new column would fail on an old-shape table
       for (const sql of SEL_TABLES_DDL) await db.prepare(sql).run();
+      await db.prepare(SHORTLIST_COLORS).run();
       for (const sql of SEL_MOCKUPS_DDL) await db.prepare(sql).run();
       // Gate 2 (confirmSheet moves the phase with it) reads the picks and the options of 0027
       for (const sql of MOCKUP_OPTIONS_DDL) await db.prepare(sql).run();

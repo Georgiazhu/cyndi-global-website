@@ -30,6 +30,7 @@
   function can(c) { return S.caps.has(c); }
   function phaseLabel(p) { var s = String(p || '').replace(/_/g, ' ').toLowerCase(); return s ? s.charAt(0).toUpperCase() + s.slice(1) : ''; }
   function validateLine(l) {
+    if (!l.notOffered && l.colorOptions && l.colorOptions.length && l._orig && l._orig.colors !== '[]' && !l.colorIds.length) return 'Select a color.';
     if (String(l.note == null ? '' : l.note).length > MAX_NOTE) return 'Note can be at most ' + MAX_NOTE + ' characters.';
     return '';
   }
@@ -39,7 +40,7 @@
   // One product line of the server sheet as the shared item row reads it (a copy, so edits stay on screen until saved).
   function normLine(l) {
     var c = Object.assign({}, l);
-    c._orig = { note: String(l.note == null ? '' : l.note) };
+    c._orig = { colors: JSON.stringify(l.colorIds || []), note: String(l.note == null ? '' : l.note) };
     return c;
   }
   // The operations that turn the server's lines into the edited copy: note updates, then removes. Untouched lines send nothing.
@@ -48,7 +49,12 @@
     wc.lines.forEach(function (l) {
       kept[l.lineNo] = true;
       var note = String(l.note == null ? '' : l.note);
-      if (note !== l._orig.note) ops.push({ op: 'update', lineNo: l.lineNo, note: note });
+      var colorsChanged = JSON.stringify(l.colorIds || []) !== l._orig.colors;
+      if (note !== l._orig.note || colorsChanged) {
+        var op = { op: 'update', lineNo: l.lineNo, note: note };
+        if (colorsChanged) op.colorIds = l.colorIds;
+        ops.push(op);
+      }
     });
     objs(sheet.lines).forEach(function (o) { if (!kept[o.lineNo]) ops.push({ op: 'remove', lineNo: o.lineNo }); });
     return ops;
@@ -72,7 +78,7 @@
     setIntro();
   }
   function setIntro() {
-    var t = 'The products you picked for each project. Submitting the Shortlist lets Cyndi start the mockups. Colours, sizes and quantities are chosen later, in the Purchase order step.';
+    var t = 'The products you picked for each project. Submitting the Shortlist lets Cyndi start the mockups. Sizes and quantities are chosen later, in the Purchase order step.';
     if (S.caps.known && !can('selection.edit')) t += ' You can view the sheets; your company admin edits and confirms them.';
     S.ui.intro.textContent = t;
   }
@@ -332,7 +338,7 @@
   }
 
   function confirmSheet(p, sheet, btns, showMsg) {
-    var body = h('div', null, [h('p', { text: 'Submit the Shortlist of ' + (p.title || p.projectNo) + ' to Cyndi? Cyndi will start the mockups for exactly these products.' }), h('p', { class: 'tb-hint', text: 'Colours, sizes and quantities are chosen later, when you place a purchase order.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
+    var body = h('div', null, [h('p', { text: 'Submit the Shortlist of ' + (p.title || p.projectNo) + ' to Cyndi? Cyndi will start the mockups for exactly these products.' }), h('p', { class: 'tb-hint', text: 'Sizes and quantities are chosen later, when you place a purchase order.' }), h('p', { class: 'tb-hint', text: 'You can reopen it later to change it, unless a purchase order has already been created.' })]);
     T.openModal({
       title: 'Submit to Cyndi', body: body, confirmLabel: 'Submit to Cyndi',
       onConfirm: function () {

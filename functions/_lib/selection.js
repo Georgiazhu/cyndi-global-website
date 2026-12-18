@@ -751,8 +751,23 @@ export const sizesOf = (p) => parseArray(p?.sizes_json).filter((s) => typeof s =
 
 // ---- step 3: content hash ---------------------------------------------------------------------------
 // The Shortlist holds products only (new ordering flow); colour, size and quantity are chosen when an order is placed.
+// Store IDs and names from the project's catalog, never names supplied by the browser.
+function pickedColors(product, ids) {
+  const palette = coloursOf(product);
+  if (!Array.isArray(ids) || (palette.length && !ids.length) || new Set(ids).size !== ids.length)
+    throw invalid('colorIds', 'required', 'Choose at least one available color.');
+  return JSON.stringify(ids.map(id => {
+    const color = palette.find(c => c.id === id);
+    if (!color) throw invalid('colorIds', 'unknown', 'That color is no longer available.');
+    return {id, name: color.name || id};
+  }));
+}
+function colorFields(l) {
+  const picked = parseArray(l.picked_colors_json);
+  return picked.length ? { colorIds: picked.map(c => c.id), colorNames: picked.map(c => c.name) } : {};
+}
 function normLine(l) {
-  return { productId: String(l.productId ?? l.product_id ?? ''), note: String(l.note ?? '') };
+  return { colorIds: [...(l.colorIds || colorFields(l).colorIds || [])].sort(), productId: String(l.productId ?? l.product_id ?? ''), note: String(l.note ?? '') };
 }
 const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0);
 async function sha256Hex(payload) {
@@ -766,6 +781,7 @@ async function sha256Hex(payload) {
 export async function computeContentHash(lines) {
   if (!Array.isArray(lines)) throw invalid('lines', 'type');
   const rows = lines.map(normLine).sort((a, b) => cmp(a.productId, b.productId));
+  if (rows.some(r => r.colorIds.length)) return sha256Hex(JSON.stringify(['sel3', rows.map(r => [r.productId, r.note, r.colorIds])]));
   return sha256Hex(JSON.stringify(['sel2', rows.map((r) => [r.productId, r.note])]));
 }
 /**
@@ -796,7 +812,7 @@ async function draftSheet(db, projectNo, clientId) {
   return row && row.status === 'draft' ? row : null;
 }
 async function sheetLines(db, projectNo) {
-  const res = await db.prepare(`SELECT line_no, product_id, note FROM selection_sheet_lines
+  const res = await db.prepare(`SELECT line_no, product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines
     WHERE project_no = ?1 ORDER BY line_no ASC`).bind(projectNo).all();
   return res.results || [];
 }
@@ -813,7 +829,7 @@ async function sheetOut(db, row) {
   return sheetBrief(row, lines, hash);
 }
 const lineOut = (l) => ({
-  lineNo: Number(l.line_no), productId: l.product_id, note: l.note,
+  lineNo: Number(l.line_no), productId: l.product_id, ...colorFields(l), note: l.note,
 });
 function checkExpectedRevision(sheet, expected) {
   if (expected !== undefined && Number(sheet.revision) !== expected) {
@@ -854,7 +870,7 @@ export async function assertDraftBase(db, args) {
   const lines = await sheetLines(db, projectNo);
   if ((await computeContentHash(lines)) === args.expectedHash) return;
   const err = fail('STALE_VERSION', 'The selection sheet changed, please reload', { currentRevision: Number(sheet.revision) });
-  err.currentLines = lines.map((l) => ({ lineNo: Number(l.line_no), productId: l.product_id, note: l.note }));
+  err.currentLines = lines.map((l) => ({ lineNo: Number(l.line_no), productId: l.product_id, ...colorFields(l), note: l.note }));
   throw err;
 }
 const TOUCH_SHEET_SQL = "UPDATE selection_sheets SET updated_at = ?2 WHERE project_no = ?1 AND status = 'draft'";
@@ -940,9 +956,10 @@ export async function addLine(db, args) {
   const { sheet } = await requireDraft(db, projectNo, clientId, expectedRevision);
   const { product } = await productInShowcase(db, clientId, projectNo, args.productId);
   // A product that is already on the sheet is left alone, so a double click or a second tab never writes a second line.
-  const present = await db.prepare('SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
+  const present = await db.prepare('SELECT line_no, product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
     .bind(projectNo, product.id).first();
   if (present) return { sheet: await sheetOut(db, sheet), line: lineOut(present), added: false };
+  const picked = args.colorIds === undefined ? '[]' : pickedColors(product, args.colorIds);
   const count = await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first();
   if (Number(count.n) >= LIMITS.MAX_LINES) throw fail('LINE_LIMIT', `A selection sheet holds at most ${LIMITS.MAX_LINES} lines`);
   try {
@@ -957,6 +974,7 @@ export async function addLine(db, args) {
       rdxBind(db, `INSERT INTO selection_sheet_lines (project_no, line_no, product_id, note)
         SELECT ?1, COALESCE(MAX(line_no), 0) + 1, ?2, ?3 FROM selection_sheet_lines WHERE project_no = ?1`,
       [projectNo, product.id, note]),
+      ...(picked === '[]' ? [] : [rdxBind(db, 'INSERT INTO shortlist_colors(project_no, product_id, colors_json) VALUES (?1,?2,?3)', [projectNo,product.id,picked])]),
       rdxBind(db, TOUCH_SHEET_SQL, [projectNo, now]),
     ]);
   } catch (e) {
@@ -967,7 +985,7 @@ export async function addLine(db, args) {
         .bind(projectNo, clientId, product.id).first();
       if (!inSc) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
       if ((await hiddenProductIds(db, clientId, [product.id])).size) throw fail('NOT_IN_SHOWCASE', 'That product is not in this project\'s Showcase');
-      const again = await db.prepare('SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
+      const again = await db.prepare('SELECT line_no, product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
         .bind(projectNo, product.id).first();
       if (again) return { sheet: await sheetOut(db, sheet), line: lineOut(again), added: false };
       const count2 = await db.prepare('SELECT COUNT(*) AS n FROM selection_sheet_lines WHERE project_no = ?1').bind(projectNo).first();
@@ -976,7 +994,7 @@ export async function addLine(db, args) {
     }
     throw e;
   }
-  const row = await db.prepare('SELECT line_no, product_id, note FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
+  const row = await db.prepare('SELECT line_no, product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines WHERE project_no = ?1 AND product_id = ?2')
     .bind(projectNo, product.id).first();
   return { sheet: await sheetOut(db, sheet), line: lineOut(row), added: true };
 }
@@ -994,7 +1012,7 @@ async function diagnoseDraftChange(db, projectNo, clientId, sheet) {
 }
 
 async function loadOwnLine(db, projectNo, lineNo) {
-  const row = await db.prepare(`SELECT line_no, product_id, note FROM selection_sheet_lines
+  const row = await db.prepare(`SELECT line_no, product_id, note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=selection_sheet_lines.project_no AND sc.product_id=selection_sheet_lines.product_id) AS picked_colors_json FROM selection_sheet_lines
     WHERE project_no = ?1 AND line_no = ?2`).bind(projectNo, lineNo).first();
   if (!row) throw notFound('Line not found');
   return row;
@@ -1008,15 +1026,19 @@ export async function updateLine(db, args) {
   const lineNo = intOf(args?.lineNo, 'lineNo');
   const expectedRevision = intOf(args?.expectedRevision, 'expectedRevision', { optional: true });
   const now = args?.now || nowIso();
-  if (args.note === undefined) throw invalid('fields', 'empty', 'Nothing to change');
-  const note = lineText(args.note, 'note', LIMITS.NOTE);
+  if (args.note === undefined && args.colorIds === undefined) throw invalid('fields', 'empty', 'Nothing to change');
+  const note = args.note === undefined ? null : lineText(args.note, 'note', LIMITS.NOTE);
   const { sheet } = await requireDraft(db, projectNo, clientId, expectedRevision);
-  await loadOwnLine(db, projectNo, lineNo);
+  const own = await loadOwnLine(db, projectNo, lineNo);
+  const picked = args.colorIds === undefined ? null :
+    pickedColors((await productInShowcase(db, clientId, projectNo, own.product_id)).product, args.colorIds);
   try {
     await runBatch(db, [
       guardStmt(db, `${DRAFT_EDITABLE_SQL} AND EXISTS (SELECT 1 FROM selection_sheet_lines WHERE project_no = ?1 AND line_no = ?4)`,
         [projectNo, clientId, sheet.revision, lineNo]),
-      rdxBind(db, 'UPDATE selection_sheet_lines SET note = ?3 WHERE project_no = ?1 AND line_no = ?2', [projectNo, lineNo, note]),
+      rdxBind(db, 'UPDATE selection_sheet_lines SET note = COALESCE(?3,note) WHERE project_no = ?1 AND line_no = ?2', [projectNo, lineNo, note]),
+      ...(picked === null ? [] : [rdxBind(db, `INSERT INTO shortlist_colors(project_no,product_id,colors_json) VALUES (?1,?2,?3)
+        ON CONFLICT(project_no,product_id) DO UPDATE SET colors_json=excluded.colors_json`, [projectNo,own.product_id,picked])]),
       rdxBind(db, TOUCH_SHEET_SQL, [projectNo, now]),
     ]);
   } catch (e) {
@@ -1111,14 +1133,14 @@ export async function confirmSheet(db, args) {
   if (project.phase !== 'SHOWCASE') throw fail('WRONG_PHASE', 'The project is not at the selection step', { phase: project.phase });
   await assertAllOffered(db, projectNo, clientId, lines);
   const revision = Number(sheet.revision) + 1;
-  const payload = JSON.stringify(lines.map((l) => ({ p: l.product_id, n: l.note })));
+  const payload = JSON.stringify(lines.map((l) => ({ p: l.product_id, n: l.note, c: l.picked_colors_json })));
   // ?1 project_no, ?2 client_id, ?3 revision read, ?4 line count, ?5 lines payload
   const guard = `EXISTS (SELECT 1 FROM selection_sheets s WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'draft' AND s.revision = ?3)
     AND EXISTS (SELECT 1 FROM client_projects p WHERE p.project_no = ?1 AND p.client_id = ?2 AND p.status <> 'test_archive' AND p.phase = 'SHOWCASE')
     AND ?4 >= 1 AND (SELECT COUNT(*) FROM selection_sheet_lines WHERE project_no = ?1) = ?4
     AND NOT EXISTS (SELECT 1 FROM json_each(?5) j WHERE NOT EXISTS (
       SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND l.product_id = json_extract(j.value, '$.p')
-        AND l.note = json_extract(j.value, '$.n')))
+        AND (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=l.project_no AND sc.product_id=l.product_id) IS json_extract(j.value, '$.c') AND l.note = json_extract(j.value, '$.n')))
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND NOT EXISTS (
       SELECT 1 FROM project_showcase_items i WHERE i.project_no = ?1 AND i.client_id = ?2 AND i.product_id = l.product_id))
     AND NOT EXISTS (SELECT 1 FROM selection_sheet_lines l WHERE l.project_no = ?1 AND EXISTS (
@@ -1320,7 +1342,7 @@ export async function listShortlist(db, args) {
       c.display_name AS confirmed_by_name
     FROM selection_sheets s LEFT JOIN customers c ON c.id = s.confirmed_by
     WHERE s.client_id = ?1${projectClause}${statusClause} ORDER BY s.project_no ASC`).bind(...sheetBind).all()).results || [];
-  const lineRows = (await db.prepare(`SELECT l.project_no, l.line_no, l.product_id, l.note
+  const lineRows = (await db.prepare(`SELECT l.project_no, l.line_no, l.product_id, l.note, (SELECT sc.colors_json FROM shortlist_colors sc WHERE sc.project_no=l.project_no AND sc.product_id=l.product_id) AS picked_colors_json
     FROM selection_sheet_lines l JOIN selection_sheets s ON s.project_no = l.project_no
     WHERE s.client_id = ?1${projectClause}${statusClause} ORDER BY l.project_no ASC, l.line_no ASC`).bind(...sheetBind).all()).results || [];
   const linesByProject = new Map();
@@ -1375,7 +1397,8 @@ export async function listShortlist(db, args) {
     const p = products.get(l.product_id);
     const out = {
       lineNo: Number(l.line_no), productId: l.product_id, sku: p ? (p.sku || p.id) : null, name: p ? p.name : null,
-      image: p ? (p.image || '') : '', note: l.note,
+      image: p ? (p.image || '') : '', note: l.note, ...colorFields(l),
+      ...(sheetStatus === 'draft' && p ? { colorOptions: coloursOf(p) } : {}),
     };
     // Only a DRAFT line is ever flagged: a confirmed sheet is frozen and never compared with the Showcase.
     if (sheetStatus === 'draft') out.notOffered = !showcaseItems.get(projectNoOfSheet)?.has(l.product_id) || Number(p?.hidden) === 1;

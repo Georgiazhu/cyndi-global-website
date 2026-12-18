@@ -278,7 +278,7 @@
 
   // ---------- one shortlist product ----------
   // Columns: '' | Product | SKU | Colour | Size | Quantity | Note | [Unit price | Line total] | [''] (see shortlistHead)
-  // The Shortlist holds products only (new ordering flow): colours, sizes and quantities are chosen in the purchase order.
+  // The Shortlist holds products only (new ordering flow): sizes and quantities are chosen in the purchase order.
   function shortlistHead(editable) {
     var head = ['', 'Product', 'SKU', 'Note'];
     if (editable) head.push('');
@@ -293,6 +293,23 @@
     tr.appendChild(td('', thumb(l.image, name, { fallback: two(l.sku || name) })));
     tr.appendChild(td('Product', h('b', { text: name })));
     tr.appendChild(td('SKU', l.sku == null ? '' : String(l.sku)));
+    if (!o.compact && o.editable && l.colorOptions && l.colorOptions.length && !l.notOffered) {
+      var pick = h('div', {class:'pc-pick',role:'group','aria-label':'Color for ' + name});
+      l.colorIds = (l.colorIds || []).slice();
+      l.colorOptions.forEach(function (c) {
+        var b = h('button', {type:'button','aria-pressed':String(l.colorIds.includes(c.id))}, [h('span',{}), c.name || c.id]);
+        b.firstChild.style.backgroundColor = c.hex;
+        b.onclick = function () {
+          l.colorIds = l.colorIds.includes(c.id) ? l.colorIds.filter(function (id) { return id !== c.id; }) : l.colorIds.concat(c.id);
+          b.setAttribute('aria-pressed', String(l.colorIds.includes(c.id)));
+          check(); edited();
+        };
+        pick.appendChild(b);
+      });
+      tr.children[1].appendChild(pick);
+    } else if (!o.compact && l.colorNames && l.colorNames.length) {
+      tr.children[1].appendChild(h('div', {class:'tb-subline', text:l.colorNames.join(', ')}));
+    }
     if (o.compact) return tr; // legacy shortlist: exactly the old row (thumb | name | sku)
     if (o.editable) {
       var err = h('div', { class: 'tb-rowerr', role: 'alert' });

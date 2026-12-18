@@ -1359,7 +1359,7 @@ test('lists: the Shortlist carries no price and no stock keys (products only), w
     assert.deepEqual(stockKeys(out), [], 'no stock keys');
   }
   const line = outputs[1].groups[0].sheet.lines.find((l) => l.productId === 'p1');
-  assert.deepEqual(Object.keys(line).sort(), ['image', 'lineNo', 'name', 'notOffered', 'note', 'productId', 'sku']);
+  assert.deepEqual(Object.keys(line).sort(), ['colorOptions', 'image', 'lineNo', 'name', 'notOffered', 'note', 'productId', 'sku']);
   assert.equal(JSON.stringify(await getPublishedShowcase(w.db, { clientId: CLIENT_A, projectNo: w.projectNo, canViewPrice: true })).includes('priceTiers'), true);
   assert.equal(sheet.revision, 1);
 });

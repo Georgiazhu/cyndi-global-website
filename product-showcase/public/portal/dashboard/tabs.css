@@ -1106,3 +1106,12 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 /* Campaign preview (campaign-preview.js): the hint box of a draft campaign. Yellow, like the banner of the preview page. */
 .cp-hint{margin:10px 0 0;padding:10px 14px;border:1px solid #F5D8A8;background:#FFF4DE;color:#7A5200;border-radius:10px;font-size:13px;line-height:1.5}
 .cp-hint-title{display:block;margin-bottom:2px;color:#7A4A00}
+
+.pc-pick{display:flex;gap:8px;flex-wrap:wrap}
+.pc-pick button{display:inline-flex;align-items:center;gap:7px;padding:8px 12px;line-height:18px;border-radius:9px;border:1px solid #dadfe9;background:white;color:#222638;font-size:13px;font-weight:500;cursor:pointer}
+.pc-pick button span{height:16px;width:16px;border-radius:50%;box-shadow:inset 0 0 0 1px #0002}
+.pc-pick button[aria-pressed=true]{background:#f2efff;color:#4c3cbe;border-color:#6757cf;box-shadow:inset 0 0 0 .5px #6757cf}
+.pc-pick button[aria-pressed=true]:after{content:'';width:10px;height:6px;border:solid currentColor;border-width:0 0 2px 2px;transform:rotate(-45deg) translateY(-2px)}
+.pc-pick{margin:7px 0;gap:5px}
+.pc-pick button{padding:4px 8px;font-size:12px}
+.pc-pick button span{height:12px;width:12px}
