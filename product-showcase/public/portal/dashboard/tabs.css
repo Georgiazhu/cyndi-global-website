@@ -925,11 +925,20 @@ button.ps-ocard-head:focus-visible{outline:2px solid var(--accent,#111418);outli
 #plRoot .pl-acts .btn.small{color:#111418;box-shadow:none;transform:none}
 #plRoot .pl-acts .btn.small:hover{background:#F6F7F9;color:#111418;box-shadow:none;transform:none;text-decoration:underline}
 #plRoot .pl-acts .btn.small:focus-visible{outline:2px solid #111418;outline-offset:2px}
-#plRoot .pl-acts .btn.pl-approve{color:#1E7B34;font-weight:700}
-#plRoot .pl-acts .btn.pl-approve:hover{background:#EAF6EC;color:#1E7B34}
 #plRoot .pl-acts .btn.pl-revoke{color:#A15C5C}
 #plRoot .pl-acts .btn.pl-revoke:hover{background:#FBF1F1;color:#8A3F3F}
 #plRoot .pl-acts .btn.small:disabled{background:none;color:#9CA3AF;text-decoration:none;cursor:not-allowed}
+/* Approve is the Portal primary button (purple fill, white bold text); Reject and Revoke stay text buttons.
+   Row actions are text buttons (rule above), so Approve restates the theme's primary fill with the same !important the theme uses. */
+#plRoot .pl-acts .btn.pl-approve,#plRoot .footbar .btn.pl-approve,#puRoot .pu-acts .btn.pu-approve{background:var(--accent,#5c52cb)!important;border-color:var(--accent,#5c52cb)!important;color:#fff!important;font-weight:700;box-shadow:none;border-radius:8px;padding:3px 12px;text-decoration:none}
+#plRoot .pl-acts .btn.pl-approve:hover,#plRoot .footbar .btn.pl-approve:hover,#puRoot .pu-acts .btn.pu-approve:hover{background:var(--accent-d,#453bb2)!important;border-color:var(--accent-d,#453bb2)!important;color:#fff!important;text-decoration:none}
+#plRoot .pl-acts .btn.pl-approve:focus-visible,#plRoot .footbar .btn.pl-approve:focus-visible,#puRoot .pu-acts .btn.pu-approve:focus-visible{outline:2px solid var(--accent-d,#453bb2);outline-offset:2px}
+#plRoot .pl-acts .btn.pl-approve:disabled,#plRoot .footbar .btn.pl-approve:disabled,#puRoot .pu-acts .btn.pu-approve:disabled{background:#EFF0F5!important;border-color:#E3E6EE!important;color:#697184!important;cursor:not-allowed}
+#plRoot .pl-acts .btn.pl-reject,#plRoot .footbar .btn.pl-reject,#puRoot .pu-acts .btn.pu-reject{background:transparent!important;border-color:transparent!important;color:#374151!important;box-shadow:none;border-radius:8px;padding:2px 6px}
+#plRoot .pl-acts .btn.pl-reject:hover,#plRoot .footbar .btn.pl-reject:hover,#puRoot .pu-acts .btn.pu-reject:hover{background:#F3F4F6!important;color:#111418!important;text-decoration:underline}
+#plRoot .pl-acts .btn.pl-reject:focus-visible,#plRoot .footbar .btn.pl-reject:focus-visible,#puRoot .pu-acts .btn.pu-reject:focus-visible{outline:2px solid #111418;outline-offset:2px}
+#plRoot .pl-acts .btn.pl-reject:disabled,#plRoot .footbar .btn.pl-reject:disabled,#puRoot .pu-acts .btn.pu-reject:disabled{background:transparent!important;color:#9CA3AF!important;text-decoration:none;cursor:not-allowed}
+#plRoot .pl-acts .btn.pl-revoke:disabled{color:#9CA3AF}
 #plRoot .pl-pager{justify-content:space-between}
 /* Ordered items: the Shipped number opens the shipped orders of that row */
 .oi-table .oi-ship{background:none;border:0;padding:2px 4px;font:inherit;font-weight:600;color:var(--blue,#1d4ed8);cursor:pointer;font-variant-numeric:tabular-nums}

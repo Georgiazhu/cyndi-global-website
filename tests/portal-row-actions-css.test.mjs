@@ -16,7 +16,7 @@ const decl = (sel, prop, pseudo) => {
 const white = (c) => /^(#fff|#ffffff|white)$/i.test(c || '');
 const clear = (c) => c == null || /^(none|transparent)$/i.test(c);
 test('transparent inline row actions never keep white text', () => {
-  for (const [sel, hov] of [['#plRoot .pl-acts .btn.small', 0], ['#plRoot .pl-acts .btn.pl-approve', 0], ['#plRoot .pl-acts .btn.pl-revoke', 0], ['#plRoot .pl-acts .btn.small:hover', 1]]) {
+  for (const [sel, hov] of [['#plRoot .pl-acts .btn.small', 0], ['#plRoot .pl-acts .btn.pl-revoke', 0], ['#plRoot .pl-acts .btn.small:hover', 1]]) {
     const bg = decl(sel, 'background');
     const col = decl(sel, 'color');
     if (!hov) assert.ok(!(clear(bg) && white(col)), sel);
@@ -27,12 +27,39 @@ test('transparent inline row actions never keep white text', () => {
   assert.ok(!white(decl(base + ':hover', 'color')), 'hover text not white');
   assert.ok(decl(base + ':focus-visible', 'outline'), 'focus ring');
   assert.ok(decl(base + ':disabled', 'color'), 'disabled colour');
-  assert.ok(!white(decl('#plRoot .pl-acts .btn.pl-approve', 'color')));
-  assert.ok(Number(decl('#plRoot .pl-acts .btn.pl-approve', 'font-weight')) >= 600);
   assert.equal(decl('#plRoot .pl-acts .btn.pl-revoke', 'color'), '#A15C5C');
 });
-test('public link row actions keep a filled or bordered background', () => {
-  for (const r of all) for (const s of r.sels) if (/pu-(approve|reject|acts)/.test(s)) assert.ok(!(clear((r.body.match(/background:\s*([^;]+)/) || [])[1]) && /background/.test(r.body)), s);
+test('public link row actions: only the Reject text button is transparent', () => {
+  for (const r of all) for (const s of r.sels) if (/pu-acts/.test(s) && !/pu-(approve|reject)/.test(s)) assert.ok(!(clear((r.body.match(/background:\s*([^;]+)/) || [])[1]) && /background/.test(r.body)), s);
+});
+test('Approve is the primary purple fill with white bold text, in every place it is shown', () => {
+  const sels = ['#plRoot .pl-acts .btn.pl-approve', '#plRoot .footbar .btn.pl-approve', '#puRoot .pu-acts .btn.pu-approve'];
+  const strip = (v) => (v || '').replace(/\s*!important/, '').trim().toLowerCase();
+  for (const sel of sels) {
+    assert.match(decl(sel, 'background'), /var\(--accent,#5c52cb\)\s*!important/, sel + ' primary fill');
+    assert.match(decl(sel, 'color'), /^#fff\s*!important$/i, sel + ' white text beats the theme and the old green rule');
+    assert.ok(Number(decl(sel, 'font-weight')) >= 700, sel);
+    assert.match(decl(sel + ':hover', 'background'), /var\(--accent-d,#453bb2\)/, sel + ' darker on hover');
+    assert.equal(strip(decl(sel + ':hover', 'color')), '#fff', sel + ' hover text');
+    assert.ok(decl(sel + ':focus-visible', 'outline'), sel + ' focus ring');
+    assert.ok(!clear(strip(decl(sel + ':disabled', 'background'))) && !white(strip(decl(sel + ':disabled', 'color'))), sel + ' disabled is greyed and readable');
+  }
+  // no rule that targets an Approve button may make the text green or transparent
+  for (const r of all) for (const s of r.sels) {
+    if (!/(pl|pu)-approve/.test(s) || /:disabled/.test(s)) continue;
+    const col = (r.body.match(/(?:^|;)\s*color:\s*([^;]+)/) || [])[1] || '#fff';
+    assert.ok(white(strip(col)), s + ' colour ' + col);
+    const bg = (r.body.match(/(?:^|;)\s*background(?:-color)?:\s*([^;]+)/) || [])[1];
+    assert.ok(bg === undefined || !clear(strip(bg)), s + ' background');
+  }
+  for (const sel of ['#plRoot .pl-acts .btn.pl-reject', '#puRoot .pu-acts .btn.pu-reject']) {
+    assert.ok(clear(strip(decl(sel, 'background'))), sel);
+    assert.ok(!white(strip(decl(sel, 'color'))), sel);
+  }
+});
+test('the theme fill for un-classed .btn is the reason Approve needs !important', () => {
+  const b1 = readFileSync(new URL('b1.css', dir), 'utf8');
+  assert.match(b1, /\.btn:not\(\.gray[^)]*\)[^{]*\{[^}]*background:var\(--accent\)!important/);
 });
 test('Approve is rendered for an Action needed row with canApprove', () => {
   assert.match(js, /i\.word === 'Action needed' && canApprove\(\) && i\.order/);
