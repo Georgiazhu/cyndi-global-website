@@ -67,7 +67,7 @@ th{font-size:11px;text-transform:uppercase;color:var(--muted)}
 .img-grid{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
 .img-grid img{width:64px;height:64px;object-fit:cover;border-radius:8px;border:1px solid var(--line)}
 .img-tile{position:relative;width:72px;cursor:grab;border-radius:8px;outline:2px solid transparent;outline-offset:2px}
-.img-tile img{width:72px;height:72px;display:block}
+.img-tile img{width:72px;height:72px;display:block;object-fit:contain;background:#fff}
 .img-tile:hover{outline-color:var(--line)}
 .img-tile.main{outline-color:var(--orange)}
 .img-tile.dragging{opacity:.45;cursor:grabbing}
@@ -410,6 +410,35 @@ function matchColourName(hex){
 
 let DATA={categories:[],products:[],meta:null};
 let SEL_CAT=null;
+// The Products tab can be hidden for an entire visit. Fetch its private
+// previews once, under the same staff access checks as the covers page.
+let previewBatch=null;
+function productThumb(img, product) {
+  const full=previewImage(product.image);
+  if (full===product.image) {
+    img.loading='lazy';
+    img.src=full;
+    return;
+  }
+  if (!previewBatch) {
+    previewBatch=api('/api/admin/showcase/covers',{cache:'no-store'})
+      .then(({products})=>new Map(products.map(p=>[p.id,p])))
+      .catch(()=>new Map());
+  }
+  previewBatch.then(byId=>{
+    if (!img.isConnected) return;
+    const p=byId.get(product.id);
+    const loadFull=()=>{
+      img.onerror=null;
+      img.loading='lazy';
+      img.src=full;
+    };
+    if (p?.image===product.image && p.coverPreview) {
+      img.onerror=loadFull;
+      img.src=p.coverPreview;
+    } else loadFull();
+  });
+}
 
 // ---------- Load ----------
 async function load(){
@@ -418,6 +447,7 @@ async function load(){
     if(r.status===401){AdminAuth.requireLogin();return}
     if(!r.ok)throw new Error('HTTP '+r.status);
     DATA=await r.json();
+    previewBatch=null;
     $('editorView').classList.remove('hidden');
     renderCats();renderProds();renderMeta();fillCatSelect();
   }catch(err){$('editorView').classList.remove('hidden');showMsg('Failed to load: '+err.message,'err')}
@@ -582,6 +612,10 @@ async function reorderVisible(id,targetIndex){
 }
 
 function renderProds(){
+  if ($('tab-products').classList.contains('hidden')) {
+    $('prodList').replaceChildren();
+    return;
+  }
   const list=visibleProducts();
   const el=$('prodList');
   const canReorder=$('psort').value==='default';
@@ -591,7 +625,7 @@ function renderProds(){
   if(!list.length){el.innerHTML='<p class="hint">No matching products.</p>';return}
   el.innerHTML=list.map((p,i)=>{
     const cat=DATA.categories.find(c=>c.id===p.categoryId);
-    const img=p.image?'<img class="thumb" src="'+esc(previewImage(p.image))+'" alt="">':'<div class="thumb"></div>';
+    const img=p.image?'<img class="thumb" decoding="async" data-index="'+i+'" alt="">':'<div class="thumb"></div>';
     const isHidden=!!p.hidden,isCompact=!!p.compact;
     return '<div class="list-row'+(isHidden?' row-dim':'')+'"'+(canReorder?' draggable="true" data-row-id="'+esc(p.id)+'" title="Drag to reorder"':'')+'>'+img
       +'<div><b>'+esc(p.name)+'</b>'+(isHidden?' <span class="pill warn">Hidden</span>':'')+(isCompact?' <span class="pill">Compact</span>':'')+'<br><span class="hint">'+esc(p.sku||'No SKU')+' · '+esc(cat?cat.name:'Uncategorised')+' · '+((p.colors||[]).length)+' colours</span></div>'
@@ -604,6 +638,7 @@ function renderProds(){
       +'<button class="small" data-edit="'+esc(p.id)+'">Edit</button>'
       +'<button class="secondary small" data-del="'+esc(p.id)+'">Delete</button></div></div>';
   }).join('');
+  el.querySelectorAll('img.thumb').forEach(img=>productThumb(img,list[Number(img.dataset.index)]));
   el.querySelectorAll('[data-move]').forEach(b=>b.addEventListener('click',()=>{
     const list=visibleProducts(),i=list.findIndex(p=>p.id===b.dataset.id);
     reorderVisible(b.dataset.id,i+(b.dataset.move==='up'?-1:1));
@@ -836,11 +871,13 @@ function openEditor(id){
     state.gallery=list;
     $('e_imgs').innerHTML=list.map((u,i)=>
       '<div class="img-tile'+(i===0?' main':'')+'" draggable="true" data-idx="'+i+'" data-main="'+esc(u)+'" title="Drag to reorder">'
-      +'<img src="'+esc(previewImage(u))+'" alt="">'
+      +(u===p.image ? '<img data-cover decoding="async" alt="">' : '<img loading="lazy" decoding="async" src="'+esc(previewImage(u))+'" alt="">')
       +(i===0?'<span class="badge">MAIN</span>':'')
       +'<button class="del" type="button" data-del="'+esc(u)+'" title="Remove">&times;</button>'
       +'</div>').join('');
     const imgs=$('e_imgs');
+    const current=imgs.querySelector('img[data-cover]');
+    if(current)productThumb(current,p);
     let dragFrom=null;
     imgs.querySelectorAll('.img-tile').forEach(t=>{
       t.addEventListener('click',e=>{
@@ -1047,6 +1084,7 @@ document.querySelectorAll('.tabs button').forEach(b=>b.addEventListener('click',
   ['categories','products','meta'].forEach(t=>{
     $('tab-'+t).classList.toggle('hidden',t!==b.dataset.tab);
   });
+  if (b.dataset.tab==='products' && !$('prodList').childElementCount) renderProds();
 }));
 
 // 统一登录（admin-auth.js）：会话有效则加载，未登录时显示共享登录框
