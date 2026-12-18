@@ -51,15 +51,15 @@ function safeRun(cmd, cwd, timeout) {
 }
 
 function main() {
-  const guideAssets = '<link rel="stylesheet" href="/portal/dashboard/guide.css?v=3wide"><script defer src="/portal/dashboard/guide.js?v=3wide"></script>'
+  const guideAssets = '<link rel="stylesheet" href="/portal/dashboard/guide.css?v=5"><script defer src="/portal/dashboard/guide.js?v=5"></script>'
   // Reassemble the public video outside the source tree. Serve a single seekable MP4.
-  const parts = join(REPO_ROOT, 'media', 'portal-guide-v3')
+  const parts = join(REPO_ROOT, 'media', 'portal-guide-v5')
   const video = Buffer.concat(Array.from({length:13}, (_, i) =>
     readFileSync(join(parts, 'part-' + String(i).padStart(2, '0') + '.bin'))))
-  if (createHash('sha256').update(video).digest('hex') !== '2e6637ec6a71c0d048df97bceb8a5dbd7bd7553def8a2336b0d34f70dc52b056') {
+  if (createHash('sha256').update(video).digest('hex') !== '58b2f008948397723ea5d911a9bd451d68fc84cd7312b4b6dd56a8fc2893e85b') {
     throw new Error('Portal video checksum mismatch')
   }
-  writeFileSync(join(dirname(OUT_DIR), 'portal', 'dashboard', 'portal-guide-v3.mp4'), video)
+  writeFileSync(join(dirname(OUT_DIR), 'portal', 'dashboard', 'portal-guide-v5.mp4'), video)
 
   // Apply the theme to the built portal, leaving the source dashboard and all data untouched.
   const dashboard = join(dirname(OUT_DIR), 'portal', 'dashboard', 'index.html')
