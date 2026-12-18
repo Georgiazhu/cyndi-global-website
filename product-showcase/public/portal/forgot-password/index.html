@@ -64,7 +64,7 @@ const $ = (s) => document.querySelector(s);
 $('#f').addEventListener('submit', async (e) => {
   e.preventDefault();
   const msg = $('#msg'), btn = $('#submit'), email = $('#email').value.trim();
-  if (!email) { msg.textContent = 'Please enter your email address.'; msg.className = 'msg err'; return; }
+  if (!email) { msg.textContent = 'Please enter your email address.'; msg.className = 'msg err'; msg.style.display = ''; $('#email').focus(); return; }
   btn.disabled = true; btn.textContent = 'Sending…'; msg.style.display = 'none';
   try {
     const res = await fetch('/api/password-reset/request', {
@@ -78,13 +78,14 @@ $('#f').addEventListener('submit', async (e) => {
       : '/portal/reset-password/';
     sessionStorage.setItem('portalResetEmail', email);
     msg.textContent = 'If an account exists for this email, a verification code has been sent. Enter it below to reset your password.';
-    msg.className = 'msg ok';
+    msg.className = 'msg ok'; msg.style.display = '';
+    btn.disabled = false;
     btn.textContent = 'Continue to verification';
     btn.type = 'button';
     btn.onclick = () => { location.href = step; };
   } catch (err) {
     msg.textContent = err.message || 'Could not send code';
-    msg.className = 'msg err';
+    msg.className = 'msg err'; msg.style.display = '';
     btn.disabled = false; btn.textContent = 'Send verification code';
   }
 });

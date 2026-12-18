@@ -837,6 +837,25 @@ async function requireDraft(db, projectNo, clientId, expectedRevision) {
 const DRAFT_EDITABLE_SQL = `EXISTS (SELECT 1 FROM selection_sheets s JOIN client_projects p ON p.project_no = s.project_no AND p.client_id = s.client_id
   WHERE s.project_no = ?1 AND s.client_id = ?2 AND s.status = 'draft' AND s.revision = ?3 AND p.status <> 'test_archive' AND p.phase = 'SHOWCASE')`;
 // Every line write also moves updated_at of the (draft) sheet. ?1 project_no, ?2 now.
+/**
+ * C14: the draft keeps its revision while it is edited (a database trigger allows draft -> draft only with the same revision),
+ * so two windows are told apart by the content hash of the draft the page loaded. When the draft has other content now the
+ * save is refused STALE_VERSION and nothing is written; `lines` are the current lines (lineNo, productId, note) so the page can
+ * show the other person's text. No draft, or the same content: returns normally and the operations give their own answers.
+ */
+export async function assertDraftBase(db, args) {
+  await prep(db);
+  const clientId = clientIdOf(args?.clientId);
+  const projectNo = projectNoOf(args?.projectNo);
+  if (typeof args?.expectedHash !== 'string' || !/^[a-f0-9]{64}$/.test(args.expectedHash)) throw invalid('baseHash', 'format');
+  const sheet = await draftSheet(db, projectNo, clientId);
+  if (!sheet) return;
+  const lines = await sheetLines(db, projectNo);
+  if ((await computeContentHash(lines)) === args.expectedHash) return;
+  const err = fail('STALE_VERSION', 'The selection sheet changed, please reload', { currentRevision: Number(sheet.revision) });
+  err.currentLines = lines.map((l) => ({ lineNo: Number(l.line_no), productId: l.product_id, note: l.note }));
+  throw err;
+}
 const TOUCH_SHEET_SQL = "UPDATE selection_sheets SET updated_at = ?2 WHERE project_no = ?1 AND status = 'draft'";
 
 async function createDraft(db, args, { reuse }) {

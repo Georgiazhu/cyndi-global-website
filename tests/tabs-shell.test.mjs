@@ -3,6 +3,7 @@
 // with a scripted fetch. Run: node --test tests/tabs-shell.test.mjs
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import vm from 'node:vm';
 import { execFileSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -299,7 +300,7 @@ test('Shortlist: note validation shows a message and blocks Save and Confirm', a
   assert.equal(c.btn(/^Save draft$/).disabled, false);
   assert.equal(c.btn(/^Submit to Cyndi$/).disabled, true, 'dirty draft must be saved before confirming');
 });
-test('Shortlist: save sends only the changed lines as update / remove operations with the revision; 409 STALE_VERSION says "Content changed, refresh"', async () => {
+test('Shortlist: save sends only the changed lines as update / remove operations with the revision and the content hash the page loaded (C14); 409 STALE_VERSION says "Content changed, refresh"', async () => {
   let stale = true;
   const two = sheet({ lines: [line(), line({ lineNo: 2, productId: 'p2', sku: 'KP-CAP-02', name: 'Cap', note: '' })] });
   const c = await portal({ shortlist: J({ projects: [project([two])] }), extra: (url, method) => (method === 'PUT' ? (stale ? J({ error: 'x', code: 'STALE_VERSION', currentRevision: 4 }, 409) : J({ ok: true })) : undefined) });
@@ -311,7 +312,7 @@ test('Shortlist: save sends only the changed lines as update / remove operations
   const put = c.posts()[0];
   assert.equal(put.method, 'PUT');
   assert.equal(put.url, '/api/client/projects/PRJ-26-001/selection');
-  assert.deepEqual(put.body, { revision: 3, lines: [{ op: 'update', lineNo: 1, note: 'Back print' }, { op: 'remove', lineNo: 2 }] });
+  assert.deepEqual(put.body, { revision: 3, baseHash: 'a41f09c2deadbeef', lines: [{ op: 'update', lineNo: 1, note: 'Back print' }, { op: 'remove', lineNo: 2 }] });
   assert.match(c.text(), /Content changed, refresh\./);
   assert.ok(c.btn(/^Refresh$/, c.section.querySelector('.tb-msg')), 'refresh button in the message');
   assert.equal(c.btn(/^Save draft$/).disabled, false, 'buttons are usable again after the error');
@@ -829,4 +830,41 @@ test('Shortlist review: no technical revision label; a sticky footer shows the l
   assert.match(css, /body\.in-project #view-tab-shortlist \.tb-bar\{display:none\}/, 'no Refresh bar inside a project');
   const viewer = await portal({ caps: CAPS.viewer, shortlist: J({ projects: [project([sheet({ lines })])] }) });
   assert.ok(!allNodes(viewer.section).some((n) => n.hasClass('sl-footer') && buttonsWithText(n, /Submit/).length), 'a viewer has no Submit button');
+});
+// T01: Team opened directly (reload, or a link from the Catalog) is already the active screen when the permission answer arrives.
+async function teamPage({ active, caps = ['users.manage'], status = 200 }) {
+  const users = { members: [{ customerId: 6, displayName: 'Ann Admin', role: 'client_admin', status: 'active', lastAdmin: true }], invites: [] };
+  const routes = (url) => {
+    if (url === '/api/client/users') return { status: 200, json: users };
+    if (url === '/api/client/users/history') return { status: 200, json: { events: [] } };
+    return { status: 200, json: {} };
+  };
+  const c = boot({ routes, files: [] });
+  const nav = c.doc.createElement('button'); nav.setAttribute('id', 'navTabTeam'); nav.className = 'hidden';
+  const view = c.doc.createElement('section'); view.setAttribute('id', 'view-team'); view.className = active ? 'view active' : 'view';
+  c.doc.body.appendChild(nav); c.doc.body.appendChild(view);
+  c.sandbox.CyndiMeRaw = Promise.resolve({ status, data: { capabilities: caps } });
+  vm.runInContext(src('portal/dashboard/team-tab.js'), c.sandbox, { filename: 'team-tab.js' });
+  await c.flush();
+  return { c, nav, view };
+}
+const teamCalls = (c) => c.calls.filter((x) => x.url.startsWith('/api/client/users')).map((x) => x.url);
+test('T01: when Team is already the active screen as the permission is decided, the members and requests load at once and the list renders', async () => {
+  const { c, nav, view } = await teamPage({ active: true });
+  assert.deepEqual(teamCalls(c), ['/api/client/users', '/api/client/users/history'], 'each fetched once');
+  assert.match(html(view), /Ann Admin/);
+  assert.ok(!nav.hasClass('hidden'));
+  click(nav); await c.flush();
+  assert.equal(teamCalls(c).length, 2, 'a click after the direct open does not load again');
+});
+test('T01: a normal click still loads once; Team not active and not allowed loads nothing', async () => {
+  const { c, nav, view } = await teamPage({ active: false });
+  assert.deepEqual(teamCalls(c), [], 'nothing before the click');
+  click(nav); click(nav); await c.flush();
+  assert.equal(teamCalls(c).length, 2, 'members and requests once, the second click does not double it');
+  assert.match(html(view), /Ann Admin/);
+  const denied = await teamPage({ active: true, caps: ['shortlist.view'] });
+  assert.deepEqual(teamCalls(denied.c), [], 'without users.manage nothing is requested');
+  const failed = await teamPage({ active: true, status: 401 });
+  assert.deepEqual(teamCalls(failed.c), []);
 });

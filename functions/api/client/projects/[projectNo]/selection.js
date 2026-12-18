@@ -6,6 +6,8 @@
 //                                qty / colorId / size / useDefaults and they are ignored.
 //   update  {lineNo, note}
 //   remove  {lineNo}
+// `baseHash` (optional) = the content hash of the draft the page loaded: when the draft has other content now (someone else saved
+// first) nothing is written and the answer is 409 STALE_VERSION with `currentLines` (lineNo, productId, note).
 // `revision` = the revision of the draft the page showed (409 STALE_VERSION + currentRevision when it moved). The operations run in
 // order, each is its own atomic write; the first failure stops the run and the answer says how many were applied (`applied`,
 // `failedIndex`). A confirmed sheet is never edited (409 NOT_DRAFT: reopen it first). The answer carries the project group
@@ -18,7 +20,7 @@ import {
   BODY_BYTES, SEL_RATE, crossOriginResponse, notFoundResponse, parseLineOps, projectNoFrom, readJsonBody, selectionErrorResponse, selectionThrottle,
 } from '../../../../_lib/selection-http.js';
 import {
-  SelectionError, addLine, ensureDraftSheet, getProjectSelection, removeLine, updateLine,
+  SelectionError, addLine, assertDraftBase, ensureDraftSheet, getProjectSelection, removeLine, updateLine,
 } from '../../../../_lib/selection.js';
 import { withDbTiming } from '../../../../_lib/db-timing.js';
 
@@ -46,6 +48,7 @@ export async function onRequestPut(reqCtx) {
   const base = { clientId: ctx.clientId, projectNo, actor: { kind: 'client_user', id: ctx.customer.id }, expectedRevision: plan.expectedRevision };
   let applied = 0;
   try {
+    if (plan.expectedHash !== undefined) await assertDraftBase(env.DB, { clientId: base.clientId, projectNo, expectedHash: plan.expectedHash });
     if (plan.ops.some((o) => o.op === 'add')) {
       try {
         await ensureDraftSheet(env.DB, { clientId: base.clientId, projectNo, actor: base.actor });
@@ -68,7 +71,9 @@ export async function onRequestPut(reqCtx) {
       applied += 1;
     }
   } catch (e) {
-    return selectionErrorResponse(e, CLIENT_NO_STORE, applied > 0 ? { applied, failedIndex: applied } : {});
+    const extra = applied > 0 ? { applied, failedIndex: applied } : {};
+    if (e instanceof SelectionError && Array.isArray(e.currentLines)) extra.currentLines = e.currentLines;
+    return selectionErrorResponse(e, CLIENT_NO_STORE, extra);
   }
   try {
     const group = await getProjectSelection(env.DB, { clientId: ctx.clientId, projectNo, canViewPrice: hasPrice(ctx.caps), canViewStock: false });

@@ -998,3 +998,47 @@ test('static: every client handler calls requireClientCapability first with the 
   assert.doesNotMatch(read('functions/_lib/selection-http.js'), /console\.log|\.stack/, 'no log of request data, no stack');
   assert.equal(ROLE_CAPS.client_admin.includes('selection.confirm'), true);
 });
+// C14: two windows edit the same draft. The page sends the content hash it loaded (baseHash); a save made on older content is refused.
+test('C14: a save made on an older draft is refused 409 STALE_VERSION with the other person\'s text, nothing is overwritten; a save on the current content works', async () => {
+  const w = await draftWorld();
+  const base = (await draftHash(w)).contentHash; // both windows loaded this
+  const a = await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'Front logo' }], { revision: 1, baseHash: base });
+  assert.equal(a.status, 200, JSON.stringify(await jsonOf(a)));
+  const afterA = (await jsonOf(a)).sheet;
+  assert.notEqual(afterA.contentHash, base, 'the first save changed the draft content');
+  const before = snapshot(w);
+  const b = await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'Back logo' }], { revision: 1, baseHash: base });
+  assert.equal(b.status, 409);
+  const out = await jsonOf(b);
+  assert.equal(out.code, 'STALE_VERSION');
+  assert.equal(out.currentRevision, 1);
+  assert.deepEqual(out.currentLines.find((l) => l.lineNo === 1), { lineNo: 1, productId: 'p1', note: 'Front logo' }, 'the answer carries the other person\'s text');
+  assert.equal(snapshot(w), before, 'the refused save changed nothing');
+  // the second window reloads (new hash) and saves again
+  const c = await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'Front and back logo' }], { revision: 1, baseHash: afterA.contentHash });
+  assert.equal(c.status, 200);
+  assert.equal(lineRows(w).find((l) => l.line_no === 1).note, 'Front and back logo');
+  // a request without baseHash behaves as before
+  assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'plain' }])).status, 200);
+});
+test('C14: the base hash is checked once per request (several operations after one check), is validated, and is scoped to the caller\'s company and role', async () => {
+  const w = await draftWorld();
+  const base = (await draftHash(w)).contentHash;
+  const multi = await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'one' }, { op: 'update', lineNo: 2, note: 'two' }], { revision: 1, baseHash: base });
+  assert.equal(multi.status, 200, JSON.stringify(await jsonOf(multi)));
+  assert.deepEqual(lineRows(w).slice(0, 2).map((l) => l.note), ['one', 'two']);
+  for (const bad of ['xyz', 5, 'A'.repeat(64), 'a'.repeat(63)]) {
+    assert.equal((await put(w, 'admin', [{ op: 'update', lineNo: 1, note: 'x' }], { baseHash: bad })).status, 400, String(bad));
+  }
+  // another company: 404 as before, and the text never leaves
+  const other = await put(w, 'adminB', [{ op: 'update', lineNo: 1, note: 'spy' }], { baseHash: 'a'.repeat(64) });
+  assert.equal(other.status, 404);
+  assert.doesNotMatch(JSON.stringify(await jsonOf(other)), /currentLines|one|two/);
+  // roles without selection.edit are refused before the hash is looked at
+  for (const who of ['viewer', 'designer', 'buyer', 'shared']) {
+    const r = await put(w, who, [{ op: 'update', lineNo: 1, note: 'x' }], { baseHash: 'a'.repeat(64) });
+    assert.equal(r.status, 403, who);
+    assert.doesNotMatch(JSON.stringify(await jsonOf(r)), /currentLines/);
+  }
+  assert.deepEqual(lineRows(w).slice(0, 2).map((l) => l.note), ['one', 'two']);
+});

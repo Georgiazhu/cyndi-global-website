@@ -324,6 +324,7 @@
     if (!ops.length) { wc.dirty = false; delete S.edits[p.projectNo]; S.ui.live.say('Nothing to save.', 'ok'); load(); return; }
     if (ops.length > MAX_OPS) { showMsg('Too many changes at once. Save in smaller steps (at most ' + MAX_OPS + ' lines).', 'err'); return; }
     var payload = { revision: sheet.revision, lines: ops };
+    if (sheet.contentHash) payload.baseHash = sheet.contentHash; // C14: a save made on older content is refused (409 STALE_VERSION)
     T.runAction(btns, function () { return T.request('PUT', selUrl(p), payload); }).then(function (r) {
       if (r.kind === 'ok') { delete S.edits[p.projectNo]; S.ui.live.say('Draft saved.', 'ok'); load(); return; }
       showMsg(actionText(r, 'save this draft'), 'err', needsRefresh(r));

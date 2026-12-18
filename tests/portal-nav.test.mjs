@@ -159,3 +159,11 @@ test('design team mode: the Mockups screen carries the Mockups nav item and ever
   assert.match(setView, /if\(window\.CyndiMockupsOnly===true\)\{v='tab-mockups';opts=null;\}/, 'a one-screen role cannot reach another screen through setView');
   assert.match(setView, /else if\(v==='mockups'\)v='projects';/, 'the Mockups nav button opens the screen only in design team mode');
 });
+test('A09: the Dashboard logo goes to the workspace and never logs out; only the Logout item calls portalExit', () => {
+  const logo = /<a class="logo"[^>]*>/.exec(page)[0];
+  assert.match(logo, /href="\/portal\/dashboard\/"/);
+  assert.doesNotMatch(logo, /onclick|portalExit|\/api\/logout|\/portal\/login\//);
+  const exits = [...page.matchAll(/portalExit\(event\)/g)].length;
+  assert.equal(exits, 1, 'one caller of portalExit');
+  assert.match(page, /<a role="menuitem" href="#" id="lg" onclick="portalExit\(event\)">Logout<\/a>/);
+});

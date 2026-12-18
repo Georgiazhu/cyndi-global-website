@@ -16,7 +16,7 @@
   var nav = doc.getElementById('navTabTeam');
   var view = doc.getElementById('view-team');
   if (!nav || !view) return;
-  var state = { loaded: false, data: null, events: [], busy: false, note: null, me: null };
+  var state = { loaded: false, started: false, data: null, events: [], busy: false, note: null, me: null };
 
   function h(tag, attrs, kids) {
     var el = doc.createElement(tag);
@@ -189,9 +189,10 @@
       if (caps.indexOf('users.manage') === -1) return;
       state.me = x.data;
       nav.classList.remove('hidden');
-      nav.addEventListener('click', function () {
-        if (!state.loaded) { render(); reload(); }
-      });
+      // Load once: on the first click, or at once when Team is already the screen shown (direct link or reload).
+      function start() { if (state.started) return; state.started = true; render(); reload(); }
+      nav.addEventListener('click', start);
+      if (view.classList.contains('active')) start();
     })
     .catch(function () { /* stay hidden */ });
 })();

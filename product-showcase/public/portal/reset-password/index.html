@@ -73,7 +73,7 @@
         <span id="rn">○</span> One number &nbsp; <span id="rm">○</span> Match confirmation
       </div>
       <button class="btn" id="submit" type="submit">Verify &amp; reset password</button>
-      <div class="hint"><a href="/portal/forgot-password/">Request a new code</a> &nbsp;·&nbsp; <a href="/portal/login/">Sign in</a></div>
+      <div class="hint"><a id="resend" href="/portal/forgot-password/">Request a new code</a> &nbsp;·&nbsp; <a href="/portal/login/">Sign in</a></div>
     </form>
     <div class="fine">Codes expire after 15 minutes and can only be used once.</div>
   </div>
@@ -97,11 +97,21 @@ function passwordOk() {
 }
 ['#p1','#p2'].forEach(s=>$(s).addEventListener('input',passwordOk));
 
-function show(text, ok) {
+// The stylesheet hides .msg until it is .err / .ok; the submit handler also sets an inline display:none, so clear it here.
+function show(text, ok, focusEl) {
   const msg = $('#msg');
   msg.textContent = text;
   msg.className = ok ? 'msg ok' : 'msg err';
+  msg.style.display = '';
+  if (focusEl) focusEl.focus();
 }
+// "Request a new code" carries the e-mail typed here to the forgot-password page.
+function syncResend() {
+  const e = $('#email').value.trim();
+  $('#resend').href = '/portal/forgot-password/' + (e ? '?email=' + encodeURIComponent(e) : '');
+}
+$('#email').addEventListener('input', syncResend);
+syncResend();
 
 $('#f').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -110,8 +120,8 @@ $('#f').addEventListener('submit', async (e) => {
   const btn = $('#submit');
   $('#msg').style.display = 'none';
 
-  if (!email || !/^\d{6}$/.test(code)) { show('Enter your email and the 6-digit code.', false); return; }
-  if (!passwordOk()) { show('Please meet all password requirements.', false); return; }
+  if (!email || !/^\d{6}$/.test(code)) { show('Enter your email and the 6-digit code.', false, email ? $('#code') : $('#email')); return; }
+  if (!passwordOk()) { show('Please meet all password requirements.', false, $('#p1')); return; }
 
   btn.disabled = true; btn.textContent = 'Verifying…';
   try {
@@ -134,7 +144,7 @@ $('#f').addEventListener('submit', async (e) => {
     sessionStorage.removeItem('portalResetEmail');
     location.href = '/portal/login/?reset=1';
   } catch (err) {
-    show(err.message || 'Could not reset password', false);
+    show(err.message || 'Could not reset password', false, $('#code'));
     btn.disabled = false; btn.textContent = 'Verify & reset password';
   }
 });

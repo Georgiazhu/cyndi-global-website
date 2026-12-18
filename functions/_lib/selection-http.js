@@ -6,7 +6,7 @@
 //   selectionThrottle(...)               per member / per Cyndi user rate limit (D1 fixed window), counted after authentication
 //   projectNoFrom(params)                the :projectNo path parameter, or null (the endpoint answers 404, like an unknown project)
 //   readJsonBody(request, maxBytes, h)   same-origin + JSON + size cap, as { body } or { response }
-//   parseLineOps(body)                   PUT /selection body -> { expectedRevision, ops }, throws INVALID_INPUT
+//   parseLineOps(body)                   PUT /selection body -> { expectedRevision, expectedHash, ops }, throws INVALID_INPUT
 import { json } from './auth.js';
 import { authThrottle, throttleResponse } from './auth-throttle.js';
 import { CLIENT_NO_STORE } from './client-auth.js';
@@ -90,7 +90,7 @@ const exactKeys = (obj, allowed, field) => {
 
 /**
  * Body of PUT /api/client/projects/:no/selection:
- *   { revision?: int, lines: [ {op:'add', productId, note?}
+ *   { revision?: int, baseHash?: 64 hex (content hash of the draft the page loaded), lines: [ {op:'add', productId, note?}
  *                            | {op:'update', lineNo, note}
  *                            | {op:'remove', lineNo} ] }       1..MAX_OPS operations, applied in order.
  * The Shortlist holds products only. An older cached app may still send colorId, size, qty or useDefaults on an add (and
@@ -98,8 +98,10 @@ const exactKeys = (obj, allowed, field) => {
  * Strict: unknown keys, wrong types and an empty update are INVALID_INPUT; the domain re-checks every value against the data.
  */
 export function parseLineOps(body) {
-  exactKeys(body, ['revision', 'lines'], 'body');
+  exactKeys(body, ['revision', 'baseHash', 'lines'], 'body');
   const expectedRevision = body.revision === undefined ? undefined : wholeNumber(body.revision, 'revision', 1, 2147483647);
+  if (body.baseHash !== undefined && (typeof body.baseHash !== 'string' || !/^[a-f0-9]{64}$/.test(body.baseHash))) throw bad('baseHash', 'format');
+  const expectedHash = body.baseHash;
   if (!Array.isArray(body.lines) || body.lines.length < 1 || body.lines.length > MAX_OPS) throw bad('lines', 'count');
   const ops = body.lines.map((raw, i) => {
     const f = `lines[${i}]`;
@@ -131,7 +133,7 @@ export function parseLineOps(body) {
     }
     throw bad(`${f}.op`, 'enum');
   });
-  return { expectedRevision, ops };
+  return { expectedRevision, expectedHash, ops };
 }
 
 /** Validates a positive integer id given as a decimal string (admin clientId query parameter). null = absent, NaN-like = invalid. */
