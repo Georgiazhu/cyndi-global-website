@@ -23,9 +23,10 @@ async function review(){
   const p=data.project,root=$('review'); root.replaceChildren();
   node('h2',root,p.name+' · '+p.title);
   node('p',root,p.project_no+' · '+p.phase+' · '+(p.qty_estimate||'No estimate')+' units');
+  if(p.phase==='SHOWCASE')node('p',root,'Project owner · '+(p.owner_name||'Unassigned')+' · Company account · '+(p.account_name||'Unavailable'));
   for(const [k,label] of Object.entries({projects:'Projects',orders:'Orders',shipments:'Linked shipments',receipts:'Warehouse receipts',ownership:'Order references',movements:'Stock movements',links:'Requisition links',stock:'Inventory',catalog:'Catalog',protections:'Current project records'}))table(root,label,data[k]);
   $('actions').replaceChildren();
-  await portalCheck(data);addUpload(data);addArtwork(data);await archiveControls(data);
+  await portalCheck(data);addApprovedMockups(data);addUpload(data);addArtwork(data);await archiveControls(data);
 }
 review().catch(e=>{$('notice').textContent=e.message;$('notice').className='error';});
 function button(parent,label,fn) {
@@ -107,6 +108,99 @@ function confirmOrder(p,record,files,actions,notice){
     node('a',actions,'View the project').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=invoice';
     document.querySelector('input[type=file]').disabled=true;
   });post.disabled=true;check.onchange=()=>post.disabled=!check.checked;
+}
+async function checkSelection(files,p,count,showcase){
+  const validHash=value=>typeof value==='string'&&/^[a-f0-9]{64}$/.test(value);
+  const pages=new Map(),used=new Set(),skus=new Set();
+  let manifest;
+  for(const file of files){
+    if(file.name==='selection.json'&&!manifest){manifest=file;continue;}
+    const match=/^page-(0[1-9]|[1-9][0-9])\.webp$/.exec(file.name);
+    if(!match||pages.has(+match[1]))throw Error('Unexpected or duplicate file: '+file.name);
+    if(!file.size||file.size>3*1024*1024)throw Error('Choose a WebP up to 3 MB for '+file.name);
+    pages.set(+match[1],file);
+  }
+  if(!manifest||manifest.size>512*1024||!pages.size)throw Error('Choose selection.json and its numbered WebP pages together.');
+  let data;
+  try{data=JSON.parse((await manifest.text()).replace(/^\uFEFF/,''));}catch{throw Error('Check the format of selection.json.');}
+  if(data?.projectNo!==p.project_no||data.clientCode!==p.code||data.title!==p.title||data.ownerName!==p.owner_name)
+    throw Error('Check the company, project number, title and account in selection.json.');
+  if(!validHash(data.sourceSha256))throw Error('Check the source PDF checksum in selection.json.');
+  if(!Array.isArray(data.products)||data.products.length!==count)throw Error('Include every Showcase product exactly once.');
+  const rows=[];
+  for(const product of data.products){
+    const {sku,name,note,images}=product||{};
+    if(typeof sku!=='string'||!sku.trim()||skus.has(sku)||typeof name!=='string'||!name.trim()||typeof note!=='string')
+      throw Error('Check the product names, unique SKUs and notes.');
+    if(!showcase.some(item=>item.sku===sku&&item.note===note))throw Error('Check the Showcase SKU and note for '+sku);
+    skus.add(sku);
+    if(!Array.isArray(images)||!images.length)throw Error('Missing mockups for '+sku);
+    for(const image of images){
+      const {page,sha256,label}=image||{};
+      if(!Number.isInteger(page)||!pages.has(page)||used.has(page)||!validHash(sha256)||typeof label!=='string'||!label.trim())
+        throw Error('Check the page numbers, labels and checksums for '+sku);
+      const file=pages.get(page);
+      const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',await file.arrayBuffer()));
+      if(Array.from(bytes,b=>b.toString(16).padStart(2,'0')).join('')!==sha256)throw Error('Checksum mismatch for '+file.name);
+      used.add(page);
+    }
+    rows.push({product:name,sku,note,pages:images.map(x=>x.page+' · '+x.label).join(', ')});
+  }
+  if(used.size!==pages.size||Math.max(...used)!==pages.size)throw Error('Check for missing or extra pages. Number pages consecutively from 01.');
+  return {data,pages,rows};
+}
+function addApprovedMockups({project:p,protections,showcase}){
+  const count=key=>protections?.find(row=>row.source===key)?.records;
+  const products=count('project_showcase_items');
+  if(p.phase!=='SHOWCASE'||!p.owner_name||!p.account_name||!Number.isInteger(products)||products<1||
+    !Array.isArray(showcase)||showcase.length!==products||count('project_showcases')!==1||
+    ['selection_sheets','selection_sheet_lines','orders','mockups','project_product_requests','offline_orders'].some(k=>count(k)!==0))return;
+  const box=node('section',$('actions'));
+  node('h2',box,'Record approved mockups');
+  node('p',box,'Select selection.json and the numbered WebP pages for this project. This records prior approval and leaves the project ready for a purchase order. No order will be created.');
+  const input=node('input',node('label',box,'Approved mockup package '));
+  input.type='file';input.multiple=true;input.accept='.json,.webp';
+  const preview=node('div',box),note=node('output',box),label=node('label',box),check=node('input',label);
+  check.type='checkbox';check.disabled=true;
+  label.append(' I verified that '+p.name+' approved this selection and these mockups offline. Record the approval under the company account '+p.account_name+' ('+p.code+').');
+  const submit=node('button',box,'Record offline approval');
+  submit.type='button';submit.disabled=true;
+  let batch;
+  check.onchange=()=>{submit.disabled=!batch||!check.checked||input.disabled;};
+  input.onchange=async()=>{
+    input.disabled=true;batch=null;check.disabled=true;check.checked=false;submit.disabled=true;
+    preview.replaceChildren();note.className='';note.textContent='';
+    try{
+      if(!input.files.length)return;
+      note.textContent='Checking files…';
+      batch=await checkSelection(input.files,p,products,showcase);
+      node('strong',preview,p.title+' · '+p.project_no+' · Project owner '+p.owner_name+' · Company account '+p.account_name+' ('+p.code+')');
+      table(preview,'Review products and pages',batch.rows);
+      preview.querySelector('details').open=true;
+      note.textContent=products+' products · '+batch.pages.size+' pages verified';
+      check.disabled=false;
+    }catch(e){note.className='error';note.textContent=e.message;}
+    finally{input.disabled=false;}
+  };
+  submit.onclick=async()=>{
+    if(!batch||submit.disabled||!check.checked)return;
+    input.disabled=true;check.disabled=true;submit.disabled=true;
+    note.className='';note.textContent='Recording approved mockups…';
+    try{
+      const body=new FormData();
+      body.set('manifest',JSON.stringify(batch.data));body.set('attested','yes');
+      for(const [n,file] of batch.pages)body.set('page'+String(n).padStart(2,'0'),file);
+      const result=await request('approved-mockups',{method:'POST',body});
+      if(!result.ok||result.products!==products||result.pages!==batch.pages.size)
+        throw Error('Could not verify the saved counts. Review the project before trying again.');
+      note.textContent='Approval recorded · '+result.products+' products · '+result.pages+' pages · No order created';
+      label.remove();submit.remove();
+      node('a',box,'View approved mockups').href='/admin/project?project='+encodeURIComponent(p.project_no)+'&step=mockups';
+    }catch(e){
+      note.className='error';note.textContent=e.message;
+      input.disabled=false;check.disabled=false;check.checked=false;
+    }
+  };
 }
 async function inspectArtwork(files,projectNo,orders){
   const pages=new Map();

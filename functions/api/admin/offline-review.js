@@ -2,6 +2,7 @@
 import { requireCyndiAdmin, authErrorResponse } from '../../_lib/client-auth.js';
 import { json } from '../../_lib/auth.js';
 
+import { approvalAccount, offered } from '../../_lib/record-approval.js';
 import { ensureOffline } from '../../_lib/offline-schema.js';
 const reply = (body,status=200) => json(body,status,{'Cache-Control':'private, no-store',Vary:'Cookie'});
 export async function onRequestGet({request,env}) {
@@ -9,7 +10,7 @@ export async function onRequestGet({request,env}) {
   const no=new URL(request.url).searchParams.get('project')||'';
   if(!/^PRJ-\d{2}-\d{3,}$/.test(no)) return reply({error:'Choose a project.'},400);
   const db=env.DB;
-  const p=await db.prepare(`SELECT a.project_no,a.title,a.phase,a.client_id,c.name,c.code,a.user_id,a.qty_estimate
+  const p=await db.prepare(`SELECT a.project_no,a.title,a.phase,a.client_id,c.name,c.code,a.user_id,a.qty_estimate,(SELECT display_name FROM customers WHERE id=a.user_id AND client_id=a.client_id) AS owner_name
     FROM client_projects a JOIN clients c ON c.id=a.client_id WHERE a.project_no=?1 AND a.status<>'test_archive'`).bind(no).first();
   if(!p) return reply({error:'Project not found.'},404);
   await ensureOffline(db);
@@ -25,6 +26,10 @@ export async function onRequestGet({request,env}) {
     catalog:"SELECT sku,name,hidden, substr(sizes_json,1,100) as sizes, (SELECT group_concat(json_extract(value,'$.name'),', ') FROM json_each(CASE WHEN json_valid(colors_json) THEN colors_json ELSE '[]' END) WHERE type='object') as colors FROM showcase_products WHERE client_id=?1 ORDER BY sku LIMIT 1000",
   };
   const data={project:p};
+  if(p.phase==='SHOWCASE'){
+    p.account_name=(await approvalAccount(db,p.client_id))?.display_name||'';
+    data.showcase=await offered(db,no,p.client_id);
+  }
   for(const [k,sql] of Object.entries(queries)){
     try{const stmt=db.prepare(sql); data[k]=(await (sql.includes('?1')?stmt.bind(p.client_id):stmt).all()).results||[];}
     catch{data[k]=null;}

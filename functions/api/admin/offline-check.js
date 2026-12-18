@@ -5,12 +5,14 @@ import { capsForRole } from '../../_lib/capabilities.js';
 import { listClientProjects,getClientProject } from '../../_lib/project-overview.js';
 import { clientInventory } from '../../_lib/stock-receipts.js';
 import { getProjectOrders } from '../../_lib/project-orders.js';
+import { getFileForRead } from '../../_lib/mockups.js';
+import { fileResponse } from '../../_lib/mockup-http.js';
 import { readOfflineFile } from '../../_lib/offline-files.js';
 export async function onRequestGet({request,env}){
   try{await requireCyndiAdmin(request,env);}catch(e){return authErrorResponse(e);}
   const db=env.DB;
   const no=new URL(request.url).searchParams.get('project');
-  const p=await db.prepare("SELECT client_id FROM client_projects WHERE project_no=?1 AND status<>'test_archive'").bind(no).first();
+  const p=await db.prepare("SELECT client_id,user_id FROM client_projects WHERE project_no=?1 AND status<>'test_archive'").bind(no).first();
   if(!p?.client_id)return json({error:'No active company found.'},404,CLIENT_NO_STORE);
   const clientId=Number(p.client_id);
   const ctx={clientId,caps:capsForRole('client_admin'),projectNo:no};
@@ -23,6 +25,22 @@ export async function onRequestGet({request,env}){
   if(detail){
     summary.push(detail.project.title+' · '+detail.project.steps.map(x=>x.label+' '+x.state).join(', '));
     const r=detail.offlineRecord;
+    if(!r && detail.project.phase==='MOCKUP_APPROVED'){
+      const view=await getProjectOrders(db,ctx);
+      const ready=view.ordering;
+      checks.push('Approved designs: '+ready.gate2.approved+' / '+ready.gate2.total+' · Ready to order: '+(ready.canOrder?'yes':'no')+' · Purchase orders: '+view.page.count);
+      const files=(await db.prepare(`SELECT f.id,f.sha256,s.sku FROM mockups m
+        JOIN mockup_files f ON m.picked_option_id=f.option_id AND f.mockup_id=m.id AND f.round=m.round
+        JOIN showcase_products s ON s.id=m.product_id AND s.client_id=m.client_id
+        WHERE m.project_no=?1 AND m.client_id=?2 AND m.status='approved' ORDER BY s.sku,f.position`).bind(no,clientId).all()).results||[];
+      let passed=0;
+      for(const f of files.slice(0,24)){
+        const ref=await getFileForRead(db,{actor:{kind:'client_user',id:p.user_id},clientId,caps:ctx.caps,kind:'mockup',fileId:f.id});
+        const res=await fileResponse(env,ref,CLIENT_NO_STORE);
+        if(res.ok && Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',await res.arrayBuffer())),x=>x.toString(16).padStart(2,'0')).join('')===f.sha256)passed++;
+      }
+      checks.push('Verified client images: '+passed+' / '+files.length+' · '+(ready.products||[]).map(x=>x.sku+' ('+files.filter(f=>f.sku===x.sku).length+')').join(', '));
+    }
     if(r){
       const order=await db.prepare('SELECT total,item_count,items_json FROM orders WHERE client_id=?1 AND project_no=?2 AND order_no=?3').bind(clientId,no,r.orderNo).first();
       const lines=JSON.parse(order.items_json);
