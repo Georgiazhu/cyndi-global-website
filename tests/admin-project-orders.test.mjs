@@ -63,12 +63,13 @@ test('fees, final price, the client questions it, Cyndi revises, the client acce
   assert.equal(o.lines[0].decoration, 'embroidery');
   assert.equal(o.priceState, 'estimate');
   assert.equal(w.audit('order.fees'), 1);
-  // final price v1
-  const sent = await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 0 });
+  assert.equal(o.priceVersion, 1, 'the fee save moved the price version');
+  // final price: the page sends the version it loaded after the save
+  const sent = await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 1 });
   assert.equal(sent.status, 200);
   o = (await w.payload()).orders[0];
-  assert.deepEqual([o.priceState, o.stage.label, o.needsCyndi, o.priceVersion, o.canEditFees, o.canSendPrice], ['offered', 'Final price ready', false, 1, true, true]);
-  assert.deepEqual(o.offers.map((f) => [f.version, f.status, f.total]), [[1, 'offered', ESTIMATE + 72]]);
+  assert.deepEqual([o.priceState, o.stage.label, o.needsCyndi, o.priceVersion, o.canEditFees, o.canSendPrice], ['offered', 'Final price ready', false, 2, true, true]);
+  assert.deepEqual(o.offers.map((f) => [f.version, f.status, f.total]), [[2, 'offered', ESTIMATE + 72]]);
   assert.equal(o.totals.shipping, 12);
   // the client questions it with a reason; Cyndi sees the reason
   const offerId = w.sqlite.prepare("SELECT id FROM order_price_offers WHERE order_no = ? AND status = 'offered'").get(w.orderNo).id;
@@ -77,12 +78,12 @@ test('fees, final price, the client questions it, Cyndi revises, the client acce
   o = (await w.payload()).orders[0];
   assert.deepEqual([o.priceState, o.stage.label, o.needsCyndi], ['questioned', 'Price questioned', true]);
   assert.equal(o.question.reason, 'Why is the setup fee so high?');
-  assert.equal(o.question.version, 1);
-  // revise and resend: version 2, the first offer stays as questioned
-  assert.equal((await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 30, printFee: 1 }], expectedVersion: 1 })).status, 200);
-  assert.equal((await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 1 })).status, 200);
+  assert.equal(o.question.version, 2);
+  // revise and resend: the fee save moves the version to 3, the new offer is version 4, the first offer stays as questioned
+  assert.equal((await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 30, printFee: 1 }], expectedVersion: 2 })).status, 200);
+  assert.equal((await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 3 })).status, 200);
   o = (await w.payload()).orders[0];
-  assert.deepEqual(o.offers.map((f) => [f.version, f.status]), [[2, 'offered'], [1, 'questioned']]);
+  assert.deepEqual(o.offers.map((f) => [f.version, f.status]), [[4, 'offered'], [2, 'questioned']]);
   assert.equal(o.offers[1].reason, 'Why is the setup fee so high?');
   assert.ok(!('question' in o), 'the question belongs to the old version');
   // accept: locked

@@ -20,6 +20,7 @@
   var MAX_SHIPPING = 1000000;
   function num(v) { var n = Number(v); return Number.isFinite(n) ? n : 0; }
   function round2(n) { return Math.round(num(n) * 100) / 100; }
+  function round3(n) { return Math.round(num(n) * 1000) / 1000; }
   function money(n) { return '$' + round2(n).toFixed(2); }
   function when(iso) { return iso ? String(iso).slice(0, 16).replace('T', ' ') : ''; }
   function day(iso) { return iso ? String(iso).slice(0, 10) : ''; }
@@ -52,8 +53,9 @@
     var goods = 0; var fees = 0;
     (o.lines || []).forEach(function (l, i) {
       var e = (edits && edits[i]) || { setupFee: l.setupFee, printFee: l.printFee };
-      goods += num(l.qty) * num(l.unitPrice);
-      fees += Math.max(0, num(e.setupFee)) + num(l.qty) * Math.max(0, num(e.printFee)) + num(l.additionalFee);
+      // each line is rounded like the server does (goods, then fees), then added
+      goods += round2(num(l.qty) * num(l.unitPrice));
+      fees += round2(Math.max(0, num(e.setupFee)) + num(l.qty) * round3(Math.max(0, num(e.printFee))) + num(l.additionalFee));
     });
     var ship = Math.max(0, num(shipping));
     return { goods: round2(goods), fees: round2(fees), shipping: round2(ship), total: round2(goods + fees + ship) };
@@ -229,13 +231,13 @@
         var rowIn = {
           decoration: h('input', { type: 'text', class: 'txt', maxlength: '40', value: l.decoration || '', disabled: !editable, 'aria-label': 'Decoration, line ' + (i + 1) }),
           setupFee: h('input', { type: 'number', min: '0', step: '0.01', value: String(l.setupFee), disabled: !editable, 'aria-label': 'Setup fee, line ' + (i + 1) }),
-          printFee: h('input', { type: 'number', min: '0', step: '0.01', value: String(l.printFee), disabled: !editable, 'aria-label': 'Print fee per piece, line ' + (i + 1) }),
+          printFee: h('input', { type: 'number', min: '0', step: '0.001', value: String(l.printFee), disabled: !editable, 'aria-label': 'Print fee per piece, line ' + (i + 1) }),
         };
         inputs.push(rowIn);
         var totalCell = h('td', { class: 'num', 'data-line-total': String(i), text: money(l.lineTotal) });
         function upd() {
           var e = readEdits()[i];
-          totalCell.textContent = money(num(l.qty) * num(l.unitPrice) + e.setupFee + num(l.qty) * e.printFee + num(l.additionalFee));
+          totalCell.textContent = money(round2(round2(num(l.qty) * num(l.unitPrice)) + round2(e.setupFee + num(l.qty) * round3(e.printFee) + num(l.additionalFee))));
           showTotals();
         }
         ['setupFee', 'printFee'].forEach(function (k) { rowIn[k].addEventListener('input', upd); });
@@ -249,7 +251,7 @@
       function readEdits() { return inputs.map(function (r) { return { decoration: String(r.decoration.value || '').trim(), setupFee: Math.max(0, num(r.setupFee.value)), printFee: Math.max(0, num(r.printFee.value)) }; }); }
       function isDirty() {
         var e = readEdits();
-        return (o.lines || []).some(function (l, i) { return round2(e[i].setupFee) !== round2(l.setupFee) || round2(e[i].printFee) !== round2(l.printFee) || e[i].decoration !== String(l.decoration || ''); });
+        return (o.lines || []).some(function (l, i) { return round2(e[i].setupFee) !== round2(l.setupFee) || round3(e[i].printFee) !== round3(l.printFee) || e[i].decoration !== String(l.decoration || ''); });
       }
       var linesSec = h('div', { class: 'as-ow-sec', 'data-sec': 'lines' }, [h('h4', { text: 'Lines and fees' }),
         h('div', { class: 'as-ow-tablewrap' }, h('table', { class: 'as-ow-table' }, [
@@ -279,7 +281,7 @@
       function saveFees(quiet) {
         return admin('updateOrderPricing', { orderNo: o.orderNo, lines: feePayload(), expectedVersion: o.priceVersion }).then(function (r) {
           if (authFail(r)) return { ok: false, message: 'Please sign in again.' };
-          if (r.ok) { if (!quiet) afterWrite('Fees saved for ' + o.orderNo + ': ' + money(r.data && r.data.total)); return { ok: true }; }
+          if (r.ok) { if (!quiet) afterWrite('Fees saved for ' + o.orderNo + ': ' + money(r.data && r.data.total)); return { ok: true, version: r.data && r.data.version }; }
           if (r.data && (r.data.code === 'STALE_VERSION' || r.data.code === 'PRICE_ACCEPTED')) load();
           var m = failMsg(r);
           if (!quiet) say(m, true);
@@ -303,7 +305,9 @@
             var first = isDirty() ? saveFees(true) : Promise.resolve({ ok: true });
             return first.then(function (s) {
               if (!s.ok) return s;
-              return admin('sendFinalPrice', { orderNo: o.orderNo, shippingCharge: ship, expectedVersion: o.priceVersion }).then(function (r) {
+              // the save moved the version: send the one it returned (the loaded one when nothing was saved)
+              var ver = s.version != null ? s.version : o.priceVersion;
+              return admin('sendFinalPrice', { orderNo: o.orderNo, shippingCharge: ship, expectedVersion: ver }).then(function (r) {
                 if (authFail(r)) return { ok: false, message: 'Please sign in again.' };
                 if (r.ok) { afterWrite('Final price v' + (r.data && r.data.version) + ' sent for ' + o.orderNo + ': ' + money(r.data && r.data.total)); return { ok: true }; }
                 if (r.data && r.data.code === 'STALE_VERSION') load();

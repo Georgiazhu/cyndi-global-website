@@ -507,6 +507,11 @@ async function handlePost({ request, env }) {
     let projectInfo = null;
     if (isProjectOrderNo(no)) {
       projectInfo = await env.DB.prepare('SELECT client_id, project_no FROM orders WHERE order_no = ?1').bind(no).first().catch(() => null);
+      // Cancelling closes the open price offer in the same batch (an offer cannot be accepted or questioned on a cancelled order).
+      if (to === 'cancelled') {
+        rdmExtras.push(rdxBind(env.DB, `UPDATE order_price_offers SET status = 'superseded' WHERE order_no = ?1 AND status = 'offered' AND ${statusGuard}`,
+          [no, now, `admin:${admin.username}`, from]));
+      }
       rdmExtras.push(auditStatement(env.DB, {
         at: now, actorKind: 'cyndi_admin', actorId: admin.username, clientId: projectInfo?.client_id == null ? null : Number(projectInfo.client_id),
         entity: 'order', entityId: no, action: 'order.status', before: { status: from }, after: { status: to, priceState: row.price_state || 'fixed' },

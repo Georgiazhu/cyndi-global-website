@@ -444,9 +444,17 @@
     if (design && design.label) text.push(h('span', { class: 'ps-pick-label', text: 'Design: option ' + design.label }));
     return h('span', { class: 'ps-prod-head' }, [productThumb(thumbCandidates(design && design.fileId, prod.image), label), h('span', { class: 'ps-prod-names' }, text)].concat(extra || []));
   }
+  // One key per opening of the order form: the server returns the first order for the same key and refuses changed quantities under it.
+  function newRequestKey() {
+    var a = new Uint8Array(16);
+    if (global.crypto && global.crypto.getRandomValues) global.crypto.getRandomValues(a);
+    else for (var i = 0; i < a.length; i++) a[i] = Math.floor(Math.random() * 256);
+    return Array.prototype.map.call(a, function (b) { return ('0' + b.toString(16)).slice(-2); }).join('');
+  }
   function newOrderDrawer(p, data, opener) {
     var products = data.ordering.products || [], qty = {}, notes = {};
     var showPrice = can('price.view');
+    var requestKey = newRequestKey(), sending = false;
     openDrawer('New order', opener, function (body, ctl) {
       var totals = h('div', { class: 'ps-drawer-totals', role: 'status', 'aria-live': 'polite' });
       var reviewList = h('ul', { class: 'ps-review-list' });
@@ -481,7 +489,13 @@
         sel.forEach(function (x) {
           reviewList.appendChild(h('li', { text: [x.prod.name, x.cell.color, sizeLabel(x.cell.size)].filter(Boolean).join(' \u00b7 ') + ' \u00d7 ' + qty[x.cell.key] + (notes[x.cell.key] ? ' \u2014 ' + notes[x.cell.key] : '') }));
         });
-        okBtn.disabled = pieces < 1;
+        okBtn.disabled = sending || pieces < 1;
+      }
+      // While the request runs, nothing of the form can change and the button cannot be pressed again.
+      function lockForm(on) {
+        sending = on;
+        var fields = body.querySelectorAll('input,textarea');
+        for (var i = 0; i < fields.length; i++) fields[i].disabled = on;
       }
       function qtyInput(c, label) {
         var inp = h('input', { type: 'number', min: '0', max: String(MAX_QTY), step: '1', value: '', placeholder: '0', class: 'ps-qty', 'aria-label': label });
@@ -531,17 +545,17 @@
           if (notes[x.cell.key]) it.note = notes[x.cell.key];
           return it;
         });
-        if (!items.length) return;
+        if (!items.length || sending) return;
         err.textContent = ''; err.classList.add('hidden');
-        ctl.busy(true); okBtn.disabled = true; cancelBtn.disabled = true; okBtn.textContent = 'Working\u2026';
-        T.request('POST', '/api/portal/dashboard/', { action: 'confirmOrder', projectNo: p.projectNo, items: items }).then(function (r) {
-          ctl.busy(false); cancelBtn.disabled = false; okBtn.textContent = 'Place order';
+        lockForm(true); ctl.busy(true); okBtn.disabled = true; cancelBtn.disabled = true; okBtn.textContent = 'Working\u2026';
+        T.request('POST', '/api/portal/dashboard/', { action: 'confirmOrder', projectNo: p.projectNo, items: items, requestKey: requestKey }).then(function (r) {
+          lockForm(false); ctl.busy(false); cancelBtn.disabled = false; okBtn.textContent = 'Place order';
           if (r.kind === 'ok') { ctl.close(); afterOrderChange(p.projectNo); return; }
           if (r.kind === 'auth') { T.goLogin(); return; }
           if (r.kind === 'conflict') afterOrderChange(p.projectNo); // the data on screen is old: refresh it behind the drawer
           err.textContent = T.actionMessage(r, 'place this order') + (r.kind === 'conflict' ? ' Close this panel and open New order again.' : '');
           err.classList.remove('hidden'); sync();
-        }, function () { ctl.busy(false); cancelBtn.disabled = false; okBtn.textContent = 'Place order'; err.textContent = 'Could not place this order.'; err.classList.remove('hidden'); sync(); });
+        }, function () { lockForm(false); ctl.busy(false); cancelBtn.disabled = false; okBtn.textContent = 'Place order'; err.textContent = 'Could not place this order.'; err.classList.remove('hidden'); sync(); });
       });
       body.appendChild(h('p', { class: 'hint', text: 'Enter the quantities per colour and size for the products you want in this order. Products without a quantity are not part of it. You can place more orders later.' }));
       blocks.forEach(function (b) { body.appendChild(b); });
@@ -681,6 +695,7 @@
   function priceBlock(p, o, money) {
     var q = quoteOf(o);
     if (q.state === 'fixed') return null;
+    if (o.status === 'cancelled') return null; // a cancelled order has no price to accept or question
     var kids = [];
     if (q.state === 'estimate') kids.push(h('p', { class: 'ps-next-title', text: 'Pricing pending' }), h('p', { class: 'hint', text: 'Pending Cyndi: Cyndi confirms the fees and the shipping charge, then sends you the final price.' }));
     if (q.state === 'questioned') {

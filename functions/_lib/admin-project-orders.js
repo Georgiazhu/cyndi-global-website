@@ -12,7 +12,7 @@
 // Read only. Nothing here writes; the writes are the existing admin routes (orders, shipments, projects). Statement count does not grow with the
 // number of orders (one statement per 80 orders for the offers, one for the shipment counts, one for the newest shipment of each order).
 import { adminOrderGate, onBehalfMarkers } from './dashboard.js';
-import { breakdownOf, offersByOrder } from './order-pricing.js';
+import { breakdownOf, lineAmounts, offersByOrder } from './order-pricing.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { lowerStatus, orderStage } from './order-progress.js';
 import { allowedNext, statusLabel } from './order-status.js';
@@ -83,7 +83,7 @@ function shapeLines(raw) {
   return parseLines(raw).map((l, index) => ({
     index, productId: l.productId, name: l.name, sku: l.sku, color: l.color, size: l.size, qty: l.qty, decoration: l.decoration,
     unitPrice: l.unit, setupFee: l.setup, printFee: l.print, additionalFee: l.additional,
-    lineTotal: round2(l.qty * l.unit + l.setup + l.qty * l.print + l.additional),
+    lineTotal: lineAmounts(l.qty, l.unit, l.setup, l.print, l.additional).total,
   }));
 }
 

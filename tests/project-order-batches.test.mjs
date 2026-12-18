@@ -268,3 +268,60 @@ test('thumbnails and colour swatches: the drawer data and the order lines carry 
   // another company never gets the product data
   assert.equal(await getProjectOrders(w.db, { clientId: 8, caps: ADMIN, projectNo: w.projectNo }), null);
 });
+// O01: one form opening sends one request key; the same key returns the first order, changed content is refused.
+const KEY = 'k-0123456789abcdef';
+const keyed = (w, key, items = ITEMS, who = 'admin') => w.post(who, { action: 'confirmOrder', projectNo: w.projectNo, items, requestKey: key });
+test('O01: the same request key twice creates one order and returns it again; a changed quantity under the same key is refused with 409; a new key is a new batch', async () => {
+  const w = await world();
+  await w.approveAll();
+  const first = await keyed(w, KEY);
+  assert.equal(first.status, 200, JSON.stringify(await jsonOf(first)));
+  const a = await jsonOf(first);
+  const again = await keyed(w, KEY);
+  assert.equal(again.status, 200);
+  const b = await jsonOf(again);
+  assert.equal(b.orderNo, a.orderNo); assert.equal(b.replayed, true); assert.equal(b.total, a.total);
+  assert.equal(w.orders().length, 1);
+  assert.equal(count(w.sqlite, 'audit_log', "action = 'order.confirm'"), 1);
+  const changed = await keyed(w, KEY, ITEMS.map((i, n) => (n === 0 ? { ...i, qty: 11 } : i)));
+  assert.equal(changed.status, 409); assert.equal(await codeOf(changed), 'REQUEST_KEY_REUSED');
+  assert.equal(w.orders().length, 1, 'the changed content created nothing');
+  const fresh = await keyed(w, 'k-fedcba9876543210', ITEMS.map((i, n) => (n === 0 ? { ...i, qty: 11 } : i)));
+  assert.equal(fresh.status, 200);
+  assert.equal(w.orders().length, 2);
+  assert.match((await jsonOf(fresh)).orderNo, /-02$/);
+});
+test('O01: two requests with the same key at the same moment make one order', async () => {
+  const w = await world();
+  await w.approveAll();
+  const res = await Promise.all([keyed(w, KEY), keyed(w, KEY)]);
+  assert.deepEqual(res.map((r) => r.status), [200, 200]);
+  const nos = await Promise.all(res.map(async (r) => (await jsonOf(r)).orderNo));
+  assert.equal(nos[0], nos[1]);
+  assert.equal(w.orders().length, 1);
+});
+test('O01: a request key never replays across companies or without the right: another company gets 404, a member without order.confirm gets 403, a bad key gets 400, nothing is written', async () => {
+  const w = await world();
+  await w.approveAll();
+  assert.equal((await keyed(w, KEY)).status, 200);
+  const before = w.orders().length;
+  assert.equal((await keyed(w, KEY, ITEMS, 'adminB')).status, 404);
+  for (const who of ['designer', 'viewer', 'buyer', 'shared']) assert.equal((await keyed(w, KEY, ITEMS, who)).status, 403, who);
+  for (const bad of ['short', 'x'.repeat(65), 'has space in it!!', 12345678901234567, {}, []]) {
+    const res = await keyed(w, bad);
+    assert.equal(res.status, 400, JSON.stringify(bad)); assert.equal(await codeOf(res), 'BAD_REQUEST_KEY');
+  }
+  assert.equal(w.orders().length, before);
+  // the key is stored under the project: the same key on another project of the company does not return this order
+  const row = w.sqlite.prepare("SELECT request_key, client_id FROM orders WHERE project_no = ?").get(w.projectNo);
+  assert.ok(String(row.request_key).includes(w.projectNo), 'stored with the project number');
+  assert.equal(row.client_id, CLIENT_A);
+});
+test('O01: without a key nothing changes: two identical requests make two orders (a deliberate second batch)', async () => {
+  const w = await world();
+  await w.approveAll();
+  assert.equal((await w.order()).status, 200);
+  assert.equal((await w.order()).status, 200);
+  assert.equal(w.orders().length, 2);
+  assert.ok(w.orders().every((o) => o.request_key == null));
+});

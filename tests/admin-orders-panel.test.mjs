@@ -159,6 +159,29 @@ test('Send final price: a confirm that states the sum; unsaved fees are saved fi
   assert.match(b.live(), /Final price v1 sent for ORD-26-014-01: \$700\.00/);
 });
 
+test('O02: unsaved fees are saved first and Send final price then carries the version the save returned, so the sequence is not stale against itself', async () => {
+  const order1 = order({ shippingCharge: 0 });
+  const b = await open({ data: payload([order1]), post: (url, body) => J(body.action === 'sendFinalPrice' ? { ok: true, version: 2, total: 700 } : { ok: true, total: 650, version: 1 }) });
+  b.type('Shipping charge', '25'); b.type('Setup fee, line 1', '40');
+  click(b.work().querySelector('[data-action="send-price"]')); await flush();
+  await b.confirm(/^Send final price$/);
+  const w = b.writes();
+  assert.deepEqual(w.map((c) => c.body.action), ['updateOrderPricing', 'sendFinalPrice']);
+  assert.equal(w[0].body.expectedVersion, 0, 'the save carries the loaded version');
+  assert.equal(w[1].body.expectedVersion, 1, 'the send carries the version the save returned');
+});
+test('O03: the preview rounds every line the way the server does: 100 x 7, setup 30, print 0.015, shipping 12 is 743.50; the print fee input takes three decimals', async () => {
+  const b = boot({ page: 'admin', files: ['portal/dashboard/tabs-common.js'] });
+  vm.runInContext(src('admin/admin-orders-panel.js'), b.sandbox);
+  const O = b.sandbox.CyndiAdminOrders;
+  const o = order({ lines: [line(0, { qty: 100, unitPrice: 7, setupFee: 0, printFee: 0 })] });
+  assert.deepEqual({ ...O.summarise(o, [{ setupFee: 30, printFee: 0.015 }], 12) }, { goods: 700, fees: 31.5, shipping: 12, total: 743.5 });
+  const two = order({ lines: [line(0, { qty: 1, unitPrice: 1 }), line(1, { qty: 1, unitPrice: 1 })] });
+  assert.equal(O.summarise(two, [{ setupFee: 0, printFee: 0.005 }, { setupFee: 0, printFee: 0.005 }], 0).fees, 0.02, 'each line is rounded, then added');
+  const page = await open({ data: payload([order({ shippingCharge: 0 })]) });
+  page.type('Print fee per piece, line 1', '0.015');
+  assert.equal(page.input('Print fee per piece, line 1').getAttribute('step'), '0.001');
+});
 test('Revise and resend after a question: the client\'s reason and version are shown; the button says Revise and resend; a stale version reloads and says so', async () => {
   const o = order({ priceState: 'questioned', stage: stageOf('questioned', 'Price questioned', 'cyndi'), priceVersion: 1, shippingCharge: 12, question: { reason: EVIL + ' too high', at: '2026-12-02T09:00:00.000Z', by: 'Dana', version: 1 },
     offers: [{ id: 5, version: 1, status: 'questioned', goods: 580, fees: 40, shipping: 12, total: 632, offeredBy: 'ops', offeredAt: '2026-12-01T12:00:00.000Z', decidedBy: 'Dana', decidedAt: '2026-12-02T09:00:00.000Z', reason: EVIL + ' too high' }] });

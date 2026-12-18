@@ -23,7 +23,18 @@ export const PRICE_STATE_LABEL = Object.freeze({
   fixed: '', estimate: 'Pending Cyndi', offered: 'Final price ready', questioned: 'Pending Cyndi', accepted: 'Price accepted',
 });
 
-/** goods (quantity x unit price), fees (setup + print per piece + additional) and the line count of an items_json. */
+/**
+ * One order line, rounded the one way every page and the server use: goods = round2(qty x unit), fees = round2(setup + qty x print + additional),
+ * line total = round2(goods + fees). The print fee per piece keeps up to three decimals (PRINT_FEE_DECIMALS); the rounding happens per line.
+ */
+export const PRINT_FEE_DECIMALS = 3;
+export const roundPrint = (n) => Math.round((Number(n) || 0) * 10 ** PRINT_FEE_DECIMALS) / 10 ** PRINT_FEE_DECIMALS;
+export function lineAmounts(qty, unit, setup, print, extra = 0) {
+  const goods = round2(num(qty) * num(unit));
+  const fees = round2(num(setup) + num(qty) * num(print) + num(extra));
+  return { goods, fees, total: round2(goods + fees) };
+}
+/** goods (quantity x unit price), fees (setup + print per piece + additional) and the line count of an items_json; each line is rounded first. */
 export function breakdownOf(itemsJson) {
   let list = [];
   try { const v = JSON.parse(itemsJson || '[]'); if (Array.isArray(v)) list = v; } catch { list = []; }
@@ -35,7 +46,8 @@ export function breakdownOf(itemsJson) {
     const setup = num(a ? a[7] : it?.setupFee);
     const print = num(a ? a[8] : it?.printFee);
     const extra = a ? 0 : num(it?.additionalFee);
-    goods += qty * unit; fees += setup + qty * print + extra; pieces += qty;
+    const l = lineAmounts(qty, unit, setup, print, extra);
+    goods += l.goods; fees += l.fees; pieces += qty;
   }
   return { goods: round2(goods), fees: round2(fees), pieces };
 }
@@ -47,6 +59,8 @@ async function loadOrder(db, orderNo, clientId = null) {
   if (!row || (clientId != null && Number(row.client_id) !== Number(clientId))) throw fail(404, 'NOT_FOUND', 'Order not found');
   return row;
 }
+const isCancelled = (row) => String(row.status || '').toLowerCase() === 'cancelled';
+const cancelled = () => fail(409, 'ORDER_CANCELLED', 'This order is cancelled');
 const stale = () => fail(409, 'STALE_VERSION', 'The price changed meanwhile; reload and check it again');
 
 /** Cyndi: freeze the current items, fees and shipping charge as the next offer and tell the client. Can revise and resend until accepted. */
@@ -99,16 +113,23 @@ async function loadOffer(db, orderNo, offerId) {
   return offer;
 }
 
+// The batch guard failed: say why when the order was cancelled meanwhile, otherwise the offer is gone.
+async function offerGone(db, orderNo) {
+  const now = await db.prepare('SELECT status FROM orders WHERE order_no = ?1').bind(orderNo).first();
+  if (now && String(now.status || '').toLowerCase() === 'cancelled') return cancelled();
+  return fail(409, 'NOT_OFFERED', 'There is no final price waiting for you on this order (it may have been revised); reload');
+}
 /** The client admin accepts the offer that is open now. The accepted offer is copied into the order in the same batch. */
 export async function acceptPrice(db, args) {
   const row = await loadOrder(db, args?.orderNo, args?.clientId);
+  if (isCancelled(row)) throw cancelled();
   const offer = await loadOffer(db, row.order_no, args?.offerId);
   const ts = args?.now || new Date().toISOString();
   const actor = args?.actor || { kind: 'client_user', id: '0' };
   if (row.price_state !== 'offered' || offer.status !== 'offered' || Number(offer.version) !== Number(row.price_version)) {
     throw fail(409, 'NOT_OFFERED', 'There is no final price waiting for you on this order (it may have been revised); reload');
   }
-  const cond = "EXISTS (SELECT 1 FROM orders o JOIN order_price_offers f ON f.order_no = o.order_no AND f.version = o.price_version WHERE o.order_no = ?1 AND o.client_id = ?2 AND o.price_state = 'offered' AND f.id = ?3 AND f.status = 'offered')";
+  const cond = "EXISTS (SELECT 1 FROM orders o JOIN order_price_offers f ON f.order_no = o.order_no AND f.version = o.price_version WHERE o.order_no = ?1 AND o.client_id = ?2 AND o.price_state = 'offered' AND LOWER(COALESCE(o.status, '')) <> 'cancelled' AND f.id = ?3 AND f.status = 'offered')";
   const binds = [row.order_no, row.client_id, offer.id];
   try {
     await db.batch([
@@ -124,7 +145,7 @@ export async function acceptPrice(db, args) {
       guardStmt(db, "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND price_state = 'accepted')", [row.order_no]),
     ]);
   } catch (e) {
-    if (isBatchGuardError(e)) throw fail(409, 'NOT_OFFERED', 'There is no final price waiting for you on this order (it may have been revised); reload');
+    if (isBatchGuardError(e)) throw await offerGone(db, row.order_no);
     throw e;
   }
   if (row.project_no) await logActivity(db, row.project_no, args?.actorName || 'Client', 'price_accepted', `Final price accepted for ${row.order_no}`, 'client');
@@ -134,6 +155,7 @@ export async function acceptPrice(db, args) {
 /** The client admin sends the offer back to Cyndi with a reason (1 to 600 characters). */
 export async function questionPrice(db, args) {
   const row = await loadOrder(db, args?.orderNo, args?.clientId);
+  if (isCancelled(row)) throw cancelled();
   const reason = typeof args?.reason === 'string' ? args.reason.trim() : '';
   if (!reason) throw fail(400, 'REASON_REQUIRED', 'Tell Cyndi what does not look right');
   if (reason.length > REASON_MAX) throw fail(400, 'REASON_TOO_LONG', `The reason can have at most ${REASON_MAX} characters`);
@@ -143,7 +165,7 @@ export async function questionPrice(db, args) {
   if (row.price_state !== 'offered' || offer.status !== 'offered' || Number(offer.version) !== Number(row.price_version)) {
     throw fail(409, 'NOT_OFFERED', 'There is no final price waiting for you on this order (it may have been revised); reload');
   }
-  const cond = "EXISTS (SELECT 1 FROM orders o JOIN order_price_offers f ON f.order_no = o.order_no AND f.version = o.price_version WHERE o.order_no = ?1 AND o.client_id = ?2 AND o.price_state = 'offered' AND f.id = ?3 AND f.status = 'offered')";
+  const cond = "EXISTS (SELECT 1 FROM orders o JOIN order_price_offers f ON f.order_no = o.order_no AND f.version = o.price_version WHERE o.order_no = ?1 AND o.client_id = ?2 AND o.price_state = 'offered' AND LOWER(COALESCE(o.status, '')) <> 'cancelled' AND f.id = ?3 AND f.status = 'offered')";
   const binds = [row.order_no, row.client_id, offer.id];
   try {
     await db.batch([
@@ -158,7 +180,7 @@ export async function questionPrice(db, args) {
       guardStmt(db, "EXISTS (SELECT 1 FROM orders WHERE order_no = ?1 AND price_state = 'questioned')", [row.order_no]),
     ]);
   } catch (e) {
-    if (isBatchGuardError(e)) throw fail(409, 'NOT_OFFERED', 'There is no final price waiting for you on this order (it may have been revised); reload');
+    if (isBatchGuardError(e)) throw await offerGone(db, row.order_no);
     throw e;
   }
   if (row.project_no) await logActivity(db, row.project_no, args?.actorName || 'Client', 'price_questioned', `Price questioned for ${row.order_no}`, 'client');

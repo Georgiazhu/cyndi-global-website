@@ -17,8 +17,9 @@ import { gate2ConditionSql } from './mockup-sql.js';
 import { guardStmt, isBatchGuardError, rdxBind } from './batch-guard.js';
 import { auditStatement } from './audit.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
+import { ensureShippingOrderSchema } from './shipping-order-schema.js';
 import { buildOrderLines, orderableProducts } from './order-lines.js';
-import { acceptPrice, breakdownOf, offersByOrder, questionPrice } from './order-pricing.js';
+import { acceptPrice, breakdownOf, lineAmounts, offersByOrder, questionPrice, roundPrint } from './order-pricing.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { schemaPresent } from './schema-probe.js';
 import { clientIdOfMember, hasPrice, loadClientCatalog, priceOnly } from './client-scope.js';
@@ -539,7 +540,7 @@ export async function mutateDashboard(db, user, body, scope = null) {
       throw Object.assign(new Error('Confirm your selection in the Shortlist tab'), { status: 410, code: 'USE_SELECTION_CONFIRM' });
     }
     case 'confirmOrder':
-      return confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items: body?.items });
+      return confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items: body?.items, requestKey: body?.requestKey });
     case 'completeProject':
       return completeProjectForClient(db, user, { scope, row, now: ts });
     case 'acceptPrice':
@@ -593,10 +594,43 @@ async function checkOrderGates(db, projectNo, clientId) {
  * `buyer` the customer columns of the row, `audit` the audit action name, `items` the [{ productId, colorId, size, qty, note? }] of the order.
  */
 const NEW_ORDER_ATTEMPTS = 5;
-async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit, unitPrices, items, activity, now: ts }) {
+// One form opening of the order drawer sends one request key. The key is stored on the order as po:<project>:<key>:<fingerprint of the items>, in the
+// column and unique index (client_id, request_key) of the shipping orders. The same key and items return the first order; the same key with other items is refused.
+const REQUEST_KEY_RE = /^[A-Za-z0-9_-]{16,64}$/;
+function requestKeyOf(raw) {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== 'string' || !REQUEST_KEY_RE.test(raw)) throw orderError(400, 'BAD_REQUEST_KEY', 'The request key is not valid; open the order form again');
+  return raw;
+}
+async function itemsFingerprint(items) {
+  const norm = (Array.isArray(items) ? items : []).map((i) => [String(i?.productId ?? ''), String(i?.colorId ?? ''), String(i?.size ?? ''), String(i?.qty ?? ''), String(i?.note ?? '')]);
+  const digest = await crypto.subtle.digest('SHA-256', new TextEncoder().encode(JSON.stringify(norm)));
+  return Array.from(new Uint8Array(digest).slice(0, 8), (b) => b.toString(16).padStart(2, '0')).join('');
+}
+async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit, unitPrices, items, activity, requestKey = null, now: ts }) {
   const meta = CHANNELS.M1;
   const onBehalf = audit === ON_BEHALF_AUDIT_ACTION;
+  let storedKey = null;
+  let findReplay = null;
+  if (requestKey) {
+    await ensureShippingOrderSchema(db);
+    const prefix = `po:${projectNo}:${requestKey}:`;
+    storedKey = prefix + await itemsFingerprint(items);
+    const replay = async () => {
+      // scoped by the company and the project (the prefix); a key of another company or project never matches
+      const hit = await db.prepare('SELECT order_no, total, item_count, request_key FROM orders WHERE client_id = ?1 AND project_no = ?2 AND substr(request_key, 1, ?3) = ?4')
+        .bind(clientId, projectNo, prefix.length, prefix).first();
+      if (!hit) return null;
+      if (hit.request_key !== storedKey) throw orderError(409, 'REQUEST_KEY_REUSED', 'This order form was already used with other quantities; open New order again for another batch');
+      const pieces = Number(hit.item_count) || 0, total = Number(hit.total) || 0;
+      return { ok: true, replayed: true, orderNo: hit.order_no, total, pieces, message: `${hit.order_no} created \u00b7 $${total.toFixed(2)} \u00b7 ${pieces} pcs` };
+    };
+    findReplay = replay;
+    const first = await replay();
+    if (first) return first;
+  }
   for (let attempt = 1; ; attempt++) {
+    if (requestKey && attempt > 1) { const again = await findReplay(); if (again) return again; }
     const gate = await checkOrderGates(db, projectNo, clientId);
     const built = await buildOrderLines(db, { projectNo, clientId, items, unitPrices });
     const { snapshot, pieces, goods: total } = built;
@@ -615,10 +649,10 @@ async function placeProjectOrder(db, { projectNo, clientId, actor, buyer, audit,
       guardStmt(db, gates, guardBinds),
       rdxBind(db, `INSERT INTO orders
         (order_no,customer_id,customer_name,customer_email,items_json,item_count,total,status,created_at,status_updated_at,project_no,
-         source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id,price_state)
-        SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2,'estimate' WHERE ${gates}`,
+         source_type,approval_status,fulfilment_status,order_channel,origin_type,client_id,price_state${storedKey ? ',request_key' : ''})
+        SELECT ?5,?6,?7,?8,?9,?10,?11,'confirmed',?12,?12,?1,?13,'NOT_REQUIRED','READY_FOR_DISPATCH',?14,?15,?2,'estimate'${storedKey ? ',?16' : ''} WHERE ${gates}`,
       [projectNo, clientId, gate.revision, gate.contentHash, orderNo, buyer.customerId, buyer.name, buyer.email, itemsJson, pieces, total, ts,
-        meta.sourceType, 'M1', meta.origin]),
+        meta.sourceType, 'M1', meta.origin, ...(storedKey ? [storedKey] : [])]),
       phaseStmt(db, {
         projectNo, clientId, from: ['MOCKUP_APPROVED'], to: 'ORDER_CONFIRMED', now: ts,
         cond: "EXISTS (SELECT 1 FROM orders WHERE order_no = ?5 AND project_no = ?1)", condBinds: [orderNo],
@@ -669,9 +703,14 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
   if (phase !== 'ORDER_CONFIRMED') throw orderError(409, 'WRONG_PHASE', 'Only a project with a purchase order can be marked as completed', { phase });
   const hasOrder = await db.prepare(`SELECT ${open} AS ok`).bind(projectNo).first();
   if (!Number(hasOrder?.ok)) throw orderError(409, 'NO_ORDERS', 'Place at least one purchase order before completing the project');
+  // A final price that waits for the client admin (offered) or for Cyndi after a question (questioned) is an open item: finish it first.
+  await ensureOrderPricingSchema(db);
+  const pending = "EXISTS (SELECT 1 FROM orders WHERE project_no = ?1 AND order_no LIKE 'ORD-%' AND LOWER(COALESCE(status, '')) <> 'cancelled' AND price_state IN ('offered', 'questioned'))";
+  const priceBlock = () => orderError(409, 'PRICE_PENDING', 'A final price is still waiting to be settled. Accept it (or wait for the revised price) before completing the project');
+  if (Number((await db.prepare(`SELECT ${pending} AS pending`).bind(projectNo).first())?.pending)) throw priceBlock();
   try {
     await db.batch([
-      guardStmt(db, `${open} AND EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED')`, [projectNo, clientId]),
+      guardStmt(db, `${open} AND NOT ${pending} AND EXISTS (SELECT 1 FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1 AND client_id = ?2 AND phase = 'ORDER_CONFIRMED')`, [projectNo, clientId]),
       phaseStmt(db, { projectNo, clientId, from: ['ORDER_CONFIRMED'], to: 'COMPLETED', now: ts }),
       rdxBind(db, "UPDATE client_projects SET status = 'completed' WHERE project_no = ?1 AND client_id = ?2 AND phase = 'COMPLETED'", [projectNo, clientId]),
       phaseAuditStmt(db, { projectNo, clientId, actor: { actorKind: actor.kind, actorId: actor.id }, from: 'ORDER_CONFIRMED', to: 'COMPLETED', now: ts }),
@@ -685,6 +724,7 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
     if (isBatchGuardError(e)) {
       const again = (await db.prepare("SELECT phase FROM client_projects WHERE status <> 'test_archive' AND project_no = ?1").bind(projectNo).first())?.phase;
       if (again === 'COMPLETED') throw orderError(409, 'ALREADY_COMPLETED', 'This project is already completed', { phase: again });
+      if (Number((await db.prepare(`SELECT ${pending} AS pending`).bind(projectNo).first())?.pending)) throw priceBlock();
       throw orderError(409, 'STALE_VERSION', 'The project changed meanwhile; reload and try again');
     }
     throw e;
@@ -694,13 +734,14 @@ async function completeProject(db, { projectNo, clientId, actor, now: ts, activi
   return { ok: true, message: 'Project marked as completed' };
 }
 /** "Place order" by the client admin. Request prices and channel are never read; only `items`. */
-async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items }) {
+async function confirmProjectOrder(db, user, { projectNo, scope, row, now: ts, items, requestKey }) {
   if (!scope || scope.clientId == null) throw orderError(403, 'CLIENT_SCOPE_REQUIRED', 'A company membership is required to confirm an order');
   if (!scope.caps?.has('order.confirm')) throw orderError(403, 'NO_CAPABILITY', 'You do not have permission to do this');
   const clientId = Number(scope.clientId);
   if (Number(row.client_id) !== clientId) throw orderError(404, 'NOT_FOUND', 'Project not found');
+  const key = requestKeyOf(requestKey);
   return placeProjectOrder(db, {
-    projectNo, clientId, now: ts, audit: 'order.confirm', unitPrices: null, items: items == null ? null : items,
+    projectNo, clientId, now: ts, audit: 'order.confirm', unitPrices: null, items: items == null ? null : items, requestKey: key,
     actor: { kind: 'client_user', id: String(user.id) },
     buyer: { customerId: Number(uid(user)) || 0, name: uname(user), email: user.email || '' },
     activity: { by: uname(user), audience: 'client' },
@@ -932,14 +973,14 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opt
   for (const update of updates) {
     const i = int(update?.index, -1);
     if (i < 0 || i >= items.length || !items[i]) continue;
-    const setup = Math.max(0, Number(update?.setupFee) || 0);
-    const print = Math.max(0, Number(update?.printFee) || 0);
+    const setup = round2(Math.max(0, Number(update?.setupFee) || 0));
+    const print = roundPrint(Math.max(0, Number(update?.printFee) || 0));
     const unitPrice = Number(items[i][5]) || 0;
     const qty = Math.max(1, int(items[i][3], 1));
     items[i] = [
       items[i][0], items[i][1], items[i][2], qty, String(items[i][4] || ''),
-      unitPrice, round2(qty * unitPrice + setup + qty * print),
-      round2(setup), round2(print), String(textMax(update?.decoration || items[i][9], 40, 'Decoration', 'decoration')),
+      unitPrice, lineAmounts(qty, unitPrice, setup, print).total,
+      setup, print, String(textMax(update?.decoration || items[i][9], 40, 'Decoration', 'decoration')),
     ];
   }
   const total = orderTotal(items);
@@ -962,7 +1003,11 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opt
       entity: 'order', entityId: orderNo, action: 'order.fees',
       before: { total: round2(row.total) }, after: { total, lines: updates.length },
     }, open.replace(/\?1/g, '?12').replace(/\?2/g, '?13').replace(/\?3/g, '?14'), binds),
-    rdxBind(db, `UPDATE orders SET items_json = ?4, total = ?5, status_updated_at = ?6 WHERE order_no = ?1 AND COALESCE(price_state, 'fixed') <> 'accepted'
+    // A save moves the price version, so a page that still shows the old fees cannot send them (STALE_VERSION). While an offer is open
+    // (offered) the version stays: it identifies the frozen offer the client may accept, and a working-copy edit does not change that offer.
+    rdxBind(db, `UPDATE orders SET items_json = ?4, total = ?5, status_updated_at = ?6,
+        price_version = price_version + (CASE WHEN COALESCE(price_state, 'fixed') IN ('estimate', 'questioned') THEN 1 ELSE 0 END)
+      WHERE order_no = ?1 AND COALESCE(price_state, 'fixed') <> 'accepted'
       AND items_json = ?2 AND (?3 IS NULL OR price_version = ?3)`, [...binds, itemsJson, total, ts]),
   ]);
   if (!Number(res[res.length - 1]?.meta?.changes || 0)) {
@@ -975,7 +1020,8 @@ export async function adminUpdateOrderPricing(db, orderNo, lines, adminName, opt
     await logActivity(db, row.project_no, adminName, 'order_priced',
       `Cyndi priced ${orderNo} · $${total.toFixed(2)}`, 'admin');
   }
-  return { ok: true, orderNo, total };
+  const after = await db.prepare('SELECT price_version FROM orders WHERE order_no = ?1').bind(orderNo).first();
+  return { ok: true, orderNo, total, version: Number(after?.price_version) || 0 };
 }
 export async function adminDeleteProject(db, projectNo, adminName, actorId = '') {
   await ensureDashboardSchema(db);

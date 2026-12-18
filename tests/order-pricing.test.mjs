@@ -60,10 +60,11 @@ test('estimate -> Cyndi edits fees and sends the final price -> the client admin
   // a negative or missing shipping charge, a fixed (older) order and a stale version are refused
   for (const ship of [-1, 'x', undefined, 2e6]) assert.equal((await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: ship })).status, 400, String(ship));
   assert.equal((await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 3 })).status, 409);
-  const sent = await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 0 });
+  assert.equal((await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 0 })).status, 409, 'the page that loaded before the fee save is stale');
+  const sent = await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12, expectedVersion: 1 });
   assert.equal(sent.status, 200, JSON.stringify(await jsonOf(sent)));
   const s1 = await jsonOf(sent);
-  assert.deepEqual([s1.version, s1.goods, s1.fees, s1.shipping, s1.total], [1, estimate, 60, 12, estimate + 60 + 12]);
+  assert.deepEqual([s1.version, s1.goods, s1.fees, s1.shipping, s1.total], [2, estimate, 60, 12, estimate + 60 + 12]);
   let v = await w.view();
   assert.equal(v.quote.state, 'offered'); assert.equal(v.quote.stateLabel, 'Final price ready');
   assert.deepEqual(v.quote.offer, { goods: estimate, fees: 60, shipping: 12, total: estimate + 72, estimateTotal: estimate, difference: 72 });
@@ -86,12 +87,12 @@ test('estimate -> Cyndi edits fees and sends the final price -> the client admin
   assert.equal(v.totals.total, estimate, 'back to the estimate while Cyndi looks at it');
   // Cyndi revises and resends; the first offer stays (questioned), the new one is version 2
   const s2 = await jsonOf(await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 8 }));
-  assert.equal(s2.version, 2);
+  assert.equal(s2.version, 3);
   const offers = (await jsonOf(await w.admin({ action: 'orderOffers', orderNo: w.orderNo }))).offers;
-  assert.deepEqual(offers.map((o) => [o.version, o.status]), [[2, 'offered'], [1, 'questioned']]);
+  assert.deepEqual(offers.map((o) => [o.version, o.status]), [[3, 'offered'], [2, 'questioned']]);
   assert.equal(offers[1].reason, 'Shipping looks high');
   // accept: the offer is copied into the order in the same batch
-  const old = w.sqlite.prepare("SELECT id FROM order_price_offers WHERE order_no = ? AND version = 1").get(w.orderNo).id;
+  const old = w.sqlite.prepare("SELECT id FROM order_price_offers WHERE order_no = ? AND version = 2").get(w.orderNo).id;
   assert.equal((await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: old })).status, 409, 'an earlier offer cannot be accepted');
   const ok = await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: w.offerId() });
   assert.equal(ok.status, 200, JSON.stringify(await jsonOf(ok)));
@@ -103,7 +104,7 @@ test('estimate -> Cyndi edits fees and sends the final price -> the client admin
   // after acceptance: no more edits, no resend, no second accept
   assert.equal((await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 1 }] })).status, 409);
   assert.equal((await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 1 })).status, 409);
-  assert.equal((await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: w.sqlite.prepare("SELECT id FROM order_price_offers WHERE version = 2").get().id })).status, 409);
+  assert.equal((await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: w.sqlite.prepare("SELECT id FROM order_price_offers WHERE version = 3").get().id })).status, 409);
   // audit rows: send x2, question, accept; no address and no reason text in them
   const audit = rows(w.sqlite, "SELECT action, actor_kind, after_json FROM audit_log WHERE entity = 'order' AND action LIKE 'order.price%' ORDER BY id").map((r) => r.action);
   assert.deepEqual(audit, ['order.price_offer', 'order.price_question', 'order.price_offer', 'order.price_accept']);
@@ -157,4 +158,108 @@ test('totals: Products = sum of quantity x unit price only; Fees = setup + print
   const b = breakdownOf(JSON.stringify(items));
   assert.deepEqual({ goods: b.goods, fees: b.fees }, { goods: 11430, fees: 425 });
   assert.equal(b.goods + b.fees, items.reduce((n, l) => n + l.lineTotal, 0), 'goods + fees = the sum of the all-in line totals, nothing counted twice');
+});
+// ---- QA items O02 to O05 ----
+const status = (w, to, from = 'confirmed') => w.call(adminOrders.onRequestPost, '/api/admin/orders', { cookie: w.cookies.cyndi, method: 'POST', body: { orderNo: w.orderNo, status: to, expectedStatus: from } });
+const version = (w) => w.sqlite.prepare('SELECT price_version FROM orders WHERE order_no = ?').get(w.orderNo).price_version;
+test('O02: a fee save moves the price version; Send final price from a page that loaded the old version is refused with 409 STALE_VERSION and no offer is made', async () => {
+  const w = await world();
+  assert.equal(version(w), 0);
+  const saved = await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 60, printFee: 0 }], expectedVersion: 0 });
+  assert.equal(saved.status, 200, JSON.stringify(await jsonOf(saved)));
+  assert.equal((await jsonOf(saved)).version, 1, 'the answer carries the new version');
+  assert.equal(version(w), 1);
+  const stale = await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 0, expectedVersion: 0 });
+  assert.equal(stale.status, 409); assert.equal((await jsonOf(stale)).code, 'STALE_VERSION');
+  assert.equal(count(w.sqlite, 'order_price_offers', 'order_no = ?', w.orderNo), 0);
+  const ok = await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 0, expectedVersion: 1 });
+  assert.equal(ok.status, 200); assert.equal((await jsonOf(ok)).total, estimate + 60);
+  // a second save from a page that still shows version 1 is refused too
+  assert.equal((await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 1 }], expectedVersion: 1 })).status, 409);
+});
+test('O02: a fee save on a questioned order moves the version; on an order with an open offer the version stays so the client can still accept that offer', async () => {
+  const w = await world();
+  await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 5 });
+  const v1 = version(w);
+  assert.equal((await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 9 }], expectedVersion: v1 })).status, 200);
+  assert.equal(version(w), v1, 'working-copy edit while an offer is open: the offer stays valid');
+  assert.equal((await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: w.offerId() })).status, 200, 'the open offer can still be accepted');
+  const x = await world();
+  await x.admin({ action: 'sendFinalPrice', orderNo: x.orderNo, shippingCharge: 5 });
+  await x.post('admin', { action: 'questionPrice', orderNo: x.orderNo, offerId: x.offerId(), reason: 'too high' });
+  const before = version(x);
+  assert.equal((await x.admin({ action: 'updateOrderPricing', orderNo: x.orderNo, lines: [{ index: 0, setupFee: 9 }], expectedVersion: before })).status, 200);
+  assert.equal(version(x), before + 1);
+});
+test('O03: 100 x 7, setup 30, print 0.015, shipping 12: the preview arithmetic, the offer and the order total are the same 743.50, line by line', async () => {
+  const items = JSON.stringify([{ productId: 'p1', colorId: 'blk', name: 'Hoodie', sku: 'HD-01', size: 'S', quantity: 100, color: 'Black', unitPrice: 7, lineTotal: 700 }]);
+  const w = await world();
+  w.sqlite.prepare('UPDATE orders SET items_json = ?, total = 700 WHERE order_no = ?').run(items, w.orderNo);
+  const b = breakdownOf(items);
+  assert.deepEqual([b.goods, b.fees], [700, 0]);
+  const saved = await jsonOf(await w.admin({ action: 'updateOrderPricing', orderNo: w.orderNo, lines: [{ index: 0, setupFee: 30, printFee: 0.015 }] }));
+  assert.equal(saved.total + 12, 743.5, 'line total (goods + rounded fees) plus shipping');
+  const stored = JSON.parse(w.order().items_json)[0];
+  assert.deepEqual([stored.setupFee, stored.printFee, stored.lineTotal], [30, 0.015, 731.5], 'the print fee keeps three decimals; the line is rounded once');
+  const after = breakdownOf(w.order().items_json);
+  assert.deepEqual([after.goods, after.fees], [700, 31.5]);
+  const sent = await jsonOf(await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 12 }));
+  assert.equal(sent.total, 743.5);
+  await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: w.offerId() });
+  assert.equal(w.order().total, 743.5);
+  const v = await w.view();
+  assert.equal(v.totals.total, 743.5);
+  assert.equal(v.lines[0].printFee, 0.015, 'the client sees the fee that was charged');
+  // rounding is per line: two lines of 0.005 fees each are 0.01 + 0.01, not 0.01 for the pair
+  const two = breakdownOf(JSON.stringify([{ quantity: 1, unitPrice: 1, printFee: 0.005 }, { quantity: 1, unitPrice: 1, printFee: 0.005 }]));
+  assert.equal(two.fees, 0.02);
+});
+test('O04: accept and question of a cancelled order answer 409 ORDER_CANCELLED and change nothing; cancelling closes the open offer so the client page shows no buttons', async () => {
+  const w = await world();
+  await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 5 });
+  const id = w.offerId();
+  assert.equal((await status(w, 'cancelled')).status, 200);
+  assert.equal(w.offerId(), undefined, 'no offer is open any more');
+  assert.equal(w.sqlite.prepare('SELECT status FROM order_price_offers WHERE id = ?').get(id).status, 'superseded');
+  const v = await w.view();
+  assert.equal(v.status, 'cancelled'); assert.equal(v.quote.offerId, undefined); assert.equal(v.quote.offer, undefined, 'nothing to accept');
+  for (const action of ['acceptPrice', 'questionPrice']) {
+    const res = await w.post('admin', { action, orderNo: w.orderNo, offerId: id, reason: 'x' });
+    assert.equal(res.status, 409, action); assert.equal((await jsonOf(res)).code, 'ORDER_CANCELLED', action);
+  }
+  assert.equal(count(w.sqlite, 'audit_log', "action IN ('order.price_accept','order.price_question')"), 0);
+  assert.notEqual(w.order().price_state, 'accepted');
+  // an old page: the offer was still open when the order was cancelled in between (the guard in the batch)
+  const x = await world();
+  await x.admin({ action: 'sendFinalPrice', orderNo: x.orderNo, shippingCharge: 5 });
+  const xid = x.offerId();
+  x.sqlite.prepare("UPDATE orders SET status = 'cancelled' WHERE order_no = ?").run(x.orderNo);
+  assert.equal((await x.post('admin', { action: 'acceptPrice', orderNo: x.orderNo, offerId: xid })).status, 409);
+  assert.equal(x.order().price_state, 'offered');
+  // scoping is unchanged: another company still gets 404, and a member without the right still 403
+  assert.equal((await x.post('adminB', { action: 'acceptPrice', orderNo: x.orderNo, offerId: xid })).status, 404);
+  assert.equal((await x.post('viewer', { action: 'acceptPrice', orderNo: x.orderNo, offerId: xid })).status, 403);
+});
+test('O05: Mark project as completed is refused with 409 PRICE_PENDING while a final price waits (offered or questioned), from the client and from Cyndi; it works once the price is settled or the order is cancelled', async () => {
+  const w = await world();
+  const complete = () => w.post('admin', { action: 'completeProject' });
+  const phase = () => w.sqlite.prepare('SELECT phase FROM client_projects WHERE project_no = ?').get(w.projectNo).phase;
+  await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 5 });
+  let res = await complete();
+  assert.equal(res.status, 409); const body = await jsonOf(res); assert.equal(body.code, 'PRICE_PENDING'); assert.match(body.error, /final price/i);
+  assert.equal((await w.admin({ action: 'completeProject', projectNo: w.projectNo })).status, 409);
+  assert.equal(phase(), 'ORDER_CONFIRMED');
+  await w.post('admin', { action: 'questionPrice', orderNo: w.orderNo, offerId: w.offerId(), reason: 'too high' });
+  assert.equal((await complete()).status, 409, 'questioned is pending too');
+  await w.admin({ action: 'sendFinalPrice', orderNo: w.orderNo, shippingCharge: 4 });
+  await w.post('admin', { action: 'acceptPrice', orderNo: w.orderNo, offerId: w.offerId() });
+  assert.equal((await complete()).status, 200);
+  assert.equal(phase(), 'COMPLETED');
+  // a cancelled order with an offer does not hold the project back
+  const x = await world();
+  await x.admin({ action: 'sendFinalPrice', orderNo: x.orderNo, shippingCharge: 5 });
+  const second = await jsonOf(await x.post('admin', { action: 'confirmOrder', items: [{ productId: 'p3', qty: 2 }] }));
+  await x.call(adminOrders.onRequestPost, '/api/admin/orders', { cookie: x.cookies.cyndi, method: 'POST', body: { orderNo: x.orderNo, status: 'cancelled', expectedStatus: 'confirmed' } });
+  assert.ok(second.orderNo);
+  assert.equal((await x.post('admin', { action: 'completeProject' })).status, 200);
 });

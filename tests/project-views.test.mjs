@@ -836,7 +836,8 @@ test('Purchase order step: progress "n orders · k shipped · p pieces ordered" 
   note.value = 'Names on back'; fire(note, 'input');
   assert.equal(posts(ctx).length, 0);
   click(placeBtn); await flush();
-  assert.deepEqual(posts(ctx).map((c) => c.body), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', items: [
+  assert.match(posts(ctx)[0].body.requestKey, /^[0-9a-f]{32}$/, 'one request key per form opening');
+  assert.deepEqual(posts(ctx).map((c) => ({ ...c.body, requestKey: undefined })), [{ action: 'confirmOrder', projectNo: 'PRJ-26-004', requestKey: undefined, items: [
     { productId: 'p1', colorId: 'blk', size: 'M', qty: 10, note: 'Names on back' }, { productId: 'p1', colorId: 'nav', size: 'S', qty: 5 }, { productId: 'p2', colorId: '', size: '', qty: 3 }] }]);
   assert.ok(!drawerOf(ctx), 'the drawer closes after the order is placed');
   // close the project: dialog first, then the action
@@ -848,6 +849,38 @@ test('Purchase order step: progress "n orders · k shipped · p pieces ordered" 
   assert.equal(done.length, 1);
   click(done[0]); await flush();
   assert.deepEqual(posts(ctx).map((c) => c.body.action), ['confirmOrder', 'completeProject']);
+});
+test('O01: while Place order is in flight the quantity inputs and both buttons stay disabled, a late edit cannot re-enable the button, one key per form opening, a new opening gets a new key', async () => {
+  let release;
+  const gate = new Promise((r) => { release = r; });
+  const ctx = await orderPage(ADMIN, BATCHES(), undefined, (url, method, body) => (method === 'POST' && body && body.action === 'confirmOrder' ? gate.then(() => J({ ok: true, orderNo: 'ORD-26-004-03' })) : undefined));
+  click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
+  let dr = drawerOf(ctx);
+  let qtys = allNodes(dr).filter((n) => n.tag === 'input' && n.hasClass('ps-qty'));
+  qtys[1].value = '10'; fire(qtys[1], 'input');
+  const placeBtn = buttonsWithText(dr, /^Place order$/)[0];
+  click(placeBtn); await flush();
+  assert.equal(posts(ctx).length, 1);
+  assert.ok(qtys.every((q) => q.disabled), 'every quantity input is locked during the request');
+  assert.ok(allNodes(dr).filter((n) => n.tag === 'input' && n.hasClass('ps-line-note')).every((n) => n.disabled), 'notes are locked too');
+  assert.ok(buttonsWithText(dr, /Working/)[0].disabled, 'the button stays disabled');
+  qtys[1].value = '11'; fire(qtys[1], 'input'); fire(qtys[1], 'change');
+  const still = allNodes(dr).filter((n) => n.tag === 'button' && /Working|Place order/.test(n.textContent))[0];
+  assert.ok(still.disabled, 'an edit during the request does not re-enable the button');
+  click(still); await flush();
+  assert.equal(posts(ctx).length, 1, 'no second request');
+  const key = posts(ctx)[0].body.requestKey;
+  assert.match(String(key), /^[A-Za-z0-9_-]{16,64}$/);
+  assert.equal(posts(ctx)[0].body.items[0].qty, 10, 'the request carries the quantity that was submitted');
+  release(); await flush();
+  click(buttonsWithText(ctx.project, /^New order$/)[0]); await flush();
+  dr = drawerOf(ctx);
+  qtys = allNodes(dr).filter((n) => n.tag === 'input' && n.hasClass('ps-qty'));
+  assert.ok(qtys.every((q) => !q.disabled), 'a new form opening is editable');
+  qtys[1].value = '4'; fire(qtys[1], 'input');
+  click(buttonsWithText(dr, /^Place order$/)[0]); await flush();
+  assert.equal(posts(ctx).length, 2);
+  assert.notEqual(posts(ctx)[1].body.requestKey, key, 'a new batch is a new form opening with its own key');
 });
 test('New order drawer without price.view: quantities and pieces only, no tier, no amount', async () => {
   const caps = new Set([...ADMIN].filter((c) => c !== 'price.view'));
@@ -1068,6 +1101,24 @@ test('price states: a final price ready asks the client admin to accept (dialog 
   assert.match(texts(cards(d)[0]), /Final price ready, waiting for your company admin\./);
   assert.equal(buttonsWithText(cards(d)[0], /Accept final price|Question the price/).length, 0);
   assert.doesNotMatch(texts(cards(d)[0]), /\$\d/);
+});
+test('O04: a cancelled order shows no price block and no Accept or Question button, even when the page still holds an offer', async () => {
+  const offer = { goods: 50, fees: 20, shipping: 8, total: 78, estimateTotal: 50, difference: 28 };
+  const data = PRICED('offered', { quote: { stateLabel: 'Final price ready', estimate: true, offerId: 7, version: 2, offer } });
+  Object.assign(data.orders[0], { status: 'cancelled', statusLabel: 'Cancelled', stage: { key: 'cancelled', label: 'Cancelled', tone: 'grey' } });
+  const ctx = await orderPage(ADMIN, data);
+  await openFirst(ctx);
+  assert.equal(buttonsWithText(cards(ctx)[0], /Accept final price|Question the price/).length, 0);
+  assert.doesNotMatch(texts(cards(ctx)[0]), /Final price ready|Pricing pending/);
+});
+test('O05: Mark as completed while a final price waits shows the server message in the dialog and posts once', async () => {
+  const msg = 'A final price is still waiting to be settled. Accept it (or wait for the revised price) before completing the project';
+  const ctx = await orderPage(ADMIN, BATCHES(), undefined, (url, method, body) => (method === 'POST' && body && body.action === 'completeProject' ? J({ error: msg, code: 'PRICE_PENDING' }, 409) : undefined));
+  click(buttonsWithText(ctx.header, /Mark as completed/)[0]); await flush();
+  const done = allNodes(ctx.doc.body).filter((n) => n.tag === 'button' && n.textContent === 'Mark as completed' && !allNodes(ctx.header).includes(n));
+  click(done[0]); await flush();
+  assert.equal(posts(ctx).length, 1);
+  assert.ok(texts(ctx.doc.body).includes(msg), 'the server message is shown');
 });
 test('price states: questioned shows Pending Cyndi with the reason (as text); accepted shows "Order total", the shipping and "Price accepted on <date> by <name>"', async () => {
   const q = await orderPage(ADMIN, PRICED('questioned', { quote: { stateLabel: 'Pending Cyndi', estimate: true, question: { reason: 'Too <b>high</b>', at: '2026-03-06T10:00:00Z', version: 1 } } }));

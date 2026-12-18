@@ -18,7 +18,7 @@ import { lowerStatus, orderProgress, orderStage } from './order-progress.js';
 import { shpLoadForOrderSafe } from './shipments.js';
 import { ensureSelectionSchema } from './selection-schema.js';
 import { orderableProducts, productVisuals } from './order-lines.js';
-import { offersByOrder, priceView } from './order-pricing.js';
+import { offersByOrder, priceView, roundPrint } from './order-pricing.js';
 import { ensureOrderPricingSchema } from './order-pricing-schema.js';
 import { gate2Summary } from './mockups.js';
 import { receiptSummaries } from './stock-receipts.js';
@@ -48,7 +48,7 @@ export function parseLines(raw) {
       qty,
       unit: round2(a ? a[5] : o.unitPrice),
       setup: round2(a ? a[7] : o.setupFee),
-      print: round2(a ? a[8] : o.printFee), // per piece
+      print: roundPrint(a ? a[8] : o.printFee), // per piece (three decimals)
       additional: round2(a ? 0 : (o.additionalFee ?? 0)), // other fees on the line; 0 until Cyndi records any
       lineTotal: round2(a ? a[6] : o.lineTotal),
       note: String((a ? '' : o.note) || '').slice(0, 300),
@@ -103,7 +103,7 @@ function shapeOrder(r, behalf, detail, amounts, shipments, brief, offers, caps) 
       order.totals = { goods, setupFees: 0, printFees: 0, additionalFees: 0, shipping: null, total: goods };
     } else {
       order.totals = {
-        goods, setupFees: sum((l) => l.setup), printFees: sum((l) => l.qty * l.print), additionalFees: sum((l) => l.additional),
+        goods, setupFees: sum((l) => l.setup), printFees: sum((l) => round2(l.qty * l.print)), additionalFees: sum((l) => l.additional),
         total: round2(r.total),
       };
       if (quote.state === 'accepted') order.totals.shipping = round2(r.shipping_charge);
