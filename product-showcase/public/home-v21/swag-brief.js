@@ -1,12 +1,12 @@
 (() => {
   const form = document.getElementById('quote-form')
   const zh = document.documentElement.lang.startsWith('zh')
-  const subject = form.dataset.subject || (zh ? '量化公司周边定制询价' : 'Custom merchandise quote request')
+  const subject = zh ? '量化公司周边定制询价' : 'Custom merchandise quote request'
   const status = form.querySelector('.status')
   const preview = form.querySelector('.preview')
   const message = () => {
-    const lines = [form.dataset.intro || (zh ? 'Cyndi Global 团队好，烦请按以下需求提供选品建议与报价。' :
-      'Hi Cyndi Global,\n\nCould you recommend products and share a quote for this project?'), '']
+    const lines = [zh ? 'Cyndi Global 团队好，烦请按以下需求提供选品建议与报价。' :
+      'Hi Cyndi Global,\n\nCould you recommend products and share a quote for this project?', '']
     for (const field of form.querySelectorAll('[name]')) {
       if (field.value.trim()) {
         const label = field.labels[0].firstChild.textContent
