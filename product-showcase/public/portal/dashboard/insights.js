@@ -39,21 +39,6 @@ function search(id,label) {
   return '<label class="si-search">'+icon('search')+'<input type="search" autocomplete="off" id="si-'+id+'" placeholder="'+(id==='q'?'Search quotes or brands':'Search swag or brands')+'" aria-label="'+label+'"></label>';
 }
 const empty = (noun) => '<div class="si-empty"><strong>No '+noun+' found</strong><p>Try another search or clear the filters.</p><button class="si-outline" data-reset>Clear filters</button></div>';
-const title = {gallery:'Swag Gallery', voices:'Community Voices'};
-const panes = Object.keys(title);
-root.innerHTML =
-  '<div class="si-head"><h1>Swag Insights</h1><button id="si-about" class="si-action" aria-expanded="false" aria-controls="si-info">'+icon('info')+'<span>About the research</span></button></div>'+
-  '<div id="si-info" hidden><strong>NeurIPS 2026 · Internal research</strong><p>Browse 38 photos and two video stills, mostly from Sydney. The 2026 collection has 157 identified products across 21 categories and 34 unverified entries. The 36 items from 2025 are listed separately. Repeated appearances do not indicate popularity.</p><p>Community Voices includes 38 posts and comments from the event and its aftermath, four pre-event remarks and 184 comparisons from other settings. Some people appear more than once. Scores reflect collection time. A post score applies to the full post, not a particular product. The 17 Reddit replies with scores of 100 or more come from other settings.</p><p>Compiled by Cyndi Global in December 2026 for internal use. Some sources link to a full thread or a public mirror. Use the quoted text to locate a comment.</p></div>'+
-  '<div id="si-tabs" class="ps-tabs" role="tablist" aria-label="Swag Insights">'+panes.map(k=>'<button role="tab" class="ps-tab" aria-controls="si-'+k+'" id="si-tab-'+k+'">'+icon(k)+title[k]+'</button>').join('')+'</div>'+
-  panes.map(k=>'<div role="tabpanel" id="si-'+k+'" aria-labelledby="si-tab-'+k+'" hidden></div>').join('')+
-  '<button id="si-top" aria-label="Back to top" title="Back to top" hidden>'+icon('back')+'</button>';
-el('about').onclick=()=>{
-  el('info').hidden=!el('info').hidden;
-  el('about').setAttribute('aria-expanded',String(!el('info').hidden));
-};
-el('top').onclick=()=>window.scrollTo(0,0);
-window.addEventListener('scroll',()=>{el('top').hidden=window.scrollY<600;},{passive:true});
-
 async function requestAsset(name) {
   const res=await fetch('/api/client/insights?asset='+encodeURIComponent(name),{credentials:'same-origin',cache:'no-store'});
   if(res.status===401){location.replace(PortalNext.loginUrl()); throw new Error('Please sign in.');}
@@ -74,55 +59,152 @@ window.addEventListener('pagehide',e=>{
   if(!e.persisted)urls.forEach(p=>p.then(u=>URL.revokeObjectURL(u)).catch(()=>{}));
 });
 window.addEventListener('pageshow',e=>{if(e.persisted && root.classList.contains('active'))location.reload();});
-const ready=new Set();
-async function init(key) {
-  if(ready.has(key))return;
-  ready.add(key);
-  const container=el(key);
-  container.innerHTML='<div class="si-empty" role="status">Loading '+title[key]+'…</div>';
-  try{
-    const data=await (await requestAsset(key+'.json')).json();
-    if(key==='gallery')gallery(container,data);
-    else voices(container,data);
+// The issue index is independent of the two searchable report readers.
+const oldTitle=document.title;
+const archive=new Map(), mounted=new Map();
+const offline=location.protocol==='file:' || location.protocol==='blob:';
+const byMonth=(a,b)=>b.month.localeCompare(a.month);
+const monthLabel=iso=>new Date(iso+'-01T00:00:00Z').toLocaleDateString('en-US',{month:'long',year:'numeric',timeZone:'UTC'});
+const arrow='<svg width="20" height="20" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12h17m-7-7 7 7-7 7"/></svg>';
+const imprint=label=>'<span class="mi-imprint">'+safe(label)+'</span>';
+function reportUrl(slug){
+  const u=new URL(location.href);
+  if(offline){u.hash=slug?'report='+encodeURIComponent(slug):'';return u.href;}
+  u.search='';u.hash='';
+  u.searchParams.set('view','insights');
+  if(slug)u.searchParams.set('insightReport',slug);
+  return u.href;
+}
+function requestedReport(){
+  const u=new URL(location.href), params=u.searchParams;
+  if(offline)return new URLSearchParams(u.hash.slice(1)).get('report')||'';
+  const old=params.get('insightTab');
+  return params.get('insightReport')||({voices:'neurips-2026-global-community-voices',gallery:'neurips-2026-swag-gallery'}[old])||'';
+}
+function quoteArt(){
+  const mark='M0 96C0 44 32 12 91 0L101 29Q53 48 51 83H111V184H0Z';
+  let layers='';
+  for(let i=36;i>=0;i--){
+    const fill=i===0?'#fffdf5':i%3===0?'#201754':'#5543be';
+    layers+='<path fill="'+fill+'" stroke="#241b5d" stroke-width="'+(i===0?1.9:0.8)+'" transform="translate('+i+' '+i*.93+')" d="'+mark+' M137 96C137 44 169 12 228 0L238 29Q190 48 188 83H248V184H137Z"/>';
+  }
+  return '<svg class="mi-art" viewBox="0 0 600 460" preserveAspectRatio="xMidYMid slice" fill="none" aria-hidden="true">'+
+    '<g stroke="#6856C7" stroke-width="1" opacity=".34">'+Array.from({length:33},(_,i)=>'<ellipse cx="550" cy="65" rx="'+(67+i*10)+'" ry="'+(60+i*6.6)+'" transform="rotate(-30 550 65)"/>').join('')+'</g>'+
+    '<circle cx="215" cy="164" r="88" fill="#ffb68b"/><g transform="translate(172 74) rotate(-7 142 110) scale(.99)">'+layers+'</g></svg>';
+}
+function cover(r){
+  const artwork=r.image?'<img alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'">':quoteArt();
+  return '<article class="mi-entry"><a class="mi-report-link" href="'+safe(reportUrl(r.slug))+'" data-report="'+safe(r.slug)+'" aria-labelledby="mi-title-'+safe(r.slug)+'">'+
+    '<div class="mi-cover mi-'+r.kind+'">'+artwork+
+    '<div class="mi-byline">'+imprint(r.series)+'<span>No. '+r.number+'</span></div>'+
+    '<h3 id="mi-title-'+safe(r.slug)+'"><span>'+safe(r.kicker)+'</span>'+safe(r.title)+'</h3></div>'+
+    '<div class="mi-summary"><p>'+safe(r.deck)+'</p><div class="mi-foot"><span>'+safe(r.meta)+'</span><strong>Read report '+arrow+'</strong></div></div>'+
+    '</a></article>';
+}
+function issueCard(issue){
+  const date=monthLabel(issue.month);
+  const list=issue.reports.map((item,i)=>{
+    const r={...item,series:issue.series,date,number:String(i+1).padStart(2,'0')};
+    if(!['voices','gallery'].includes(r.kind)||!/^[-a-z0-9]+$/.test(r.slug)||archive.has(r.slug))throw new Error('Bad report');
+    archive.set(r.slug,r);
+    return cover(r);
+  });
+  return '<section class="mi-issue"><div class="mi-issue-head"><h2>'+safe(issue.topic)+'</h2><i></i><time datetime="'+safe(issue.month)+'">'+safe(date)+'</time></div>'+
+     '<div class="mi-shelf">'+list.join('')+'</div></section>';
+}
+function loadCovers(){
+  for(const img of el('home').querySelectorAll('[data-cover]:not([src])')){
+    assetUrl(img.dataset.cover).then(u=>{img.hidden=false;img.src=u;}).catch(()=>{img.hidden=true;});
+  }
+}
+function reportHeader(r){
+  return '<div class="mi-row"><a class="mi-return" data-report="" href="'+safe(reportUrl(''))+'">'+arrow+'Swag Insights</a>'+
+    '<button id="si-about" class="si-action" aria-expanded="false" aria-controls="si-info">'+icon('info')+'<span>About this report</span></button></div>'+
+    '<div class="mi-report-heading"><div class="mi-caption">'+imprint(r.series)+'<span>'+safe(r.date)+'</span></div>'+
+    '<h1 tabindex="-1"><span>'+safe(r.kicker)+'</span> '+safe(r.title)+'</h1><p>'+safe(r.lead)+'</p></div>'+
+    '<div id="si-info" hidden>'+r.notes.map(text=>'<p>'+safe(text)+'</p>').join('')+'</div>';
+}
+function fail(box,retry){
+  box.innerHTML='<div class="si-empty" role="alert"><p>We couldn’t load this page.</p><button type="button" class="si-outline">Try again</button></div>';
+  box.querySelector('button').onclick=retry;
+}
+async function openReader(r) {
+  if(mounted.get(r.kind)===r.slug)return;
+  const target=el(r.kind);
+  mounted.set(r.kind,r.slug);
+  target.innerHTML='<div class="si-empty" role="status">Loading '+safe(r.title)+'…</div>';
+  try {
+    const data=await (await requestAsset(r.source)).json();
+    if(mounted.get(r.kind)!==r.slug)return;
+    if(r.kind==='gallery'){
+      document.getElementById('si-viewer')?.remove();
+      gallery(target,data);
+    }else voices(target,data);
   }catch{
-    ready.delete(key);
-    container.innerHTML='<div class="si-empty" role="alert"><p>We couldn’t load '+title[key]+'.</p><button class="si-outline">Try again</button></div>';
-    container.querySelector('button').onclick=()=>init(key);
+    if(mounted.get(r.kind)!==r.slug)return;
+    mounted.delete(r.kind);
+    fail(target,()=>openReader(r));
   }
 }
-function show(key, push=false) {
-  if(push){
-    const url=new URL(location.href);
-    if(key==='gallery')url.searchParams.delete('insightTab');
-    else url.searchParams.set('insightTab',key);
-    if(url.href!==location.href)history.pushState(null,'',url);
+let selected=null;
+function sync(focus=false){
+  if(!root.classList.contains('active')){
+    document.getElementById('si-viewer')?.close();
+    selected=null;document.title=oldTitle;return;
   }
-  for(const k of panes){
-    const on=key===k;
-    el(k).hidden=!on;
-    el('tab-'+k).tabIndex=on?0:-1;
-    el('tab-'+k).setAttribute('aria-selected',String(on));
-  }
-  init(key);
+  if(!el('home'))return;
+  const r=archive.get(requestedReport());
+  const slug=r?.slug||'';
+  if(selected===slug)return;
+  selected=slug;
+  document.getElementById('si-viewer')?.close();
+  el('home').hidden=!!r;
+  el('report').hidden=!r;
+  el('gallery').hidden=r?.kind!=='gallery';
+  el('voices').hidden=r?.kind!=='voices';
+  document.title=(r?r.kicker+' · '+r.title:'Swag Insights')+' | Cyndi Global';
+  if(r){
+    el('headline').innerHTML=reportHeader(r);
+    el('about').onclick=()=>{
+      el('info').hidden=!el('info').hidden;
+      el('about').setAttribute('aria-expanded',String(!el('info').hidden));
+    };
+    openReader(r);
+  }else loadCovers();
+  if(focus){root.querySelector(r?'#si-headline h1':'#si-home h1').focus({preventScroll:true});window.scrollTo(0,0);}
 }
-panes.forEach((key,i)=>{
-  const button=el('tab-'+key);
-  button.onclick=()=>show(key,true);
-  button.onkeydown=e=>{
-    if(!['ArrowLeft','ArrowRight','Home','End'].includes(e.key))return;
-    e.preventDefault();
-    const other=panes[e.key==='Home'?0:e.key==='End'?1:1-i];
-    el('tab-'+other).focus();
-    show(other,true);
-  };
+function navigate(slug){
+  const next=reportUrl(slug);
+  if(next!==location.href){
+    try {history.pushState(null,'',next);} catch {location.href=next;return;}
+  }
+  sync(true);
+}
+async function startMagazine(){
+  root.innerHTML='<div class="si-empty" role="status">Loading Swag Insights…</div>';
+  try{
+    const data=await (await requestAsset('editions.json')).json();
+    archive.clear();
+    const issues=data.issues.slice().sort(byMonth).map(issueCard).join('');
+    root.innerHTML='<div id="si-home"><div class="mi-intro"><h1 tabindex="-1">Swag Insights</h1>'+
+      '<p>'+safe(data.intro)+'</p></div>'+issues+'</div>'+
+      '<article id="si-report" hidden><div id="si-headline"></div><div id="si-gallery" hidden></div><div id="si-voices" hidden></div></article>'+
+      '<button id="si-top" aria-label="Back to top" title="Back to top" hidden>'+icon('back')+'</button>';
+    el('top').onclick=()=>window.scrollTo(0,0);
+    sync();
+  }catch{fail(root,startMagazine);}
+}
+root.addEventListener('click',e=>{
+  const a=e.target.closest('a[data-report]');
+  if(!a||e.metaKey||e.ctrlKey||e.altKey||e.shiftKey||e.button!==0||e.defaultPrevented)return;
+  e.preventDefault();navigate(a.dataset.report);
 });
-function sync() {
-  if(root.classList.contains('active'))show(new URL(location.href).searchParams.get('insightTab')==='voices'?'voices':'gallery');
-  else document.getElementById('si-viewer')?.close();
-}
-window.addEventListener('popstate',sync);
-new MutationObserver(sync).observe(root,{attributes:true,attributeFilter:['class']});
-sync();
+root.addEventListener('insights-home',()=>navigate(''));
+window.addEventListener('scroll',()=>{if(el('top'))el('top').hidden=window.scrollY<600;},{passive:true});
+window.addEventListener('popstate',()=>sync());
+if(offline)window.addEventListener('hashchange',()=>sync());
+new MutationObserver(()=>sync()).observe(root,{attributes:true,attributeFilter:['class']});
+startMagazine();
 
 function gallery(target, data) {
   const {items,photos,cats,firms}=data;

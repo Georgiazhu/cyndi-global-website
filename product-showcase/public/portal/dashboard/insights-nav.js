@@ -36,7 +36,13 @@
   if (!anchor) return;
   link.type = 'button';
   link.dataset.view = 'insights';
-  link.addEventListener('click', () => setView('insights'));
+  link.addEventListener('click', () => {
+    if (root.classList.contains('active')) {
+      if (root.querySelector('#si-home')) root.dispatchEvent(new Event('insights-home'));
+      else if (location.search.includes('insightReport=') || location.search.includes('insightTab=')) location.assign('/portal/dashboard/?view=insights');
+      window.scrollTo(0,0);
+    } else setView('insights');
+  });
   anchor.before(link);
   let loading = false;
   function activate() {
@@ -49,10 +55,10 @@
     root.textContent = 'Loading Swag Insights…';
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = '/portal/dashboard/insights.css?v=1';
+    style.href = '/portal/dashboard/insights.css?v=2';
     document.head.append(style);
     const app = document.createElement('script');
-    app.src = '/portal/dashboard/insights.js?v=1';
+    app.src = '/portal/dashboard/insights.js?v=2';
     app.onerror = () => {
       const retry = document.createElement('button');
       retry.className = 'btn line';

@@ -1,6 +1,8 @@
 // Only sealed files are in the static site. The private key stays in D1.
 export const envelope = "SvFoK95e1OHKKGtRDYNQaUp3iORNaxuX76uQs25wwjQsP1EPZ8m3MHMW2mHQwL2aEs1QJBHheNLg5CbqwhUObisyxO4hZelfnh+dwb5XVuGjZ7ICOZSAmgjOQ26mAoUPAjv3C5jm1NZ2NpOHX+q2ivWvA2rd2YhcpdIvi6p1PoX1xnYzCNZJVvv6WraFOuCY10aA/D6+cz4EHaNFFWmWuj+7Zf6/8kIPw6jdDXublVDPDV5W91J0r3LriFaKfQh7F0PrZJuKiNFxQd0/8LbUf1Ed4kPPh9vv4xxfaX8ZlltWmH7IzjcwcNDBwTC0fztm63L0y95+u7CS5ffjabq8QA==";
+export const editionsEnvelope = "rKjyI5E/sFDhGhZDLNmFdgrtK12XrRWCSyAGm529qK7gYEwb7p5UMuufwDfJ9fKH7WKiqTO31TQ0V+io8Np5EeYdgpcshMwgxQiStvn1zlpVf/jtw3r5xkoZ1S42ZJs5hNHjvPDC5/3DIhWZY3S1JMwIfv2y7SBe7y97VP9m8rsz5C/HL5jDY8qWhsA4Vb5D/QzM4jluHukjQj5LVWPVDx5MSgum9CKU27ypLVh3Hago3usoXvF9748IcEilebCkGC+redGCaX29yQG23qya8gQyQN+/A8lIImh4ma7zYUs62eGFgyT5Bhz4C6Xj8ESv06Jdjhb36bCnrjrjWIbcsQ==";
 export const assets = new Set([
+  "editions.json",
   "f-0.webp",
   "f-1.webp",
   "f-2.webp",

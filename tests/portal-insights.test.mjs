@@ -8,10 +8,12 @@ import { registerHooks } from 'node:module';
 const endpoint = new URL('../functions/api/client/insights.js', import.meta.url);
 const lib = new URL('../../_lib/', endpoint);
 const jsonName = 'gallery.json';
+const edition = 'editions.json';
 const photoName = 'img-1471.webp';
 const content = new Map([
   [jsonName, Buffer.from('{"items":["Example"]}')],
   ['voices.json', Buffer.from('[{"quote":"A sample"}]')],
+  [edition, Buffer.from('{"issues":[{"title":"Sample issue"}]}')],
   [photoName, Buffer.from('RIFF....WEBP')],
 ]);
 const encrypted = new Map();
@@ -22,11 +24,14 @@ before(async () => {
     name: 'RSA-OAEP', hash: 'SHA-256', modulusLength: 2048, publicExponent: Uint8Array.of(1, 0, 1),
   }, true, ['wrapKey', 'unwrapKey']);
   const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const editorialKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
   pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', rsa.privateKey)).toString('base64');
   const envelope = Buffer.from(await crypto.subtle.wrapKey('raw', key, rsa.publicKey, 'RSA-OAEP')).toString('base64');
+  const editionsEnvelope = Buffer.from(await crypto.subtle.wrapKey('raw', editorialKey, rsa.publicKey, 'RSA-OAEP')).toString('base64');
   for (const [name, plain] of content) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('HRT/' + name) }, key, plain);
+    const keyForFile = name === edition ? editorialKey : key;
+    const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('HRT/' + name) }, keyForFile, plain);
     encrypted.set(name, Buffer.concat([iv, Buffer.from(data)]));
   }
 
@@ -40,7 +45,7 @@ before(async () => {
     'tenancy-schema.js': 'export const ensureTenancyColumns=()=>{}, ensureTenancySchema=()=>{};',
     'client-audit.js': 'export const userExpiryAuditWrite=()=>{};',
     'insights-release.js': `export const assets = new Set(${JSON.stringify([...content.keys()])}),
-      envelope = ${JSON.stringify(envelope)};`,
+      envelope = ${JSON.stringify(envelope)}, editionsEnvelope = ${JSON.stringify(editionsEnvelope)};`,
   }).map(([name, source]) => [new URL(name, lib).href, source]));
   const hooks = registerHooks({
     resolve(specifier, context, next) {
@@ -96,6 +101,7 @@ test('anonymous, non-member, disabled, designer and non-HRT requests are denied 
   ]) {
     env.session = session;
     assert.equal((await hit(jsonName, '?asset=gallery.json&client=HRT')).status, status);
+    assert.equal((await hit(edition)).status, status);
   }
   assert.deepEqual(requests, []);
   assert.deepEqual(reads, []);
@@ -111,13 +117,19 @@ test('missing, unlisted, nested and encoded paths never reach storage', async ()
   assert.deepEqual(reads, []);
 });
 
-test('a missing release key fails closed and a later request can recover', async () => {
+test('the source library and editions can each recover independently from a missing key', async () => {
   const { env, hit } = fixture(coldStart);
   env.DB.prepare = () => ({ first: async () => null });
   const res = await hit();
   assert.equal(res.status, 503);
   assert.equal(await res.text(), 'Swag Insights is temporarily unavailable.');
-  assert.equal((await fixture(coldStart).hit()).status, 200);
+  const valid = fixture(coldStart);
+  assert.equal((await valid.hit()).status, 200);
+  assert.equal((await hit(edition)).status, 503);
+  assert.equal((await hit('voices.json')).status, 200);
+  assert.equal((await valid.hit(edition)).status, 200);
+  assert.equal((await hit(edition)).status, 200);
+  assert.equal(valid.reads.length, 2);
 });
 
 test('HRT members with catalog access receive exact JSON and WebP bytes, without forwarding their session', async () => {
@@ -135,6 +147,7 @@ test('HRT members with catalog access receive exact JSON and WebP bytes, without
   }
   env.session.membership.client_code = 'OTHER';
   assert.equal((await hit()).status, 403);
+  assert.equal((await hit(edition)).status, 403);
   assert.equal(requests.length, content.size, 'the cached key must never bypass the tenant check');
 });
 

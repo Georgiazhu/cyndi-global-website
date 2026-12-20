@@ -1,7 +1,7 @@
-// Store only ciphertext in the public repository. The AES key is sealed to this
-// portal's private D1 key. Always check the current tenant before reading a file.
+// The editorial issue and source library have separate AES keys, each wrapped
+// to this portal's D1 key. Check the tenant before reading either collection.
 import { requireClientCapability, authErrorResponse, CLIENT_NO_STORE } from '../../_lib/client-auth.js';
-import { assets, envelope } from '../../_lib/insights-release.js';
+import { assets, envelope, editionsEnvelope } from '../../_lib/insights-release.js';
 
 const unbase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
 const headers = {
@@ -10,17 +10,16 @@ const headers = {
   'X-Content-Type-Options': 'nosniff',
 };
 
-async function openKey(db) {
+async function openKey(db, wrapped) {
   const encoded = await db.prepare('SELECT private_pkcs8 FROM portal_insights_keys WHERE id=1').first('private_pkcs8');
   const recipient = await crypto.subtle.importKey(
     'pkcs8', unbase64(encoded), {name:'RSA-OAEP', hash:'SHA-256'}, false, ['unwrapKey']
   );
-  return crypto.subtle.unwrapKey('raw', unbase64(envelope), recipient, 'RSA-OAEP', 'AES-GCM', false, ['decrypt']);
+  return crypto.subtle.unwrapKey('raw', unbase64(wrapped), recipient, 'RSA-OAEP', 'AES-GCM', false, ['decrypt']);
 }
 
-// Only a non-extractable CryptoKey is reused. Neither credentials nor unsealed
-// responses are shared between requests.
-let releaseKey;
+// Cache only successfully unwrapped non-extractable keys, never credentials or plaintext.
+const releaseKeys = new Map();
 export async function onRequestGet({request, env}) {
   let ctx;
   try {
@@ -38,11 +37,12 @@ export async function onRequestGet({request, env}) {
     const response = await env.ASSETS.fetch(new Request(new URL('/portal/research/' + asset + '.bin', url)));
     if (!response.ok) throw new Error('Missing asset');
     const bytes = new Uint8Array(await response.arrayBuffer());
-    if (!releaseKey) releaseKey = await openKey(env.DB);
+    const wrapped = asset === 'editions.json' ? editionsEnvelope : envelope;
+    if (!releaseKeys.has(wrapped)) releaseKeys.set(wrapped, await openKey(env.DB, wrapped));
     const plain = await crypto.subtle.decrypt({
       name:'AES-GCM', iv:bytes.subarray(0, 12),
       additionalData:new TextEncoder().encode('HRT/' + asset),
-    }, releaseKey, bytes.subarray(12));
+    }, releaseKeys.get(wrapped), bytes.subarray(12));
     return new Response(plain, {
       headers:{...headers, 'Content-Type':asset.endsWith('.json') ? 'application/json; charset=utf-8' : 'image/webp'}
     });
