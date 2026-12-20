@@ -1070,6 +1070,7 @@
     if (v === 'purchase-orders' || v === 'orders') { legacyOrderLink(q.get('order') || q.get('orderNo') || ''); return; } // the Purchase Orders tab is gone
     var target = v === 'requisitions' ? 'portals' : v;
     var screens = { projects: 1, portals: 1, inventory: 1, team: 1 };
+    if (S.known && can('catalog.view') && S.me && S.me.client && String(S.me.client.code).toUpperCase() === 'HRT') screens.insights = 1;
     setView(Object.prototype.hasOwnProperty.call(screens, target) ? target : 'projects'); // the old Dashboard address opens Projects
   }
   // Old ?view=purchase-orders / ?view=orders links open Projects. A link to one order (?order=ORD-26-012-01) opens that order's project when the

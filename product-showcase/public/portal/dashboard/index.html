@@ -164,9 +164,9 @@ tr:last-child td{border-bottom:0}
 @media(max-width:960px){.pcard .pbody{grid-template-columns:1fr}.mainnav nav{gap:14px}}
 
 </style>
-<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=20270116c" />
-<link rel="stylesheet" href="/portal/dashboard/review-previews.css?v=20270116b">
-<link rel="stylesheet" href="/portal/dashboard/offline-order.css?v=20270116b" />
+<link rel="stylesheet" href="/portal/dashboard/tabs.css?v=insights01" />
+<link rel="stylesheet" href="/portal/dashboard/review-previews.css?v=insights01">
+<link rel="stylesheet" href="/portal/dashboard/offline-order.css?v=insights01" />
 <style id="b2">/* Cyndi Global — presentation only. Load after tabs.css. */
 html:root{--bg:#fff;--ink:#171e20;--ink2:#394548;--line:#e0e6e5;--band:#f6f8f8;--muted:#637075;--accent:#155e53;--accent-d:#10483f;--accent-soft:#e5f1ed;--green:#247764;--ok:#29866f;--ok-tx:#207460;--amber:#c0862d;--blue:#557ca3;--blue-bd:#dce8f3}
 body{background:#fff;color:var(--ink);font:14px/1.5 "DM Sans",Inter,"Segoe UI",Arial,sans-serif;font-variant-numeric:tabular-nums}
@@ -256,6 +256,7 @@ body .wrap{max-width:1272px;padding:35px 40px 80px}
 <div id="projectNote" class="hidden"></div>
 
 <!-- PROJECTS (tasks on top, project table below) / PROJECT PAGE (filled by project-views.js) -->
+<section class="view" id="view-insights" aria-label="Swag Insights"></section>
 <section class="view active" id="view-projects" aria-label="Projects"></section>
 <section class="view" id="view-project" aria-label="Project"></section>
 
@@ -416,7 +417,7 @@ async function act(body,after){
 function navKeyOf(v,project){
   if(project)return 'projects';
   if(v==='tab-mockups'&&typeof window!=='undefined'&&window.CyndiMockupsOnly===true)return 'mockups';
-  return {portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
+  return {insights:'insights',portals:'requisitions',projects:'projects',inventory:'inventory',team:'team',orderform:'projects','tab-shortlist':'projects','tab-mockups':'projects',project:'projects'}[v]||'projects';
 }
 function setView(v,opts){
   // The design team (CyndiMockupsOnly, set once the capabilities are known) has ONE screen: Mockups. Every other screen name opens it.
@@ -431,7 +432,7 @@ function setView(v,opts){
   const navView=navKeyOf(v,project);
   document.querySelectorAll('.mainnav [data-view]').forEach(x=>{const on=x.dataset.view===navView;x.classList.toggle('active',on);if(on)x.setAttribute('aria-current','page');else x.removeAttribute('aria-current');});
   document.body.classList.toggle('in-project',!!project);
-  if(!project&&typeof ensureLoaded==='function')ensureLoaded();
+  if(!project&&v!=='insights'&&typeof ensureLoaded==='function')ensureLoaded();
   if(!project&&window.CyndiPortal)window.CyndiPortal.leaveProject();
   syncViewUrl(v,project,step);
   window.scrollTo(0,0);
@@ -442,6 +443,7 @@ function setView(v,opts){
 function syncViewUrl(v,project,step){
   try{
     const u=new URL(location.href);
+    if(v!=='insights')u.searchParams.delete('insightTab');
     const pub=v==='portals'?'requisitions':v;
     if(project){
       u.searchParams.delete('view');u.searchParams.delete('sub');u.searchParams.set('project',project);
@@ -492,7 +494,7 @@ function confirmOrder(){
 }
 let tt;function toast(m){const t=$('toast');t.textContent=m;t.classList.add('show');clearTimeout(tt);tt=setTimeout(()=>t.classList.remove('show'),2600);}
 function safeRender(fn,name){try{fn()}catch(e){console.error('Render failed:',name,e)}}
-if(!/[?&]project=/.test(location.search))load();
+if(!/[?&]project=/.test(location.search)&&new URLSearchParams(location.search).get('view')!=='insights')load();
 // Buttons built from server data carry data-* attributes (escaped by esc()) instead of inline onclick,
 // and are dispatched here against a fixed allow-list of functions.
 const CLICK_ACTIONS={openOrderForm};
@@ -527,26 +529,26 @@ setInterval(()=>{if(!document.hidden&&dashLoaded)load()},30000);
   }).catch(function(){location.replace(PortalNext.loginUrl());});
 })();
 </script>
-<script src="/portal/dashboard/access.js?v=20270116b"></script>
-<script src="/portal/dashboard/status-colours.js?v=20270116b"></script>
-<script src="/portal/dashboard/tabs-common.js?v=20270116b"></script>
-<script src="/portal/dashboard/thumb-common.js?v=20270116b"></script>
-<script src="/portal/dashboard/review-previews.js?v=20270116b"></script>
-<script src="/portal/dashboard/offline-order.js?v=delivery3"></script>
-<script src="/portal/dashboard/project-views.js?v=20270116b"></script>
-<script src="/portal/dashboard/item-views.js?v=20270116c"></script>
-<script src="/portal/dashboard/shortlist-tab.js?v=staged-review-1"></script>
-<script src="/portal/dashboard/mockups-tab.js?v=20270116b"></script>
-<script src="/portal/dashboard/team-tab.js?v=20270116b"></script>
-<script src="/portal/dashboard/inventory-tab.js?v=20270116b"></script>
-<script src="/portal/dashboard/shipping-tab.js?v=20270116b"></script>
-<script src="/portal/dashboard/ordered-items.js?v=20270116b"></script>
-<script src="/portal/dashboard/campaign-form.js?v=20270116b"></script>
-<script src="/portal/dashboard/campaign-preview.js?v=20270116b"></script>
-<script src="/portal/dashboard/personal-links-tab.js?v=20270116b"></script>
-<script src="/portal/dashboard/vendor/qrcode.js?v=20270116b"></script>
-<script src="/portal/dashboard/public-link-tab.js?v=20270116b"></script>
-<script src="/portal/dashboard/requisitions-switch.js?v=20270116b"></script>
-<script src="/portal/dashboard/user-menu.js?v=20270116b"></script>
+<script src="/portal/dashboard/access.js?v=insights01"></script>
+<script src="/portal/dashboard/status-colours.js?v=insights01"></script>
+<script src="/portal/dashboard/tabs-common.js?v=insights01"></script>
+<script src="/portal/dashboard/thumb-common.js?v=insights01"></script>
+<script src="/portal/dashboard/review-previews.js?v=insights01"></script>
+<script src="/portal/dashboard/offline-order.js?v=insights01"></script>
+<script src="/portal/dashboard/project-views.js?v=insights01"></script>
+<script src="/portal/dashboard/item-views.js?v=insights01"></script>
+<script src="/portal/dashboard/shortlist-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/mockups-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/team-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/inventory-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/shipping-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/ordered-items.js?v=insights01"></script>
+<script src="/portal/dashboard/campaign-form.js?v=insights01"></script>
+<script src="/portal/dashboard/campaign-preview.js?v=insights01"></script>
+<script src="/portal/dashboard/personal-links-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/vendor/qrcode.js?v=insights01"></script>
+<script src="/portal/dashboard/public-link-tab.js?v=insights01"></script>
+<script src="/portal/dashboard/requisitions-switch.js?v=insights01"></script>
+<script src="/portal/dashboard/user-menu.js?v=insights01"></script>
 </body>
 </html>
