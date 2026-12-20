@@ -15,7 +15,20 @@
   </head>
   <body>
     <div id="top" class="min-h-screen bg-[#faf9f6] text-stone-900">
-      <div id="exhibit-nav"></div>
+      <div id="exhibit-nav">
+        <!-- React replaces these navigation links when the interactive menu loads. -->
+        <nav id="exhibit-static-nav" class="fixed inset-x-0 top-0 z-50 bg-white">
+          <div class="max-w-7xl mx-auto h-20 px-6 flex items-center justify-between gap-3 text-sm font-medium">
+            <a href="/#top" aria-label="Cyndi Global home"><img src="/home-v21/cyndiglobal.webp" alt="Cyndi Global" class="w-32"></a>
+            <div class="hidden md:flex gap-8">
+              <a href="/#swag">Custom SWAG</a>
+              <a href="/#social">Social &amp; Content</a>
+              <a href="/#events">Events &amp; Exhibitions</a>
+            </div>
+            <a href="/portal/login/">Portal login ↗</a>
+          </div>
+        </nav>
+      </div>
       <div id="exhibit-overview" class="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
         <a href="/#top"
           class="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
@@ -68,5 +81,59 @@
       </footer>
     </div>
     <script type="module" src="/src/services/exhibit-fabrication-main.jsx"></script>
+    <script>
+      // If the module cannot load, keep the existing catalog navigable using the same manifest.
+      document.addEventListener('DOMContentLoaded', async () => {
+        const staticNav = document.getElementById('exhibit-static-nav')
+        const root = document.getElementById('root')
+        if (!staticNav || root.childElementCount) return
+        const response = await fetch('/images/services/exhibit-fabrication-manifest.json').catch(() => null)
+        if (!response?.ok) return
+        const cats = await response.json().catch(() => null)
+        if (!Array.isArray(cats) || !staticNav.isConnected || root.childElementCount) return
+
+        function add(parent, tag, cls, text) {
+          const el = document.createElement(tag)
+          el.className = cls
+          if (text) el.textContent = text
+          parent.append(el)
+          return el
+        }
+        const asset = src => 'https://img.cyndiglobal.com' + src
+        const cat = cats.find(item => item.slug === new URLSearchParams(location.search).get('cat'))
+        if (!cat) {
+          const grid = add(root, 'div', 'max-w-[1280px] mx-auto px-6 pb-24 grid grid-cols-1 md:grid-cols-3 gap-6 mt-4')
+          for (const item of cats) {
+            const link = add(grid, 'a', 'group block')
+            link.href = '?cat=' + encodeURIComponent(item.slug)
+            const cover = add(link, 'div', 'relative aspect-[4/3] bg-stone-600 rounded-2xl overflow-hidden')
+            const photo = add(cover, 'img', 'w-full h-full object-cover transition-transform duration-500 group-hover:scale-105')
+            photo.alt = ''
+            photo.src = asset(item.cover)
+            add(cover, 'div', 'absolute inset-0 bg-linear-to-t from-black/60 via-transparent to-transparent')
+            add(cover, 'h2', 'absolute left-5 bottom-4 right-5 text-white text-xl font-semibold tracking-tight', item.title)
+            add(link, 'p', 'mt-2.5 text-sm text-stone-500 leading-relaxed', item.blurb)
+          }
+          return
+        }
+        document.getElementById('exhibit-overview').hidden = true
+        const gallery = add(root, 'main', 'max-w-[1280px] mx-auto px-6 pt-28 pb-20')
+        add(gallery, 'a', 'inline-flex rounded-full border border-stone-300 bg-white px-4 py-2 text-sm', '← All Exhibit Fabrication').href = location.pathname
+        add(gallery, 'h1', 'mt-4 text-4xl md:text-5xl font-bold tracking-tight', cat.title)
+        if (cat.subtitle) add(gallery, 'p', 'mt-3 text-stone-500', cat.subtitle)
+        for (const project of cat.projects) {
+          if (cat.layout !== 'grid') add(gallery, 'h2', 'mt-8 text-lg font-semibold', project.name)
+          const grid = add(gallery, 'div', cat.layout === 'grid' ? 'mt-5 grid grid-cols-1 md:grid-cols-2 gap-6' : 'mt-3 grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4')
+          for (const path of project.images) {
+            const link = add(grid, 'a', 'block rounded-xl overflow-hidden bg-stone-100')
+            link.href = asset(path)
+            const photo = add(link, 'img', cat.layout === 'grid' ? 'w-full aspect-[4/3] object-cover' : 'w-full aspect-square object-cover')
+            photo.loading = 'lazy'
+            photo.alt = project.name
+            photo.src = link.href
+          }
+        }
+      })
+    </script>
   </body>
 </html>
