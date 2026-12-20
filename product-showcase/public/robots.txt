@@ -1,0 +1,9 @@
+User-agent: *
+Disallow: /admin
+Disallow: /api/
+Disallow: /portal
+Disallow: /redeem
+Disallow: /showcase/
+Allow: /
+
+Sitemap: https://www.cyndiglobal.com/sitemap.xml
