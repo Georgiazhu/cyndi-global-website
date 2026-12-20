@@ -137,18 +137,18 @@ export async function onRequestPost({ request, env, waitUntil }) {
         if (!/^PT-[A-Za-z0-9_-]{8,80}$/.test(id)) return reply({ error: 'Invalid campaign ID' }, 400);
         const portal = await env.DB.prepare('SELECT id, name, type, status FROM redemption_portals WHERE id = ?1').bind(id).first();
         if (!portal) return reply({ error: 'Campaign not found' }, 404);
-        if (normalisedStatus(portal.status) !== 'DRAFT') return reply({ error: 'Only Draft campaigns can be deleted. Pause or close a live campaign instead.' }, 409);
+        if (!['DRAFT','CLOSED'].includes(normalisedStatus(portal.status))) return reply({ error: 'Only Draft or Closed campaigns can be deleted. Pause or close an active campaign first.' }, 409);
         const [inviteCount, orderCount] = await Promise.all([
           env.DB.prepare('SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1').bind(id).first(),
           env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE portal_id = ?1').bind(id).first(),
         ]);
-        if (Number(inviteCount?.n) > 0 || Number(orderCount?.n) > 0) return reply({ error: 'This draft has invitations or orders. It cannot be deleted; close it to preserve its history.' }, 409);
+        if (Number(inviteCount?.n) > 0 || Number(orderCount?.n) > 0) return reply({ error: 'This campaign has invitations or orders. It cannot be deleted; its history must be preserved.' }, 409);
         const del = await env.DB.batch([
           env.DB.prepare('DELETE FROM redemption_portal_items WHERE portal_id = ?1').bind(id),
-          env.DB.prepare("DELETE FROM redemption_portals WHERE id = ?1 AND status IN ('DRAFT','TEST') AND NOT EXISTS (SELECT 1 FROM redemption_invites WHERE portal_id = ?1) AND NOT EXISTS (SELECT 1 FROM orders WHERE portal_id = ?1)").bind(id),
+          env.DB.prepare("DELETE FROM redemption_portals WHERE id = ?1 AND status IN ('DRAFT','TEST','CLOSED','ARCHIVED') AND NOT EXISTS (SELECT 1 FROM redemption_invites WHERE portal_id = ?1) AND NOT EXISTS (SELECT 1 FROM orders WHERE portal_id = ?1)").bind(id),
         ]);
         if (!Number(del?.[1]?.meta?.changes)) return reply({ error: 'The campaign changed or gained activity. Refresh and try again.' }, 409);
-        await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, entity: 'channel', entityId: id, action: 'channel.delete_draft', before: { type: portal.type, status: 'DRAFT' }, after: { deleted: true }, note: 'Draft deleted; no invites or orders existed.' });
+        await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, entity: 'channel', entityId: id, action: 'channel.delete_draft', before: { type: portal.type, status: 'DRAFT' }, after: { deleted: true }, note: 'Empty Draft/Closed campaign deleted; no invites or orders existed.' });
         result = { ok: true, deleted: true, name: portal.name };
         break;
       }
