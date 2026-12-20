@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react'
-import CyndiNavbar from '../cyndi/CyndiNavbar'
 
 // 展示页图片托管在 R2（img.cyndiglobal.com），不进 git、不随 Pages 部署。
 // manifest 里存相对路径，运行时统一加此前缀。
@@ -18,10 +17,8 @@ const rebase = (cats) => cats.map(c => ({
 //      full-scale / booth：按案例(project)分排，每案例标题 + 一排图
 //      components：2×2 大图网格 + 副标题
 //  所有图可点开放大 lightbox（黑底大图 + ‹ › 翻页 + Esc 关）
-export default function ExhibitFabrication() {
+export default function ExhibitFabrication({ catSlug }) {
   const [cats, setCats] = useState([])
-  const params = new URLSearchParams(window.location.search)
-  const catSlug = params.get('cat')
 
   useEffect(() => {
     fetch('/images/services/exhibit-fabrication-manifest.json')
@@ -32,81 +29,25 @@ export default function ExhibitFabrication() {
 
   const current = catSlug ? cats.find(c => c.slug === catSlug) : null
 
-  return (
-    <div className="min-h-screen bg-[#faf9f6] text-stone-900">
-      <CyndiNavbar />
-      {catSlug
-        ? <CategoryDetail cat={current} />
-        : <CategoryIndex cats={cats} />}
-      <footer className="border-t border-stone-200 py-8 text-center text-stone-500 text-[13px]">
-        © 2026 Cyndi Global Limited · Hong Kong
-      </footer>
-    </div>
-  )
+  return catSlug ? <CategoryDetail cat={current} /> : <CategoryIndex cats={cats} />
 }
 
 // ---- 目录页：3 个分类入口 ----
 function CategoryIndex({ cats }) {
   return (
-    <>
-      <div id="top" className="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
-        <a href="/#top"
-          className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-            <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
-          </svg>
-          Back to Home
+    <div className="max-w-[1280px] mx-auto px-6 pb-24 grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
+      {cats.map((cat) => (
+        <a key={cat.slug} href={`?cat=${cat.slug}`} className="group block">
+          <div className="relative aspect-[4/3] bg-[#efede8] rounded-2xl overflow-hidden">
+            <img src={cat.cover} alt={cat.title} loading="lazy"
+              className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
+            <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/0 to-black/0" />
+            <h2 className="absolute left-5 bottom-4 right-5 text-white text-xl font-semibold tracking-tight">{cat.title}</h2>
+          </div>
+          <p className="mt-2.5 text-sm text-stone-500 leading-relaxed">{cat.blurb}</p>
         </a>
-        <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">Booth Construction &amp; Exhibit Fabrication</h1>
-        <p className="mt-3.5 max-w-2xl text-stone-500 leading-relaxed text-[15px]">
-          We design and build trade show booths, compact displays and custom lightboxes.
-          Our team moves materials to your booth and sets up the space before the show opens.
-        </p>
-
-        <article id="neurips-2026" aria-labelledby="neurips-title"
-          className="mt-8 scroll-mt-28 border-y border-stone-200 py-7 grid gap-6 lg:grid-cols-2 lg:items-center lg:gap-14">
-          <div>
-            <p className="text-xs font-medium uppercase tracking-widest text-stone-500">
-              Booth setup &amp; on-site preparation
-            </p>
-            <h2 id="neurips-title" className="mt-2 text-2xl sm:text-3xl font-semibold tracking-tight text-balance">
-              The doors opened at 11. We had until 10.
-            </h2>
-            <p className="mt-3 text-[15px] leading-relaxed text-stone-600">
-              From 8 to 10 a.m., the Cyndi Global team put the finishing touches on an exhibitor’s booth at NeurIPS 2026 in Sydney.
-            </p>
-          </div>
-          <div>
-            <p className="text-xs font-medium uppercase tracking-widest text-stone-500">December 7, 2026 · Sydney time</p>
-            <ol className="mt-3 grid grid-cols-3 gap-3 border-t border-stone-200 pt-3">
-              {[
-                ['08:00', 'Final touches begin'],
-                ['10:00', 'Setup ends'],
-                ['11:00', 'Exhibit hall opens'],
-              ].map(([time, label]) => (
-                <li key={time}>
-                  <time dateTime={time} className="text-2xl sm:text-3xl font-medium tabular-nums tracking-tight">{time}</time>
-                  <p className="mt-1 text-sm text-stone-600">{label}</p>
-                </li>
-              ))}
-            </ol>
-          </div>
-        </article>
-      </div>
-      <div className="max-w-[1280px] mx-auto px-6 pb-24 grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
-        {cats.map((cat) => (
-          <a key={cat.slug} href={`?cat=${cat.slug}`} className="group block">
-            <div className="relative aspect-[4/3] bg-[#efede8] rounded-2xl overflow-hidden">
-              <img src={cat.cover} alt={cat.title} loading="lazy"
-                className="w-full h-full object-cover transition-transform duration-500 group-hover:scale-105" />
-              <div className="absolute inset-0 bg-gradient-to-t from-black/55 via-black/0 to-black/0" />
-              <h2 className="absolute left-5 bottom-4 right-5 text-white text-xl font-semibold tracking-tight">{cat.title}</h2>
-            </div>
-            <p className="mt-2.5 text-sm text-stone-500 leading-relaxed">{cat.blurb}</p>
-          </a>
-        ))}
-      </div>
-    </>
+      ))}
+    </div>
   )
 }
 
@@ -135,7 +76,7 @@ function CategoryDetail({ cat }) {
 
   return (
     <>
-      <div id="top" className="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
+      <div className="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
         <a href="?"
           className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
