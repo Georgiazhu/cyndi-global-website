@@ -214,7 +214,7 @@
       var out = [];
       var go = function (label, to, cls) { out.push(btn(label, (cls || 'gray') + ' small', function () { changeStatus(to); }, state.busy ? { disabled: true } : null)); };
       (pv ? pv.buttons : []).forEach(function (b) { out.push(b); });
-      if (p.status === 'DRAFT') go('Activate', 'ACTIVE', '');
+      if (p.status === 'DRAFT') go('Activate', 'ACTIVE', 'gray pu-activate');
       if (p.status === 'ACTIVE') go('Pause', 'PAUSED', '');
       if (p.status === 'PAUSED') go('Resume', 'ACTIVE', '');
       if (p.status !== 'CLOSED') {

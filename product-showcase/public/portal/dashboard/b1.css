@@ -370,10 +370,13 @@ body .wrap .sl-footer{background:#fff}
   margin-top: 6px;
   align-items: stretch;
 }
+#puRoot .btn.pu-activate:not(:disabled),
 #puRoot .pu-qr .pu-qr-btn {
   background: #efecff !important;
   color: #43349b;
   border: 1px solid #d9d2fa !important;
+}
+#puRoot .pu-qr .pu-qr-btn {
   border-radius: 8px;
   padding: 6px 12px;
   font: inherit;
@@ -383,12 +386,14 @@ body .wrap .sl-footer{background:#fff}
   text-decoration: none;
   min-height: 32px;
 }
+#puRoot .btn.pu-activate:not(:disabled):hover,
 #puRoot .pu-qr .pu-qr-btn:hover {
   background: #e0daff !important;
   border-color: #7164cf !important;
   color: #40349d;
   filter: none;
 }
+#puRoot .btn.pu-activate:focus-visible,
 #puRoot .pu-qr .pu-qr-btn:focus-visible {
   outline: 2px solid #5145be;
   outline-offset: 2px;

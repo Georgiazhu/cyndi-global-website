@@ -68,12 +68,12 @@ function main() {
     if (!source.includes('/portal/dashboard/b1.css')) {
       const assets = [
         '<link rel="stylesheet" href="/portal/dashboard/font.css">',
-        '<link rel="stylesheet" href="/portal/dashboard/b1.css?v=qr2">',
+        '<link rel="stylesheet" href="/portal/dashboard/b1.css?v=activate1">',
         '<script defer src="/portal/dashboard/b1.js?v=1"></script>',
         guideAssets,
       ].join('\n')
       writeFileSync(dashboard, source.replace('</head>', assets + '\n</head>')
-        .replace('public-link-tab.js?v=20270115a', 'public-link-tab.js?v=qr2')
+        .replace('public-link-tab.js?v=20270116b', 'public-link-tab.js?v=activate1')
         .replace('project-views.js?v=20270115a', 'project-views.js?v=b1a'))
     }
   }
