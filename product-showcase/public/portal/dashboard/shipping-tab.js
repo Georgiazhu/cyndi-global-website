@@ -428,7 +428,7 @@
   // One history entry per step away from the list, so the browser Back button returns to the list.
   function pushStep() { state.goTop = true;  try { if (window.history && window.history.pushState) window.history.pushState(null, '', window.location.href); } catch { /* the page still works */ } }
   if (typeof window.addEventListener === 'function') window.addEventListener('popstate', function () { if (state.mode !== 'list' && active()) { toList(); } });
-  function toList() { state.goTop = true; state.mode = 'list'; state.detail = null; state.cancelError = ''; render(); }
+  function toList(fromTab) { state.goTop = fromTab !== true; state.mode = 'list'; state.detail = null; state.cancelError = ''; render(); }
   function render() { keepView(renderNow); }
   // Redraws the whole root but keeps the reader where they were: the page scroll, the focused control and the root height (so the page does not shrink and clamp the scroll).
   // Real navigation (list, campaign, form, detail) sets goTop and then scrolls to the top of the tab content. Paging (Previous / Next) does not move the page at all.
@@ -489,5 +489,5 @@
   if (active()) load(false);
   else render();
   root.setAttribute('data-ready', '1');
-  window.CyndiPortalShipping = { load: load, render: render, state: state, start: startNew };
+  window.CyndiPortalShipping = { load: load, render: render, state: state, showList: function () { toList(true); }, start: startNew };
 })();

@@ -75,12 +75,26 @@
       win.history[push ? 'pushState' : 'replaceState'](null, '', u.pathname + u.search + u.hash);
     } catch (e) { /* address bar not available */ }
   }
+  // Explicit navigation always targets the list. Leave other tabs' drafts alone.
+  function returnToList(s) {
+    var api = s === 'public' ? win.CyndiPortalPublicLink : s === 'personal' ? win.CyndiPortalPersonalLinks : win.CyndiPortalShipping;
+    if (!api || !api.state || !api.showList) return;
+    var st = api.state;
+    if (st.mode === 'list' || st.busy) return;
+    if (st.mode === 'form' && st.form && st.form.ctl) {
+      st.form.ctl.cancel();
+      if (st.mode !== 'campaign') return;
+    }
+    if (st.mode === 'wizard' && (st.step > 1 || Object.values(st.qty || {}).some(Number)) &&
+        !win.confirm('Discard this unfinished shipping order?')) return;
+    api.showList();
+  }
   // choose: how the section was picked. 'user' = click or key (remembered, new history entry); 'url' = address or back/forward; 'auto' = default.
   function select(s, how) {
     if (!valid(s)) s = 'shipping';
     auto = how === 'auto';
     show(s);
-    if (how === 'user') store(s);
+    if (how === 'user') { store(s); returnToList(s); }
     writeUrl(s, how === 'user');
   }
   function enter() {
@@ -91,7 +105,7 @@
 
   SUBS.forEach(function (s, i) {
     var t = tabs[s];
-    t.addEventListener('click', function () { if (s !== current) select(s, 'user'); else { auto = false; store(s); } });
+    t.addEventListener('click', function () { select(s, 'user'); });
     t.addEventListener('keydown', function (e) {
       var k = e.key, j = k === 'ArrowRight' || k === 'ArrowDown' ? i + 1 : k === 'ArrowLeft' || k === 'ArrowUp' ? i - 1 : k === 'Home' ? 0 : k === 'End' ? SUBS.length - 1 : null;
       if (j === null) return;

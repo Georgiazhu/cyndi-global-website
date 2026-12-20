@@ -413,3 +413,21 @@ body .wrap .sl-footer{background:#fff}
 @media (max-width: 450px) {
   #puRoot .pu-qr.pu-qr-branded { max-width: 100%; }
 }
+
+/* Requisition type navigation */
+body .wrap #reqTabs { gap: 10px }
+body .wrap #reqTabs .ps-tab {
+  font-size:17px; line-height:1.35; font-weight:500; min-height:46px;
+  padding:10px 14px; letter-spacing:-.015em; justify-content:center;
+}
+body .wrap #reqTabs .ps-tab:is(.on,[aria-selected=true]) { font-weight:650 }
+body .wrap #reqTabs .ps-tab:focus-visible { outline-offset:-3px }
+@media(max-width:720px){
+  body .wrap #reqTabs { gap:4px }
+  body .wrap #reqTabs .ps-tab { font-size:15px; padding:9px 7px }
+}
+@media(max-width:560px){
+  body .wrap #reqTabs { display:grid; grid-template-columns:1.12fr 1fr 1fr; width:100% }
+  body .wrap #reqTabs .ps-tab { white-space:normal; min-width:0; padding:8px 1px; flex-direction:column; gap:3px; text-wrap:balance }
+  body .wrap #reqTabs:has(.req-badge:not(.hidden)) .req-badge.hidden { display:inline-grid !important; visibility:hidden }
+}

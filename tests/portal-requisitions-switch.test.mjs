@@ -185,3 +185,26 @@ test('Requisitions and Inventory are top-level pages: no Back to Projects bar; t
   assert.ok(!/Back to Projects|class="backbar"/.test(section('view-inventory')));
   assert.ok(/Back to Projects/.test(section('view-orderform')));
 });
+
+test('a tab click opens its list even when already selected, without resetting another tab', () => {
+  const t = setup(), w = t.b.sandbox;
+  const api = mode => ({ state: { mode }, showList() { this.state.mode = 'list'; } });
+  w.CyndiPortalPublicLink = api('campaign');
+  w.CyndiPortalPersonalLinks = api('campaign');
+  w.CyndiPortalShipping = api('detail');
+  t.run();
+  click(t.tab('public'));
+  assert.equal(w.CyndiPortalPublicLink.state.mode, 'list');
+  assert.equal(w.CyndiPortalPersonalLinks.state.mode, 'campaign');
+  w.CyndiPortalPublicLink.state.mode = 'campaign';
+  click(t.tab('public'));
+  assert.equal(w.CyndiPortalPublicLink.state.mode, 'list');
+  click(t.tab('personal'));
+  assert.equal(w.CyndiPortalPersonalLinks.state.mode, 'list');
+  click(t.tab('shipping'));
+  assert.equal(w.CyndiPortalShipping.state.mode, 'list');
+  w.CyndiPortalShipping.state = { mode:'wizard', step:2 };
+  w.confirm = () => false;
+  click(t.tab('shipping'));
+  assert.equal(w.CyndiPortalShipping.state.mode, 'wizard');
+});
