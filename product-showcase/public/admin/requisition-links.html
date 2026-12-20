@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>Requisition links | Cyndi Global Admin</title>
+<link rel="stylesheet" href="/admin/admin-ui.css?v=e1">
+<style>
+.rl,.rl *{box-sizing:border-box}.rl .toolbar{display:flex;gap:10px;flex-wrap:wrap;margin:18px 0}.rl input,.rl select{border:1px solid var(--as-line);border-radius:10px;padding:9px 12px;background:#fff;color:var(--as-ink);font:inherit}.rl input{flex:1;min-width:220px}.rl select{min-width:150px}.rl .card{background:#fff;border:1px solid var(--as-line);border-radius:14px;overflow:auto}.rl table{width:100%;border-collapse:collapse;font-size:12.5px}.rl th,.rl td{text-align:left;padding:12px;border-bottom:1px solid var(--as-line);vertical-align:middle}.rl th{background:#fafafb;color:var(--as-muted);font-size:11px;text-transform:uppercase;letter-spacing:.04em}.rl .pill{display:inline-block;padding:3px 9px;border-radius:999px;background:#f3f4f6;color:#555;border:1px solid var(--as-line);font-size:11px;font-weight:600}.rl .actions{display:flex;gap:6px;flex-wrap:wrap}.rl button{border:1px solid var(--as-ink);border-radius:999px;padding:6px 11px;background:var(--as-ink);color:white;font:inherit;font-size:11.5px;cursor:pointer}.rl button.secondary{background:white;color:var(--as-ink);border-color:var(--as-line)}.rl button.danger{background:#fff;color:#b42318;border-color:#f1c4c0}.rl button:disabled{opacity:.45;cursor:not-allowed}.rl .msg{padding:11px 14px;margin:12px 0;border-radius:10px;background:#eff6ff;color:#1e40af;font-size:12px}.rl .msg.err{background:#fff1f0;color:#b42318}.rl .empty{padding:32px;text-align:center;color:var(--as-muted)}.rl .sub{color:var(--as-muted);font-size:11px}
+</style>
+</head>
+<body class="as-page" data-as-page>
+<header></header>
+<main class="as-main rl">
+<h1 class="as-h1">Requisition links</h1>
+<p class="as-lead">Admin oversight for Personal Links and Public Links across all client accounts. Drafts with no invitations or orders can be deleted; active campaigns can be paused or closed.</p>
+<div class="toolbar">
+<input id="q" type="search" placeholder="Search campaign or client">
+<select id="type"><option value="all">All link types</option><option value="PERSONAL_LINK">Personal links</option><option value="OPEN_PORTAL">Public links</option></select>
+<select id="status"><option value="all">All statuses</option><option>DRAFT</option><option>ACTIVE</option><option>PAUSED</option><option>CLOSED</option></select>
+<button class="secondary" id="refresh" type="button">Refresh</button>
+</div>
+<div id="msg" class="msg" role="status">Loading campaigns…</div>
+<div class="card"><table><thead><tr><th>Campaign</th><th>Client</th><th>Type</th><th>Status</th><th>Invites</th><th>Orders</th><th>Pending</th><th>Created</th><th>Actions</th></tr></thead><tbody id="rows"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody></table></div>
+<p class="sub">Delete is available only for Draft campaigns with zero invitations and zero orders. Close is permanent and preserves history. Deactivate pauses an active link.</p>
+</main>
+<script src="/admin/admin-auth.js"></script><script src="/admin/admin-shell.js?v=e1"></script>
+<script>
+(function(){
+'use strict';
+var $=function(id){return document.getElementById(id)}, data=[];
+function el(tag,attrs,kids){var n=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){if(k==='text')n.textContent=attrs[k];else n.setAttribute(k,attrs[k])});(kids||[]).forEach(function(k){n.appendChild(typeof k==='string'?document.createTextNode(k):k)});return n}
+function say(t,e){$('msg').textContent=t;$('msg').classList.toggle('err',!!e)}
+function api(method,body){return fetch('/api/admin/redemptions',{method:method,credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(async function(r){var d=await r.json().catch(function(){return{}});if(r.status===401)AdminAuth.requireLogin();if(!r.ok)throw new Error(d.error||'Request failed');return d})}
+function btn(label,cls,fn){var b=el('button',{type:'button',class:cls||'',text:label});b.addEventListener('click',fn);return b}
+function draw(){var q=$('q').value.trim().toLowerCase(),type=$('type').value,status=$('status').value;var rows=data.filter(function(p){return(type==='all'||p.type===type)&&(status==='all'||p.status===status)&&(!q||(p.name+' '+p.clientName+' '+p.customerName).toLowerCase().includes(q))});var root=$('rows');root.replaceChildren();if(!rows.length){root.appendChild(el('tr',{},[el('td',{colspan:'9',class:'empty',text:'No matching campaigns.'})]));return}
+rows.forEach(function(p){var actions=el('div',{class:'actions'},[]);if(p.status==='ACTIVE')actions.appendChild(btn('Deactivate','secondary',function(){change(p,'PAUSED')}));if(p.status==='PAUSED')actions.appendChild(btn('Close','danger',function(){change(p,'CLOSED')}));if(p.status==='DRAFT'||p.status==='PAUSED'||p.status==='ACTIVE')actions.appendChild(btn('Close','danger',function(){change(p,'CLOSED')}));if(p.status==='DRAFT'&&p.inviteCount===0&&p.orderCount===0)actions.appendChild(btn('Delete draft','danger',function(){del(p)}));var tr=el('tr',{},[
+el('td',{},[el('strong',{text:p.name}),el('div',{class:'sub',text:p.id})]),
+el('td',{text:p.clientName||p.customerName||p.customerEmail||'—'}),
+el('td',{text:p.type==='PERSONAL_LINK'?'Personal link':'Public link'}),
+el('td',{},[el('span',{class:'pill',text:p.status})]),
+el('td',{text:String(p.inviteCount)}),el('td',{text:String(p.orderCount)}),el('td',{text:String(p.pendingCount)}),el('td',{text:p.created||'—'}),el('td',{},[actions])
+]);root.appendChild(tr)})}
+function change(p,status){var label=status==='PAUSED'?'Deactivate this campaign?':'Permanently close this campaign?';if(!confirm(label+' '+p.name))return;api('POST',{action:'setStatus',portalId:p.id,status:status}).then(function(){say('Campaign updated.');return load()}).catch(function(e){say(e.message,true)})}
+function del(p){if(!confirm('Delete draft “'+p.name+'”? This is allowed only when there are no invitations or orders.'))return;api('POST',{action:'deleteDraft',portalId:p.id}).then(function(){say('Draft deleted.');return load()}).catch(function(e){say(e.message,true)})}
+function load(){say('Loading campaigns…');return api('GET').then(function(d){data=d.portals||[];draw();say(data.length+' campaigns loaded.')}).catch(function(e){say(e.message,true)})}
+['q','type','status'].forEach(function(id){$(id).addEventListener(id==='q'?'input':'change',draw)});$('refresh').addEventListener('click',load);
+AdminAuth.require({onReady:load});
+})();
+</script>
+</body></html>
