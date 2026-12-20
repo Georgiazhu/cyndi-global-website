@@ -1,20 +1,31 @@
-// Provision a single receiver for the private photo collection. The signing-in portal
-// uses its normal tenant checks, and the publishing side needs only the PUBLIC key.
-// No request supplies key material, a workspace name, or a way to replace a key.
-const headers = { 'Content-Type':'text/plain; charset=utf-8', 'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff' };
-export async function onRequestGet({ env, request }) {
-  if (new URL(request.url).hostname !== 'www.cyndiglobal.com' || !env.DB) return new Response('Not available', {status:404, headers});
-  await env.DB.prepare('CREATE TABLE IF NOT EXISTS portal_insights_keys (id INTEGER PRIMARY KEY CHECK (id=1), public_spki TEXT NOT NULL, private_pkcs8 TEXT NOT NULL)').run();
-  const getPublic = () => env.DB.prepare('SELECT public_spki FROM portal_insights_keys WHERE id=1').first('public_spki');
-  let publicKey = await getPublic();
-  if (!publicKey) {
-    const pair = await crypto.subtle.generateKey({
-      name:'RSA-OAEP', modulusLength:2048, publicExponent:new Uint8Array([1,0,1]), hash:'SHA-256'
-    }, true, ['encrypt', 'decrypt']);
-    const exportPart = async (format, key) => btoa(String.fromCharCode(...new Uint8Array(await crypto.subtle.exportKey(format, key))));
-    await env.DB.prepare('INSERT OR IGNORE INTO portal_insights_keys(id, public_spki, private_pkcs8) VALUES(1, ?, ?)')
-      .bind(await exportPart('spki', pair.publicKey), await exportPart('pkcs8', pair.privateKey)).run();
-    publicKey = await getPublic();
-  }
-  return new Response('Swag Insights publishing key (public)\n' + publicKey, {headers});
+// Deployment-time validation of fixed sealed files. Never accepts a path, cookie or key,
+// and returns only a readiness result, never any research content.
+import { envelope } from '../../_lib/insights-release.js';
+const unbase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
+async function openKey(db) {
+  const encoded = await db.prepare('SELECT private_pkcs8 FROM portal_insights_keys WHERE id=1').first('private_pkcs8');
+  const recipient = await crypto.subtle.importKey(
+    'pkcs8', unbase64(encoded), {name:'RSA-OAEP', hash:'SHA-256'}, false, ['unwrapKey']
+  );
+  return crypto.subtle.unwrapKey('raw', unbase64(envelope), recipient, 'RSA-OAEP', 'AES-GCM', false, ['decrypt']);
+}
+
+
+export async function onRequestGet({request,env}){
+ const headers={'Cache-Control':'no-store','Content-Type':'text/plain; charset=utf-8'};
+ const check = async () => {
+   const key=await openKey(env.DB);
+   for (const asset of ['gallery.json','voices.json','p-0.webp','img-1507.webp']) {
+     const r=await env.ASSETS.fetch(new Request(new URL('/portal/research/'+asset+'.bin',request.url)));
+     if(!r.ok)return false;
+     const box=new Uint8Array(await r.arrayBuffer());
+     const plain=await crypto.subtle.decrypt({name:'AES-GCM',iv:box.subarray(0,12),additionalData:new TextEncoder().encode('HRT/'+asset)},key,box.subarray(12));
+     if (asset.endsWith('json')) {
+       const data=JSON.parse(new TextDecoder().decode(plain));
+       if(!(data.items||data).length)return false;
+     } else if (new TextDecoder().decode(plain.slice(8,12))!=='WEBP')return false;
+   }
+   return true;
+ };
+ return new Response((await check().catch(()=>false))?'Swag Insights deployment verified':'Deployment check incomplete',{headers});
 }
