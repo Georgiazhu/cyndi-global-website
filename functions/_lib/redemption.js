@@ -1186,12 +1186,14 @@ export function privacyContact(env) {
   const v = String(env?.PRIVACY_CONTACT_EMAIL || '').trim();
   return v.length <= 254 && PERSON_EMAIL_RE.test(v) ? v : '';
 }
-async function clientNameOf(db, portal) {
-  if (portal?.client_id == null) return '';
+async function redemptionBrand(db, portal) {
+  const fallback = { clientName: '' };
+  if (portal?.client_id == null) return fallback;
   try {
-    const r = await db.prepare('SELECT name FROM clients WHERE id = ?1').bind(Number(portal.client_id)).first();
-    return r?.name || '';
-  } catch { return ''; }
+    const r = await db.prepare('SELECT name, code FROM clients WHERE id = ?1').bind(Number(portal.client_id)).first();
+    // Resolve branding from the owner of the validated link, never a campaign title or a URL parameter.
+    return { clientName: r?.name || '', ...(r?.code === 'HRT' ? { theme: 'hrt-a1' } : {}) };
+  } catch { return fallback; }
 }
 
 function lookupFailed(message) {
@@ -1298,7 +1300,7 @@ export async function getPublicRedemption(db, { token, open, preview }, env = {}
     description: portal.custom_description || '',
     type: portal.type,
     requiresApproval: approvalRequired(portal),
-    clientName: await clientNameOf(db, portal),
+    ...await redemptionBrand(db, portal),
     endsAt: portal.ends_at || null,
     maxUnitsPerPerson: portal.type === 'PERSONAL_LINK' && portal.max_units_per_person != null ? int(portal.max_units_per_person, 0) : null,
     ...(isOpen ? { maxUnitsPerOrder: unitsPerOrderOf(portal), holdDays: Math.round(holdHoursOf(portal, env) / 24), note: portal.invite_note || '' } : {}),

@@ -178,6 +178,111 @@ div.done{background:#fff;border:1px solid var(--line);border-radius:14px;box-sha
 .spinner{display:inline-block;width:14px;height:14px;border:2px solid rgba(255,255,255,.4);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite;vertical-align:-2px;margin-right:6px}
 @keyframes spin{to{transform:rotate(360deg)}}
 .noscroll{overflow:hidden}
+/* HRT A1. Student Opportunities / Summer Intern, original panels in source order. */
+@font-face{font-family:HrtPlex;src:url('/redeem/a1/plex.ttf') format('truetype');font-weight:100 700;font-display:swap}
+body.hrt{--ink:#151526;--ink2:#151526;--band:#eeeff8;--line:#dddde7;--field:#bfc0cc;--muted:#535461;--accent:#151526;--accent-soft:#eeeff8;--shadow:none;--orange:#ff8200;font:16px/1.5 HrtPlex,Arial,sans-serif;background:white;overflow-wrap:anywhere}
+.hrt .top{background:var(--ink);height:88px;padding:0 max(6%,calc(50% - 610px));justify-content:space-between;border:0;gap:12px}
+.hrt .top img{width:86px;height:auto}
+.hrt .steps{margin:0;align-items:center;color:white;gap:10px;font-size:14px}
+.hrt .steps li{flex:auto;padding:0;border:0;display:flex;gap:8px;align-items:center;color:white;font-weight:500;white-space:nowrap}
+.hrt .steps li+li:before{content:"";background:#7b7d8c;width:22px;height:1px}
+.hrt .steps i{display:grid;place-items:center;background:#535461;width:23px;height:23px;font:12px monospace;border-radius:50%}
+.hrt .steps .on i,.hrt .steps .done i{background:var(--orange);color:var(--ink)}
+.hrt .wrap{max-width:none;padding:0 0 32px}
+.hrt .hero{isolation:isolate;position:relative;overflow:hidden;background:#ffc180;border:none;border-radius:0;margin:0;padding:44px max(6%,calc(50% - 610px)) 50px}
+.hrt .artwork{display:flex;position:absolute;inset:0;z-index:-1}
+.hrt .artwork img{width:20%;height:100%;object-fit:cover;object-position:50% 56%}
+.hrt .hero h1{font-size:clamp(40px,4.7vw,74px);letter-spacing:-.055em;font-weight:450;line-height:1.09;margin:12px 0}
+.hrt .hero p{max-width:760px;font-size:17px;margin:0;color:var(--ink);white-space:pre-line}
+.hrt .hero .campaign{font:600 12px/1.5 monospace;letter-spacing:1.5px;text-transform:uppercase}
+.hrt .campaign:before{content:"";display:inline-block;width:21px;height:3px;background:currentColor;margin:0 10px 3px 0}
+.hrt .hero .hint,.hrt .hero .deadline{margin-top:8px;font-size:14px}
+.hrt #content,.hrt #error,.hrt div.done{width:min(88%,1220px);margin:26px auto 0}
+.hrt div.done{max-width:640px}
+.hrt #redeemForm{display:block;max-width:700px;margin:auto}
+.hrt #redeemForm:has(#stepChoose:not(.hidden)){max-width:none}
+.hrt .card{border:none;margin:0;overflow:visible}
+.hrt .card .body{padding:0}
+.hrt .card>h2{position:absolute;clip-path:inset(50%);width:1px;height:1px;overflow:hidden;padding:0}
+.hrt #limitNote{margin:0 0 14px;color:var(--ink2);font-size:14px}
+.hrt #productList{grid-template-columns:repeat(4,minmax(0,1fr));gap:26px 20px;align-items:start}
+.hrt .product{display:flex;flex-direction:column;min-width:0;border:0;box-shadow:none;padding:0;border-radius:0}
+.hrt .phead img,.hrt .noart{border-radius:6px;background:#eeeff8;object-fit:contain;width:100%;height:clamp(162px,16vw,242px);aspect-ratio:auto}
+.hrt .noart{display:grid;place-items:center;color:var(--muted)}
+.hrt .pbtn{gap:14px;min-width:0}
+.hrt .phead h3{font-size:19px;letter-spacing:-.035em;font-weight:600;line-height:1.25;text-decoration:none}
+.hrt .sku,.hrt .more{display:inline;font-size:13px;color:var(--muted)}
+.hrt .sku{margin-right:12px}
+.hrt .limit{background:none;border:0;padding:0;font-weight:400;color:var(--muted)}
+.hrt .limit:empty{display:none}
+.hrt .startpick{border:1px solid var(--field);background:white;border-radius:5px;color:var(--ink);min-height:44px;font-weight:500;width:100%}
+.hrt .startpick:hover{border-color:var(--ink);background:#eeeff8}
+.hrt .picked .phead img{outline:2px solid var(--orange);outline-offset:-2px}
+.hrt .product:not(.editing):not(.picked) :is([data-lines],[data-add]),.hrt .editing .startpick,.hrt .picked .startpick{display:none}
+.hrt .line{grid-template-columns:minmax(0,1fr);padding:10px;background:white;border-radius:6px}
+.hrt .line .qty{grid-column:1/-1}
+.hrt .stepqty{display:flex;align-items:center}
+.hrt .stepqty button{background:var(--band);border:0;min-width:40px;height:44px;color:var(--ink);font-size:20px;border-radius:5px}
+.hrt .stepqty input{min-width:0;text-align:center;padding:4px;appearance:textfield}
+.hrt .stepqty input::-webkit-inner-spin-button{appearance:none}
+.hrt .pill{min-width:38px;padding:6px 10px}
+.hrt .field input,.hrt .field select,.hrt .btn{border-radius:5px;font-size:16px}
+.hrt .privacy{margin:22px 0 12px}
+.hrt .bar{background:white;color:var(--ink);box-shadow:none;position:sticky;top:auto;bottom:0;border:0;border-top:1px solid var(--line);border-radius:0;margin:0;padding:14px 0 calc(14px + env(safe-area-inset-bottom))}
+.hrt .bar .in{display:flex;align-items:center;flex-direction:row;gap:14px}
+.hrt .bar .selh{font-size:14px;margin:0}
+.hrt .bar .sellist{display:flex;flex-wrap:wrap;gap:4px 18px;margin:0;max-height:12vh;overflow:auto;font-size:13px}
+.hrt .bar .sellist li{border:0;padding:2px 0}
+.hrt .bar .sellimit{margin:0}
+.hrt .bar .sum{flex:1;color:var(--ink);font-weight:500}
+.hrt .bar .btn{width:auto;order:0}
+.hrt .bar .btn.gray{background:white;color:var(--ink);border:1px solid var(--field)}
+.hrt #submitBtn:not(:disabled){background:var(--orange);border-color:var(--orange);color:var(--ink);min-height:48px}
+.hrt #submitBtn:not(:disabled):hover{background:#ffc180}
+.hrt #submitBtn:after{content:' →';margin-left:12px}
+.hrt .previewbar{background:#eeeff8;color:var(--ink);border:none}
+.hrt .review dl{grid-template-columns:minmax(70px,25%) minmax(0,1fr)}
+@media(max-width:960px){
+ .hrt #productList{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .hrt .phead img,.hrt .noart{height:28vw}
+ .hrt .steps li:not(.on) span{display:none}
+ .hrt .steps li+li:before{width:10px}
+}
+@media(max-width:700px){
+ .hrt .top{height:66px;padding:0 5%;gap:6px}
+ .hrt .top img{width:65px}
+ .hrt .steps,.hrt .steps li{gap:5px;font-size:12px}
+ .hrt .steps i{width:20px;height:20px;font-size:11px}
+ .hrt .steps li+li:before{display:none}
+ .hrt .hero{padding:23px 5% 26px}
+ .hrt .hero h1{font-size:clamp(30px,8.7vw,45px);margin:10px 0}
+ .hrt .hero p{font-size:14px}
+ .hrt .hero .campaign{font-size:10px;letter-spacing:1px}
+ .hrt .artwork{min-width:520px;left:-33px}
+ .hrt #content{width:90%;margin-top:18px}
+ .hrt #productList{gap:18px 12px}
+ .hrt .phead img,.hrt .noart{height:31vw}
+ .hrt .phead h3{font-size:15px}
+ .hrt .pbtn,.hrt .phead{gap:6px}
+ .hrt .sku,.hrt .more,.hrt .limit{font-size:12px}
+ .hrt .line{padding:5px}
+ .hrt .stepqty button{min-width:32px}
+ .hrt .bar .in{gap:6px;flex-wrap:wrap}
+ .hrt .bar .sum{font-size:13px}
+ .hrt .bar .btn{font-size:14px;padding:8px 11px}
+ .hrt #submitBtn:after{margin-left:3px}
+ .hrt .bar{padding-top:10px}
+ .hrt .bar .selh,.hrt .bar .sellist,.hrt .bar .sellimit{display:none}
+ .hrt .field{min-width:0}
+ .hrt .grid2{grid-template-columns:minmax(0,1fr)}
+}
+
+.hrt .bar:has(.none) :is(.selh,.sellist,.sellimit){display:none}
+.hrt #productList:has(.product:only-child){grid-template-columns:minmax(0,360px);justify-content:center}
+.hrt .product{scroll-margin-bottom:160px}
+@media(min-width:960px) and (max-height:950px){
+ .hrt .hero{padding-top:28px;padding-bottom:32px}
+}
 </style>
 </head>
 <body>
@@ -484,6 +589,7 @@ async function init(){
     const portal=d.portal||{};
     if(d.preview){isPreview=true;$('previewBar').classList.remove('hidden');}
     if(portal.title)document.title=portal.title+' | Cyndi Global';
+    if(isHrt())applyHrt(portal);
     if(d.redeemed){
       $('redeemedTitle').textContent=T.usedTitle;
       $('redeemedOrder').textContent=d.orderId||'';
@@ -512,6 +618,34 @@ async function init(){
     $('hero').classList.remove('hidden');$('steps').classList.remove('hidden');
     $('content').classList.remove('hidden');
   }catch(e){fail(e.message||T.notAvailable);}
+}
+function isHrt(){return state?.portal?.theme==='hrt-a1';}
+function applyHrt(portal){
+  document.body.classList.add('hrt');
+  const top=document.querySelector('.top');
+  const logo=top.querySelector('img');
+  logo.src='/redeem/a1/hrt.svg';
+  logo.alt='Hudson River Trading';
+  document.title=(portal.title||T.defaultTitle)+' | Hudson River Trading';
+  top.appendChild($('steps'));
+  const band=$('hero');
+  const artwork=h('div',{class:'artwork','aria-hidden':'true'});
+  for(let i=1;i<=5;i++)artwork.appendChild(h('img',{alt:'',src:'/redeem/a1/summer-'+i+'.jpg'}));
+  band.prepend(artwork,$('heroCampaign'));
+}
+function hrtStep(name){
+  const titles={stepChoose:unitCap()===1?'Choose your gift.':'Choose your gifts.',stepDelivery:'Delivery details.',stepVerify:'Verify your email.',stepReview:isPublic()?'Review your request.':'Review your order.',receipt:'Thank you.'};
+  $('heroTitle').textContent=titles[name];
+  $('heroCampaign').textContent=state.portal.title||T.gift(state.portal.clientName||'HRT');
+  $('heroCampaign').classList.remove('hidden');
+  $('heroDesc').textContent=state.portal.description||(name==='stepChoose'?T.defaultDesc:'');
+  $('steps').querySelectorAll('li').forEach((tab,i)=>{
+    if(i>flow.length)return;
+    const label=tab.textContent;
+    tab.setAttribute('aria-label',label);
+    const short=(isPublic()?['Email','Gifts','Delivery','Review','Done']:['Gifts','Delivery','Review','Done'])[i];
+    clear(tab).append(h('i',{text:tab.classList.contains('done')?'✓':String(i+1)}),h('span',{text:tab.classList.contains('skipped')?'Skipped':short}));
+  });
 }
 function isPersonal(){return !!(state&&state.recipient);}
 function isPublic(){return !!(state&&state.portal&&state.portal.type==='OPEN_PORTAL');}
@@ -590,7 +724,21 @@ function renderProducts(){
       h('div',null,[h('h3',{text:p.name||''}),h('div',{class:'sku',text:T.sku(p.sku||'')}),h('span',{class:'more',text:T.seeDetails})])]);
     open.addEventListener('click',()=>openDetail(pi,open));
     const head=h('div',{class:'phead'},[open,p.maxQty==null?null:h('span',{class:'limit',text:T.perPerson(Number(p.maxQty))})]);
+    if(isHrt()&&!img)open.prepend(h('div',{class:'noart',text:p.name}));
     card.appendChild(head);
+    if(isHrt()){
+      const options=(p.sizes||[]).some(x=>x!=='OS')||(p.colors||[]).length>1;
+      const pick=h('button',{type:'button',class:'startpick',text:options?'Choose options':'+ Add'});
+      pick.addEventListener('click',()=>{
+        const line=lines[pi][0];
+        if(!options&&unitCap()&&selectedItems().total>=unitCap()){toast(T.totalMax(unitCap()));return;}
+        card.classList.add('editing');
+        if(!options){line.qty=1;drawLines(pi);recalc();}
+        const first=card.querySelector('[data-lines] button[aria-checked="true"],[data-qty]');
+        if(first)first.focus();
+      });
+      card.appendChild(pick);
+    }
     const list=h('div',{'data-lines':pi});
     card.appendChild(list);
     card.appendChild(h('button',{type:'button',class:'link','data-add':pi,text:T.addLine}));
@@ -654,7 +802,21 @@ function drawLines(pi){
     }
     sizeGrp=pillGroup(p,()=>sizeIn.value,v=>{sizeIn.value=v;apply();},id);
     row.appendChild(h('div',{class:'opt opt-s'},[h('span',{class:'olab',text:T.size}),sizeGrp.el]));
-    row.appendChild(h('div',{class:'field qty'},[h('label',{for:'q-'+id,text:T.quantity}),qty]));
+    let control=qty;
+    if(isHrt()){
+      const changeBy=delta=>{
+        const b=h('button',{type:'button',text:delta>0?'+':'−','aria-label':(delta>0?'Increase ':'Decrease ')+p.name});
+        b.addEventListener('click',()=>{
+          if(delta>0&&unitCap()&&selectedItems().total>=unitCap()){toast(T.totalMax(unitCap()));return;}
+          if(delta>0&&p.maxQty!=null&&lines[pi].reduce((sum,l)=>sum+l.qty,0)>=p.maxQty){toast(T.productMax(p.name,p.maxQty));return;}
+          qty.value=String(Math.max(0,line.qty+delta));
+          qty.dispatchEvent(new Event('change',{bubbles:true}));
+        });
+        return b;
+      };
+      control=h('div',{class:'stepqty'},[changeBy(-1),qty,changeBy(1)]);
+    }
+    row.appendChild(h('div',{class:'field qty'},[h('label',{for:'q-'+id,text:T.quantity}),control]));
     if(lines[pi].length>1){
       const rm=h('button',{type:'button',class:'link rm','data-remove':id,text:T.removeLine});
       rm.addEventListener('click',()=>{lines[pi].splice(li,1);drawLines(pi);recalc();});
@@ -737,8 +899,8 @@ function openDetail(pi,opener){
   dlg.addEventListener('keydown',e=>{
     if(e.key==='Escape'){if(e.preventDefault)e.preventDefault();closeDetail();return;}
     if(e.key!=='Tab')return;
-    const f=dlg.querySelectorAll('button,a,input')
-      .filter(n=>n.tag!=='input'||n.getAttribute('type')!=='hidden').filter(n=>!n.disabled&&n.getAttribute('tabindex')!=='-1');
+    const f=Array.from(dlg.querySelectorAll('button,a,input'))
+      .filter(n=>n.getAttribute('type')!=='hidden').filter(n=>!n.disabled&&n.getAttribute('tabindex')!=='-1');
     if(!f.length)return;
     const first=f[0],last=f[f.length-1],cur=document.activeElement;
     if(e.shiftKey&&(cur===first||!dlg.contains(cur))){if(e.preventDefault)e.preventDefault();last.focus();}
@@ -789,6 +951,10 @@ function recalc(){
   const {items,total}=selectedItems();
   $('summaryText').textContent=total?T.summaryCount(total):T.summaryNone;
   drawSelection(items,total);
+  if(isHrt())lines.forEach((group,i)=>{
+    const card=document.querySelector('[data-product="'+i+'"]');
+    if(card)card.classList.toggle('picked',group.some(l=>l.qty>0));
+  });
 }
 // ---------- steps ----------
 function nextLabel(){
@@ -809,6 +975,7 @@ function go(n){
     tab.className=i===n?'on':(i<n?'done':'');
     if(isPreview&&isPublic()&&i===0){tab.textContent=T.skippedStep(labels[0]);tab.className='skipped';}
   }
+  if(isHrt())hrtStep(name);
   $('submitBtn').textContent=nextLabel();
   $('backBtn').textContent=name==='stepReview'?T.back[2]:T.back[0];
   $('backBtn').classList.toggle('hidden',n===0||(isPublic()&&n===1));
@@ -1009,6 +1176,7 @@ $('redeemForm').addEventListener('submit',async e=>{
     const waiting=d.approvalStatus==='PENDING';
     drawPill($('receiptPill'),waiting?'awaiting_approval':'received');
     for(let i=0;i<5;i++){const tab=$('stepTab'+i);if(tab&&i<=flow.length)tab.className='done';}
+    if(isHrt())hrtStep('receipt');
     $('receiptTitle').textContent=waiting?T.receiptApproval:T.receiptTitle;
     $('receiptText').textContent=waiting?T.receiptWaiting:(d.preview?T.receiptThanks:(d.message||T.receiptThanks));
     $('receiptOrder').textContent=d.orderNo||'';

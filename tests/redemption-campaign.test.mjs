@@ -171,6 +171,7 @@ test('recipient payload: no availability of any kind, no stock numbers, e-mail a
   assert.ok(!json.includes('"50"') && !json.includes(':50,') && !json.includes(':20,'), 'neither 50 nor 20 units of stock appear');
   assert.equal(view.recipient.email, 'ann@example.test');
   assert.equal(view.portal.clientName, 'HRT');
+  assert.equal(view.portal.theme, 'hrt-a1');
   assert.equal(view.portal.endsAt, '2099-01-31T23:59:59.999Z');
   assert.equal(view.portal.maxUnitsPerPerson, 2);
   assert.equal(view.privacy.contactEmail, 'privacy@example.test');
@@ -793,4 +794,15 @@ test('R07: a campaign whose every product is out of stock cannot be activated (4
 test('R07: the stock check note does not claim that out-of-stock sizes are flagged to recipients', () => {
   const src = readFileSync(new URL('../product-showcase/public/portal/dashboard/personal-links-tab.js', import.meta.url), 'utf8');
   assert.ok(!/show as Out of stock/.test(src));
+});
+
+test('redemption branding follows client code, not the display name or campaign title', async () => {
+  const w = await campaignWorld({ people: [{ name: 'Ann', email: 'ann@example.test' }], items: [{ productId: 'pa1', maxQty: 1 }] });
+  const token = w.tokens[0].token;
+  w.sqlite.exec("UPDATE clients SET code='CYT',name='HRT' WHERE id=7");
+  const other = await getPublicRedemption(w.db, { token });
+  assert.equal(other.portal.clientName, 'HRT');
+  assert.equal(other.portal.theme, undefined);
+  w.sqlite.exec("UPDATE clients SET code='HRT',name='Hudson River Trading' WHERE id=7");
+  assert.equal((await getPublicRedemption(w.db, { token })).portal.theme, 'hrt-a1');
 });
