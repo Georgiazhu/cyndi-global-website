@@ -16,7 +16,7 @@ const proposals='/portal/login/?next=%2Fportal%2Fdashboard%2F%3Fview%3Dshowcase'
 const menus={
 swag:[
 ['Products & design',[['Shop all swag',shop],['Product categories','#products'],['Collections','/home-v21/studio#kits'],['Design studio','/home-v21/studio#studio'],['Showcase','/showcase/']]],
-['Swag programs',[['Kitting','#kitting'],['Employee Platform','#employee'],['How it works','#steps'],['Our six services','#features']]],
+['Swag programs',[['Custom swag for quant firms','/quant-finance/custom-swag/'],['Kitting','#kitting'],['Employee Platform','#employee'],['How it works','#steps'],['Our six services','#features']]],
 ['Storage & delivery',[['Global warehouse','#warehouse'],['Warehousing & Fulfillment','/services/warehousing.html'],['Shipping',track],['Track a shipment',track],['On-site distribution','#distribution']]],
 ['Swag Platform',[['Manage orders & inventory','#client'],['Product proposals',proposals],['Portal login',portal],['Admin','/admin/'],['FAQ','#faq']]]],
 social:[
@@ -24,8 +24,7 @@ social:[
 ['Creative services',[['Brand photography','#photography'],['Video production','#video']]],
 ['Featured work',[['Campaign gallery','#social'],['Watch the social cut','play1']]]],
 events:[
-['Plan & deliver',[['Event planning','#planning'],['On-site distribution','#distribution'],['Event essentials','#essentials']]],
+['Plan & deliver',[['Campus recruiting events','/quant-finance/campus-recruiting/'],['Event planning','#planning'],['On-site distribution','#distribution'],['Event essentials','#essentials']]],
 ['Spaces & exhibits',[[solutions[2][0],solutions[2][2]],[solutions[1][0],solutions[1][2]],['Kitting','#kitting']]],
 ['Featured work',[['Mini keyboard workshop','#keyboard-workshop'],['Squishy Lab','#squishy-lab'],['Vintage Swag Day','#swag-day'],['Event gallery','#events'],['Watch the event reel','play2']]]]
 }
-

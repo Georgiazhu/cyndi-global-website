@@ -1,0 +1,39 @@
+.program h1{font-size:clamp(48px,5.6vw,103px);line-height:1.02}
+html:lang(zh-Hans) .program h1{font-size:clamp(36px,4.6vw,84px);line-height:1.18}
+.program img{aspect-ratio:1.33}
+.action{display:inline-flex;align-items:center;justify-content:center;gap:22px;border-radius:40px;padding:15px 24px;background:var(--ink);color:white;border:0;font:500 16px/1.3 DM,sans-serif;cursor:pointer}
+.action:hover{background:#ed6228;color:black}
+.program .action{margin-top:30px}
+.sample{aspect-ratio:1.55;object-fit:cover;margin-bottom:25px}
+.steps{background:#efeee9}
+.steps h2{max-width:16ch}
+.steps h3{font-size:clamp(21px,1.75vw,32px)}
+.steps p{margin-top:12px}
+.steps .underline{display:inline-block;margin-top:.6em}
+.steps>div>div+div{border-top:1px solid #cccac1;padding-top:26px;margin-top:26px}
+.brief{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:5vw;background:#161615;color:var(--paper)}
+.brief p{margin:22px 0;color:#d2d2cc;max-width:38ch}
+.brief a:hover{color:#ff956b}
+.brief form:not([hidden]){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px 24px}
+.brief label{font:500 15px/1.4 DM,sans-serif;min-width:0}
+.brief :is(input,select,textarea){display:block;min-width:0;width:100%;min-height:49px;color-scheme:dark;color:var(--paper);background:#222221;border:1px solid #656560;border-radius:4px;padding:12px;font:400 16px/1.4 DM,sans-serif;margin-top:9px;resize:vertical}
+.brief [hidden]{display:none!important}
+.brief ::placeholder{color:#bcbcb5;opacity:1}
+.brief :focus-visible,.action:focus-visible{outline:2px solid #ff956b;outline-offset:4px}
+.wide{grid-column:1/-1}
+.actions{display:flex;align-items:center;gap:24px;flex-wrap:wrap}
+.actions .action{background:var(--paper);color:#111}
+.actions .action:hover{background:#ff956b}
+.copy-btn{background:none;padding:5px 0;color:var(--paper);font:500 16px/1.4 DM,sans-serif;border:0;border-bottom:1px solid;cursor:pointer}
+.copy-btn:hover{color:#ff956b}
+.brief .status{margin:0;max-width:none;font-size:15px}
+.brief .status:empty{display:none}
+@media(max-width:980px){.brief{grid-template-columns:1fr;gap:32px}.brief p{max-width:52ch}}
+@media(max-width:760px){
+  .program h1{font-size:clamp(40px,11vw,70px)}
+  html:lang(zh-Hans) .program h1{font-size:clamp(32px,9.2vw,60px)}
+  .program img{aspect-ratio:1.6}
+  .sample{margin-bottom:18px}
+  .pager a{line-height:1.4}
+}
+@media(max-width:560px){.brief form:not([hidden]){grid-template-columns:minmax(0,1fr)}.actions{gap:18px}.brief label{font-size:16px}}
