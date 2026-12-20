@@ -15,6 +15,7 @@ const content = new Map([
   ['voices.json', Buffer.from('[{"quote":"A sample"}]')],
   [edition, Buffer.from('{"issues":[{"title":"Sample issue"}]}')],
   [photoName, Buffer.from('RIFF....WEBP')],
+  ['gallery-cover.webp', Buffer.from('RIFF....WEBPcover')],
 ]);
 const encrypted = new Map();
 let pkcs8, get, coldStart;
@@ -30,7 +31,7 @@ before(async () => {
   const editionsEnvelope = Buffer.from(await crypto.subtle.wrapKey('raw', editorialKey, rsa.publicKey, 'RSA-OAEP')).toString('base64');
   for (const [name, plain] of content) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const keyForFile = name === edition ? editorialKey : key;
+    const keyForFile = [edition, 'voices.json', 'gallery-cover.webp'].includes(name) ? editorialKey : key;
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('HRT/' + name) }, keyForFile, plain);
     encrypted.set(name, Buffer.concat([iv, Buffer.from(data)]));
   }
@@ -102,6 +103,8 @@ test('anonymous, non-member, disabled, designer and non-HRT requests are denied 
     env.session = session;
     assert.equal((await hit(jsonName, '?asset=gallery.json&client=HRT')).status, status);
     assert.equal((await hit(edition)).status, status);
+    assert.equal((await hit('gallery-cover.webp')).status, status);
+    assert.equal((await hit('voices.json')).status, status);
   }
   assert.deepEqual(requests, []);
   assert.deepEqual(reads, []);
@@ -126,9 +129,12 @@ test('the source library and editions can each recover independently from a miss
   const valid = fixture(coldStart);
   assert.equal((await valid.hit()).status, 200);
   assert.equal((await hit(edition)).status, 503);
-  assert.equal((await hit('voices.json')).status, 200);
+  assert.equal((await hit(photoName)).status, 200);
+  assert.equal((await hit('voices.json')).status, 503);
   assert.equal((await valid.hit(edition)).status, 200);
   assert.equal((await hit(edition)).status, 200);
+  assert.equal((await hit('voices.json')).status, 200);
+  assert.equal((await hit('gallery-cover.webp')).status, 200);
   assert.equal(valid.reads.length, 2);
 });
 
@@ -183,7 +189,7 @@ test('Swag Insights keeps the requested tab during sign-in and only opens for el
     let started = false;
     const scope = {
       document: { getElementById: id => id === 'view-projects' ? {} : null },
-      location: { search: '?view=insights&insightTab=voices' },
+      location: { search: '?view=insights&insightReport=neurips-2026-global-community-voices' },
       setView: name => views.push(name),
       setTimeout: callback => callback(),
       setInterval() {},

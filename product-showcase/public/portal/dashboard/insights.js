@@ -92,8 +92,67 @@ function quoteArt(){
     '<g stroke="#6856C7" stroke-width="1" opacity=".34">'+Array.from({length:33},(_,i)=>'<ellipse cx="550" cy="65" rx="'+(67+i*10)+'" ry="'+(60+i*6.6)+'" transform="rotate(-30 550 65)"/>').join('')+'</g>'+
     '<circle cx="215" cy="164" r="88" fill="#ffb68b"/><g transform="translate(172 74) rotate(-7 142 110) scale(.99)">'+layers+'</g></svg>';
 }
+// Source logos from Simple Icons, CC0 (LinkedIn v13.0.0). Names and marks belong to their owners.
+const channelMarks=[["xiaohongshu","RedNote","M22.405 9.879c.002.016.01.02.07.019h.725a.797.797 0 0 0 .78-.972.794.794 0 0 0-.884-.618.795.795 0 0 0-.692.794c0 .101-.002.666.001.777zm-11.509 4.808c-.203.001-1.353.004-1.685.003a2.528 2.528 0 0 1-.766-.126.025.025 0 0 0-.03.014L7.7 16.127a.025.025 0 0 0 .01.032c.111.06.336.124.495.124.66.01 1.32.002 1.981 0 .01 0 .02-.006.023-.015l.712-1.545a.025.025 0 0 0-.024-.036zM.477 9.91c-.071 0-.076.002-.076.01a.834.834 0 0 0-.01.08c-.027.397-.038.495-.234 3.06-.012.24-.034.389-.135.607-.026.057-.033.042.003.112.046.092.681 1.523.787 1.74.008.015.011.02.017.02.008 0 .033-.026.047-.044.147-.187.268-.391.371-.606.306-.635.44-1.325.486-1.706.014-.11.021-.22.03-.33l.204-2.616.022-.293c.003-.029 0-.033-.03-.034zm7.203 3.757a1.427 1.427 0 0 1-.135-.607c-.004-.084-.031-.39-.235-3.06a.443.443 0 0 0-.01-.082c-.004-.011-.052-.008-.076-.008h-1.48c-.03.001-.034.005-.03.034l.021.293c.076.982.153 1.964.233 2.946.05.4.186 1.085.487 1.706.103.215.223.419.37.606.015.018.037.051.048.049.02-.003.742-1.642.804-1.765.036-.07.03-.055.003-.112zm3.861-.913h-.872a.126.126 0 0 1-.116-.178l1.178-2.625a.025.025 0 0 0-.023-.035l-1.318-.003a.148.148 0 0 1-.135-.21l.876-1.954a.025.025 0 0 0-.023-.035h-1.56c-.01 0-.02.006-.024.015l-.926 2.068c-.085.169-.314.634-.399.938a.534.534 0 0 0-.02.191.46.46 0 0 0 .23.378.981.981 0 0 0 .46.119h.59c.041 0-.688 1.482-.834 1.972a.53.53 0 0 0-.023.172.465.465 0 0 0 .23.398c.15.092.342.12.475.12l1.66-.001c.01 0 .02-.006.023-.015l.575-1.28a.025.025 0 0 0-.024-.035zm-6.93-4.937H3.1a.032.032 0 0 0-.034.033c0 1.048-.01 2.795-.01 6.829 0 .288-.269.262-.28.262h-.74c-.04.001-.044.004-.04.047.001.037.465 1.064.555 1.263.01.02.03.033.051.033.157.003.767.009.938-.014.153-.02.3-.06.438-.132.3-.156.49-.419.595-.765.052-.172.075-.353.075-.533.002-2.33 0-4.66-.007-6.991a.032.032 0 0 0-.032-.032zm11.784 6.896c0-.014-.01-.021-.024-.022h-1.465c-.048-.001-.049-.002-.05-.049v-4.66c0-.072-.005-.07.07-.07h.863c.08 0 .075.004.075-.074V8.393c0-.082.006-.076-.08-.076h-3.5c-.064 0-.075-.006-.075.073v1.445c0 .083-.006.077.08.077h.854c.075 0 .07-.004.07.07v4.624c0 .095.008.084-.085.084-.37 0-1.11-.002-1.304 0-.048.001-.06.03-.06.03l-.697 1.519s-.014.025-.008.036c.006.01.013.008.058.008 1.748.003 3.495.002 5.243.002.03-.001.034-.006.035-.033v-1.539zm4.177-3.43c0 .013-.007.023-.02.024-.346.006-.692.004-1.037.004-.014-.002-.022-.01-.022-.024-.005-.434-.007-.869-.01-1.303 0-.072-.006-.071.07-.07l.733-.003c.041 0 .081.002.12.015.093.025.16.107.165.204.006.431.002 1.153.001 1.153zm2.67.244a1.953 1.953 0 0 0-.883-.222h-.18c-.04-.001-.04-.003-.042-.04V10.21c0-.132-.007-.263-.025-.394a1.823 1.823 0 0 0-.153-.53 1.533 1.533 0 0 0-.677-.71 2.167 2.167 0 0 0-1-.258c-.153-.003-.567 0-.72 0-.07 0-.068.004-.068-.065V7.76c0-.031-.01-.041-.046-.039H17.93s-.016 0-.023.007c-.006.006-.008.012-.008.023v.546c-.008.036-.057.015-.082.022h-.95c-.022.002-.028.008-.03.032v1.481c0 .09-.004.082.082.082h.913c.082 0 .072.128.072.128V11.19s.003.117-.06.117h-1.482c-.068 0-.06.082-.06.082v1.445s-.01.068.064.068h1.457c.082 0 .076-.006.076.079v3.225c0 .088-.007.081.082.081h1.43c.09 0 .082.007.082-.08v-3.27c0-.029.006-.035.033-.035l2.323-.003c.098 0 .191.02.28.061a.46.46 0 0 1 .274.407c.008.395.003.79.003 1.185 0 .259-.107.367-.33.367h-1.218c-.023.002-.029.008-.028.033.184.437.374.871.57 1.303a.045.045 0 0 0 .04.026c.17.005.34.002.51.003.15-.002.517.004.666-.01a2.03 2.03 0 0 0 .408-.075c.59-.18.975-.698.976-1.313v-1.981c0-.128-.01-.254-.034-.38 0 .078-.029-.641-.724-.998z"],["reddit","Reddit","M12 0C5.373 0 0 5.373 0 12c0 3.314 1.343 6.314 3.515 8.485l-2.286 2.286C.775 23.225 1.097 24 1.738 24H12c6.627 0 12-5.373 12-12S18.627 0 12 0Zm4.388 3.199c1.104 0 1.999.895 1.999 1.999 0 1.105-.895 2-1.999 2-.946 0-1.739-.657-1.947-1.539v.002c-1.147.162-2.032 1.15-2.032 2.341v.007c1.776.067 3.4.567 4.686 1.363.473-.363 1.064-.58 1.707-.58 1.547 0 2.802 1.254 2.802 2.802 0 1.117-.655 2.081-1.601 2.531-.088 3.256-3.637 5.876-7.997 5.876-4.361 0-7.905-2.617-7.998-5.87-.954-.447-1.614-1.415-1.614-2.538 0-1.548 1.255-2.802 2.803-2.802.645 0 1.239.218 1.712.585 1.275-.79 2.881-1.291 4.64-1.365v-.01c0-1.663 1.263-3.034 2.88-3.207.188-.911.993-1.595 1.959-1.595Zm-8.085 8.376c-.784 0-1.459.78-1.506 1.797-.047 1.016.64 1.429 1.426 1.429.786 0 1.371-.369 1.418-1.385.047-1.017-.553-1.841-1.338-1.841Zm7.406 0c-.786 0-1.385.824-1.338 1.841.047 1.017.634 1.385 1.418 1.385.785 0 1.473-.413 1.426-1.429-.046-1.017-.721-1.797-1.506-1.797Zm-3.703 4.013c-.974 0-1.907.048-2.77.135-.147.015-.241.168-.183.305.483 1.154 1.622 1.964 2.953 1.964 1.33 0 2.47-.81 2.953-1.964.057-.137-.037-.29-.184-.305-.863-.087-1.795-.135-2.769-.135Z"],["linkedin","LinkedIn","M20.447 20.452h-3.554v-5.569c0-1.328-.027-3.037-1.852-3.037-1.853 0-2.136 1.445-2.136 2.939v5.667H9.351V9h3.414v1.561h.046c.477-.9 1.637-1.85 3.37-1.85 3.601 0 4.267 2.37 4.267 5.455v6.286zM5.337 7.433c-1.144 0-2.063-.926-2.063-2.065 0-1.138.92-2.063 2.063-2.063 1.14 0 2.064.925 2.064 2.063 0 1.139-.925 2.065-2.064 2.065zm1.782 13.019H3.555V9h3.564v11.452zM22.225 0H1.771C.792 0 0 .774 0 1.729v20.542C0 23.227.792 24 1.771 24h20.451C23.2 24 24 23.227 24 22.271V1.729C24 .774 23.2 0 22.222 0h.003z"],["x","X","M14.234 10.162 22.977 0h-2.072l-7.591 8.824L7.251 0H.258l9.168 13.343L.258 24H2.33l8.016-9.318L16.749 24h6.993zm-2.837 3.299-.929-1.329L3.076 1.56h3.182l5.965 8.532.929 1.329 7.754 11.09h-3.182z"]];
+function socialArtwork(){
+  return quoteArt()+'<div class="mi-logos" role="img" aria-label="Platforms we follow. RedNote, Reddit, LinkedIn and X. See About this report for verified sources.">'+
+    channelMarks.map(([brand,name,d])=>'<span class="mi-mark mi-mark-'+brand+'" title="'+name+'"><svg viewBox="0 0 24 24" aria-hidden="true" fill="currentColor"><path d="'+d+'"/></svg></span>').join('')+'</div>';
+}
+const evidenceReaders=new Map();
+const narrow=window.matchMedia('(max-width: 760px)');
+function evidenceButton(entry,group,text) {
+  return '<button type="button" class="mi-evidence" disabled data-sources="'+safe(entry.refs.join(','))+'" data-set="'+safe(entry.title)+'" aria-label="'+safe(text+' for '+entry.title)+'">'+safe(text)+' '+arrow+'</button>';
+}
+function findings(report){
+  if(!report.findings?.length)return '';
+  const isVoice=report.kind==='voices';
+  const cards=report.findings.map((p,i)=>'<section class="mi-point"><h3><span>0'+(i+1)+'</span>'+safe(p.title)+'</h3><p>'+safe(p.body)+'</p>'+
+     evidenceButton(p,'findings','View '+p.refs.length+(isVoice?' quotes':' items'))+'</section>').join('');
+  const details=report.hrt||[];
+  const ids=unique(details.flatMap(p=>p.refs));
+  const hrt=details.length?'<div class="mi-hrt"><div class="mi-feedback"><h3>What people said about HRT</h3>'+
+    evidenceButton({title:'HRT feedback',refs:ids},'all','View all '+ids.length+' mentions')+'</div><p>'+safe(report.hrtSummary)+'</p>'+
+    '<details class="mi-breakdown"><summary>Breakdown by context</summary><div>'+details.map((p,i)=>'<section><h4>'+safe(p.title)+'</h4><p>'+safe(p.body)+'</p>'+
+      evidenceButton(p,'hrt',p.refs.length===1?'View quote':'View '+p.refs.length+' quotes')+'</section>').join('')+'</div></details></div>':'';
+  return '<section class="mi-findings" aria-label="Cyndi Research findings">'+
+     '<div class="mi-strip"><h2>Key findings</h2><button class="mi-toggle" type="button" aria-controls="mi-expanded" aria-expanded="'+String(!narrow.matches)+'"><span>Details</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>'+
+     '<div id="mi-expanded"'+(narrow.matches?' hidden':'')+'><div class="mi-points mi-points-'+report.kind+'">'+cards+'</div>'+hrt+'</div>'+
+     '<div class="mi-brief"><p>'+safe(report.brief)+'</p>'+(details.length?evidenceButton({title:'HRT feedback',refs:ids},'all','View all '+ids.length+' HRT mentions'):'')+'</div>'+
+     '<p class="mi-action-note"><b>For HRT</b> '+safe(report.action)+'</p></section>';
+}
+function linkFindings(report){
+  if(selected!==report.slug)return;
+  const reader=evidenceReaders.get(report.kind);
+  if(!reader||!root.querySelector('.mi-findings'))return;
+  for(const b of root.querySelectorAll('.mi-evidence')){
+    b.disabled=false;
+    b.onclick=()=>reader(b.dataset.set,b.dataset.sources.split(','));
+  }
+}
+// Both readers can show a curated source set, then filter or export just those records.
+function evidenceFilter(kind,target,clear,refresh){
+  const tag=document.createElement('div');
+  tag.className='mi-selection';
+  tag.hidden=true;tag.tabIndex=-1;
+  tag.innerHTML='<strong></strong><button type="button">Show all</button>';
+  target.prepend(tag);
+  let ids;
+  function reset(){ids=null;tag.hidden=true;}
+  tag.querySelector('button').onclick=()=>{reset();clear();refresh();target.querySelector('input[type=search]').focus({preventScroll:true});};
+  evidenceReaders.set(kind,(label,keys)=>{
+    clear();
+    ids=new Set(keys);
+    tag.querySelector('strong').textContent=label;
+    tag.hidden=false;
+    refresh();
+    tag.focus({preventScroll:true});
+    tag.scrollIntoView({block:'start'});
+  });
+  return {reset,active:()=>!!ids,accept:item=>!ids||ids.has(item.id)};
+}
+
 function cover(r){
-  const artwork=r.image?'<img alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'">':quoteArt();
+  const artwork=r.image?'<img alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'">':socialArtwork();
   return '<article class="mi-entry"><a class="mi-report-link" href="'+safe(reportUrl(r.slug))+'" data-report="'+safe(r.slug)+'" aria-labelledby="mi-title-'+safe(r.slug)+'">'+
     '<div class="mi-cover mi-'+r.kind+'">'+artwork+
     '<div class="mi-byline">'+imprint(r.series)+'<span>No. '+r.number+'</span></div>'+
@@ -122,15 +181,16 @@ function reportHeader(r){
     '<button id="si-about" class="si-action" aria-expanded="false" aria-controls="si-info">'+icon('info')+'<span>About this report</span></button></div>'+
     '<div class="mi-report-heading"><div class="mi-caption">'+imprint(r.series)+'<span>'+safe(r.date)+'</span></div>'+
     '<h1 tabindex="-1"><span>'+safe(r.kicker)+'</span> '+safe(r.title)+'</h1><p>'+safe(r.lead)+'</p></div>'+
-    '<div id="si-info" hidden>'+r.notes.map(text=>'<p>'+safe(text)+'</p>').join('')+'</div>';
+    '<div id="si-info" hidden>'+r.notes.map(text=>'<p>'+safe(text)+'</p>').join('')+'</div>'+findings(r);
 }
 function fail(box,retry){
   box.innerHTML='<div class="si-empty" role="alert"><p>We couldn’t load this page.</p><button type="button" class="si-outline">Try again</button></div>';
   box.querySelector('button').onclick=retry;
 }
 async function openReader(r) {
-  if(mounted.get(r.kind)===r.slug)return;
+  if(mounted.get(r.kind)===r.slug){linkFindings(r);return;}
   const target=el(r.kind);
+  evidenceReaders.delete(r.kind);
   mounted.set(r.kind,r.slug);
   target.innerHTML='<div class="si-empty" role="status">Loading '+safe(r.title)+'…</div>';
   try {
@@ -140,6 +200,7 @@ async function openReader(r) {
       document.getElementById('si-viewer')?.remove();
       gallery(target,data);
     }else voices(target,data);
+    linkFindings(r);
   }catch{
     if(mounted.get(r.kind)!==r.slug)return;
     mounted.delete(r.kind);
@@ -168,6 +229,12 @@ function sync(focus=false){
     el('about').onclick=()=>{
       el('info').hidden=!el('info').hidden;
       el('about').setAttribute('aria-expanded',String(!el('info').hidden));
+    };
+    const toggle=el('headline').querySelector('.mi-toggle');
+    if(toggle)toggle.onclick=()=>{
+      const detail=document.getElementById('mi-expanded');
+      detail.hidden=!detail.hidden;
+      toggle.setAttribute('aria-expanded',String(!detail.hidden));
     };
     openReader(r);
   }else loadCovers();
@@ -224,6 +291,11 @@ function gallery(target, data) {
     '<div id="si-gallery-results"></div>';
   let mode='cat', currentPhotos=[];
   const results=el('gallery-results');
+  function clearFilters(){
+    for(const select of target.querySelectorAll('select'))select.selectedIndex=0;
+    el('find').value='';
+  }
+  const subset=evidenceFilter('gallery',target,()=>{clearFilters();mode='cat';},update);
   const observer=new IntersectionObserver(entries=>{
     for(const entry of entries)if(entry.isIntersecting){
       const shot=entry.target;
@@ -256,13 +328,13 @@ function gallery(target, data) {
     const year=el('year').value, company=el('company').value, cat=el('category').value, q=el('find').value;
     el('confidence').hidden=year==='2025';
     const status=year==='2025'?'':el('confidence').value;
-    const valid=i=>(!year||i.year===year)&&(!cat||i.cat===cat)&&(!company||i.firm===company)&&
+    const valid=i=>subset.accept(i)&&(!year||i.year===year)&&(!cat||i.cat===cat)&&(!company||i.firm===company)&&
       (!status||(status==='verified'?!!i.count:!i.count&&i.year!=='2025'));
     const filtered=items.filter(i=>valid(i)&&matches(productIndex[i.idx],q));
     const photosOnly=mode==='photos';
     currentPhotos=photos.filter(p=>(!year||p.year===year)&&(
       filtered.some(i=>i.pics.includes(p.id)) ||
-      ((!cat&&!company&&!status||items.some(i=>valid(i)&&i.pics.includes(p.id))) && matches(photoIndex[p.idx],q))
+      ((!subset.active()&&!cat&&!company&&!status||items.some(i=>valid(i)&&i.pics.includes(p.id))) && matches(photoIndex[p.idx],q))
     ));
     const count=photosOnly?currentPhotos.length:filtered.length;
     el('total').textContent=count+(photosOnly?(count===1?' photo':' photos'):(count===1?' item':' items'));
@@ -276,7 +348,7 @@ function gallery(target, data) {
     results.innerHTML=groups||empty('items');
     for(const img of results.querySelectorAll('[data-sheet]'))observer.observe(img);
     target.querySelectorAll('[data-mode]').forEach(b=>b.setAttribute('aria-pressed',String(b.dataset.mode===mode)));
-    target.querySelector('.si-reset').disabled=!company&&!cat&&!status&&year==='2026'&&!q;
+    target.querySelector('.si-reset').disabled=!subset.active()&&!company&&!cat&&!status&&year==='2026'&&!q;
   }
   let timer;
   el('find').oninput=()=>{clearTimeout(timer);timer=setTimeout(update,120);};
@@ -285,8 +357,7 @@ function gallery(target, data) {
     const b=e.target.closest('button');
     if(!b)return;
     if(b.hasAttribute('data-reset')){
-      for(const s of target.querySelectorAll('select'))s.selectedIndex=0;
-      el('find').value=''; update();
+      subset.reset();clearFilters();update();
     }else if(b.dataset.mode){mode=b.dataset.mode;update();}
     else if(b.dataset.product!=null){
       const item=items[Number(b.dataset.product)];
@@ -300,7 +371,7 @@ function gallery(target, data) {
 
 function voices(target,rows){
   const groups=unique(rows.map(x=>x.group));
-  const index=rows.map(({url,url2,...row})=>searchText(Object.values(row).join(' ')));
+  const index=rows.map(({url,url2,hrt,...row})=>searchText(Object.values(row).join(' ')+(hrt?' Hudson River Trading':'')));
   const byId=new Map(rows.map(x=>[x.id,x]));
   const list=(k,all)=>[['',all],...unique(rows.map(x=>x[k])).sort()];
   target.innerHTML='<div class="si-filters">'+search('q','Search quotes, brands or products')+
@@ -315,6 +386,11 @@ function voices(target,rows){
     '<div id="si-results"></div><button class="si-outline" id="si-next">Show more</button>';
   let filtered=[],shown=0;
   const results=el('results');
+  function clearFilters(){
+    for(const s of target.querySelectorAll('select'))s.selectedIndex=0;
+    el('q').value='';el('high').checked=false;
+  }
+  const subset=evidenceFilter('voices',target,clearFilters,update);
   const url = s=>{
     try {
       const u=new URL(s);
@@ -329,9 +405,9 @@ function voices(target,rows){
     const user=/^(?:Author unavailable|Unknown|Unavailable|Not shown|Not listed)$/i.test(x.author)?'':safe(x.author)+' · ';
     const score=x.score&&/\d/.test(x.score)?'<span class="si-score'+(x.value>=100?' si-hot':'')+'">'+safe(x.score.replace(' · Post score unverified',''))+'</span>':'';
     const source=x.url2&&x.platform==='X'?sourceLink(x.url2,'View on X')+sourceLink(x.url,'Mirror'):sourceLink(x.url,'Source')+sourceLink(x.url2,'Alternate');
-    return '<article class="si-quote"><div class="si-card-top"><div class="si-who"><strong>'+safe(x.platform)+'</strong><span>'+user+safe(x.date)+'</span></div>'+score+'</div>'+
+    return '<article class="si-quote" data-quote-id="'+safe(x.id)+'"><div class="si-card-top"><div class="si-who"><strong>'+safe(x.platform)+'</strong><span>'+user+safe(x.date)+'</span></div>'+score+'</div>'+
       '<blockquote>“'+safe(x.quote)+'”</blockquote>'+cn+
-      '<div class="si-topics"><span>'+safe(x.group)+'</span><span>'+safe(x.product)+'</span></div>'+
+      '<div class="si-topics"><span>'+safe(x.group)+'</span><span>'+safe(x.product)+'</span>'+(x.uncertain?'<span class="mi-uncertain">Company unconfirmed</span>':'')+'</div>'+
       '<details><summary>Context &amp; notes</summary><p><b>'+safe(x.event)+'</b></p><p>'+safe(x.note)+'</p><p>'+safe(x.id)+' · '+safe(x.score)+'</p></details>'+
       '<div class="si-foot"><button data-copy="'+x.id+'" class="si-action" aria-live="polite">'+icon('copy')+'Copy quote</button><div>'+source+'</div></div></article>';
   }
@@ -345,12 +421,12 @@ function voices(target,rows){
   function update(){
     const q=el('q').value.trim(),group=el('group').value,topic=el('topic').value;
     const platform=el('platform').value,high=el('high').checked,sort=el('sort').value;
-    filtered=rows.filter((r,j)=>(!group||group===r.group)&&(!topic||topic===r.category)&&
+    filtered=rows.filter((r,j)=>subset.accept(r)&&(!group||group===r.group)&&(!topic||topic===r.category)&&
        (!platform||platform===r.platform)&&(!high||r.value>=100)&&(byId.has(q.toUpperCase())?r.id===q.toUpperCase():matches(index[j],q)));
     if(sort==='popular')filtered.sort((a,b)=>(b.value??-Infinity)-(a.value??-Infinity));
     if(sort==='new'||sort==='old')filtered.sort((a,b)=>(sort==='new'?-1:1)*a.date.localeCompare(b.date));
     el('tally').textContent=filtered.length+(filtered.length===1?' quote':' quotes');
-    target.querySelector('.si-reset').disabled=!q&&!group&&!topic&&!platform&&!high&&!sort;
+    target.querySelector('.si-reset').disabled=!subset.active()&&!q&&!group&&!topic&&!platform&&!high&&!sort;
     el('export').disabled=!filtered.length;
     results.innerHTML=filtered.length?'':empty('quotes');
     shown=0;
@@ -381,8 +457,7 @@ function voices(target,rows){
     const b=e.target.closest('button');
     if(!b)return;
     if(b.hasAttribute('data-reset')){
-      for(const s of target.querySelectorAll('select'))s.selectedIndex=0;
-      el('q').value='';el('high').checked=false;update();
+      subset.reset();clearFilters();update();
     }else if(b.dataset.copy){
       const q=byId.get(b.dataset.copy).quote;
       try{

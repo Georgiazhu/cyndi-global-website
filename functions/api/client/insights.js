@@ -20,6 +20,7 @@ async function openKey(db, wrapped) {
 
 // Cache only successfully unwrapped non-extractable keys, never credentials or plaintext.
 const releaseKeys = new Map();
+const issueFiles = new Set(['editions.json', 'voices.json', 'gallery-cover.webp']);
 export async function onRequestGet({request, env}) {
   let ctx;
   try {
@@ -37,7 +38,7 @@ export async function onRequestGet({request, env}) {
     const response = await env.ASSETS.fetch(new Request(new URL('/portal/research/' + asset + '.bin', url)));
     if (!response.ok) throw new Error('Missing asset');
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const wrapped = asset === 'editions.json' ? editionsEnvelope : envelope;
+    const wrapped = issueFiles.has(asset) ? editionsEnvelope : envelope;
     if (!releaseKeys.has(wrapped)) releaseKeys.set(wrapped, await openKey(env.DB, wrapped));
     const plain = await crypto.subtle.decrypt({
       name:'AES-GCM', iv:bytes.subarray(0, 12),
