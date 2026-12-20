@@ -1101,6 +1101,9 @@
     started = true;
     prefetchDetail();
     T.getMe().then(function (me) {
+      // getMe has already sent a signed-out visitor to login with the current URL.
+      // A fallback to Projects would replace the requested tab before that navigation finishes.
+      if (me.status === 'auth') return;
       S.known = me.status === 'ok';
       S.caps = me.caps;
       if (S.known) saveAccessHint(me.caps.has('shortlist.view'));

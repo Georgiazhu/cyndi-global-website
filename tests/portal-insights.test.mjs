@@ -155,3 +155,37 @@ test('unavailable assets, damaged files and mismatched file names give the same 
     assert.equal(await response.text(), 'Swag Insights is temporarily unavailable.');
   }
 });
+
+test('Swag Insights keeps the requested tab during sign-in and only opens for eligible HRT members', async () => {
+  const {readFileSync} = await import('node:fs');
+  const {runInNewContext} = await import('node:vm');
+  const script = readFileSync(new URL('../product-showcase/public/portal/dashboard/project-views.js', import.meta.url), 'utf8');
+  for (const [status, code, access, expected] of [
+    ['auth', '', false, []], // login has started, leave next= untouched
+    ['ok', 'HRT', true, ['insights']],
+    ['ok', 'HRT', false, ['projects']],
+    ['ok', 'CYT', true, ['projects']],
+  ]) {
+    const views = [];
+    let started = false;
+    const scope = {
+      document: { getElementById: id => id === 'view-projects' ? {} : null },
+      location: { search: '?view=insights&insightTab=voices' },
+      setView: name => views.push(name),
+      setTimeout: callback => callback(),
+      setInterval() {},
+      URLSearchParams,
+      CyndiTabs: {
+        getMe: async () => {
+          started = true;
+          return {status, caps: new Set(access ? ['catalog.view'] : []), me: {client: {code}}};
+        },
+        onWrite() {},
+      },
+    };
+    runInNewContext(script, scope);
+    await new Promise(resolve => setImmediate(resolve));
+    assert.ok(started);
+    assert.deepEqual(views, expected);
+  }
+});
