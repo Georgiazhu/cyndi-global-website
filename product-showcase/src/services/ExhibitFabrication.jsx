@@ -59,9 +59,39 @@ function CategoryIndex({ cats }) {
         </a>
         <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">Booth Construction &amp; Exhibit Fabrication</h1>
         <p className="mt-3.5 max-w-2xl text-stone-500 leading-relaxed text-[15px]">
-          From full-scale trade-show booths to compact displays and custom lightbox assemblies —
-          we design, build and finish exhibits end to end.
+          We design and build trade show booths, compact displays and custom lightboxes.
+          Our team moves materials to your booth and sets up the space before the show opens.
         </p>
+
+        <article id="neurips-2026" aria-labelledby="neurips-title"
+          className="mt-8 scroll-mt-28 border-y border-stone-200 py-7 grid gap-6 lg:grid-cols-2 lg:items-center lg:gap-14">
+          <div>
+            <p className="text-xs font-medium uppercase tracking-widest text-stone-500">
+              Booth setup &amp; on-site preparation
+            </p>
+            <h2 id="neurips-title" className="mt-2 text-2xl sm:text-3xl font-semibold tracking-tight text-balance">
+              The doors opened at 11. We had until 10.
+            </h2>
+            <p className="mt-3 text-[15px] leading-relaxed text-stone-600">
+              From 8 to 10 a.m., the Cyndi Global team put the finishing touches on an exhibitor’s booth at NeurIPS 2026 in Sydney.
+            </p>
+          </div>
+          <div>
+            <p className="text-xs font-medium uppercase tracking-widest text-stone-500">December 7, 2026 · Sydney time</p>
+            <ol className="mt-3 grid grid-cols-3 gap-3 border-t border-stone-200 pt-3">
+              {[
+                ['08:00', 'Final touches begin'],
+                ['10:00', 'Setup ends'],
+                ['11:00', 'Exhibit hall opens'],
+              ].map(([time, label]) => (
+                <li key={time}>
+                  <time dateTime={time} className="text-2xl sm:text-3xl font-medium tabular-nums tracking-tight">{time}</time>
+                  <p className="mt-1 text-sm text-stone-600">{label}</p>
+                </li>
+              ))}
+            </ol>
+          </div>
+        </article>
       </div>
       <div className="max-w-[1280px] mx-auto px-6 pb-24 grid grid-cols-1 md:grid-cols-3 gap-6 mt-4">
         {cats.map((cat) => (

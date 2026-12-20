@@ -74,8 +74,8 @@ const distributionCase = `<article id="swag-day" aria-labelledby="swag-title">
 <p>At the T-shirt table, staff laid out the next stack as guests collected their picks.</p>
 <button onclick="brief('Vintage Swag Day')">Plan a distribution <span aria-hidden="true"></span></button></div></article>`
 const eventTopics=topics('events','Event services',
-detail('planning','Event planning','<p>Set the schedule, map the visitor experience and coordinate venue deliveries, display materials and staffing.</p><div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
-detail('distribution','On-site distribution','<p>Ship inventory to the venue in bulk or have our local team hand out swag. Use personal links for attendees who prefer home delivery.</p><div class=extra>'+link('All four distribution options','#employee')+'</div>')+
+detail('planning','Event planning','<p>We plan campus recruiting events for quantitative finance and AI companies. We coordinate the schedule, venue setup, deliveries and staffing.</p><div class=extra><button onclick="brief(&quot;Event planning&quot;)">Get a quote ↗</button></div>')+
+detail('distribution','On-site distribution','<p>We can ship swag in bulk to your venue. Our on-site team can set up displays, restock tables and hand out gifts. Guests who prefer home delivery can use a personal link.</p><div class=extra>'+link('All four distribution options','#employee')+'</div>')+
 [2,1].map(i=>detail('space'+(i+3),solutions[i][0],'<p>'+solutions[i][1]+'</p>'+link('View service',solutions[i][2]))).join(''))
 const eventList=eventTopics.lastElementChild
 eventList.className='serviceList'
