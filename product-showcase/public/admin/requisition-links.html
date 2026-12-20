@@ -14,6 +14,16 @@
 <main class="as-main rl">
 <h1 class="as-h1">Requisition links</h1>
 <p class="as-lead">Admin oversight for Personal Links and Public Links across all client accounts. Drafts with no invitations or orders can be deleted; active campaigns can be paused or closed.</p>
+<section class="card" style="padding:16px;margin:16px 0">
+<h2 style="margin:0 0 12px;font-size:15px">Create a requisition link</h2>
+<div class="toolbar" style="margin:0">
+<select id="newClient" aria-label="Client"><option value="">Select client</option></select>
+<select id="newCustomer" aria-label="Client account"><option value="">Select client account</option></select>
+<select id="newType" aria-label="Link type"><option value="PERSONAL_LINK">Personal link</option><option value="OPEN_PORTAL">Public link</option></select>
+<input id="newName" maxlength="120" placeholder="Campaign name" aria-label="Campaign name">
+<button id="create" type="button">Create draft</button>
+</div><p class="sub">New campaigns are always created as Draft. Add products and configure recipients or public-link settings in the client Portal before activation.</p>
+</section>
 <div class="toolbar">
 <input id="q" type="search" placeholder="Search campaign or client">
 <select id="type"><option value="all">All link types</option><option value="PERSONAL_LINK">Personal links</option><option value="OPEN_PORTAL">Public links</option></select>
@@ -22,17 +32,21 @@
 </div>
 <div id="msg" class="msg" role="status">Loading campaigns…</div>
 <div class="card"><table><thead><tr><th>Campaign</th><th>Client</th><th>Type</th><th>Status</th><th>Invites</th><th>Orders</th><th>Pending</th><th>Created</th><th>Actions</th></tr></thead><tbody id="rows"><tr><td colspan="9" class="empty">Loading…</td></tr></tbody></table></div>
+<h2 style="margin:28px 0 12px;font-size:16px">Activity log</h2>
+<div class="card"><table><thead><tr><th>Time</th><th>Admin / actor</th><th>Client ID</th><th>Campaign ID</th><th>Action</th><th>Details</th></tr></thead><tbody id="activityRows"><tr><td colspan="6" class="empty">Loading…</td></tr></tbody></table></div>
 <p class="sub">Delete is available only for Draft campaigns with zero invitations and zero orders. Close is permanent and preserves history. Deactivate pauses an active link.</p>
 </main>
 <script src="/admin/admin-auth.js"></script><script src="/admin/admin-shell.js?v=e1"></script>
 <script>
 (function(){
 'use strict';
-var $=function(id){return document.getElementById(id)}, data=[];
+var $=function(id){return document.getElementById(id)}, data=[], customers=[], clients=[];
 function el(tag,attrs,kids){var n=document.createElement(tag);Object.keys(attrs||{}).forEach(function(k){if(k==='text')n.textContent=attrs[k];else n.setAttribute(k,attrs[k])});(kids||[]).forEach(function(k){n.appendChild(typeof k==='string'?document.createTextNode(k):k)});return n}
 function say(t,e){$('msg').textContent=t;$('msg').classList.toggle('err',!!e)}
 function api(method,body){return fetch('/api/admin/redemptions',{method:method,credentials:'same-origin',cache:'no-store',headers:{Accept:'application/json','Content-Type':'application/json'},body:body?JSON.stringify(body):undefined}).then(async function(r){var d=await r.json().catch(function(){return{}});if(r.status===401)AdminAuth.requireLogin();if(!r.ok)throw new Error(d.error||'Request failed');return d})}
 function btn(label,cls,fn){var b=el('button',{type:'button',class:cls||'',text:label});b.addEventListener('click',fn);return b}
+function fillCreate(){var cl=$('newClient'),cu=$('newCustomer');cl.replaceChildren(el('option',{value:'',text:'Select client'}));clients.filter(function(x){return x.status==='active'}).forEach(function(x){cl.appendChild(el('option',{value:String(x.id),text:x.code+' · '+x.name}))});function accounts(){cu.replaceChildren(el('option',{value:'',text:'Select client account'}));customers.filter(function(x){return String(x.clientId)===cl.value&&x.status==='active'}).forEach(function(x){cu.appendChild(el('option',{value:x.id,text:x.email+(x.displayName?' · '+x.displayName:'')}))})}cl.addEventListener('change',accounts);accounts()}
+function drawActivity(){var root=$('activityRows');root.replaceChildren();var list=window._activity||[];if(!list.length){root.appendChild(el('tr',{},[el('td',{colspan:'6',class:'empty',text:'No activity recorded yet.'})]));return}list.forEach(function(a){root.appendChild(el('tr',{},[el('td',{text:a.at||'—'}),el('td',{text:a.actor||'—'}),el('td',{text:a.clientId==null?'—':String(a.clientId)}),el('td',{text:a.entityId||'—'}),el('td',{text:a.action||'—'}),el('td',{text:[a.before,a.after,a.note].filter(Boolean).join(' → ').slice(0,260)} )]))})}
 function draw(){var q=$('q').value.trim().toLowerCase(),type=$('type').value,status=$('status').value;var rows=data.filter(function(p){return(type==='all'||p.type===type)&&(status==='all'||p.status===status)&&(!q||(p.name+' '+p.clientName+' '+p.customerName).toLowerCase().includes(q))});var root=$('rows');root.replaceChildren();if(!rows.length){root.appendChild(el('tr',{},[el('td',{colspan:'9',class:'empty',text:'No matching campaigns.'})]));return}
 rows.forEach(function(p){var actions=el('div',{class:'actions'},[]);if(p.status==='ACTIVE')actions.appendChild(btn('Deactivate','secondary',function(){change(p,'PAUSED')}));if(p.status==='DRAFT'||p.status==='PAUSED'||p.status==='ACTIVE')actions.appendChild(btn('Close','danger',function(){change(p,'CLOSED')}));if(p.status==='DRAFT'&&p.inviteCount===0&&p.orderCount===0)actions.appendChild(btn('Delete draft','danger',function(){del(p)}));var tr=el('tr',{},[
 el('td',{},[el('strong',{text:p.name}),el('div',{class:'sub',text:p.id})]),
@@ -43,8 +57,9 @@ el('td',{text:String(p.inviteCount)}),el('td',{text:String(p.orderCount)}),el('t
 ]);root.appendChild(tr)})}
 function change(p,status){var label=status==='PAUSED'?'Deactivate this campaign?':'Permanently close this campaign?';if(!confirm(label+' '+p.name))return;api('POST',{action:'setStatus',portalId:p.id,status:status}).then(function(){say('Campaign updated.');return load()}).catch(function(e){say(e.message,true)})}
 function del(p){if(!confirm('Delete draft “'+p.name+'”? This is allowed only when there are no invitations or orders.'))return;api('POST',{action:'deleteDraft',portalId:p.id}).then(function(){say('Draft deleted.');return load()}).catch(function(e){say(e.message,true)})}
-function load(){say('Loading campaigns…');return api('GET').then(function(d){data=d.portals||[];draw();say(data.length+' campaigns loaded.')}).catch(function(e){say(e.message,true)})}
+function load(){say('Loading campaigns…');return api('GET').then(function(d){data=d.portals||[];clients=d.clients||[];customers=d.customers||[];window._activity=d.activity||[];fillCreate();draw();drawActivity();say(data.length+' campaigns loaded.')}).catch(function(e){say(e.message,true)})}
 ['q','type','status'].forEach(function(id){$(id).addEventListener(id==='q'?'input':'change',draw)});$('refresh').addEventListener('click',load);
+$('create').addEventListener('click',function(){var b=$('create'),body={action:'createDraft',clientId:$('newClient').value,customerId:$('newCustomer').value,type:$('newType').value,name:$('newName').value.trim()};if(!body.clientId||!body.customerId||!body.name){say('Choose a client, an account and enter a campaign name.',true);return}b.disabled=true;api('POST',body).then(function(){ $('newName').value='';say('Draft created.');return load()}).catch(function(e){say(e.message,true)}).finally(function(){b.disabled=false})});
 AdminAuth.require({onReady:load});
 })();
 </script>
