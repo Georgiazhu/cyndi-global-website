@@ -91,7 +91,7 @@ export async function onRequestPost({ request, env, waitUntil }) {
         const customerId = String(body.customerId || '');
         const type = String(body.type || '').toUpperCase();
         const name = String(body.name || '').trim();
-        if (!Number.isSafeInteger(clientId) || clientId < 1 || !/^\\d+$/.test(customerId) || !['PERSONAL_LINK','OPEN_PORTAL'].includes(type) || !name || name.length > 120) {
+        if (!Number.isSafeInteger(clientId) || clientId < 1 || !/^\d+$/.test(customerId) || !['PERSONAL_LINK','OPEN_PORTAL'].includes(type) || !name || name.length > 120) {
           return reply({ error: 'Choose a client, an account, a link type and a campaign name (max 120 characters).' }, 400);
         }
         const customer = await env.DB.prepare("SELECT id, email, client_id FROM customers WHERE id = ?1 AND client_id = ?2 AND status = 'active'").bind(Number(customerId), clientId).first();
