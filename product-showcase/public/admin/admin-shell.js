@@ -36,6 +36,7 @@
     { key: 'logistics', label: 'Logistics', href: '/admin/orders.html', paths: ['/admin/orders.html', '/admin/logistics.html', '/admin/shipping-orders.html', '/admin/shipping-order-print.html'],
       sub: [{ label: 'Orders & shipments', href: '/admin/orders.html', paths: ['/admin/orders.html'] },
         { label: 'Shipping orders', href: '/admin/shipping-orders.html', paths: ['/admin/shipping-orders.html', '/admin/shipping-order-print.html'] },
+        { label: 'Requisition links', href: '/admin/requisition-links.html', paths: ['/admin/requisition-links.html'] },
         { label: 'Tracking records', href: '/admin/logistics.html', paths: ['/admin/logistics.html'] }] },
     { key: 'inventory', label: 'Inventory', href: '/admin/inventory.html', paths: ['/admin/inventory.html'] },
     { key: 'settings', label: 'Settings', href: '/admin/settings.html', paths: ['/admin/settings.html', '/admin/portal-projects.html'] },
