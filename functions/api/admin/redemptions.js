@@ -6,7 +6,7 @@
 //     setStatus     { portalId, status }   status: PAUSED | CLOSED only (only the client can activate)
 import { getAdminSecret, isAuthenticated, json, readSession } from '../../_lib/auth.js';
 import {
-  adminSetPortalStatus, ensureRedemptionSchema, listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder,
+  adminSetPortalStatus, createPortal, ensureRedemptionSchema, listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder,
 } from '../../_lib/redemption.js';
 import { mailBaseUrl } from '../../_lib/redemption-mail.js';
 import { auditWrite } from '../../_lib/audit.js';
@@ -54,12 +54,18 @@ export async function onRequestGet({ request, env, waitUntil }) {
       pendingCount: Number(r.pending_count) || 0,
       orderCount: Number(r.order_count) || 0,
     }));
+    const clientsRes = await env.DB.prepare("SELECT id, code, name, status FROM clients ORDER BY code ASC").all();
+    const customersRes = await env.DB.prepare("SELECT id, email, display_name, client_id, status FROM customers WHERE client_id IS NOT NULL ORDER BY email ASC LIMIT 500").all();
+    const activityRes = await env.DB.prepare("SELECT id, at, actor_kind, actor_id, client_id, entity, entity_id, action, before_json, after_json, note FROM audit_log WHERE entity = 'channel' ORDER BY at DESC LIMIT 200").all().catch(() => ({ results: [] }));
+    const clients = (clientsRes.results || []).map(r => ({ id: Number(r.id), code: r.code || '', name: r.name || '', status: r.status || '' }));
+    const customers = (customersRes.results || []).map(r => ({ id: String(r.id), email: r.email || '', displayName: r.display_name || '', clientId: Number(r.client_id), status: r.status || '' }));
+    const activity = (activityRes.results || []).map(r => ({ id: r.id, at: r.at, actor: r.actor_id || r.actor_kind, clientId: r.client_id, entityId: r.entity_id, action: r.action, before: r.before_json || '', after: r.after_json || '', note: r.note || '' }));
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil };
     const [pending, orders] = await Promise.all([
       listPendingApprovals(env.DB, undefined, ctx),
       listRedemptionOrders(env.DB, undefined, ctx),
     ]);
-    return reply({ portals, pending, orders });
+    return reply({ portals, pending, orders, clients, customers, activity });
   } catch (e) {
     console.error('admin redemptions GET:', e?.message);
     return reply({ error: 'Could not load redemption portals' }, 500);
@@ -80,6 +86,21 @@ export async function onRequestPost({ request, env, waitUntil }) {
   try {
     let result;
     switch (String(body?.action || '')) {
+      case 'createDraft': {
+        const clientId = Number(body.clientId);
+        const customerId = String(body.customerId || '');
+        const type = String(body.type || '').toUpperCase();
+        const name = String(body.name || '').trim();
+        if (!Number.isSafeInteger(clientId) || clientId < 1 || !/^\\d+$/.test(customerId) || !['PERSONAL_LINK','OPEN_PORTAL'].includes(type) || !name || name.length > 120) {
+          return reply({ error: 'Choose a client, an account, a link type and a campaign name (max 120 characters).' }, 400);
+        }
+        const customer = await env.DB.prepare("SELECT id, email, client_id FROM customers WHERE id = ?1 AND client_id = ?2 AND status = 'active'").bind(Number(customerId), clientId).first();
+        const client = await env.DB.prepare("SELECT id FROM clients WHERE id = ?1 AND status = 'active'").bind(clientId).first();
+        if (!customer || !client) return reply({ error: 'The selected client account is not active or does not belong to this client.' }, 409);
+        result = await createPortal(env.DB, { id: String(customer.id), email: customer.email, clientId }, { type, name }, adminUser);
+        await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, clientId, entity: 'channel', entityId: result.portalId, action: 'channel.admin_create', after: { type, status: 'DRAFT' }, note: 'Created by Cyndi Admin.' });
+        break;
+      }
       case 'approveOrder':
         result = await reviewRedemptionOrder(env.DB, body.orderNo, 'APPROVE', adminUser, body.note || '', opts);
         break;
