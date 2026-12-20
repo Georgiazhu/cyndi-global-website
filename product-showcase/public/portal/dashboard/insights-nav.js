@@ -58,7 +58,7 @@
     style.href = '/portal/dashboard/insights.css?v=3';
     document.head.append(style);
     const app = document.createElement('script');
-    app.src = '/portal/dashboard/insights.js?v=3';
+    app.src = '/portal/dashboard/insights.js?v=4';
     app.onerror = () => {
       const retry = document.createElement('button');
       retry.className = 'btn line';

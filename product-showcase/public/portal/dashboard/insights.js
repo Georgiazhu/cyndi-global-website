@@ -106,17 +106,18 @@ function evidenceButton(entry,group,text) {
 function findings(report){
   if(!report.findings?.length)return '';
   const isVoice=report.kind==='voices';
+  const collapsed=narrow.matches&&!isVoice;
   const cards=report.findings.map((p,i)=>'<section class="mi-point"><h3><span>0'+(i+1)+'</span>'+safe(p.title)+'</h3><p>'+safe(p.body)+'</p>'+
      evidenceButton(p,'findings','View '+p.refs.length+(isVoice?' quotes':' items'))+'</section>').join('');
   const details=report.hrt||[];
   const ids=unique(details.flatMap(p=>p.refs));
   const hrt=details.length?'<div class="mi-hrt"><div class="mi-feedback"><h3>What people said about HRT</h3>'+
     evidenceButton({title:'HRT feedback',refs:ids},'all','View all '+ids.length+' mentions')+'</div><p>'+safe(report.hrtSummary)+'</p>'+
-    '<details class="mi-breakdown"><summary>Breakdown by context</summary><div>'+details.map((p,i)=>'<section><h4>'+safe(p.title)+'</h4><p>'+safe(p.body)+'</p>'+
+    '<details class="mi-breakdown" open><summary>Breakdown by context</summary><div>'+details.map((p,i)=>'<section><h4>'+safe(p.title)+'</h4><p>'+safe(p.body)+'</p>'+
       evidenceButton(p,'hrt',p.refs.length===1?'View quote':'View '+p.refs.length+' quotes')+'</section>').join('')+'</div></details></div>':'';
   return '<section class="mi-findings" aria-label="Cyndi Research findings">'+
-     '<div class="mi-strip"><h2>Key findings</h2><button class="mi-toggle" type="button" aria-controls="mi-expanded" aria-expanded="'+String(!narrow.matches)+'"><span>Details</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>'+
-     '<div id="mi-expanded"'+(narrow.matches?' hidden':'')+'><div class="mi-points mi-points-'+report.kind+'">'+cards+'</div>'+hrt+'</div>'+
+     '<div class="mi-strip"><h2>Key findings</h2><button class="mi-toggle" type="button" aria-controls="mi-expanded" aria-expanded="'+String(!collapsed)+'"><span>Details</span><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg></button></div>'+
+     '<div id="mi-expanded"'+(collapsed?' hidden':'')+'><div class="mi-points mi-points-'+report.kind+'">'+cards+'</div>'+hrt+'</div>'+
      '<div class="mi-brief"><p>'+safe(report.brief)+'</p>'+(details.length?evidenceButton({title:'HRT feedback',refs:ids},'all','View all '+ids.length+' HRT mentions'):'')+'</div>'+
      '<p class="mi-action-note"><b>For HRT</b> '+safe(report.action)+'</p></section>';
 }
