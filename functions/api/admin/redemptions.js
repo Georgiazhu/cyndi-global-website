@@ -6,7 +6,7 @@
 //     setStatus     { portalId, status }   status: PAUSED | CLOSED only (only the client can activate)
 import { getAdminSecret, isAuthenticated, json, readSession } from '../../_lib/auth.js';
 import {
-  adminSetPortalStatus, createPortal, ensureRedemptionSchema, listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder,
+  adminSetPortalStatus, createPortal, ensureRedemptionSchema, listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder, updatePortal,
 } from '../../_lib/redemption.js';
 import { mailBaseUrl } from '../../_lib/redemption-mail.js';
 import { auditWrite } from '../../_lib/audit.js';
@@ -107,10 +107,31 @@ export async function onRequestPost({ request, env, waitUntil }) {
       case 'rejectOrder':
         result = await reviewRedemptionOrder(env.DB, body.orderNo, 'REJECT', adminUser, body.note || '', opts);
         break;
-      case 'setStatus':
-        // Cyndi can pause or close a channel in an emergency; going live stays with the client.
-        result = await adminSetPortalStatus(env.DB, body.portalId, body.status, adminUser);
+      case 'setStatus': {
+        const targetStatus = String(body.status || '').toUpperCase();
+        if (targetStatus === 'ACTIVE') {
+          const portal = await env.DB.prepare('SELECT p.id, p.customer_id, p.client_id, p.status, c.email FROM redemption_portals p JOIN customers c ON c.id = CAST(p.customer_id AS INTEGER) WHERE p.id = ?1').bind(String(body.portalId || '')).first();
+          if (!portal) return reply({ error: 'Campaign not found' }, 404);
+          if (normalisedStatus(portal.status) !== 'PAUSED') return reply({ error: 'Only a paused campaign can be reactivated.' }, 409);
+          // Reuse the normal client activation path so stock, deadline and Public Link security checks still run.
+          result = await updatePortal(env.DB, { id: String(portal.customer_id), email: portal.email, clientId: portal.client_id }, portal.id, { status: 'ACTIVE' }, adminUser, env);
+          await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, clientId: portal.client_id, entity: 'channel', entityId: portal.id, action: 'channel.admin_reactivate', before: { status: 'PAUSED' }, after: { status: 'ACTIVE' }, note: 'Reactivated through the standard campaign activation checks.' });
+        } else {
+          result = await adminSetPortalStatus(env.DB, body.portalId, targetStatus, adminUser);
+        }
         break;
+      }
+      case 'updateName': {
+        const id = String(body.portalId || '').trim();
+        const name = String(body.name || '').trim();
+        if (!id || !name || name.length > 120) return reply({ error: 'Enter a campaign name (1–120 characters).' }, 400);
+        const portal = await env.DB.prepare('SELECT p.id, p.customer_id, p.client_id, p.status, c.email FROM redemption_portals p JOIN customers c ON c.id = CAST(p.customer_id AS INTEGER) WHERE p.id = ?1').bind(id).first();
+        if (!portal) return reply({ error: 'Campaign not found' }, 404);
+        if (!['DRAFT','PAUSED'].includes(normalisedStatus(portal.status))) return reply({ error: 'Only Draft or Paused campaigns can be renamed.' }, 409);
+        result = await updatePortal(env.DB, { id: String(portal.customer_id), email: portal.email, clientId: portal.client_id }, id, { name }, adminUser, env);
+        await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, clientId: portal.client_id, entity: 'channel', entityId: id, action: 'channel.admin_rename', before: { status: portal.status }, after: { name }, note: 'Campaign renamed by Cyndi Admin.' });
+        break;
+      }
       case 'deleteDraft': {
         const id = String(body.portalId || '').trim();
         if (!/^PT-[A-Za-z0-9_-]{8,80}$/.test(id)) return reply({ error: 'Invalid campaign ID' }, 400);
