@@ -9,6 +9,7 @@ import {
   adminSetPortalStatus, ensureRedemptionSchema, listPendingApprovals, listRedemptionOrders, reviewRedemptionOrder,
 } from '../../_lib/redemption.js';
 import { mailBaseUrl } from '../../_lib/redemption-mail.js';
+import { auditWrite } from '../../_lib/audit.js';
 import { sameOriginOk } from '../../_lib/public-guard.js';
 
 const NO_STORE = { 'Cache-Control': 'no-store', Vary: 'Cookie' };
@@ -35,7 +36,8 @@ export async function onRequestGet({ request, env, waitUntil }) {
       SELECT p.*, c.email AS customer_email, c.display_name AS customer_name, cl.name AS client_name,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id) AS invite_count,
         (SELECT COUNT(*) FROM redemption_invites i WHERE i.portal_id=p.id AND i.is_redeemed=1) AS redeemed_count,
-        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.is_test=0 AND o.approval_status='PENDING') AS pending_count
+        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id AND o.is_test=0 AND o.approval_status='PENDING') AS pending_count,
+        (SELECT COUNT(*) FROM orders o WHERE o.portal_id=p.id) AS order_count
       FROM redemption_portals p LEFT JOIN customers c ON CAST(c.id AS TEXT)=p.customer_id
       LEFT JOIN clients cl ON cl.id = p.client_id
       ORDER BY p.created_at DESC LIMIT 500`).all();
@@ -50,6 +52,7 @@ export async function onRequestGet({ request, env, waitUntil }) {
       created: String(r.created_at || '').slice(0, 10),
       inviteCount: Number(r.invite_count) || 0, redeemedCount: Number(r.redeemed_count) || 0,
       pendingCount: Number(r.pending_count) || 0,
+      orderCount: Number(r.order_count) || 0,
     }));
     const ctx = { env, baseUrl: mailBaseUrl(env, request.url), waitUntil };
     const [pending, orders] = await Promise.all([
@@ -87,6 +90,24 @@ export async function onRequestPost({ request, env, waitUntil }) {
         // Cyndi can pause or close a channel in an emergency; going live stays with the client.
         result = await adminSetPortalStatus(env.DB, body.portalId, body.status, adminUser);
         break;
+      case 'deleteDraft': {
+        const id = String(body.portalId || '').trim();
+        if (!/^PT-[A-Za-z0-9_-]{8,80}$/.test(id)) return reply({ error: 'Invalid campaign ID' }, 400);
+        const portal = await env.DB.prepare('SELECT id, name, type, status FROM redemption_portals WHERE id = ?1').bind(id).first();
+        if (!portal) return reply({ error: 'Campaign not found' }, 404);
+        if (normalisedStatus(portal.status) !== 'DRAFT') return reply({ error: 'Only Draft campaigns can be deleted. Pause or close a live campaign instead.' }, 409);
+        const [inviteCount, orderCount] = await Promise.all([
+          env.DB.prepare('SELECT COUNT(*) AS n FROM redemption_invites WHERE portal_id = ?1').bind(id).first(),
+          env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE portal_id = ?1').bind(id).first(),
+        ]);
+        if (Number(inviteCount?.n) > 0 || Number(orderCount?.n) > 0) return reply({ error: 'This draft has invitations or orders. It cannot be deleted; close it to preserve its history.' }, 409);
+        const del = await env.DB.prepare("DELETE FROM redemption_portals WHERE id = ?1 AND status IN ('DRAFT','TEST') AND NOT EXISTS (SELECT 1 FROM redemption_invites WHERE portal_id = ?1) AND NOT EXISTS (SELECT 1 FROM orders WHERE portal_id = ?1)").bind(id).run();
+        if (!Number(del?.meta?.changes)) return reply({ error: 'The campaign changed or gained activity. Refresh and try again.' }, 409);
+        await env.DB.prepare('DELETE FROM redemption_portal_items WHERE portal_id = ?1').bind(id).run().catch(() => {});
+        await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, entity: 'channel', entityId: id, action: 'channel.delete_draft', before: { type: portal.type, status: 'DRAFT' }, after: { deleted: true }, note: 'Draft deleted; no invites or orders existed.' });
+        result = { ok: true, deleted: true, name: portal.name };
+        break;
+      }
       default:
         return reply({ error: 'Unknown action' }, 400);
     }
