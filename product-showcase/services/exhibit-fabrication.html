@@ -5,6 +5,7 @@
     <link rel="icon" href="/cyndi-favicon-v5.ico" sizes="any" />
     <link rel="icon" type="image/svg+xml" href="/cyndi-favicon-v5.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <link rel="stylesheet" href="/home-v21/style.css" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
@@ -15,20 +16,27 @@
   </head>
   <body>
     <div id="top" class="min-h-screen bg-[#faf9f6] text-stone-900">
-      <div id="exhibit-nav">
-        <!-- React replaces these navigation links when the interactive menu loads. -->
-        <nav id="exhibit-static-nav" class="fixed inset-x-0 top-0 z-50 bg-white">
-          <div class="max-w-7xl mx-auto h-20 px-6 flex items-center justify-between gap-3 text-sm font-medium">
-            <a href="/#top" aria-label="Cyndi Global home"><img src="/home-v21/cyndiglobal.webp" alt="Cyndi Global" class="w-32"></a>
-            <div class="hidden md:flex gap-8">
-              <a href="/#swag">Custom SWAG</a>
-              <a href="/#social">Social &amp; Content</a>
-              <a href="/#events">Events &amp; Exhibitions</a>
-            </div>
-            <a href="/portal/login/">Portal login ↗</a>
-          </div>
+      <header class="site-header">
+        <a class="logo" href="/#top" aria-label="Cyndi Global home"><img src="/home-v21/cyndiglobal.webp" alt="Cyndi Global" style="width:210px;height:auto"></a>
+        <nav aria-label="Main navigation">
+          <details><summary>Custom SWAG</summary><aside>
+            <div><strong>Apparel &amp; accessories</strong><a href="/#swag">Browse custom apparel</a><a href="/#swag">Bags &amp; drinkware</a><a href="/#swag">Employee kits</a></div>
+            <div><strong>Plan &amp; manage</strong><a href="/portal/login/">SWAG Platform ↗</a><a href="/#swag">Global fulfilment</a></div>
+            <div><strong>Featured work</strong><a href="/work/vintage-swag-day/">Vintage Swag Day</a><a href="/quant-finance/custom-swag/">Custom swag for quant firms</a></div>
+          </aside></details>
+          <details><summary>Social &amp; Content</summary><aside>
+            <div><strong>Social &amp; content</strong><a href="/#social">Social media management</a><a href="/#social">Content production</a><a href="/#social">Brand photography</a><a href="/#social">Video production</a></div>
+            <div><strong>Channels</strong><a href="/#social">WeChat · Xiaohongshu · Douyin</a><a href="/#social">LinkedIn · X · Instagram</a><a href="/#social">Facebook · YouTube</a></div>
+            <div><strong>Featured work</strong><a href="/#social">Campaign gallery</a></div>
+          </aside></details>
+          <details open><summary>Events &amp; Exhibitions</summary><aside>
+            <div><strong>Plan &amp; deliver</strong><a href="/quant-finance/campus-recruiting/">Campus recruiting events ↗</a><a href="/#events">Event planning</a><a href="/#distribution">On-site distribution</a><a href="/#essentials">Event essentials</a></div>
+            <div><strong>Spaces &amp; exhibits</strong><a href="/services/exhibit-fabrication.html">Booth Construction &amp; Exhibit Fabrication ↗</a><a href="/services/office-furniture.html">Office Furniture Procurement ↗</a><a href="/#kitting">Kitting</a></div>
+            <div><strong>Featured work</strong><a href="/work/keyboard-workshop/">Mini keyboard workshop</a><a href="/work/squishy-lab/">Squishy Lab</a><a href="/work/vintage-swag-day/">Vintage Swag Day</a><a href="/#events">Event gallery</a><a href="/#events">▶ Watch the event reel</a></div>
+          </aside></details>
         </nav>
-      </div>
+        <a class="login" href="/portal/login/">Portal login ↗</a>
+      </header>
       <div id="exhibit-overview" class="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
         <a href="/#top"
           class="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
@@ -81,6 +89,10 @@
       </footer>
     </div>
     <script type="module" src="/src/services/exhibit-fabrication-main.jsx"></script>
+    <script>
+      document.querySelectorAll("header.site-header nav details").forEach((item) => item.addEventListener("toggle", () => { if (item.open) document.querySelectorAll("header.site-header nav details").forEach((other) => { if (other !== item) other.open = false; }); }));
+      document.addEventListener("click", (event) => { if (!event.target.closest("header.site-header nav")) document.querySelectorAll("header.site-header nav details").forEach((item) => item.open = false); });
+    </script>
     <script>
       // If the module cannot load, keep the existing catalog navigable using the same manifest.
       document.addEventListener('DOMContentLoaded', async () => {
