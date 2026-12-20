@@ -101,9 +101,11 @@ export async function onRequestPost({ request, env, waitUntil }) {
           env.DB.prepare('SELECT COUNT(*) AS n FROM orders WHERE portal_id = ?1').bind(id).first(),
         ]);
         if (Number(inviteCount?.n) > 0 || Number(orderCount?.n) > 0) return reply({ error: 'This draft has invitations or orders. It cannot be deleted; close it to preserve its history.' }, 409);
-        const del = await env.DB.prepare("DELETE FROM redemption_portals WHERE id = ?1 AND status IN ('DRAFT','TEST') AND NOT EXISTS (SELECT 1 FROM redemption_invites WHERE portal_id = ?1) AND NOT EXISTS (SELECT 1 FROM orders WHERE portal_id = ?1)").bind(id).run();
-        if (!Number(del?.meta?.changes)) return reply({ error: 'The campaign changed or gained activity. Refresh and try again.' }, 409);
-        await env.DB.prepare('DELETE FROM redemption_portal_items WHERE portal_id = ?1').bind(id).run().catch(() => {});
+        const del = await env.DB.batch([
+          env.DB.prepare('DELETE FROM redemption_portal_items WHERE portal_id = ?1').bind(id),
+          env.DB.prepare("DELETE FROM redemption_portals WHERE id = ?1 AND status IN ('DRAFT','TEST') AND NOT EXISTS (SELECT 1 FROM redemption_invites WHERE portal_id = ?1) AND NOT EXISTS (SELECT 1 FROM orders WHERE portal_id = ?1)").bind(id),
+        ]);
+        if (!Number(del?.[1]?.meta?.changes)) return reply({ error: 'The campaign changed or gained activity. Refresh and try again.' }, 409);
         await auditWrite(env.DB, { at: new Date().toISOString(), actorKind: 'cyndi_admin', actorId: adminUser, entity: 'channel', entityId: id, action: 'channel.delete_draft', before: { type: portal.type, status: 'DRAFT' }, after: { deleted: true }, note: 'Draft deleted; no invites or orders existed.' });
         result = { ok: true, deleted: true, name: portal.name };
         break;
