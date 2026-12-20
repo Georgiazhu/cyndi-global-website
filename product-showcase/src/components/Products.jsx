@@ -1,4 +1,5 @@
-import { useState, useMemo } from 'react'
+import { useState, useMemo, useEffect } from 'react'
+import { swagItemLinks, sourcingUrl } from '../cyndi/menuData'
 import ProductCard from './ProductCard'
 import Filters from './Filters'
 import { useSearch } from '../context/SearchContext'
@@ -30,7 +31,35 @@ export default function Products() {
   )
   const [filters, setFilters] = useState({ category: [], brand: [], size: [], maxPrice: Infinity })
   const [filterOpen, setFilterOpen] = useState(false)   // 窄屏折叠面板开关
-  const { query } = useSearch()
+  const { query, setQuery } = useSearch()
+  const [category, setCategory] = useState(window.location.hash.slice(1))
+  const selectedItem = Object.keys(swagItemLinks).find(item => swagItemLinks[item].endsWith('#' + category))
+  const missingItem = selectedItem && !loading && !sectionOrder.some(section => section.key === category)
+  useEffect(() => {
+    // An explicit category choice leaves the flat search results view.
+    const selectCategory = () => {
+      const slug = window.location.hash.slice(1)
+      setCategory(slug)
+      if (Object.values(swagItemLinks).some(url => url.endsWith('#' + slug))) {
+        setFilters({ category: [], brand: [], size: [], maxPrice: Infinity })
+        setQuery('')
+      }
+    }
+    selectCategory()
+    const repeat = event => {
+      const anchor = event.target.closest('a')
+      if (anchor && anchor.pathname === window.location.pathname && anchor.hash === window.location.hash) {
+        selectCategory()
+        requestAnimationFrame(() => document.getElementById(anchor.hash.slice(1))?.scrollIntoView())
+      }
+    }
+    document.addEventListener('click', repeat)
+    window.addEventListener('hashchange', selectCategory)
+    return () => {
+      document.removeEventListener('click', repeat)
+      window.removeEventListener('hashchange', selectCategory)
+    }
+  }, [setQuery])
   const q = query.trim().toLowerCase()
 
   const brands = useMemo(() => [...new Set(products.map(p => p.brand))], [products])
@@ -72,15 +101,22 @@ export default function Products() {
   )
 
   return (
-    <section id="products" className="bg-[#faf9f6]">
+    <section id="products" className="scroll-mt-32 bg-[#faf9f6]">
       <div className="px-4 sm:px-6 lg:px-10 max-w-[1600px] mx-auto py-20 scroll-mt-24">
         <div className="max-w-2xl mb-10">
           <p className="text-xs font-medium uppercase tracking-[0.2em] text-stone-400">The collection</p>
-          <h2 className="mt-3 text-3xl md:text-4xl font-semibold text-stone-900 tracking-tight">All swag</h2>
+          <h1 className="mt-3 text-3xl md:text-4xl font-semibold text-stone-900 tracking-tight">All swag</h1>
           <p className="mt-4 text-sm text-stone-500 leading-relaxed">
             Prices are pre-tax and pre-shipping, considered confidential, and valid for 30 days.
           </p>
         </div>
+
+        {missingItem && !hasActive && (
+          <p id={category} className="mb-8 scroll-mt-32 border-y border-stone-200 py-5 text-sm">
+            Looking for {selectedItem}?{' '}
+            <a href={sourcingUrl(selectedItem)} className="underline underline-offset-4">Ask about options and pricing ↗</a>
+          </p>
+        )}
 
         {/* 窄屏(<lg)：Filter 折叠按钮 */}
         <div className="lg:hidden mb-6">
@@ -104,7 +140,12 @@ export default function Products() {
             {loading ? (
               <p className="text-sm text-stone-500 py-20 text-center">Loading products…</p>
             ) : error ? (
-              <p className="text-sm text-red-600 py-20 text-center">Failed to load products: {error}</p>
+              <p className="text-sm text-stone-700 py-20 text-center">
+                The catalog could not load. <a className="underline" href="/shop">Try again</a> or{' '}
+                <a className="underline" href="/quant-finance/custom-swag/#brief">send a product brief</a>.
+              </p>
+            ) : !products.length ? (
+              <p className="text-sm text-stone-700 py-20 text-center">No items are listed yet. <a className="underline" href="/quant-finance/custom-swag/#brief">Request a custom selection</a>.</p>
             ) : hasActive ? (
               filtered.length ? (
                 <div className={GRID}>

@@ -6,9 +6,11 @@ import TrackOrderModal from './TrackOrderModal'
 import MyOrdersModal from './MyOrdersModal'
 import SwagMenu from './SwagMenu'
 import { useSearch } from '../context/SearchContext'
-import { swagCategories, swagItemLinks } from '../cyndi/menuData'
+import { swagCategories, catalogLink } from '../cyndi/menuData'
+import { useProductsContext } from '../context/ProductsContext'
 
 export default function Navbar() {
+  const { loading: catalogLoading, sectionOrder } = useProductsContext()
   const { cartCount, setIsCartOpen } = useCart()
   const { user, loading, logout } = useAuth()
   const { query, setQuery } = useSearch()
@@ -53,7 +55,7 @@ export default function Navbar() {
     <header className="sticky top-0 z-40">
       {/* Promo bar */}
       <div className="bg-stone-900 text-stone-100 text-center text-xs py-2 px-4 tracking-wide uppercase">
-        Free logo setup on your first order · Fast worldwide shipping
+        <a href="/quant-finance/custom-swag/#brief" className="underline-offset-4 hover:underline">Need a custom run? Request a quote ↗</a>
       </div>
 
       {/* Main nav */}
@@ -61,18 +63,17 @@ export default function Navbar() {
         <div className="max-w-7xl mx-auto pl-2 pr-4 sm:pr-6 lg:pr-8">
           <div className="flex items-center justify-between h-16 gap-4">
             {/* Back to Cyndi + Logo */}
-            <div className="flex items-center gap-4 flex-shrink-0">
+            <div className="flex items-center gap-2 flex-shrink-0">
               <a
                 href="/"
                 className="flex items-center gap-3 shrink-0"
                 title="Back to Cyndi"
               >
-                <span className="w-9 h-9 rounded-full bg-stone-900 text-white grid place-items-center text-sm font-bold">C</span>
-                <span className="text-xl font-bold tracking-tight text-stone-900">Cyndi</span>
+                <img className="w-36 sm:w-40" src="/home-v21/cyndiglobal.webp" alt="Cyndi Global" />
               </a>
               <span className="h-5 w-px bg-stone-300 hidden sm:block" />
-              <a href="#top" className="flex items-center">
-                <span className="font-semibold text-xl text-stone-900 tracking-tight uppercase">
+              <a href="#products" className="flex items-center">
+                <span className="font-semibold text-base text-stone-900 tracking-tight uppercase">
                   Swag
                 </span>
               </a>
@@ -104,7 +105,10 @@ export default function Navbar() {
                   type="text"
                   placeholder="Search products"
                   value={query}
-                  onChange={(e) => setQuery(e.target.value)}
+                  onChange={(e) => {
+                    setQuery(e.target.value)
+                    if (e.target.value && window.location.hash.startsWith('#product/')) window.location.hash = 'products'
+                  }}
                   onFocus={() => {
                     // 聚焦搜索时，若不在商品区则跳到商品列表，方便看到过滤结果
                     if (!window.location.hash.startsWith('#product/')) {
@@ -184,7 +188,7 @@ export default function Navbar() {
               <button
                 className="md:hidden text-stone-800"
                 onClick={() => setMobileOpen(v => !v)}
-                aria-label="Toggle menu"
+                aria-label="Toggle menu" aria-expanded={mobileOpen}
               >
                 <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                   <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={mobileOpen ? 'M6 18L18 6M6 6l12 12' : 'M4 6h16M4 12h16M4 18h16'} />
@@ -195,7 +199,7 @@ export default function Navbar() {
 
           {/* Mobile category menu */}
           {mobileOpen && (
-            <div className="md:hidden pb-4 flex flex-col gap-1">
+            <div className="md:hidden pb-4 flex flex-col gap-1 max-h-[65dvh] overflow-y-auto overscroll-contain">
               <details className="group">
                 <summary className="px-1 py-2 text-sm font-medium text-stone-600 hover:text-stone-900 cursor-pointer list-none flex items-center justify-between">
                   All Products
@@ -209,15 +213,15 @@ export default function Navbar() {
                       <p className="text-xs font-semibold text-stone-900 uppercase tracking-wide mt-2 mb-1">{c.name}</p>
                       <div className="flex flex-col gap-0.5">
                         {c.items.map(item => {
-                          const link = swagItemLinks[item]
+                          const link = catalogLink(item, catalogLoading ? null : sectionOrder)
                           return (
                             <a
                               key={item}
-                              href={link || '#'}
+                              href={link}
                               onClick={() => setMobileOpen(false)}
-                              className={`text-sm py-0.5 ${link ? 'text-stone-600 hover:text-stone-900' : 'text-stone-400'}`}
+                              className="text-sm py-1.5 text-stone-600 transition-colors hover:text-[#b7410e]"
                             >
-                              {item}
+                              {item} {link.startsWith('/contact-us/') && <span className="ml-1 text-xs text-stone-500">Request ↗</span>}
                             </a>
                           )
                         })}
@@ -226,6 +230,10 @@ export default function Navbar() {
                   ))}
                 </div>
               </details>
+              <a href="/quant-finance/fulfillment/" className="px-1 py-2 text-sm">Shipping and distribution</a>
+              {user
+                ? <button className="sm:hidden px-1 py-2 text-left text-sm" onClick={() => { setMobileOpen(false); setOrdersOpen(true) }}>My orders</button>
+                : <button className="sm:hidden px-1 py-2 text-left text-sm" onClick={() => { setMobileOpen(false); openTrack() }}>Track order</button>}
               {!loading && (
                 user ? (
                   <div className="flex items-center justify-between px-1 py-2 border-t border-stone-200 mt-1">

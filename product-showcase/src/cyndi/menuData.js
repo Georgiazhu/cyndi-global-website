@@ -1,37 +1,49 @@
-// Swag sub-menu items -> the matching category anchors on the shop page (shop.html).
-// Only these categories currently have products; the rest are placeholders.
+// Stable category IDs from useProducts. The rest are sourced on request.
 export const swagItemLinks = {
   // Apparel
-  'T-shirts': '/shop.html#tshirts',
-  'Polos': '/shop.html#polos',
-  'Hoodies & Crewnecks': '/shop.html#hoodies',
-  'Jackets & Outerwear': '/shop.html#jackets',
-  'Sports Shorts': '/shop.html#shorts',
+  'T-shirts': '/shop#tshirts',
+  'Polos': '/shop#polos',
+  'Hoodies & Crewnecks': '/shop#hoodies',
+  'Jackets & Outerwear': '/shop#jackets',
+  'Sports Shorts': '/shop#shorts',
   // Apparel (Zips)
-  'Zips': '/shop.html#zips',
+  'Zips': '/shop#zips',
   // Headwear
-  'Beanies': '/shop.html#beanies',
-  'Hats': '/shop.html#hats',
-  'Bucket Hats': '/shop.html#buckethats',
-  'Visors': '/shop.html#visors',
+  'Beanies': '/shop#beanies',
+  'Hats': '/shop#hats',
+  'Bucket Hats': '/shop#buckethats',
+  'Visors': '/shop#visors',
   // Footwear
-  'Sneakers': '/shop.html#sneakers',
-  'Slippers': '/shop.html#slippers',
-  'Sandals': '/shop.html#sandals',
-  'FlipFlops & Clogs': '/shop.html#flipflops',
-  'Socks': '/shop.html#socks',
+  'Sneakers': '/shop#sneakers',
+  'Slippers': '/shop#slippers',
+  'Sandals': '/shop#sandals',
+  'FlipFlops & Clogs': '/shop#flipflops',
+  'Socks': '/shop#socks',
   // Bags
-  'Totes': '/shop.html#totes',
-  'Backpacks': '/shop.html#backpacks',
-  'Sling Bags': '/shop.html#sling',
-  'Drawstring Bags': '/shop.html#drawstring',
-  'Luggage': '/shop.html#luggage',
+  'Totes': '/shop#totes',
+  'Backpacks': '/shop#backpacks',
+  'Sling Bags': '/shop#sling',
+  'Drawstring Bags': '/shop#drawstring',
+  'Luggage': '/shop#luggage',
   // Drinkware
-  'Tumblers': '/shop.html#tumblers',
-  'Water Bottles': '/shop.html#bottles',
-  'Mugs': '/shop.html#mugs',
-  'Camp Cups': '/shop.html#campcups',
-  'Accessories': '/shop.html#accessories',
+  'Tumblers': '/shop#tumblers',
+  'Water Bottles': '/shop#bottles',
+  'Mugs': '/shop#mugs',
+  'Camp Cups': '/shop#campcups',
+  'Accessories': '/shop#accessories',
+}
+
+export function sourcingUrl(item) {
+  return '/contact-us/?subject=' + encodeURIComponent('Custom swag request – ' + item)
+}
+
+// Products with no active listing still have an actionable next step.
+export function catalogLink(item, available) {
+  const path = swagItemLinks[item]
+  if (path && (!available || available.some(section => path.endsWith('#' + section.key)))) {
+    return path
+  }
+  return sourcingUrl(item)
 }
 
 // Swag two-level categories

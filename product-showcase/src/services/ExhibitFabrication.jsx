@@ -18,15 +18,21 @@ const rebase = (cats) => cats.map(c => ({
 //      components：2×2 大图网格 + 副标题
 //  所有图可点开放大 lightbox（黑底大图 + ‹ › 翻页 + Esc 关）
 export default function ExhibitFabrication({ catSlug }) {
-  const [cats, setCats] = useState([])
+  const [cats, setCats] = useState(null)
 
   useEffect(() => {
     fetch('/images/services/exhibit-fabrication-manifest.json')
       .then(r => r.json())
       .then(data => setCats(rebase(data)))
-      .catch(() => {})
+      .catch(() => setCats([]))
   }, [])
 
+  if (!cats) return <p role="status" className="px-6 py-28 text-center">Loading exhibits…</p>
+  if (!cats.length) return (
+    <p className="px-6 py-28 text-center">
+      The gallery could not load. <a className="underline" href="/contact-us/?subject=Exhibit%20portfolio">Request the exhibit portfolio</a>.
+    </p>
+  )
   const current = catSlug ? cats.find(c => c.slug === catSlug) : null
 
   return catSlug ? <CategoryDetail cat={current} /> : <CategoryIndex cats={cats} />
@@ -68,7 +74,9 @@ function CategoryDetail({ cat }) {
   }, [lb, flat.length])
 
   if (!cat) {
-    return <div className="max-w-[1280px] mx-auto px-6 pt-28 pb-24 text-stone-500">Loading…</div>
+    return <div className="max-w-[1280px] mx-auto px-6 pt-28 pb-24 text-stone-600">
+      This category is unavailable. <a href="/services/exhibit-fabrication" className="underline">Browse all exhibits</a>.
+    </div>
   }
 
   const indexOf = (src) => flat.findIndex(x => x.src === src)
@@ -77,7 +85,7 @@ function CategoryDetail({ cat }) {
   return (
     <>
       <div className="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
-        <a href="?"
+        <a href="/services/exhibit-fabrication"
           className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />

@@ -314,14 +314,14 @@ export default function Shipping() {
 
       {/* ── Header ── */}
       <div id="top" className="max-w-[1280px] mx-auto px-6 pt-24 pb-2">
-        <a href="/#top"
+        <a href="/quant-finance/fulfillment/"
           className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
           </svg>
-          Back to Home
+          Explore distribution options
         </a>
-        <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">Shipping</h1>
+        <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">Track a shipment</h1>
       </div>
 
       {/* ── 主体：左查询 + 右小地球 ── */}
@@ -357,9 +357,9 @@ export default function Shipping() {
               Tell us your origin, destination and volumes &mdash; we&rsquo;ll come back with
               routing options, transit times and a quote.
             </p>
-            <a href="mailto:info@cyndiglobal.com"
+            <a href="/contact-us/?subject=Shipping%20quote"
               className="group mt-7 inline-flex items-center gap-2.5 border border-stone-900 text-stone-900 px-9 py-[15px] text-[13px] font-medium uppercase tracking-wider hover:bg-stone-900 hover:text-white transition-colors">
-              Talk to Our Team
+              Request a shipping quote
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
                 className="w-[15px] h-[15px] group-hover:translate-x-1 transition-transform">
                 <path d="M5 12h14M12 5l7 7-7 7" />

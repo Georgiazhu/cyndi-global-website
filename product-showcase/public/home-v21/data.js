@@ -1,4 +1,4 @@
-const base='', shop='/shop.html',portal='/portal/login/',track='/services/shipping',
+const base='', shop='/shop',portal='/portal/login/',track='/services/shipping',
 catalog={
 'Apparel':'T-shirts:tshirts|Polos:polos|Hoodies & Crewnecks:hoodies|Zips:zips|Jackets & Outerwear:jackets|Sports Shorts:shorts',
 'Headwear':'Hats:hats|Beanies:beanies|Bucket Hats:buckethats|Visors:visors',
@@ -8,23 +8,23 @@ catalog={
 'Office':'Notebooks & Pens|Desk Accessories','Tech':'Audio|Chargers|Wearables|Travel Adapters|Tech Accessories','Lifestyle & Outdoor':'Home & Wellness|Towels & Blankets|Travel Accessories|Outdoor Living|Sun & Rain','Events Essentials':'Signage & Banners|Flash Cards|Stickers|Booklets|Standup Displays|Themed Balloons'},
 solutions=[
 ['Kitting','Combine products, inserts and packaging in one box. Ship in bulk or send each kit to an individual address.'],
-['Office Furniture Procurement','Source furniture for a new office or a workspace refresh.','/services/office-furniture.html'],
-['Booth Construction & Exhibit Fabrication','Design and build a custom exhibit for your next trade show.','/services/exhibit-fabrication.html']],
-faq=[['Who pays import duties?','We offer door-to-door delivery worldwide. For DDP shipments, we pay import duties and applicable taxes so recipients don’t have to pay them on delivery.'],['Which countries can you deliver to?','More than 200 countries and regions, including the US, Canada, the UK, the EU, Australia, Japan, Korea, Singapore, Malaysia and Thailand. Local carriers handle the last mile.'],['Can I reuse products from an earlier project?','Yes. We re-quote reused items and your quote is valid for 30 days.'],['Do you support single sign-on?','Yes. The client portal supports OIDC single sign-on.'],['Which currencies do you support?','We support multiple currencies for pricing and settlement. Confirm your preferred currency with our team.']]
+['Office Furniture Procurement','Source furniture for a new office or a workspace refresh.','/services/office-furniture'],
+['Booth Construction & Exhibit Fabrication','Design and build a custom exhibit for your next trade show.','/services/exhibit-fabrication']],
+faq=[['Who pays import duties?','Ask us to confirm the shipping terms for each destination. Where delivered duty paid (DDP) is available and quoted, the sender covers applicable import duties and taxes.'],['Which countries can you deliver to?','Send us the item, destinations and required arrival dates. We check available routes, local restrictions and courier options for each shipment.'],['Can I reuse products from an earlier project?','Yes. Check available stock by size and color in the portal. If a new batch is needed, we can quote the shortfall and check production timing.'],['Do you support single sign-on?','Yes. The client portal supports OIDC single sign-on.'],['Which currencies do you support?','We support multiple currencies for pricing and settlement. Confirm your preferred currency with our team.']]
 
-const proposals='/portal/login/?next=%2Fportal%2Fdashboard%2F%3Fview%3Dshowcase'
+
 const menus={
 swag:[
-['Products & design',[['Shop all swag',shop],['Product categories','#products'],['Collections','/home-v21/studio#kits'],['Design studio','/home-v21/studio#studio'],['Showcase','/showcase/']]],
-['Swag programs',[['Custom swag for quant firms','/quant-finance/custom-swag/'],['Kitting','#kitting'],['Employee Platform','#employee'],['How it works','#steps'],['Our six services','#features']]],
-['Storage & delivery',[['Global warehouse','#warehouse'],['Warehousing & Fulfillment','/services/warehousing.html'],['Shipping',track],['Track a shipment',track],['On-site distribution','#distribution']]],
-['Swag Platform',[['Manage orders & inventory','#client'],['Product proposals',proposals],['Portal login',portal],['Admin','/admin/'],['FAQ','#faq']]]],
+ ['Products & design', [['Browse products',shop],['Choose a category','#products'],['Kit collections','/home-v21/studio#kits'],['Try your logo','/home-v21/studio#studio']]],
+ ['Merchandise', [['Custom swag for quant firms','/quant-finance/custom-swag/'],['Kitting','#kitting'],['Sample approval','/quant-finance/custom-swag/#fulfillment'],['Ordering process','#steps']]],
+ ['Stock & delivery', [['Allocate stock by event','/quant-finance/fulfillment/#planner'],['Compare delivery options','/quant-finance/fulfillment/#delivery'],['Warehousing','/services/warehousing'],['Track a shipment',track]]],
+ ['Client portal', [['Orders & inventory','#client'],['Reusing stock','/quant-finance/fulfillment/#leftovers'],['Frequently asked questions','#faq']]]],
 social:[
-['Social media',[['Channel management','#channels'],['WeChat, Xiaohongshu, Douyin, LinkedIn, X, Instagram, Facebook & YouTube','#global']]],
-['Creative services',[['Brand photography','#photography'],['Video production','#video']]],
-['Featured work',[['Campaign gallery','#social'],['Watch the social cut','play1']]]],
+ ['Employer branding',[['Recruiting content for quant firms','/quant-finance/employer-branding/'],['Review & approvals','/quant-finance/employer-branding/#approval']]],
+ ['Production',[['Channel management','#channels'],['Brand photography','#photography'],['Video production','#video']]],
+ ['Examples',[['Compare eight channels','/quant-finance/employer-branding/#channels'],['Watch the social cut','play1']]]],
 events:[
-['Plan & deliver',[['Campus recruiting events','/quant-finance/campus-recruiting/'],['Event planning','#planning'],['On-site distribution','#distribution'],['Event essentials','#essentials']]],
-['Spaces & exhibits',[[solutions[2][0],solutions[2][2]],[solutions[1][0],solutions[1][2]],['Kitting','#kitting']]],
-['Featured work',[['Mini keyboard workshop','#keyboard-workshop'],['Squishy Lab','#squishy-lab'],['Vintage Swag Day','#swag-day'],['Event gallery','#events'],['Watch the event reel','play2']]]]
+ ['Plan an event',[['Campus recruiting','/quant-finance/campus-recruiting/'],['Event planning','#planning'],['On-site distribution','#distribution'],['Event essentials','#essentials']]],
+ ['Spaces & exhibits',[[solutions[2][0],solutions[2][2]],[solutions[1][0],solutions[1][2]],['Watch the booth build','play2']]],
+ ['Case studies',[['Mini keyboard workshop','/work/keyboard-workshop/'],['Squishy Lab','/work/squishy-lab/'],['Vintage Swag Day','/work/vintage-swag-day/']]]]
 }

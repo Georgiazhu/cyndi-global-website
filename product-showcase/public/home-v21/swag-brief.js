@@ -13,6 +13,8 @@
         lines.push(label + (zh ? '：' : ': ') + field.value.trim())
       }
     }
+    const channel = document.documentElement.dataset.campaignChannel
+    if (channel) lines.push('', (zh ? '来源 · ' : 'Source · ') + channel)
     return lines.join('\n')
   }
   function show(text) {

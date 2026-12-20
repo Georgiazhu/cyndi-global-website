@@ -1,11 +1,11 @@
 <!doctype html><html lang=en><head><link rel="icon" href="/cyndi-favicon-v5.ico" sizes="any"><link rel="icon" type="image/svg+xml" href="/cyndi-favicon-v5.svg"><meta charset=utf-8><meta name=viewport content="width=device-width,initial-scale=1">
-<title>Cyndi Global | Branding, Events &amp; Merchandise for Quant Finance</title>
-<meta name="description" content="Cyndi Global Limited specializes in employer branding, event marketing and custom merchandise for quantitative finance firms. Explore our services and event videos.">
+<title>Cyndi Global | Campus Events &amp; Custom Swag for Quant Firms</title>
+<meta name="description" content="Hong Kong-based Cyndi Global helps quant firms run APAC recruiting events, produce employer branding content and deliver branded merchandise to teams worldwide.">
 <link rel="canonical" href="https://www.cyndiglobal.com/">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Cyndi Global">
-<meta property="og:title" content="Cyndi Global | Branding, Events &amp; Merchandise for Quant Finance">
-<meta property="og:description" content="Cyndi Global Limited specializes in employer branding, event marketing and custom merchandise for quantitative finance firms. Explore our services and event videos.">
+<meta property="og:title" content="Cyndi Global | Campus Events &amp; Custom Swag for Quant Firms">
+<meta property="og:description" content="Hong Kong-based Cyndi Global helps quant firms run APAC recruiting events, produce employer branding content and deliver branded merchandise to teams worldwide.">
 <meta property="og:url" content="https://www.cyndiglobal.com/">
 <meta property="og:image" content="https://www.cyndiglobal.com/home-v21/quant.jpg">
 <meta property="og:locale" content="en_US">
@@ -19,12 +19,22 @@
       "@id": "https://www.cyndiglobal.com/#organization",
       "name": "Cyndi Global",
       "legalName": "Cyndi Global Limited",
-      "alternateName": "CyndiGlobalLimited",
+      "location": {"@type": "Place", "name": "Hong Kong"},
       "url": "https://www.cyndiglobal.com/",
       "logo": "https://www.cyndiglobal.com/home-v21/cyndiglobal.webp",
       "email": "info@cyndiglobal.com",
       "slogan": "Empowering Brands, Engaging People",
-      "description": "Cyndi Global Limited specializes in employer branding, event marketing and custom merchandise for quantitative finance firms.",
+      "description": "Cyndi Global Limited is a Hong Kong company providing campus events, employer branding, custom merchandise and fulfillment for quantitative finance firms.",
+      "hasOfferCatalog": {
+        "@type": "OfferCatalog",
+        "name": "Quant finance services",
+        "itemListElement": [
+          {"@type":"Offer","itemOffered":{"@type":"Service","name":"Custom merchandise","url":"https://www.cyndiglobal.com/quant-finance/custom-swag/"}},
+          {"@type":"Offer","itemOffered":{"@type":"Service","name":"Employer branding","url":"https://www.cyndiglobal.com/quant-finance/employer-branding/"}},
+          {"@type":"Offer","itemOffered":{"@type":"Service","name":"Campus recruiting events","url":"https://www.cyndiglobal.com/quant-finance/campus-recruiting/"}},
+          {"@type":"Offer","itemOffered":{"@type":"Service","name":"Swag fulfillment","url":"https://www.cyndiglobal.com/quant-finance/fulfillment/"}}
+        ]
+      },
       "knowsAbout": [
         "Employer branding for quantitative finance firms",
         "Social media campaigns",
@@ -60,11 +70,65 @@
 .work-index a,.lede a {color:inherit}
 .work-index a:hover,.lede a:hover {color:#b6380e}
 @media(max-width:740px){.work-index{display:grid;gap:18px}.work-index h2{margin-bottom:6px}}
+
+.intro .lede {align-self:center}
+.hero .intro h1 {font-size:min(7.14vw,131px)}
+.hero .lede p {max-width:34ch}
+.intro-actions {display:flex;align-items:center;flex-wrap:wrap;gap:14px 1.8vw;margin-top:clamp(18px,1.8vw,32px)}
+.intro-actions #motion {margin:0}
+.intro-actions a {font:500 clamp(15px,1.13vw,20px) DM,sans-serif;letter-spacing:-.025em}
+.tiles .service {display:block}
+.filmStage .event-cta {display:inline-flex;align-items:center;gap:16px;font:500 15px DM,sans-serif;padding:14px 0 5px;border-bottom:1px solid;margin-top:auto}
+.filmStage .event-cta:hover {color:#b6380e}
+.filmStage .event-cta span {width:11px;height:11px;border:solid currentColor;border-width:1.5px 1.5px 0 0;position:relative}
+.filmStage .event-cta span:after {content:"";position:absolute;right:0;top:-1px;width:14px;height:1.5px;background:currentColor;transform-origin:right;transform:rotate(-45deg)}
+#event-services:not(:target):not([data-ready]) {display:none}
+@media(min-width:741px){.tiles .strip{min-height:118px}}
+.service:hover .row {color:#b6380e}
+.service:hover .row svg {transform:translate(2px,-2px)}
+.row h2 {font:500 1em DM,sans-serif;letter-spacing:inherit;margin:0}
+.tiles .pic {background-position:center}
+.filmStage .spotlight h3 {text-decoration:underline;text-decoration-color:#ef561c;text-underline-offset:.2em}
+@media(max-width:740px){.hero .intro h1{font-size:11.45vw}.intro-actions{gap:14px 6vw}}
 </style>
+<noscript><style>#event-services:not(:target):not([data-ready]){display:block}</style></noscript>
 </head><body>
-<header><a class=logo href="#top"><img src="/home-v21/cyndiglobal.webp" alt="Cyndi Global"></a><nav></nav><a class=login href="/portal/login/">Portal login <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a><button id=mobile aria-label="Toggle menu" aria-expanded="false"><span></span><span></span></button></header>
+<header><a class=logo href="#top"><img src="/home-v21/cyndiglobal.webp" alt="Cyndi Global"></a><nav aria-label="Services"></nav><a class=login href="/portal/login/">Portal login <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a><button id=mobile aria-label="Toggle menu" aria-expanded="false" hidden><span></span><span></span></button></header>
 <main id=top>
-<section class=hero><div class="intro"><h1>Your brand,<br>everywhere.</h1><div class="lede"><p>Cyndi Global helps <a href="/quant-finance/">quantitative finance firms</a> build their brands through social content, live events and <a href="/quant-finance/custom-swag/">custom merchandise</a>.</p><button id="motion" type="button">Pause videos</button></div></div><div class=tiles></div>
+<section class=hero>
+<div class="intro">
+  <h1>Campus events.<br>Custom swag.</h1>
+  <div class="lede">
+    <p>Cyndi Global helps <a href="/quant-finance/">quant firms</a> reach students and engage employees. We create recruiting content, run <a href="/quant-finance/campus-recruiting/">campus events</a> across Asia and <a href="/quant-finance/fulfillment/">ship swag worldwide</a>.</p>
+    <div class="intro-actions"><a href="/contact-us/">Start a project <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><button id="motion" type="button" hidden>Pause videos</button></div>
+  </div>
+</div>
+<div class=tiles>
+<article>
+  <a class="service" href="/quant-finance/custom-swag/">
+    <div class="pic" data-clip="swag" role="img" aria-label="Branded merchandise and product selection" style="background-image:url(/home-v21/loop-swag.jpg)"></div>
+    <div class="row"><h2>Custom SWAG</h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></div>
+  </a>
+  <p>Compare products, request a quote and approve a sample before production.</p>
+  <div class="strip swagMarks" role="group" aria-label="SWAG brands"><span class="swagMark mark-adidas"><img src="/home-v21/brands/adidas.png" alt="adidas"></span><span class="swagMark mark-nike"><img src="/home-v21/brands/nike.png" alt="Nike"></span><span class="swagMark mark-uniqlo"><img src="/home-v21/brands/uniqlo.png" alt="UNIQLO"></span><span class="swagMark mark-on"><img src="/home-v21/brands/on.png" alt="On"></span><span class="swagMark mark-patagonia"><img src="/home-v21/brands/patagonia.png" alt="Patagonia"></span><span class="swagMark mark-stanley"><img src="/home-v21/brands/stanley.png" alt="Stanley"></span></div>
+</article>
+<article>
+  <a class="service" href="/quant-finance/employer-branding/">
+    <div class="pic" data-clip="social" role="img" aria-label="Example social posts with simulated views and likes" style="background-image:url(/home-v21/loop-social.jpg)"></div>
+    <div class="row"><h2>Social &amp; Content</h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></div>
+  </a>
+  <p>See how one team interview becomes a recruiting campaign across eight channels.</p>
+  <div class="strip networks" role="group" aria-label="Sample content by channel"><a class="network" href="/quant-finance/employer-branding/#wechat" title="WeChat content example" aria-label="WeChat content example"><span class="wechat"><img src="/home-v21/marks/wechat.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#xiaohongshu" title="Xiaohongshu content example" aria-label="Xiaohongshu content example"><span class="xiaohongshu"><img src="/home-v21/marks/xiaohongshu.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#tiktok" title="Douyin content example" aria-label="Douyin content example"><span class="tiktok"><img src="/home-v21/marks/tiktok.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#linkedin" title="LinkedIn content example" aria-label="LinkedIn content example"><span class="linkedin"><img src="/home-v21/marks/linkedin.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#x" title="X content example" aria-label="X content example"><span class="x"><img src="/home-v21/marks/x.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#instagram" title="Instagram content example" aria-label="Instagram content example"><span class="instagram"><img src="/home-v21/marks/instagram.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#facebook" title="Facebook content example" aria-label="Facebook content example"><span class="facebook"><img src="/home-v21/marks/facebook.svg" alt=""></span></a><a class="network" href="/quant-finance/employer-branding/#youtube" title="YouTube content example" aria-label="YouTube content example"><span class="youtube"><img src="/home-v21/marks/youtube.svg" alt=""></span></a></div>
+</article>
+<article>
+  <a class="service" href="#event-services" id="watch-events" aria-label="Events and exhibitions. Watch three event videos.">
+    <div class="pic" data-clip="events" role="img" aria-label="Exhibition floor plan and booth assembly" style="background-image:url(/home-v21/loop-events.jpg)"></div>
+    <div class="row"><h2>Events &amp; Exhibitions</h2><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 19 19 5M5 5h14v14" stroke="currentColor" stroke-width="1.5" fill="none"/></svg></div>
+  </a>
+  <p>Plan a booth, run a workshop or organize an on-site pickup. Watch three events in action.</p>
+  <div class="strip live"><a href="/quant-finance/campus-recruiting/#agenda" id="plan-event"><svg aria-hidden="true"><use href="/home-v21/marks/events.svg#plan"/></svg>Event planning</a><a href="/services/exhibit-fabrication"><svg aria-hidden="true"><use href="/home-v21/marks/events.svg#booth"/></svg>Booth builds</a><a href="/services/office-furniture"><svg aria-hidden="true"><use href="/home-v21/marks/events.svg#chair"/></svg>Furniture</a><a href="/quant-finance/fulfillment/#delivery" id="plan-distribution"><svg aria-hidden="true"><use href="/home-v21/marks/events.svg#gift"/></svg>Distribution</a></div>
+</article>
+</div>
 <div class="work-index" role="region" aria-labelledby="work-index-label">
   <h2 id="work-index-label">Selected work</h2>
   <a href="/work/keyboard-workshop/">Mini keyboard workshop <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a>
@@ -73,6 +137,36 @@
 </div>
 </section>
 <div id=stories></div>
+<section id="event-services" class="topics" data-service="events">
+<h2>Event services</h2>
+<div class="filmStage">
+<article id="keyboard-workshop" aria-labelledby="keyboard-title">
+<video controls loop playsinline preload="none" poster="/home-v21/keyboard-cover.jpg" muted aria-label="A tour of the keycap station and two finished keyboard keychains"><source src="/home-v21/keycap-day.mp4" type="video/mp4"><source src="/home-v21/keycap-day.webm" type="video/webm"></video>
+<div><small>Event planning　/　Taikoo Place</small>
+<h3 id="keyboard-title">What’s Your <em>Work Vibe?</em></h3>
+<p>A workday in three keys? <strong>NEED · FRIYAY · ASAP.</strong></p>
+<p>At Taikoo Place, guests picked a two- or three-key base, browsed trays of colourful keycaps and snapped their favourites into place.</p>
+<p>A clip turned each mini keyboard into a keychain guests could click between meetings.</p>
+<a class="event-cta" href="/contact-us/?topic=keyboard">Plan a workshop <span aria-hidden="true"></span></a></div></article>
+<article id="squishy-lab" aria-labelledby="squishy-title">
+<video muted loop playsinline controls preload="none" poster="/home-v21/squishy-cover.jpg" aria-label="From printing tiny shapes and setting up the mixing station to guests filling their own GED squishy balls"><source src="/home-v21/squishy-lab.mp4" type="video/mp4"><source src="/home-v21/squishy-lab.webm" type="video/webm"></video>
+<div><small>Event planning　/　GED</small>
+<h3 id="squishy-title">Squishy <em>Lab</em></h3>
+<p>How do you put a little colour into a busy workday?</p>
+<p>Before the doors opened, we sorted tiny gears, flowers and code symbols into trays and set out clear balls with step-by-step instructions.</p>
+<p>Guests scooped their own mix of colours and shapes to take back to their desks.</p>
+<a class="event-cta" href="/contact-us/?topic=squishy">Plan a workshop <span aria-hidden="true"></span></a></div></article>
+<article id="swag-day" aria-labelledby="swag-title">
+<video muted loop playsinline controls preload="none" poster="/home-v21/swag-cover.jpg" aria-label="Vintage Swag Day. Guests scan their badges, browse the tables and pick up swag."><source src="/home-v21/swag-day.mp4" type="video/mp4"><source src="/home-v21/swag-day.webm" type="video/webm"></video>
+<div><small>On-site distribution</small>
+<h3 id="swag-title">Vintage <em>Swag Day</em></h3>
+<p>A badge scan at the door. A room full of favourites to rediscover.</p>
+<p>Under the big screen, guests moved from table to table, comparing designs and picking out what they wanted to take home.</p>
+<p>At the T-shirt table, staff laid out the next stack as guests collected their picks.</p>
+<a class="event-cta" href="/contact-us/?topic=distribution">Plan a distribution <span aria-hidden="true"></span></a></div></article>
+</div>
+<div class="serviceList"></div>
+</section>
 <div id=more hidden><section id=platform><small>SWAG PLATFORM</small><h2>Your global supply chain.</h2><div id=features></div><div id=process></div></section>
 
 <section id=faq><small>SUPPORT</small><h2>Frequently asked questions</h2></section>
@@ -84,6 +178,6 @@
     <a class="email" href="mailto:info@cyndiglobal.com">info@cyndiglobal.com</a>
   </div>
 </section>
-</main><footer><span>© 2026 Cyndi Global Limited · Hong Kong</span><a href="/quant-finance/">Quant finance services <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a lang="zh-Hans" hreflang="zh-Hans" href="/zh/quant-finance/">中文介绍 <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a href="/services/shipping">Track a shipment <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a href="/portal/login/">Portal login <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a><button onclick="brief()">Get a quote <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></button><a href="#top">Back to top ↑</a></footer>
+</main><footer><span>© 2026 Cyndi Global Limited · Hong Kong</span><a href="/quant-finance/fulfillment/#planner">Plan stock by event <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a lang="zh-Hans" hreflang="zh-Hans" href="/zh/quant-finance/">中文介绍 <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a href="/services/shipping">Track a shipment <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a href="/portal/login/">Portal login <svg width="16" height="16" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 16 16 4M5 4h11v11" fill="none" stroke="currentColor" stroke-width="1.5"/></svg></a><a href="/quant-finance/custom-swag/#brief">Request a swag quote <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><a href="#top">Back to top ↑</a></footer>
 <dialog><button class=close onclick="dlg.close()" aria-label=Close>×</button><div id=content></div></dialog>
-<script defer src="/home-v21/data.js?v=delivery03"></script><script defer src="/home-v21/app.js?v=eventgrid04"></script></body></html>
+<script defer src="/home-v21/data.js?v=programs1"></script><script defer src="/home-v21/app.js?v=programs1"></script><script defer src="/home-v21/referral.js"></script></body></html>

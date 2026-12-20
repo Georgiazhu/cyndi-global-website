@@ -38,18 +38,17 @@ export default function Warehousing() {
 
       {/* ── Header ── */}
       <div id="top" className="max-w-[1280px] mx-auto px-6 pt-28 pb-6">
-        <a href="/#top"
+        <a href="/quant-finance/fulfillment/"
           className="inline-flex items-center gap-2 rounded-full border border-stone-300 bg-white px-4 py-2 text-sm font-medium text-stone-700 shadow-sm transition hover:border-stone-400 hover:bg-stone-50 hover:text-stone-900">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
             <path d="M19 12H5" /><path d="M12 19l-7-7 7-7" />
           </svg>
-          Back to Home
+          Compare distribution options
         </a>
         <h1 className="mt-4 text-4xl md:text-5xl font-bold tracking-tight">Warehousing &amp; Fulfillment</h1>
         <p className="mt-3.5 max-w-2xl text-stone-500 leading-relaxed text-[15px]">
-          Cyndi Global &mdash; global warehousing &amp; transport solutions, backed by experienced
-          logistics, tax, and warehouse experts. Vertically integrated storage, pick &amp; pack
-          and kitting &mdash; orders ship the same day.
+          We receive and check your merchandise, assemble kits and pack shipments by venue or recipient.
+          Check the stock left by item and size before committing it to the next recruiting event.
         </p>
       </div>
 
@@ -94,9 +93,9 @@ export default function Warehousing() {
               Tell us your volumes and target markets &mdash; our logistics team will come back
               with a warehousing plan and quote.
             </p>
-            <a href="mailto:info@cyndiglobal.com"
+            <a href="/contact-us/?subject=Warehousing%20and%20fulfillment"
               className="group mt-7 inline-flex items-center gap-2.5 border border-stone-900 text-stone-900 px-9 py-[15px] text-[13px] font-medium uppercase tracking-wider hover:bg-stone-900 hover:text-white transition-colors">
-              Talk to Our Team
+              Request a storage plan
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"
                 className="w-[15px] h-[15px] group-hover:translate-x-1 transition-transform">
                 <path d="M5 12h14M12 5l7 7-7 7" />

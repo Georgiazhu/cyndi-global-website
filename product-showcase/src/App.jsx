@@ -2,9 +2,8 @@ import { useState, useEffect } from 'react'
 import { CartProvider } from './context/CartContext'
 import { AuthProvider } from './context/AuthContext'
 import { SearchProvider } from './context/SearchContext'
+import { catalogLink } from './cyndi/menuData'
 import Navbar from './components/Navbar'
-import Hero from './components/Hero'
-import Categories from './components/Categories'
 import Features from './components/Features'
 import Products from './components/Products'
 import ProductDetail from './components/ProductDetail'
@@ -34,6 +33,7 @@ function scrollToCurrentHash() {
   if (!id || id.startsWith('product/')) return
   let tries = 0
   const tick = () => {
+    if (window.location.hash !== '#' + id) return
     const el = document.getElementById(id)
     if (el) {
       // 临时禁用全局 scroll-behavior:smooth，实现即时定位（不滚动动画）
@@ -51,7 +51,7 @@ function scrollToCurrentHash() {
 }
 
 function AppBody() {
-  const { products, loading } = useProductsContext()
+  const { products, loading, sectionOrder } = useProductsContext()
   const [route, setRoute] = useState(parseHash())
 
   useEffect(() => {
@@ -81,7 +81,7 @@ function AppBody() {
 
   return (
     <>
-      <div className="min-h-screen bg-[#faf9f6]">
+      <div id="top" className="min-h-screen bg-[#faf9f6]">
         <Navbar />
         {isReview ? (
           <div className="pt-20">
@@ -97,9 +97,6 @@ function AppBody() {
           </div>
         ) : (
           <>
-            {/* 暂时隐藏 Hero 和 Shop by category（Categories），先只展示商品 */}
-            {/* <Hero /> */}
-            {/* <Categories /> */}
             <Products />
             <Features />
           </>
@@ -117,26 +114,34 @@ function AppBody() {
                   produced, and delivered with boutique-level care.
                 </p>
               </div>
-              <div className="flex gap-16">
+              <div className="flex flex-wrap gap-8 sm:gap-16">
                 <div>
                   <p className="text-stone-900 font-medium text-xs uppercase tracking-wide mb-4">Shop</p>
                   <ul className="space-y-2.5 text-sm">
-                    <li><a href="#tote-bags" className="hover:text-stone-900 transition-colors">Tote Bags</a></li>
-                    <li><a href="#water-bottles" className="hover:text-stone-900 transition-colors">Water Bottles</a></li>
-                    <li><a href="#umbrellas" className="hover:text-stone-900 transition-colors">Umbrellas</a></li>
+                    {['Totes', 'Water Bottles', 'Umbrellas'].map(item => {
+                      const url = catalogLink(item, loading ? null : sectionOrder)
+                      return (
+                        <li key={item}>
+                          <a href={url} className="hover:text-stone-900 transition-colors">
+                            {url.startsWith('/contact-us/') ? 'Request ' : ''}{item}
+                          </a>
+                        </li>
+                      )
+                    })}
                   </ul>
                 </div>
                 <div>
                   <p className="text-stone-900 font-medium text-xs uppercase tracking-wide mb-4">Company</p>
                   <ul className="space-y-2.5 text-sm">
-                    <li><a href="#categories" className="hover:text-stone-900 transition-colors">Categories</a></li>
-                    <li><a href="#top" className="hover:text-stone-900 transition-colors">Back to top</a></li>
+                    <li><a href="/services/shipping" className="hover:text-stone-900 transition-colors">Track a shipment</a></li>
+                    <li><a href="/quant-finance/" className="hover:text-stone-900 transition-colors">Quant finance services</a></li>
+                    <li><button type="button" onClick={() => window.scrollTo(0, 0)} className="cursor-pointer hover:text-stone-900 transition-colors">Back to top</button></li>
                   </ul>
                 </div>
               </div>
             </div>
             <div className="border-t border-stone-200 mt-12 pt-6 text-xs text-stone-400">
-              © 2026 Swag store. All rights reserved.
+              © 2026 Cyndi Global Limited. All rights reserved.
             </div>
           </div>
         </footer>

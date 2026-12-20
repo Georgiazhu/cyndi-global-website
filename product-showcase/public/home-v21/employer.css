@@ -1,0 +1,50 @@
+/* The interview prompt doubles as a sample recruiting graphic. */
+.prompt {
+  background:#161615;
+  color:var(--paper);
+  padding:clamp(24px,3.4vw,60px);
+  border-radius:4px;
+}
+.prompt .kicker,.prompt p {color:#d6d5d0}
+.prompt h2 {margin:.55em 0 .75em;font-size:clamp(30px,3vw,54px)}
+.line {
+  display:grid;
+  grid-template-columns:1.55em minmax(0,1fr) auto;
+  align-items:center;
+  padding-block:clamp(11px,1.2vw,18px);
+  border-top:1px solid #494946;
+  font-size:clamp(21px,2vw,38px);
+  font-weight:500;
+}
+.line svg {display:block;width:88%;height:auto;max-width:310px}
+.line p {font-size:clamp(14px,1.08vw,19px);line-height:1.4}
+.prompt details {margin-top:.5em;border-color:#494946}
+.prompt summary {font-size:clamp(16px,1.24vw,22px)}
+.prompt details p {margin-top:1em}
+#channels {display:grid;grid-template-columns:2fr 3fr;gap:5vw;align-items:start}
+.editor-note {position:sticky;top:10vh}
+.editor-note h2 {max-width:14ch}
+.editor-note p {margin-top:1em;max-width:38ch}
+.editor-note .underline {display:inline-block;margin-top:2em}
+.cuts article {scroll-margin-top:7vh;border-top:1px solid var(--line);padding-block:clamp(24px,2.8vw,48px)}
+.cuts article:last-child {padding-bottom:0}
+.cuts article:target {border-color:#b6380e}
+.cuts article:target h3 {color:#a3350a}
+.cuts h3 {display:flex;align-items:baseline;gap:.55em;flex-wrap:wrap}
+.cuts .kicker {color:var(--muted)}
+.cuts p {margin-top:.6em}
+.cuts .headline {color:var(--ink);font-size:clamp(19px,1.52vw,26px);line-height:1.35}
+#approval {background:#efeee9}
+@media (max-width:900px) {
+  .line {grid-template-columns:1.3em minmax(0,1fr) auto}
+  .line p {font-size:14px}
+}
+@media (max-width:760px), (max-height:530px) {
+  .editor-note {position:static}
+  #channels {grid-template-columns:minmax(0,1fr);gap:32px}
+  .editor-note p,.editor-note h2 {max-width:100%}
+}
+@media (max-width:360px) {
+  .prompt {padding:19px}
+  .line svg {width:95%}
+}

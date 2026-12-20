@@ -1,0 +1,60 @@
+/* Inventory planner shared by both language versions of the fulfillment page. */
+#planner {
+  min-width:0;
+  padding:clamp(22px,2.65vw,48px);
+  background:#161615;
+  color:var(--paper);
+  border-radius:4px;
+  font-variant-numeric:tabular-nums;
+}
+#planner h2 {font-size:clamp(26px,2.3vw,42px)}
+#planner p {font-size:15px;color:#d2d2cc;margin-top:12px}
+#planner label {font-size:16px;display:flex;align-items:center;justify-content:space-between;gap:18px}
+#planner label+label {margin-top:10px}
+#planner input,#planner textarea {
+  background:#242422;
+  color:var(--paper);
+  border:1px solid #70706d;
+  color-scheme:dark;
+  border-radius:4px;
+  font:inherit;
+  padding:8px;
+  min-height:44px;
+}
+#planner input {width:8em;max-width:46%;min-width:0;text-align:right}
+#planner input[aria-invalid=true] {border-color:#ff956b}
+#planner .counts {margin:22px 0}
+#planner .meter {display:flex;gap:0;height:8px;background:#555550;overflow:hidden}
+#planner .meter span {flex:none}
+#planner .meter span:first-child {background:#ff956b}
+#planner .meter span:nth-child(2) {background:#ebe9dc}
+#planner .meter span:last-child {background:#a8b5cf}
+#planner label:not(:first-child) span:before {content:"";display:inline-block;vertical-align:.1em;width:.52em;height:.52em;margin-right:.6em;background:#ff956b}
+#planner label:nth-child(3) span:before {background:#ebe9dc}
+#planner label:nth-child(4) span:before {background:#a8b5cf}
+#planner output {display:block;margin-top:16px;font:500 clamp(20px,1.6vw,30px)/1.3 DM,sans-serif}
+#planner output.alert {color:#ffad85}
+#planner .controls {display:flex;flex-wrap:wrap;gap:6px 26px;margin-top:12px}
+#planner button {font:inherit;color:inherit;min-height:44px;cursor:pointer;background:none;border:none;padding:0;text-decoration:underline;text-underline-offset:.32em}
+#planner button:hover {color:#ff956b}
+#planner button:disabled {color:#b4b4aa;cursor:default;text-decoration:none}
+#planner :focus-visible {outline:2px solid #ff956b;outline-offset:3px}
+#planner textarea {width:100%;resize:vertical;margin-top:10px}
+#planner [hidden],#planner p:empty {display:none}
+#delivery .underline {display:inline-block;margin-top:20px}
+#delivery article p.kicker {margin-bottom:12px}
+#leftovers {scroll-margin-top:24px}
+@media(max-width:980px) {
+  .intro.program {grid-template-columns:minmax(0,1fr) minmax(340px,1.12fr)}
+  #planner label {gap:10px}
+}
+@media(max-width:760px) {
+  .intro.program {grid-template-columns:minmax(0,1fr)}
+  #planner input {width:7em}
+}
+@media(max-width:425px) {
+  #planner {padding:20px 16px}
+  #planner input {width:5.8em}
+  #planner label {font-size:15px}
+  #planner input {font-size:16px}
+}
