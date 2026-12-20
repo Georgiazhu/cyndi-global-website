@@ -243,6 +243,12 @@
 #view-insights .mi-toggle[aria-expanded="true"] svg{transform:rotate(180deg)}
 #view-insights .mi-findings .mi-action-note{border-top:1px solid #dedfec;padding-top:12px;color:#252647}
 #view-insights .mi-action-note b{color:#5943b1;font-weight:660;margin-right:.5em}
+#view-insights .mi-recommendations h3{color:#5943b1;font-size:14.5px;font-weight:660;letter-spacing:-.017em;line-height:1.33}
+#view-insights .mi-recommendations ol{margin:7px 0 0;padding:0 0 0 1.45em;list-style:decimal outside;font-size:13.5px;line-height:1.5;letter-spacing:-.005em;font-weight:430;color:#454e65}
+#view-insights .mi-recommendations li{padding-left:4px;text-wrap:pretty}
+#view-insights .mi-recommendations li+li{margin-top:6px}
+#view-insights .mi-recommendations li::marker{color:#6552b3;font-weight:620}
+#view-insights .mi-recommendations strong{color:var(--mi-ink);font-weight:630}
 #view-insights .mi-hrt{border-top:1px solid #dedfec;padding:13px 0}
 #view-insights .mi-hrt>p{margin:5px 0 6px}
 #view-insights .mi-hrt summary{color:var(--mi-accent);font-size:12.5px;font-weight:570}
@@ -270,6 +276,7 @@
  #view-insights .mi-points{grid-template-columns:1fr;gap:12px}
  #view-insights .mi-points .mi-point{border:0;padding:0}
  #view-insights .mi-findings p{font-size:13px}
+ #view-insights .mi-recommendations ol{font-size:13px}
  #view-insights .mi-strip h2{font-size:16px}
  #view-insights .mi-findings button{min-height:26px}
  #view-insights .mi-point p{margin-bottom:3px}
