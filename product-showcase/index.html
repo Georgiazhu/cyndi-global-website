@@ -73,7 +73,10 @@
 
 .intro .lede {align-self:center}
 .hero .intro h1 {font-size:min(7.14vw,131px)}
-.hero .lede p {max-width:34ch}
+.hero .lede p {max-width:38ch;line-height:1.34}
+.hero .lede p + p {margin-top:.85em}
+.hero .lede strong {font-weight:700}
+@media(min-width:741px){.hero .lede p {font-size:clamp(16px,1.29vw,24px)}}
 .intro-actions {display:flex;align-items:center;flex-wrap:wrap;gap:14px 1.8vw;margin-top:clamp(18px,1.8vw,32px)}
 .intro-actions #motion {margin:0}
 .intro-actions a {font:500 clamp(15px,1.13vw,20px) DM,sans-serif;letter-spacing:-.025em}
@@ -99,7 +102,8 @@
 <div class="intro">
   <h1>Campus events.<br>Custom swag.</h1>
   <div class="lede">
-    <p>Cyndi Global helps <a href="/quant-finance/">quant firms</a> build their employer brand through recruiting content, <a href="/quant-finance/campus-recruiting/">campus events</a> across Asia and <a href="/quant-finance/fulfillment/">custom swag delivered worldwide</a>.</p>
+    <p>Cyndi Global partners with <strong><a href="/quant-finance/">world-class firms</a></strong> to shape category-leading brands through <a href="/quant-finance/custom-swag/">distinctive merchandise</a>, <a href="/quant-finance/campus-recruiting/">immersive events</a> and <a href="/quant-finance/employer-branding/">strategic social media communications</a> across global markets.</p>
+    <p><strong>As an extension of your team, we take care of every detail, making global brand building simpler, smarter and more impactful.</strong></p>
     <div class="intro-actions"><a href="/contact-us/">Start a project <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><button id="motion" type="button" hidden>Pause videos</button></div>
   </div>
 </div>
