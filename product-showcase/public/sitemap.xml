@@ -1,15 +1,69 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+<urlset xmlns:video="http://www.google.com/schemas/sitemap-video/1.1" xmlns:image="http://www.google.com/schemas/sitemap-image/1.1" xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
   <url><loc>https://www.cyndiglobal.com/</loc></url>
   <url><loc>https://www.cyndiglobal.com/contact-us/</loc></url>
   <url><loc>https://www.cyndiglobal.com/quant-finance/</loc></url>
   <url><loc>https://www.cyndiglobal.com/zh/quant-finance/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/work/keyboard-workshop/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/zh/work/keyboard-workshop/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/work/squishy-lab/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/zh/work/squishy-lab/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/work/vintage-swag-day/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/zh/work/vintage-swag-day/</loc></url>
+  <url><loc>https://www.cyndiglobal.com/work/keyboard-workshop/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://www.cyndiglobal.com/home-v21/keyboard-cover.jpg</video:thumbnail_loc>
+      <video:title>Mini keyboard workshop</video:title>
+      <video:description>At Taikoo Place in Hong Kong, Cyndi Global turned a question about the working day into a keyboard guests could clip to their bags.</video:description>
+      <video:content_loc>https://www.cyndiglobal.com/home-v21/keycap-day.mp4</video:content_loc>
+      <video:duration>12</video:duration>
+      <video:publication_date>2026-12-15T12:44:28Z</video:publication_date>
+    </video:video>
+  </url>
+  <url><loc>https://www.cyndiglobal.com/zh/work/keyboard-workshop/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://www.cyndiglobal.com/home-v21/keyboard-cover.jpg</video:thumbnail_loc>
+      <video:title>迷你键盘工作坊</video:title>
+      <video:description>在香港太古坊，Cyndi Global 邀请来宾挑选两三个键帽，拼出当天的工作心情，做成可以挂在包上的迷你键盘。</video:description>
+      <video:content_loc>https://www.cyndiglobal.com/home-v21/keycap-day.mp4</video:content_loc>
+      <video:duration>12</video:duration>
+      <video:publication_date>2026-12-15T12:44:28Z</video:publication_date>
+    </video:video>
+  </url>
+  <url><loc>https://www.cyndiglobal.com/work/squishy-lab/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://www.cyndiglobal.com/home-v21/squishy-cover.jpg</video:thumbnail_loc>
+      <video:title>Squishy Lab</video:title>
+      <video:description>For Squishy Lab, Cyndi Global set up a mixing station where guests filled clear stress balls with tiny gears, flowers and code symbols.</video:description>
+      <video:content_loc>https://www.cyndiglobal.com/home-v21/squishy-lab.mp4</video:content_loc>
+      <video:duration>14</video:duration>
+      <video:publication_date>2026-12-15T14:29:08Z</video:publication_date>
+    </video:video>
+  </url>
+  <url><loc>https://www.cyndiglobal.com/zh/work/squishy-lab/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://www.cyndiglobal.com/home-v21/squishy-cover.jpg</video:thumbnail_loc>
+      <video:title>Squishy Lab 解压球工坊</video:title>
+      <video:description>在 Squishy Lab，Cyndi Global 把齿轮、花朵和代码符号做成彩色小配件，让来宾亲手调配一颗透明解压球。</video:description>
+      <video:content_loc>https://www.cyndiglobal.com/home-v21/squishy-lab.mp4</video:content_loc>
+      <video:duration>14</video:duration>
+      <video:publication_date>2026-12-15T14:29:08Z</video:publication_date>
+    </video:video>
+  </url>
+  <url><loc>https://www.cyndiglobal.com/work/vintage-swag-day/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://www.cyndiglobal.com/home-v21/swag-cover.jpg</video:thumbnail_loc>
+      <video:title>Vintage Swag Day</video:title>
+      <video:description>At Vintage Swag Day, Cyndi Global coordinated badge check-in, product displays and on-site merchandise pickup. Guests chose their own favorites.</video:description>
+      <video:content_loc>https://www.cyndiglobal.com/home-v21/swag-day.mp4</video:content_loc>
+      <video:duration>20</video:duration>
+      <video:publication_date>2026-12-15T14:51:46Z</video:publication_date>
+    </video:video>
+  </url>
+  <url><loc>https://www.cyndiglobal.com/zh/work/vintage-swag-day/</loc>
+    <video:video>
+      <video:thumbnail_loc>https://www.cyndiglobal.com/home-v21/swag-cover.jpg</video:thumbnail_loc>
+      <video:title>Vintage Swag Day 周边发放日</video:title>
+      <video:description>在 Vintage Swag Day，Cyndi Global 负责签到、陈列和周边发放。来宾刷证入场，逛过不同展台，再挑选自己喜欢的款式。</video:description>
+      <video:content_loc>https://www.cyndiglobal.com/home-v21/swag-day.mp4</video:content_loc>
+      <video:duration>20</video:duration>
+      <video:publication_date>2026-12-15T14:51:46Z</video:publication_date>
+    </video:video>
+  </url>
   <url><loc>https://www.cyndiglobal.com/quant-finance/custom-swag/</loc></url>
   <url><loc>https://www.cyndiglobal.com/quant-finance/campus-recruiting/</loc></url>
   <url><loc>https://www.cyndiglobal.com/zh/quant-finance/custom-swag/</loc></url>
@@ -22,6 +76,16 @@
   <url><loc>https://www.cyndiglobal.com/services/warehousing</loc></url>
   <url><loc>https://www.cyndiglobal.com/services/exhibit-fabrication</loc></url>
   <url><loc>https://www.cyndiglobal.com/services/office-furniture</loc></url>
-  <url><loc>https://www.cyndiglobal.com/tech-merchandise/</loc></url>
-  <url><loc>https://www.cyndiglobal.com/zh/tech-merchandise/</loc></url>
+  <url><loc>https://www.cyndiglobal.com/tech-merchandise/</loc>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/kit.jpg</image:loc></image:image>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/box.jpg</image:loc></image:image>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/quant.jpg</image:loc></image:image>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/play.jpg</image:loc></image:image>
+  </url>
+  <url><loc>https://www.cyndiglobal.com/zh/tech-merchandise/</loc>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/kit.jpg</image:loc></image:image>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/box.jpg</image:loc></image:image>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/quant.jpg</image:loc></image:image>
+    <image:image><image:loc>https://www.cyndiglobal.com/home-v21/play.jpg</image:loc></image:image>
+  </url>
 </urlset>
