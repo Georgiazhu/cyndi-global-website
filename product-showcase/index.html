@@ -71,15 +71,18 @@
 .work-index a:hover,.lede a:hover {color:#b6380e}
 @media(max-width:740px){.work-index{display:grid;gap:18px}.work-index h2{margin-bottom:6px}}
 
-.intro .lede {align-self:center}
-.hero .intro h1 {font-size:min(7.14vw,131px)}
-.hero .lede p {max-width:38ch;line-height:1.34}
-.hero .lede p + p {margin-top:.85em}
-.hero .lede strong {font-weight:700}
-@media(min-width:741px){.hero .lede p {font-size:clamp(16px,1.29vw,24px)}}
-.intro-actions {display:flex;align-items:center;flex-wrap:wrap;gap:14px 1.8vw;margin-top:clamp(18px,1.8vw,32px)}
+/* Homepage A — stacked headline and wide introduction */
+.hero {padding-top:min(4.4vw,82px)}
+.hero .intro {display:block;margin-bottom:min(4.6vw,85px)}
+.hero .intro h1 {font-size:min(8.65vw,159px);line-height:.98;letter-spacing:-.072em}
+.hero .lede {display:flex;align-items:center;justify-content:space-between;gap:3vw;margin-top:min(2.65vw,49px);padding:0}
+.hero .lede p {font-size:clamp(16px,1.57vw,29px);line-height:1.38;letter-spacing:-.028em;max-width:min(66vw,1215px)}
+.hero .lede a {text-decoration:none}
+.hero .lede p a:is(:hover,:focus-visible) {text-decoration:underline}
+.intro-actions {display:flex;align-items:center;flex-direction:column;gap:8px;flex:none}
 .intro-actions #motion {margin:0}
-.intro-actions a {font:500 clamp(15px,1.13vw,20px) DM,sans-serif;letter-spacing:-.025em}
+.hero .intro-actions a {display:inline-flex;align-items:center;gap:1.8em;background:#151514;color:white;padding:.9em 1.4em;border-radius:100px;font:500 clamp(15px,1.23vw,23px) DM,sans-serif;letter-spacing:-.025em;white-space:nowrap}
+.hero .intro-actions a:hover {background:#ac421e}
 .tiles .service {display:block}
 .filmStage .event-cta {display:inline-flex;align-items:center;gap:16px;font:500 15px DM,sans-serif;padding:14px 0 5px;border-bottom:1px solid;margin-top:auto}
 .filmStage .event-cta:hover {color:#b6380e}
@@ -92,7 +95,14 @@
 .row h2 {font:500 1em DM,sans-serif;letter-spacing:inherit;margin:0}
 .tiles .pic {background-position:center}
 .filmStage .spotlight h3 {text-decoration:underline;text-decoration-color:#ef561c;text-underline-offset:.2em}
-@media(max-width:740px){.hero .intro h1{font-size:11.45vw}.intro-actions{gap:14px 6vw}}
+@media(max-width:740px){
+  .hero {padding-top:12vw}
+  .hero .intro {margin-bottom:10vw}
+  .hero .lede {display:block;margin-top:6vw}
+  .hero .lede p {max-width:none;font-size:clamp(16px,4.35vw,21px);line-height:1.4}
+  .intro-actions {flex-direction:row;flex-wrap:wrap;gap:10px 5vw;margin-top:6vw}
+  .hero .intro-actions a {gap:1em;padding:.8em 1.2em}
+}
 </style>
 <noscript><style>#event-services:not(:target):not([data-ready]){display:block}</style></noscript>
 </head><body>
@@ -100,10 +110,9 @@
 <main id=top>
 <section class=hero>
 <div class="intro">
-  <h1>Campus events.<br>Custom swag.</h1>
+  <h1>Empowering Brands.<br>Engaging People.</h1>
   <div class="lede">
-    <p>Cyndi Global partners with <strong><a href="/quant-finance/">world-class firms</a></strong> to shape category-leading brands through <a href="/quant-finance/custom-swag/">distinctive merchandise</a>, <a href="/quant-finance/campus-recruiting/">immersive events</a> and <a href="/quant-finance/employer-branding/">strategic social media communications</a> across global markets.</p>
-    <p><strong>As an extension of your team, we take care of every detail, making global brand building simpler, smarter and more impactful.</strong></p>
+    <p>Cyndi Global helps <a href="/quant-finance/">leading firms</a> connect with people through <a href="/quant-finance/custom-swag/">custom merchandise</a>, <a href="/quant-finance/campus-recruiting/">live events</a> and <a href="/quant-finance/employer-branding/">social media</a>. We work alongside your team, from the first creative brief to the final delivery.</p>
     <div class="intro-actions"><a href="/contact-us/">Start a project <svg width="0.76em" height="0.76em" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 17 17 3M4 3h13v13" fill="none" stroke="currentColor" stroke-width="1.7"/></svg></a><button id="motion" type="button" hidden>Pause videos</button></div>
   </div>
 </div>
