@@ -87,6 +87,11 @@
 #shipping-quote h3{font-size:1.15em}
 #swag-store{scroll-margin-top:30px}
 @media(max-width:760px){.stock{grid-template-columns:1fr;gap:30px}.routes{font-size:14px;gap:10px 16px}.program h1{font-size:clamp(36px,10vw,56px)}}
+.quote-copy{display:block;min-height:44px;margin-top:5px;padding:0;border:0;background:none;color:var(--muted);font:500 15px/1.45 DM,sans-serif;cursor:pointer;text-align:left}
+.quote-copy:hover{color:#ae350f;text-decoration:underline}
+.quote-copy:focus-visible,.quote-text:focus-visible{outline:2px solid #ae350f;outline-offset:3px}
+.quote-status{display:block;max-width:46ch;font-size:15px;overflow-wrap:anywhere}
+.quote-text{display:block;width:100%;margin:10px 0 0;padding:12px;font:400 16px/1.5 DM,sans-serif;color:var(--ink);background:white;border:1px solid var(--muted);resize:vertical}
 </style>
 </head>
 <body>
@@ -151,5 +156,63 @@
   <div><span>© 2026 Cyndi Global Limited · Hong Kong</span><a href="/">Home</a><a href="/quant-finance/">Quant finance</a><a href="/quant-finance/#work">Selected work</a></div>
 </footer>
 <script src="/home-v21/referral.js"></script>
+<script>
+(() => {
+  function addCopyButton(link, address, subject, body) {
+    if (!link || !address || !subject || !body) return
+    const template = 'To: ' + address + '\nSubject: ' + subject + '\n\n' + body
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'quote-copy'
+    button.textContent = 'Copy quote template'
+    button.setAttribute('aria-label', button.textContent + ' · ' + subject)
+    const status = document.createElement('span')
+    status.className = 'quote-status'
+    status.setAttribute('role', 'status')
+    link.after(button, status)
+
+    let preview
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(template)
+        if (preview) preview.remove()
+        status.textContent = 'Copied. Fill in the details and email ' + address + '.'
+      } catch {
+        status.textContent = 'Copy the template below, fill it in and email ' + address + '.'
+        if (!preview) {
+          preview = document.createElement('textarea')
+          preview.className = 'quote-text'
+          preview.readOnly = true
+          preview.rows = 8
+          preview.setAttribute('aria-label', subject)
+          preview.value = template
+        }
+        status.after(preview)
+        preview.focus()
+        preview.select()
+      }
+    })
+  }
+
+  for (const link of document.querySelectorAll('main a[href^="mailto:"]')) {
+    const draft = new URL(link.href)
+    addCopyButton(link, draft.pathname, draft.searchParams.get('subject'), draft.searchParams.get('body'))
+  }
+
+  addCopyButton(document.querySelector('#quote .action'), 'info@cyndiglobal.com',
+    'Custom merchandise quote', `Hi Cyndi Global,
+
+Please quote the following custom merchandise.
+
+Products and branding: [details]
+Quantity: [units]
+Budget and currency: [amount]
+Delivery cities and countries: [locations]
+Required arrival dates: [dates]
+On-site support, if needed: [hours and expected attendance]
+
+Please itemize sampling, unit prices, packaging and shipping, and include the sample approval deadline. Thank you.`)
+})()
+</script>
 </body>
 </html>
