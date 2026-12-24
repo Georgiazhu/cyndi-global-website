@@ -75,12 +75,21 @@ function runAccess(status, body, { rejects = false } = {}) {
   };
   const location = { replaced: '', replace(u) { this.replaced = u; } };
   const fetch = async () => { if (rejects) throw new Error('offline'); return { status, json: async () => body }; };
-  const sandbox = { document, location, fetch, window: {} };
+  const sandbox = { document, location, fetch, window: {}, URLSearchParams };
   vm.runInNewContext(access, sandbox);
   return { buttons, navEl, location, sandbox, catalog };
 }
 const flush = async () => { for (let i = 0; i < 6; i++) await new Promise((r) => setImmediate(r)); };
 const visible = (r) => [...(r.catalog.cls.has('hidden') ? [] : ['catalog']), ...Object.keys(r.buttons).filter((k) => !r.buttons[k].cls.has('hidden'))];
+test('a direct HRT article link survives the initial role check for buyers and designers', async () => {
+  for (const role of ['client_buyer', 'client_designer']) {
+    const r = runAccess(200, { client: {code: 'HRT'}, capabilities: [...ROLE_CAPS[role]] });
+    r.location.search = '?view=insights&insightReport=sample';
+    await flush();
+    assert.ok(!r.buttons.mockups.clicked && !r.buttons.inventory.clicked);
+    assert.ok(!r.navEl.cls.has('nav-pending'));
+  }
+});
 test('per role: the visible items keep the list order; the nav stays hidden until the decision and is then shown once', async () => {
   const expect = {
     client_admin: KEYS.filter((k) => k !== 'mockups'), client_designer: ['mockups'], client_viewer: ['catalog', 'projects'],
@@ -151,12 +160,23 @@ test('cache busting: every Portal dashboard script and the stylesheet carry the 
   assert.notEqual(vs[0], '20270114b', 'bumped with this change');
   assert.notEqual(vs[0], '20270114c', 'bumped with this change');
 });
-test('design team mode: the Mockups screen carries the Mockups nav item and every setView call opens it', () => {
+test('design team mode: the Mockups screen carries the Mockups nav item and only HRT Insights is an additional destination', () => {
   const inMode = (flag) => Function('window', `${/function navKeyOf\(v,project\)\{[\s\S]*?\n\}/.exec(page)[0]}; return navKeyOf;`)({ CyndiMockupsOnly: flag });
   assert.equal(inMode(true)('tab-mockups', ''), 'mockups');
   assert.equal(inMode(false)('tab-mockups', ''), 'projects', 'for everybody else Mockups is a project step');
   const setView = /function setView\(v,opts\)\{[\s\S]*?\n\}/.exec(page)[0];
-  assert.match(setView, /if\(window\.CyndiMockupsOnly===true\)\{v='tab-mockups';opts=null;\}/, 'a one-screen role cannot reach another screen through setView');
+  for (const hrt of [true, false]) {
+    for (const view of ['projects', 'inventory', 'team', 'requisitions', 'mockups', 'insights']) {
+      let active;
+      const ctx = {
+        window: { CyndiMockupsOnly: true, CyndiHrtInsights: hrt, scrollTo() {} },
+        document: { querySelectorAll: () => [], body: { classList: { toggle() {} } } },
+        navKeyOf, syncViewUrl: v => { active = v; },
+      };
+      vm.runInNewContext(setView + ';setView(' + JSON.stringify(view) + ')', ctx);
+      assert.equal(active, (hrt && view === 'insights') ? 'insights' : 'tab-mockups');
+    }
+  }
   assert.match(setView, /else if\(v==='mockups'\)v='projects';/, 'the Mockups nav button opens the screen only in design team mode');
 });
 test('A09: the Dashboard logo goes to the workspace and never logs out; only the Logout item calls portalExit', () => {

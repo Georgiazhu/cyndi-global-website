@@ -1,7 +1,8 @@
-// The editorial issue and source library have separate AES keys, each wrapped
-// to this portal's D1 key. Check the tenant before reading either collection.
+// Each collection is sealed to the portal. Verify an active HRT membership
+// before accessing any article, index or image, independently of Catalog access.
+import { ANY_MEMBER } from '../../_lib/capabilities.js';
 import { requireClientCapability, authErrorResponse, CLIENT_NO_STORE } from '../../_lib/client-auth.js';
-import { assets, envelope, editionsEnvelope } from '../../_lib/insights-release.js';
+import { assets, envelope, editionsEnvelope, featureAssets, featureEnvelope } from '../../_lib/insights-release.js';
 
 const unbase64 = text => Uint8Array.from(atob(text), char => char.charCodeAt(0));
 const headers = {
@@ -24,7 +25,7 @@ const issueFiles = new Set(['editions.json', 'voices.json', 'gallery-cover.webp'
 export async function onRequestGet({request, env}) {
   let ctx;
   try {
-    ctx = await requireClientCapability(request, env, 'catalog.view');
+    ctx = await requireClientCapability(request, env, ANY_MEMBER);
   } catch (error) {
     return authErrorResponse(error);
   }
@@ -38,7 +39,7 @@ export async function onRequestGet({request, env}) {
     const response = await env.ASSETS.fetch(new Request(new URL('/portal/research/' + asset + '.bin', url)));
     if (!response.ok) throw new Error('Missing asset');
     const bytes = new Uint8Array(await response.arrayBuffer());
-    const wrapped = issueFiles.has(asset) ? editionsEnvelope : envelope;
+    const wrapped = featureAssets.has(asset) ? featureEnvelope : issueFiles.has(asset) ? editionsEnvelope : envelope;
     if (!releaseKeys.has(wrapped)) releaseKeys.set(wrapped, await openKey(env.DB, wrapped));
     const plain = await crypto.subtle.decrypt({
       name:'AES-GCM', iv:bytes.subarray(0, 12),

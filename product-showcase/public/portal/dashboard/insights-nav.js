@@ -10,8 +10,7 @@
   }
   const result = await Promise.resolve(window.CyndiMeRaw).catch(() => null);
   const me = result?.data;
-  if (result?.status !== 200 || String(me?.client?.code).toUpperCase() !== 'HRT' ||
-      !me?.capabilities?.includes('catalog.view')) return;
+  if (result?.status !== 200 || String(me?.client?.code).toUpperCase() !== 'HRT') return;
 
   const link = document.createElement(catalog ? 'a' : 'button');
   link.title = 'Swag Insights';
@@ -55,10 +54,10 @@
     root.textContent = 'Loading Swag Insights…';
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = '/portal/dashboard/insights.css?v=5';
+    style.href = '/portal/dashboard/insights.css?v=6';
     document.head.append(style);
     const app = document.createElement('script');
-    app.src = '/portal/dashboard/insights.js?v=5';
+    app.src = '/portal/dashboard/insights.js?v=6';
     app.onerror = () => {
       const retry = document.createElement('button');
       retry.className = 'btn line';

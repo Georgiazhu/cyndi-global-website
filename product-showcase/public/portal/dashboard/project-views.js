@@ -1055,8 +1055,11 @@
     return Promise.resolve();
   }
   function route() {
-    if (mockupsOnly()) { setView('mockups'); return; } // ?project=, ?step=, ?view=, #shortlist ...: all land on Mockups
     var q = new URLSearchParams(loc.search || '');
+    if (global.CyndiHrtInsights && q.get('view') === 'insights' && !q.has('project')) {
+      setView('insights'); return;
+    }
+    if (mockupsOnly()) { setView('mockups'); return; }
     if (/^#(shortlist|mockups)\?project=/.test(loc.hash || '')) return; // the hash route of tabs-common opens it
     var no = q.get('project');
     if (no !== null) { openProject(no, q.get('step') || 'overview'); return; }
@@ -1070,7 +1073,6 @@
     if (v === 'purchase-orders' || v === 'orders') { legacyOrderLink(q.get('order') || q.get('orderNo') || ''); return; } // the Purchase Orders tab is gone
     var target = v === 'requisitions' ? 'portals' : v;
     var screens = { projects: 1, portals: 1, inventory: 1, team: 1 };
-    if (S.known && can('catalog.view') && S.me && S.me.client && String(S.me.client.code).toUpperCase() === 'HRT') screens.insights = 1;
     setView(Object.prototype.hasOwnProperty.call(screens, target) ? target : 'projects'); // the old Dashboard address opens Projects
   }
   // Old ?view=purchase-orders / ?view=orders links open Projects. A link to one order (?order=ORD-26-012-01) opens that order's project when the
@@ -1108,6 +1110,7 @@
       S.caps = me.caps;
       if (S.known) saveAccessHint(me.caps.has('shortlist.view'));
       S.me = me.me || null;
+      global.CyndiHrtInsights = !!(S.known && S.me && S.me.client && String(S.me.client.code).toUpperCase() === 'HRT');
       S.userKey = me.me && me.me.user && me.me.user.email ? String(me.me.user.email).toLowerCase() : '';
       observe('view-projects', function () { renderProjects(); refreshList(); });
       T.onWrite(function () { refreshOpen(); });

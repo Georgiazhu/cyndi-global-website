@@ -15,6 +15,9 @@ const content = new Map([
   ['voices.json', Buffer.from('[{"quote":"A sample"}]')],
   [edition, Buffer.from('{"issues":[{"title":"Sample issue"}]}')],
   [photoName, Buffer.from('RIFF....WEBP')],
+  ['features.json', Buffer.from('{"issues":[]}')],
+  ['feature-01.json', Buffer.from('{"html":"<!doctype html><p>Article</p>"}')],
+  ['feature-01.webp', Buffer.from('RIFF....WEBPfeature')],
   ['gallery-cover.webp', Buffer.from('RIFF....WEBPcover')],
 ]);
 const encrypted = new Map();
@@ -26,18 +29,20 @@ before(async () => {
   }, true, ['wrapKey', 'unwrapKey']);
   const key = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
   const editorialKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const featureKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt']);
+  const featureEnvelope = Buffer.from(await crypto.subtle.wrapKey('raw', featureKey, rsa.publicKey, 'RSA-OAEP')).toString('base64');
   pkcs8 = Buffer.from(await crypto.subtle.exportKey('pkcs8', rsa.privateKey)).toString('base64');
   const envelope = Buffer.from(await crypto.subtle.wrapKey('raw', key, rsa.publicKey, 'RSA-OAEP')).toString('base64');
   const editionsEnvelope = Buffer.from(await crypto.subtle.wrapKey('raw', editorialKey, rsa.publicKey, 'RSA-OAEP')).toString('base64');
   for (const [name, plain] of content) {
     const iv = crypto.getRandomValues(new Uint8Array(12));
-    const keyForFile = [edition, 'voices.json', 'gallery-cover.webp'].includes(name) ? editorialKey : key;
+    const keyForFile = name.startsWith('feature') ? featureKey : [edition, 'voices.json', 'gallery-cover.webp'].includes(name) ? editorialKey : key;
     const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv, additionalData: Buffer.from('HRT/' + name) }, keyForFile, plain);
     encrypted.set(name, Buffer.concat([iv, Buffer.from(data)]));
   }
 
   // Stub only session/storage dependencies. The real client-auth module checks
-  // membership, status and catalog.view before insights.js checks clientCode.
+  // membership, status and role before insights.js checks clientCode.
   const stubs = new Map(Object.entries({
     'auth.js': `export const json = (v, status, headers) => Response.json(v, {status, headers}),
       readSession = () => null, getAdminSecret = () => null;`,
@@ -46,6 +51,8 @@ before(async () => {
     'tenancy-schema.js': 'export const ensureTenancyColumns=()=>{}, ensureTenancySchema=()=>{};',
     'client-audit.js': 'export const userExpiryAuditWrite=()=>{};',
     'insights-release.js': `export const assets = new Set(${JSON.stringify([...content.keys()])}),
+      featureAssets = new Set(['features.json','feature-01.json','feature-01.webp']),
+      featureEnvelope = ${JSON.stringify(featureEnvelope)},
       envelope = ${JSON.stringify(envelope)}, editionsEnvelope = ${JSON.stringify(editionsEnvelope)};`,
   }).map(([name, source]) => [new URL(name, lib).href, source]));
   const hooks = registerHooks({
@@ -91,12 +98,13 @@ function fixture(handler = get) {
   return { env, hit, requests, reads };
 }
 
-test('anonymous, non-member, disabled, designer and non-HRT requests are denied before asset or key access', async () => {
+test('anonymous, non-member, disabled, expired, unknown-role and non-HRT requests are denied before asset or key access', async () => {
   const { env, hit, reads, requests } = fixture();
   const { customer, membership } = env.session;
   for (const [session, status] of [
     [{}, 401], [{ customer }, 403],
-    ...[{ status: 'disabled' }, { client_status: 'disabled' }, { role: 'client_designer' },
+    ...[{ status: 'disabled' }, { client_status: 'disabled' }, { role: 'unknown' }, { expires_at: '2020-01-01T00:00:00Z' },
+      { role: 'client_designer', client_code: 'OTHER' },
       { client_code: 'CYT' }, { client_code: 'OTHER', role: 'client_admin' }].map(change =>
       [{ customer, membership: { ...membership, ...change } }, 403]),
   ]) {
@@ -105,6 +113,9 @@ test('anonymous, non-member, disabled, designer and non-HRT requests are denied 
     assert.equal((await hit(edition)).status, status);
     assert.equal((await hit('gallery-cover.webp')).status, status);
     assert.equal((await hit('voices.json')).status, status);
+    assert.equal((await hit('features.json')).status, status);
+    assert.equal((await hit('feature-01.json')).status, status);
+    assert.equal((await hit('feature-01.webp')).status, status);
   }
   assert.deepEqual(requests, []);
   assert.deepEqual(reads, []);
@@ -138,7 +149,19 @@ test('the source library and editions can each recover independently from a miss
   assert.equal(valid.reads.length, 2);
 });
 
-test('HRT members with catalog access receive exact JSON and WebP bytes, without forwarding their session', async () => {
+test('all active HRT roles can read Swag Insights independently of Catalog', async () => {
+  const { env, hit } = fixture();
+  const { ROLES, capsForRole } = await import('../functions/_lib/capabilities.js');
+  assert.equal(capsForRole('client_designer').has('catalog.view'), false);
+  for (const role of ROLES) {
+    env.session.membership.role = role;
+    for (const name of content.keys()) {
+      assert.equal((await hit(name)).status, 200, role + ' ' + name);
+    }
+  }
+});
+
+test('HRT members receive exact JSON and WebP bytes, without forwarding their session', async () => {
   const { env, hit, requests } = fixture();
   for (const [name, data] of content) {
     const response = await hit(name);
@@ -182,7 +205,8 @@ test('Swag Insights keeps the requested tab during sign-in and only opens for el
   for (const [status, code, access, expected] of [
     ['auth', '', false, []], // login has started, leave next= untouched
     ['ok', 'HRT', true, ['insights']],
-    ['ok', 'HRT', false, ['projects']],
+    ['ok', 'HRT', false, ['insights']],
+    ['ok', 'OTHER', false, ['mockups']],
     ['ok', 'CYT', true, ['projects']],
   ]) {
     const views = [];
@@ -197,7 +221,7 @@ test('Swag Insights keeps the requested tab during sign-in and only opens for el
       CyndiTabs: {
         getMe: async () => {
           started = true;
-          return {status, caps: new Set(access ? ['catalog.view'] : []), me: {client: {code}}};
+          return {status, caps: new Set(access ? ['catalog.view'] : ['mockup.approve']), me: {client: {code}}};
         },
         onWrite() {},
       },

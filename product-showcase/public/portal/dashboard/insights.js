@@ -156,7 +156,16 @@ function evidenceFilter(kind,target,clear,refresh){
   return {reset,active:()=>!!ids,accept:item=>!ids||ids.has(item.id)};
 }
 
+function featureCover(r){
+  return '<article class="mi-entry mi-feature"><a class="mi-report-link" href="'+safe(reportUrl(r.slug))+'" data-report="'+safe(r.slug)+'" aria-labelledby="mi-title-'+safe(r.slug)+'">'+
+    '<div class="mi-cover"><img hidden alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'"></div>'+
+    '<div class="mi-summary">'+imprint(r.series)+
+    '<h3 id="mi-title-'+safe(r.slug)+'">'+safe(r.kicker)+' <em>'+safe(r.title)+'</em></h3>'+
+    '<p>'+safe(r.deck)+'</p><div class="mi-foot"><span>'+safe(r.meta)+'</span><strong>Read article '+arrow+'</strong></div></div>'+
+    '</a></article>';
+}
 function cover(r){
+  if(r.kind==='feature')return featureCover(r);
   const artwork=r.image?'<img alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'">':socialArtwork();
   return '<article class="mi-entry"><a class="mi-report-link" href="'+safe(reportUrl(r.slug))+'" data-report="'+safe(r.slug)+'" aria-labelledby="mi-title-'+safe(r.slug)+'">'+
     '<div class="mi-cover mi-'+r.kind+'">'+artwork+
@@ -169,7 +178,7 @@ function issueCard(issue){
   const date=monthLabel(issue.month);
   const list=issue.reports.map((item,i)=>{
     const r={...item,series:issue.series,date,number:String(i+1).padStart(2,'0')};
-    if(!['voices','gallery'].includes(r.kind)||!/^[-a-z0-9]+$/.test(r.slug)||archive.has(r.slug))throw new Error('Bad report');
+    if(!['voices','gallery','feature'].includes(r.kind)||!/^[-a-z0-9]+$/.test(r.slug)||archive.has(r.slug))throw new Error('Bad report');
     archive.set(r.slug,r);
     return cover(r);
   });
@@ -178,7 +187,8 @@ function issueCard(issue){
 }
 function loadCovers(){
   for(const img of el('home').querySelectorAll('[data-cover]:not([src])')){
-    assetUrl(img.dataset.cover).then(u=>{img.hidden=false;img.src=u;}).catch(()=>{img.hidden=true;});
+    img.hidden=true;
+    assetUrl(img.dataset.cover).then(u=>{img.onload=()=>{img.hidden=false;};img.src=u;}).catch(()=>{img.hidden=true;});
   }
 }
 function reportHeader(r){
@@ -193,7 +203,10 @@ function fail(box,retry){
   box.querySelector('button').onclick=retry;
 }
 async function openReader(r) {
-  if(mounted.get(r.kind)===r.slug){linkFindings(r);return;}
+  if(mounted.get(r.kind)===r.slug){
+    if(r.kind!=='feature')linkFindings(r);
+    return;
+  }
   const target=el(r.kind);
   evidenceReaders.delete(r.kind);
   mounted.set(r.kind,r.slug);
@@ -201,6 +214,17 @@ async function openReader(r) {
   try {
     const data=await (await requestAsset(r.source)).json();
     if(mounted.get(r.kind)!==r.slug)return;
+    if(r.kind==='feature'){
+      if(typeof data.html!=='string'||!data.html.startsWith('<!doctype html>'))throw new Error('Invalid article');
+      const frame=document.createElement('iframe');
+      frame.title=r.kicker+' '+r.title;
+      // Keep the editorial document isolated from portal storage, cookies and markup.
+      frame.setAttribute('sandbox','allow-scripts allow-popups allow-popups-to-escape-sandbox');
+      frame.referrerPolicy='no-referrer';
+      frame.srcdoc=data.html;
+      target.replaceChildren(frame);
+      return;
+    }
     if(r.kind==='gallery'){
       document.getElementById('si-viewer')?.remove();
       gallery(target,data);
@@ -228,8 +252,17 @@ function sync(focus=false){
   el('report').hidden=!r;
   el('gallery').hidden=r?.kind!=='gallery';
   el('voices').hidden=r?.kind!=='voices';
+  const feature=r?.kind==='feature';
+  el('feature').hidden=!feature;
+  if(!feature){
+    mounted.delete('feature');
+    el('feature').replaceChildren();
+  }
   document.title=(r?r.kicker+' · '+r.title:'Swag Insights')+' | Cyndi Global';
-  if(r){
+  if(feature){
+    el('headline').innerHTML='<div class="mi-row"><a class="mi-return" data-report="" href="'+safe(reportUrl(''))+'">'+arrow+'Swag Insights</a></div>';
+    openReader(r);
+  }else if(r){
     el('headline').innerHTML=reportHeader(r);
     el('about').onclick=()=>{
       el('info').hidden=!el('info').hidden;
@@ -243,7 +276,10 @@ function sync(focus=false){
     };
     openReader(r);
   }else loadCovers();
-  if(focus){root.querySelector(r?'#si-headline h1':'#si-home h1').focus({preventScroll:true});window.scrollTo(0,0);}
+  if(focus){
+    root.querySelector(feature?'#si-headline a':r?'#si-headline h1':'#si-home h1').focus({preventScroll:true});
+    window.scrollTo(0,0);
+  }
 }
 function navigate(slug){
   const next=reportUrl(slug);
@@ -255,13 +291,20 @@ function navigate(slug){
 async function startMagazine(){
   root.innerHTML='<div class="si-empty" role="status">Loading Swag Insights…</div>';
   try{
-    const data=await (await requestAsset('editions.json')).json();
+    const [data,features]=await Promise.all([
+      requestAsset('editions.json').then(res=>res.json()),
+      requestAsset('features.json').then(res=>res.json()).catch(()=>null)
+    ]);
     archive.clear();
-    const issues=data.issues.slice().sort(byMonth).map(issueCard).join('');
+    const issues=[...(features?.issues||[]),...data.issues].sort(byMonth).map(issueCard).join('');
+    const retry=features?'':'<button type="button" class="si-outline" id="si-retry-features">Reload featured articles</button>';
     root.innerHTML='<div id="si-home"><div class="mi-intro"><h1 tabindex="-1">Swag Insights</h1>'+
-      '<p>'+safe(data.intro)+'</p></div>'+issues+'</div>'+
-      '<article id="si-report" hidden><div id="si-headline"></div><div id="si-gallery" hidden></div><div id="si-voices" hidden></div></article>'+
+      '<p>'+safe(data.intro)+'</p></div>'+retry+issues+'</div>'+
+      '<article id="si-report" hidden><div id="si-headline"></div><div id="si-gallery" hidden></div><div id="si-voices" hidden></div><div id="si-feature" hidden></div></article>'+
       '<button id="si-top" aria-label="Back to top" title="Back to top" hidden>'+icon('back')+'</button>';
+    if(!features)el('retry-features').onclick=startMagazine;
+    selected=null;
+    mounted.clear();
     el('top').onclick=()=>window.scrollTo(0,0);
     sync();
   }catch{fail(root,startMagazine);}

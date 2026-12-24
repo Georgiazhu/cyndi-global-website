@@ -63,7 +63,7 @@
         document.body.insertBefore(bar, document.body.firstChild);
       }
       var firstVisible = null;
-      // Design team: approves mockups and has no Projects. Its only screen is Mockups (index.html setView, project-views.js route()).
+      // A designer's work area is Mockups. HRT also has a separate editorial view.
       var mockupsOnly = has(caps, ['mockup.approve']) && !has(caps, ['shortlist.view']);
       if (typeof window !== 'undefined') window.CyndiMockupsOnly = mockupsOnly;
       var cat = document.querySelector('.mainnav [data-nav="catalog"]');
@@ -91,7 +91,10 @@
       });
       // The page opens on Projects; if that tab is gone, open the first tab that is left.
       var active = document.querySelector('.mainnav [data-view].active');
-      if (active && active.classList.contains('hidden') && firstVisible) firstVisible.click();
+      // Do not replace a requested article URL before project-views resolves the route.
+      var insightsRequested = String(x.data.client && x.data.client.code).toUpperCase() === 'HRT'
+        && new URLSearchParams(location.search).get('view') === 'insights';
+      if (!insightsRequested && active && active.classList.contains('hidden') && firstVisible) firstVisible.click();
       reveal();
     })
     .catch(function () { reveal(); /* leave the page as it is */ });

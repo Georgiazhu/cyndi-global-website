@@ -1,7 +1,10 @@
 // Only sealed files are in the static site. The private key stays in D1.
 export const envelope = "SvFoK95e1OHKKGtRDYNQaUp3iORNaxuX76uQs25wwjQsP1EPZ8m3MHMW2mHQwL2aEs1QJBHheNLg5CbqwhUObisyxO4hZelfnh+dwb5XVuGjZ7ICOZSAmgjOQ26mAoUPAjv3C5jm1NZ2NpOHX+q2ivWvA2rd2YhcpdIvi6p1PoX1xnYzCNZJVvv6WraFOuCY10aA/D6+cz4EHaNFFWmWuj+7Zf6/8kIPw6jdDXublVDPDV5W91J0r3LriFaKfQh7F0PrZJuKiNFxQd0/8LbUf1Ed4kPPh9vv4xxfaX8ZlltWmH7IzjcwcNDBwTC0fztm63L0y95+u7CS5ffjabq8QA==";
 export const editionsEnvelope = "VpxXimGRAcZy2h8Gd+Sd1+RUdIPHJa0fsmhjw3+uMxNGS656qa9iUIcN0p199kMA+NZBRIzzC8aLhCZ8EAzEefeslnlA6tair1gV4CPEshNzAELnbrj82/GqTukR4mVZgnibHew/TKdjbbEupG7kvX0Y+uYnDVq/l7/lZTEh1iZogo9MOnXx9IpQUJS+5EovszlUMDWp3Z0NK4YrpoMiwxfab1QuJPIXxRz1RpmtrR4IJDlrCNr0gEL778hWPHrMVEr3bnVJRGNTDpgLgFrMfZ4PqTMgQVWfcEL923KrohpvO55fIr4258C39ObU7lsHUZgevDeJTfJilY2O5DihJg==";
+export const featureEnvelope = "qOcCds833/3nE1PztBd8NP0TI9VlaC+ISvbl7BDmx4nlKFR5n5q+DGLR/FCYqvHCnV9uZ3CdPG5FKVn5HDHEg9p2to7UslcDSCmv4eWtkGDpfCGuX4/mGqrshg3C//14Yxi+FMQ+6Bec7P3d/jXt6QJ4V1dwFGTH37S69sg2Q/f5ex9MmebP0iLulo6vsJDP/EFlFGwS9ZSKgxcir556vpI0f7sQiTuCqe30lNAaKad8h4E3Nr2iF1+9M7lzVU6V00hLdVqHQWyc1h3z/tUoAKedghvj+UYMKwZfF6W8Cz7iwsiRz05+3Iednjebo0IWMGGV+Srj9bNw6Tc4wx2v+A==";
+export const featureAssets = new Set(["features.json", "feature-01.json", "feature-01.webp"]);
 export const assets = new Set([
+  ...featureAssets,
   "editions.json",
   "voices.json",
   "gallery-cover.webp",
