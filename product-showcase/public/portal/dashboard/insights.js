@@ -156,10 +156,13 @@ function evidenceFilter(kind,target,clear,refresh){
   return {reset,active:()=>!!ids,accept:item=>!ids||ids.has(item.id)};
 }
 
+function coverByline(r){
+  return '<div class="mi-byline">'+imprint(r.series)+'<span>No. '+safe(r.number)+'</span></div>';
+}
 function featureCover(r){
   return '<article class="mi-entry mi-feature"><a class="mi-report-link" href="'+safe(reportUrl(r.slug))+'" data-report="'+safe(r.slug)+'" aria-labelledby="mi-title-'+safe(r.slug)+'">'+
     '<div class="mi-cover"><img hidden alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'"></div>'+
-    '<div class="mi-summary">'+imprint(r.series)+
+    '<div class="mi-summary">'+coverByline(r)+
     '<h3 id="mi-title-'+safe(r.slug)+'">'+safe(r.kicker)+' <em>'+safe(r.title)+'</em></h3>'+
     '<p>'+safe(r.deck)+'</p><div class="mi-foot"><span>'+safe(r.meta)+'</span><strong>Read article '+arrow+'</strong></div></div>'+
     '</a></article>';
@@ -169,7 +172,7 @@ function cover(r){
   const artwork=r.image?'<img alt="'+safe(r.alt)+'" data-cover="'+safe(r.image)+'">':socialArtwork();
   return '<article class="mi-entry"><a class="mi-report-link" href="'+safe(reportUrl(r.slug))+'" data-report="'+safe(r.slug)+'" aria-labelledby="mi-title-'+safe(r.slug)+'">'+
     '<div class="mi-cover mi-'+r.kind+'">'+artwork+
-    '<div class="mi-byline">'+imprint(r.series)+'<span>No. '+r.number+'</span></div>'+
+    coverByline(r)+
     '<h3 id="mi-title-'+safe(r.slug)+'"><span>'+safe(r.kicker)+'</span>'+safe(r.title)+'</h3></div>'+
     '<div class="mi-summary"><p>'+safe(r.deck)+'</p><div class="mi-foot"><span>'+safe(r.meta)+'</span><strong>Read report '+arrow+'</strong></div></div>'+
     '</a></article>';
@@ -177,7 +180,9 @@ function cover(r){
 function issueCard(issue){
   const date=monthLabel(issue.month);
   const list=issue.reports.map((item,i)=>{
-    const r={...item,series:issue.series,date,number:String(i+1).padStart(2,'0')};
+    // Keep the first feature's published number stable when the shelf is reordered.
+    const number=item.number ?? (item.source==='feature-01.json' ? 3 : i+1);
+    const r={...item,series:issue.series,date,number:String(number).padStart(2,'0')};
     if(!['voices','gallery','feature'].includes(r.kind)||!/^[-a-z0-9]+$/.test(r.slug)||archive.has(r.slug))throw new Error('Bad report');
     archive.set(r.slug,r);
     return cover(r);

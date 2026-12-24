@@ -52,7 +52,7 @@ function safeRun(cmd, cwd, timeout) {
 
 function main() {
   // Add tenant-scoped navigation to both the static Dashboard and the React Catalog.
-  const guideAssets = '<script defer src="/portal/dashboard/insights-nav.js?v=6"></script><link rel="stylesheet" href="/portal/dashboard/guide.css?v=6"><script defer src="/portal/dashboard/guide.js?v=6"></script>'
+  const guideAssets = '<script defer src="/portal/dashboard/insights-nav.js?v=7"></script><link rel="stylesheet" href="/portal/dashboard/guide.css?v=6"><script defer src="/portal/dashboard/guide.js?v=6"></script>'
   // Reassemble the public video outside the source tree. Serve a single seekable MP4.
   const parts = join(REPO_ROOT, 'media', 'portal-guide-v5')
   const video = Buffer.concat(Array.from({length:13}, (_, i) =>

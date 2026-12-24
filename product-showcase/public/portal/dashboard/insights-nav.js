@@ -54,10 +54,10 @@
     root.textContent = 'Loading Swag Insights…';
     const style = document.createElement('link');
     style.rel = 'stylesheet';
-    style.href = '/portal/dashboard/insights.css?v=6';
+    style.href = '/portal/dashboard/insights.css?v=7';
     document.head.append(style);
     const app = document.createElement('script');
-    app.src = '/portal/dashboard/insights.js?v=6';
+    app.src = '/portal/dashboard/insights.js?v=7';
     app.onerror = () => {
       const retry = document.createElement('button');
       retry.className = 'btn line';
