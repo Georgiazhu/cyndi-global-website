@@ -88,6 +88,11 @@
 #swag-store{scroll-margin-top:30px}
 @media(max-width:760px){.stock{grid-template-columns:1fr;gap:30px}.routes{font-size:14px;gap:10px 16px}.program h1{font-size:clamp(36px,10vw,56px)}}
 html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width:760px){html:lang(zh-Hans) .program h1{font-size:min(10.5vw,62px)}}
+.quote-copy{display:block;min-height:44px;margin-top:5px;padding:0;border:0;background:none;color:var(--muted);font:500 15px/1.45 DM,sans-serif;cursor:pointer;text-align:left}
+.quote-copy:hover{color:#ae350f;text-decoration:underline}
+.quote-copy:focus-visible,.quote-text:focus-visible{outline:2px solid #ae350f;outline-offset:3px}
+.quote-status{display:block;max-width:46ch;font-size:15px;overflow-wrap:anywhere}
+.quote-text{display:block;width:100%;margin:10px 0 0;padding:12px;font:400 16px/1.5 DM,sans-serif;color:var(--ink);background:white;border:1px solid var(--muted);resize:vertical}
 </style>
 </head>
 <body>
@@ -152,5 +157,61 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
   <div><span>© 2026 Cyndi Global Limited · Hong Kong</span><a href="/">首页</a><a href="/zh/quant-finance/">量化金融服务</a><a href="/zh/quant-finance/#work">活动案例</a></div>
 </footer>
 <script src="/home-v21/referral.js"></script>
+<script>
+(() => {
+  function addCopyButton(link, address, subject, body) {
+    if (!link || !address || !subject || !body) return
+    const template = '收件人：' + address + '\n主题：' + subject + '\n\n' + body
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.className = 'quote-copy'
+    button.textContent = '复制询价模板'
+    button.setAttribute('aria-label', button.textContent + ' · ' + subject)
+    const status = document.createElement('span')
+    status.className = 'quote-status'
+    status.setAttribute('role', 'status')
+    link.after(button, status)
+
+    let preview
+    button.addEventListener('click', async () => {
+      try {
+        await navigator.clipboard.writeText(template)
+        if (preview) preview.remove()
+        status.textContent = '已复制。请在邮箱中补充需求，发送至 ' + address + '。'
+      } catch {
+        status.textContent = '请手动复制下方模板，补充需求后发送至 ' + address + '。'
+        if (!preview) {
+          preview = document.createElement('textarea')
+          preview.className = 'quote-text'
+          preview.readOnly = true
+          preview.rows = 8
+          preview.setAttribute('aria-label', subject)
+          preview.value = template
+        }
+        status.after(preview)
+        preview.focus()
+        preview.select()
+      }
+    })
+  }
+
+  for (const link of document.querySelectorAll('main a[href^="mailto:"]')) {
+    const draft = new URL(link.href)
+    addCopyButton(link, draft.pathname, draft.searchParams.get('subject'), draft.searchParams.get('body'))
+  }
+
+  addCopyButton(document.querySelector('#quote .action'), 'info@cyndiglobal.com',
+    '企业周边定制询价', `您好，请为以下周边定制项目报价。
+
+产品及定制要求：[填写]
+数量：[填写]
+预算及币种：[填写]
+收货城市及国家或地区：[填写]
+最晚收货日：[填写]
+如需现场服务，请注明活动时段及预计人数。
+
+请分别列出打样费、产品单价、包装费和运费，并注明最晚确认样品的日期。谢谢！`)
+})()
+</script>
 </body>
 </html>
