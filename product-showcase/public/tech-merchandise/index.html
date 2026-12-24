@@ -92,6 +92,20 @@
 .quote-copy:focus-visible,.quote-text:focus-visible{outline:2px solid #ae350f;outline-offset:3px}
 .quote-status{display:block;max-width:46ch;font-size:15px;overflow-wrap:anywhere}
 .quote-text{display:block;width:100%;margin:10px 0 0;padding:12px;font:400 16px/1.5 DM,sans-serif;color:var(--ink);background:white;border:1px solid var(--muted);resize:vertical}
+
+#conference-swag{scroll-margin-top:20px}
+.split{margin-top:16px;padding:0;border-block:1px solid var(--line)}
+.split summary{padding:12px 0;color:#a3340d;display:flex;justify-content:space-between;gap:12px}
+.split summary:hover{color:var(--ink)}
+.split summary:focus-visible{outline-offset:-2px;padding-inline:5px}
+.split[open] summary{margin-bottom:8px}
+.split label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:15px}
+.split input{width:7em;max-width:52%;min-height:44px;border:1px solid #8b8981;background:white;padding:8px;color:inherit;font:inherit;font-size:16px}
+.split input:focus-visible{outline:2px solid #a3340d;outline-offset:1px}
+.split output{display:block;background:#ebeae4;margin:14px 0 10px;padding:12px;font-weight:500}
+.split output.alert{color:#8e2500;background:#ffeadf}
+.split p{font-size:14px;margin:0 0 14px}
+#conference-swag [hidden]{display:none!important}
 </style>
 </head>
 <body>
@@ -109,7 +123,7 @@
     <p class="kicker">Cyndi Global · Custom swag</p>
     <h1>Custom merchandise for tech companies</h1>
     <p class="lead">Cyndi Global makes company swag for AI teams, software companies and quant firms. We design employee onboarding kits, ship branded merchandise worldwide and hand out conference giveaways at your booth.</p>
-    <div class="routes"><a href="#quote">Request a quote <span aria-hidden="true">↓</span></a><a href="#products">Compare products <span aria-hidden="true">↓</span></a><a href="#delivery">Swag fulfillment <span aria-hidden="true">↓</span></a><a href="#work">On-site service <span aria-hidden="true">↓</span></a><a href="#research">Industry research <span aria-hidden="true">↓</span></a></div>
+    <div class="routes"><a href="#quote">Request a quote <span aria-hidden="true">↓</span></a><a href="#products">Compare products <span aria-hidden="true">↓</span></a><a href="#conference-swag">Conference swag <span aria-hidden="true">↓</span></a><a href="#delivery">Swag fulfillment <span aria-hidden="true">↓</span></a><a href="#work">On-site service <span aria-hidden="true">↓</span></a><a href="#research">Industry research <span aria-hidden="true">↓</span></a></div>
   </div>
   <img src="/home-v21/kit.jpg" width="1672" height="941" alt="Sample merchandise set with a printed T-shirt, tote, tumbler and lanyard" fetchpriority="high">
 </section>
@@ -122,7 +136,15 @@
 <div class="three">
 <article id="onboarding-kits"><img loading="lazy" class="sample" src="/home-v21/box.jpg" alt="Welcome kit with a notebook, tumbler, puzzle cube and keychain"><h3>Employee onboarding kits</h3><p>Pack employee swag kits with a notebook for first-week training, a tumbler and a welcome card. For a branded hoodie, collect sizes before production and pack by start date. For corporate gifts going to clients, a size-free set keeps ordering simple.</p>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=New%20hire%20swag%20kit%20quote&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20welcome%20kits%20for%20our%20new%20hires.%0D%0A%0D%0AItems%20and%20packaging%3A%20%5Blist%5D%0D%0ABudget%20per%20kit%20and%20currency%3A%20%5Bamount%5D%0D%0AFor%20each%20start%20date%3A%20%5Bquantity%2C%20city%2C%20country%2C%20arrival%20deadline%5D%0D%0ADelivery%3A%20%5Boffice%20or%20individual%20shipments%5D%0D%0AApparel%20sizes%3A%20%5Bconfirmed%2C%20pending%20or%20not%20needed%5D%0D%0A%0D%0APlease%20itemize%20the%20packed%20kit%20price%2C%20storage%20and%20shipping%20for%20each%20batch.%20Thank%20you.">Email for a kit quote</a></article>
-<article id="conference-swag"><img loading="lazy" class="sample" src="/home-v21/play.jpg" alt="Mechanical keyboard keychain with colorful keycaps"><h3>Trade show giveaways</h3><p>Planning developer conference swag for 300 visitors? If each visitor gets one mechanical keyboard keychain, set aside 60 kits for four workshops of 15 people each. Sort keycaps by color for the workshops and keep 240 assembled keychains at the booth for quick pickup.</p>
+<article id="conference-swag"><img loading="lazy" class="sample" src="/home-v21/play.jpg" alt="Mechanical keyboard keychain with colorful keycaps"><h3>Conference swag &amp; trade show giveaways</h3><p>Planning a developer conference for 300 guests? Allow one mechanical keyboard keychain per person. Reserve 60 kits for four workshops of 15 and set aside 240 assembled keychains for booth pickup.</p>
+<details class="split" hidden>
+  <summary>Calculate giveaway quantities</summary>
+  <label>Total guests<input type="number" inputmode="numeric" min="1" max="999999" required value="300"></label>
+  <label>Workshops<input type="number" inputmode="numeric" min="0" max="999999" required value="4"></label>
+  <label>Guests per workshop<input type="number" inputmode="numeric" min="1" max="999999" required value="15"></label>
+  <output aria-live="polite"></output>
+  <p>Keep the calculator open to include these quantities in your email or copied template. Close it for a blank template.</p>
+</details>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=Conference%20swag%20quote%20for%20booth%20giveaways%20and%20workshop%20kits&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20the%20following%20conference%20giveaways.%0D%0A%0D%0AEvent%2C%20city%20and%20country%3A%20%5Bdetails%5D%0D%0AVenue%20delivery%20window%3A%20%5Bdates%20and%20local%20times%5D%0D%0AProduct%20and%20logo%3A%20%5Bdetails%5D%0D%0AQuantities%3A%20%5Bnumber%20of%20assembled%20items%5D%20%2B%20%5Bnumber%20of%20workshop%20kits%5D%0D%0ABudget%20and%20currency%3A%20%5Bamount%5D%0D%0AOn-site%20support%3A%20%5Bhours%20and%20group%20sizes%2C%20if%20needed%5D%0D%0A%0D%0APlease%20list%20unit%20prices%20for%20each%20format%2C%20shipping%20and%20any%20on-site%20staffing%20fees%20separately.%20When%20would%20we%20need%20to%20approve%20the%20sample%3F%0D%0A%0D%0AThank%20you.">Email for a conference swag quote</a></article>
 <article id="branded-apparel"><img loading="lazy" class="sample" src="/home-v21/quant.jpg" alt="Coordinated hoodie, graphic T-shirt, cap and tote"><h3>Custom team apparel</h3><p>Ordering 20 custom hoodies with embroidered logos for staff and 80 printed T-shirts for a launch? Ask which sizes and colors count toward each minimum. Check a stitched logo sample and a test print before production, then pack by size for pickup.</p>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=Custom%20team%20apparel%20quote&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20each%20item%20separately.%0D%0AEmbroidered%20hoodies%3A%20%5Bquantity%20by%20color%20and%20size%2C%20logo%20placement%20and%20width%5D%0D%0APrinted%20T-shirts%3A%20%5Bquantity%20by%20color%20and%20size%2C%20print%20locations%20and%20artwork%20dimensions%5D%0D%0ADelivery%20city%20and%20deadline%3A%20%5Bcity%2C%20date%5D%0D%0A%0D%0ACan%20we%20combine%20sizes%20or%20colors%20to%20meet%20each%20minimum%3F%20Please%20list%20unit%20prices%2C%20setup%2C%20samples%20and%20shipping%20separately%2C%20and%20include%20the%20sample%20approval%20deadline.">Get a team apparel quote ↗</a></article>
@@ -158,9 +180,21 @@
 <script src="/home-v21/referral.js"></script>
 <script>
 (() => {
+  const channel = document.documentElement.dataset.campaignChannel
+  const alternate = document.querySelector('nav a[hreflang]')
+  function syncLanguageLink() {
+    const dest = new URL(alternate.href)
+    if (channel) dest.searchParams.set('utm_source', channel.toLowerCase())
+    const id = location.hash.slice(1)
+    dest.hash = id && document.getElementById(id) ? id : ''
+    alternate.href = dest.href
+  }
+  syncLanguageLink()
+  window.addEventListener('hashchange', syncLanguageLink)
+
   function addCopyButton(link, address, subject, body) {
     if (!link || !address || !subject || !body) return
-    const template = 'To: ' + address + '\nSubject: ' + subject + '\n\n' + body
+    const template = () => 'To: ' + address + '\nSubject: ' + subject + '\n\n' + (link.protocol === 'mailto:' ? new URL(link.href).searchParams.get('body') : body)
     const button = document.createElement('button')
     button.type = 'button'
     button.className = 'quote-copy'
@@ -174,7 +208,7 @@
     let preview
     button.addEventListener('click', async () => {
       try {
-        await navigator.clipboard.writeText(template)
+        await navigator.clipboard.writeText(template())
         if (preview) preview.remove()
         status.textContent = 'Copied. Fill in the details and email ' + address + '.'
       } catch {
@@ -185,8 +219,8 @@
           preview.readOnly = true
           preview.rows = 8
           preview.setAttribute('aria-label', subject)
-          preview.value = template
         }
+        preview.value = template()
         status.after(preview)
         preview.focus()
         preview.select()
@@ -198,6 +232,44 @@
     const draft = new URL(link.href)
     addCopyButton(link, draft.pathname, draft.searchParams.get('subject'), draft.searchParams.get('body'))
   }
+
+  const card = document.getElementById('conference-swag')
+  const panel = card.querySelector('.split')
+  const fields = Array.from(panel.querySelectorAll('input'))
+  const result = panel.querySelector('output')
+  const email = card.querySelector('a[href^="mailto:"]')
+  const original = email.href
+  const copy = card.querySelector('.quote-copy')
+
+  function updateSplit() {
+    const [total, sessions, group] = fields.map(field => field.valueAsNumber)
+    fields[2].disabled = sessions === 0
+    const seats = sessions === 0 ? 0 : group
+    const kits = sessions * seats
+    const booth = total - kits
+    fields.forEach(field => field.setAttribute('aria-invalid', String(!field.validity.valid)))
+    let error = ''
+    if (!fields[0].validity.valid || !fields[1].validity.valid) error = 'Enter whole numbers up to 999,999. Start with at least one guest.'
+    else if (sessions && !fields[2].validity.valid) error = 'Enter a whole number from 1 to 999,999 per workshop.'
+    else if (kits > total) error = 'Workshop seats exceed total guests by ' + (kits - total) + '. Adjust the numbers.'
+    result.classList.toggle('alert', Boolean(error))
+    result.textContent = error || (booth + ' assembled for booth pickup · ' + kits + (kits === 1 ? ' workshop kit' : ' workshop kits'))
+    panel.querySelector('p').hidden = Boolean(error)
+    email.hidden = copy.hidden = panel.open && Boolean(error)
+    card.querySelector('.quote-status').textContent = ''
+    card.querySelector('.quote-text')?.remove()
+    email.href = original
+    if (!panel.open || error) return
+    const draft = new URL(original)
+    const quantities = result.textContent + ' · ' + (total + ' total' + (sessions ? ' (sessions × guests per session = ' + sessions + ' × ' + seats + ')' : ''))
+    const body = draft.searchParams.get('body').replace(/^Quantities: [^\r\n]*/m, 'Quantities: ' + quantities)
+    draft.searchParams.set('body', body)
+    email.href = draft.href.replaceAll('+', '%20')
+  }
+  panel.addEventListener('toggle', updateSplit)
+  panel.addEventListener('input', updateSplit)
+  updateSplit()
+  panel.hidden = false
 
   addCopyButton(document.querySelector('#quote .action'), 'info@cyndiglobal.com',
     'Custom merchandise quote', `Hi Cyndi Global,
