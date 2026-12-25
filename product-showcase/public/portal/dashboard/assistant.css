@@ -1,14 +1,30 @@
-#cyndi-assistant{display:block;position:fixed;right:16px;bottom:18px;width:76px;height:58px;z-index:48;isolation:isolate}
-body .wrap:has(>#cyndi-assistant){position:relative}
-body .wrap>#cyndi-assistant[data-heading]{position:absolute;right:var(--gutter,24px);top:6px;bottom:auto;width:112px;height:84px}
-body .wrap:has(>#cyndi-assistant[data-heading]) :is(#view-projects,#view-inventory)>.band h1,
-body .wrap:has(>#cyndi-assistant[data-heading]) #view-portals>.ways-head{padding-right:110px}
+#cyndi-assistant{display:block;position:fixed;right:max(16px,env(safe-area-inset-right));bottom:max(18px,env(safe-area-inset-bottom));width:76px;height:58px;z-index:48;isolation:isolate}
+body .wrap:has(>#cyndi-assistant){position:relative;--assistant-space:112px}
+body .wrap>#cyndi-assistant[data-heading]:not([data-docked]){position:absolute;right:var(--gutter,24px);top:6px;bottom:auto;width:112px;height:84px}
+body .wrap:has(>#cyndi-assistant) :is(.view>.band h1,#view-portals>.ways-head,#si-home .mi-intro h1,#si-headline>.mi-row,#projectHeader>.ps-topbar){padding-right:var(--assistant-space)}
+body .wrap:has(>#cyndi-assistant) #si-headline>.mi-row{flex-wrap:wrap;min-height:32px}
+body .wrap:has(>#cyndi-assistant) #projectHeader>.ps-topbar{min-height:30px}
+body .wrap:has(#view-insights.active #si-top:not([hidden]))>#cyndi-assistant[data-docked]{bottom:max(76px,calc(62px + env(safe-area-inset-bottom)))}
+/* Catalog's sticky header is rendered by React. Keep the launcher outside its scrollable category rail. */
+body:has(>#cyndi-assistant[data-catalog]) #showcase-root .pm header.sticky :is(.sc-catrow>nav,.pm-barin){padding-right:92px;min-height:56px}
+#cyndi-assistant[data-catalog]{z-index:51;top:0;bottom:auto;right:max(10px,calc((100vw - var(--rail,0px) - 1400px)/2 + 12px));width:76px;height:56px}
+.edition>header .bar>#cyndi-assistant[data-manual]{position:relative;inset:auto;flex:none;width:86px;height:64px;margin-left:10px}
 @media(max-width:959px){
- body .wrap>#cyndi-assistant[data-heading]{width:88px;height:66px;top:3px}
+ body .wrap:has(>#cyndi-assistant){--assistant-space:88px}
+ body .wrap>#cyndi-assistant[data-heading]:not([data-docked]){width:88px;height:66px;top:3px}
+ .edition>header .bar>#cyndi-assistant[data-manual]{width:69px;height:52px;margin-left:5px}
 }
 @media(max-width:520px){
- body .wrap>#cyndi-assistant[data-heading]{width:72px;height:54px;top:8px}
- body .wrap:has(>#cyndi-assistant[data-heading]) :is(#view-projects,#view-inventory)>.band h1,
- body .wrap:has(>#cyndi-assistant[data-heading]) #view-portals>.ways-head{padding-right:69px}
+ body .wrap:has(>#cyndi-assistant){--assistant-space:72px}
+ body .wrap>#cyndi-assistant[data-heading]:not([data-docked]){width:72px;height:54px;top:8px}
+ #cyndi-assistant[data-docked]{width:62px;height:48px;right:10px;bottom:max(12px,env(safe-area-inset-bottom))}
+ body:has(>#cyndi-assistant[data-catalog]) #showcase-root .pm header.sticky :is(.sc-catrow>nav,.pm-barin){padding-right:72px}
+ #cyndi-assistant[data-catalog]{width:64px;height:48px;top:4px;right:4px}
+ .edition>header .bar>#cyndi-assistant[data-manual]{width:58px;height:44px;margin-left:4px}
+}
+@media(max-width:390px){
+ body .wrap:has(>#cyndi-assistant) :is(#si-home .mi-intro h1,#view-portals>.ways-head){font-size:clamp(22px,6.8vw,26px);line-height:1.32}
+ .edition>header .bar:has(>#cyndi-assistant) .actions a{margin-left:6px;padding-inline:6px}
+ .edition>header .bar:has(>#cyndi-assistant) .actions .ico{display:none}
 }
 @media print{#cyndi-assistant{display:none!important}}

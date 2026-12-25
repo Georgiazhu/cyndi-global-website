@@ -52,12 +52,12 @@ function safeRun(cmd, cwd, timeout) {
 
 function main() {
   // Add tenant-scoped navigation to both the static Dashboard and the React Catalog.
-  // Same signed-in assistant on the Dashboard and Catalog. Keep both loaders in sync.
+  // Keep the signed-in assistant in sync across all client portal documents.
   const assistantAssets = [
-    '<link rel="stylesheet" href="/portal/dashboard/assistant.css?v=cyndi17">',
-    '<link rel="preload" as="style" href="/portal/dashboard/assistant-panel.css?v=cyndi17">',
+    '<link rel="stylesheet" href="/portal/dashboard/assistant.css?v=cyndi18">',
+    '<link rel="preload" as="style" href="/portal/dashboard/assistant-panel.css?v=cyndi18">',
     ...['help-topics', 'order-answers', 'assistant'].map(file =>
-      '<script defer src="/portal/dashboard/' + file + '.js?v=cyndi17"></script>'),
+      '<script defer src="/portal/dashboard/' + file + '.js?v=cyndi18"></script>'),
   ].join('\n')
   const guideAssets = assistantAssets + '\n' + '<script defer src="/portal/dashboard/insights-nav.js?v=7"></script><link rel="stylesheet" href="/portal/dashboard/guide.css?v=6"><script defer src="/portal/dashboard/guide.js?v=6"></script>'
   // Reassemble the public video outside the source tree. Serve a single seekable MP4.
@@ -83,6 +83,15 @@ function main() {
       writeFileSync(dashboard, source.replace('</head>', assets + '\n</head>')
         .replace(/(shipping-tab|personal-links-tab|public-link-tab|requisitions-switch)\.js\?v=20270116b/g, '$1.js?v=reqnav1')
         .replace('project-views.js?v=20270115a', 'project-views.js?v=b1a'))
+    }
+  }
+
+  // The manual is a separate static document. Do not add Dashboard navigation here.
+  const manual = join(dirname(dashboard), 'help', 'index.html')
+  if (existsSync(manual)) {
+    const html = readFileSync(manual, 'utf8')
+    if (!html.includes('/portal/dashboard/assistant.js?')) {
+      writeFileSync(manual, html.replace('</head>', assistantAssets + '\n</head>'))
     }
   }
 
