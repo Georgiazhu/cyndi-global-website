@@ -204,6 +204,14 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
   // The shared Chinese form fails when referral.js rewrites its service link.
   // Use its editable subject option for recognized campaigns only.
   if (channel) {
+    // Until the shared form supports tagged Chinese referrals, keep case
+    // and service links in the page body usable through to the inquiry.
+    for (const link of document.querySelectorAll('main a[href*="utm_source="]')) {
+      const dest = new URL(link.href)
+      if (dest.origin !== location.origin || !/^\/zh\/(work|quant-finance)\//.test(dest.pathname)) continue
+      dest.searchParams.delete('utm_source')
+      link.href = dest.href
+    }
     for (const link of document.querySelectorAll('a[href*="/contact-us/"]')) {
       const dest = new URL(link.href)
       if (dest.pathname !== '/contact-us/' || dest.searchParams.get('topic') !== 'swag') continue
