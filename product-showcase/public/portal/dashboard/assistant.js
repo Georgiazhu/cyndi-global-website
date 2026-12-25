@@ -3,10 +3,12 @@
   'use strict';
   if (document.querySelector('#cyndi-assistant')) return;
   const catalog = !!document.getElementById('showcase-root');
-  const wrap = document.querySelector('body > .wrap');
-  if (!catalog && !wrap) return;
   const base = '/portal/dashboard/';
-  const url = name => base + name + '?v=cyndi17';
+  const wrap = document.querySelector('body > .wrap:has(> #view-projects)');
+  const manual = location.pathname.startsWith(base+'help/');
+  const helpBar = manual && document.querySelector('.edition > header .bar');
+  if (!catalog && !wrap && !manual) return;
+  const url = name => base + name + '?v=cyndi18';
   const getJSON = async (path, signal) => {
     const r = await fetch(path, { signal, credentials:'same-origin', cache:'no-store', redirect:'error' });
     if (!r.ok) throw Object.assign(new Error('Not available'), {status:r.status});
@@ -22,10 +24,11 @@
       const me = await window.CyndiMeRaw;
       if (me.status !== 200) return;
       initial = me.data;
-    } else if (catalog) initial = await getJSON('/api/client/me',AbortSignal.timeout(12000));
+    } else initial = await getJSON('/api/client/me',AbortSignal.timeout(12000));
   } catch { return; }
   const account = identity(initial);
-  if (!account || (catalog && !initial.capabilities.includes('catalog.view'))) return;
+  if (!account || initial.mustChangePassword || initial.user.mustChangePassword ||
+      (catalog && !initial.capabilities.includes('catalog.view'))) return;
   const has = cap => initial.capabilities.includes(cap);
   const host = document.createElement('div');
   host.id = 'cyndi-assistant';
@@ -55,15 +58,16 @@
     </dialog>`;
   const $ = selector=>root.querySelector(selector);
   const panel=$('dialog'), input=$('input'), submit=$('form button'), launcher=$('#open'), list=$('#log');
-  const display = () => {
-    const onTitle = !!wrap && !!wrap.querySelector('#view-projects.active,#view-inventory.active,#view-portals.active') &&
-      !wrap.querySelector('#projectHeader:not(.hidden)') && !location.search.includes('project=');
-    host.toggleAttribute('data-heading',onTitle);
-  };
-  display();
+  // Keep one launcher outside the views that Team and Swag Insights rebuild.
+  // Reserve the same header space while scrolled so returning to the top never shifts content.
+  host.toggleAttribute('data-heading',!!(wrap || catalog || helpBar));
+  if (catalog) host.setAttribute('data-catalog','');
+  if (helpBar) host.setAttribute('data-manual','');
   if (wrap) {
-    const observer=new MutationObserver(display);
-    wrap.querySelectorAll('.view,#projectHeader').forEach(section=>observer.observe(section,{attributes:true,attributeFilter:['class']}));
+    const dock=()=>host.toggleAttribute('data-docked',window.scrollY>48);
+    dock();
+    window.addEventListener('scroll',dock,{passive:true});
+    window.addEventListener('pageshow',dock);
   }
   const lowMotion=matchMedia('(prefers-reduced-motion: reduce)');
   const preference='cyndi.assistant.language';
@@ -84,7 +88,7 @@
   const page=()=>{
     const params=new URLSearchParams(location.search);
     const project=params.get('project')||'';
-    return {view:catalog?'catalog':(params.get('view')||'projects'),sub:params.get('sub')||'',
+    return {view:catalog?'catalog':manual?'manual':(params.get('view')||'projects'),sub:params.get('sub')||'',
       project:/^PRJ-\d{2}-\d{3,12}$/.test(project)?project:'',
       guides:['HRT','CYT'].includes(initial.client.code.toUpperCase()), insights:initial.client.code.toUpperCase()==='HRT'};
   };
@@ -110,6 +114,16 @@
     $('h2').textContent=t('How can I help?','有什么可以帮你？');
     $('#lead').textContent=t('Ask about your products, orders or how to use the portal.','可以问我产品和订单进度，也可以问网站怎么操作。');
     const choices=[];
+    if(ctx.view==='team' && has('users.manage')){
+      choices.push(['link',t('How do I invite a teammate?','如何邀请团队成员？')]);
+      choices.push(['check',t('How do I change a team member’s role?','如何修改团队成员的角色？')]);
+    }
+    if(ctx.view==='insights' && ctx.insights){
+      const reading=!!wrap?.querySelector('#si-report:not([hidden])');
+      choices.push(['order',reading?t('How do I return to Swag Insights?','如何返回周边洞察列表？'):t('How do I read a Swag Insights report?','如何阅读周边洞察报告？')]);
+    }
+    if(ctx.view==='manual' && ctx.guides)choices.push(['link',t('Where is the Video Guide?','在哪里看视频教程？')]);
+    if(catalog)choices.push(['order',t('How do I shortlist products?','如何选品？')]);
     if(has('shortlist.view')) choices.push(['order',ctx.project?t('What’s the status of ','项目进度 ')+ctx.project+'?':t('What’s the status of my orders?','我的订单进度怎么样？')]);
     if(has('inventory.view')) choices.push(['cube',t('What’s in stock?','目前有哪些库存？')]);
     if(has('redemption.manage')){
@@ -117,7 +131,7 @@
       choices.push(['link',ctx.sub==='public'?t('How do I create a public link?','如何创建公开领取链接？'):ctx.sub==='personal'?t('How do I send personal links?','如何发送个人领取链接？'):t('How do I create a shipping order?','如何创建出库单？')]);
     }
     if(has('mockup.approve'))choices.push(['check',t('How do I approve a mockup?','如何审核设计稿？')]);
-    if(has('catalog.view'))choices.push(['order',t('How do I shortlist products?','如何选品？')]);
+    if(!catalog && has('catalog.view'))choices.push(['order',t('How do I shortlist products?','如何选品？')]);
     choices.push(['link',t('How do I contact Cyndi?','怎么联系 Cyndi？')]);
     $('#suggest').replaceChildren();
     for(const [symbol,question] of choices.slice(0,4)){
@@ -243,5 +257,5 @@
     lang=false;reset();
   });
   labels();
-  (wrap||document.body).append(host);
+  (wrap||helpBar||document.body).append(host);
 })();

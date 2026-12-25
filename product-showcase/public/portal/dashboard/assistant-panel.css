@@ -6,7 +6,7 @@ button:focus-visible,a:focus-visible{outline:3px solid #8174e7;outline-offset:2p
 button:disabled{cursor:default}
 #open{display:grid;place-items:center;width:100%;height:100%;position:relative;border-radius:16px}
 #open img{display:block;width:100%;height:100%;object-fit:contain}
-:host(:not([data-heading])) #open{background:#fff;border:1px solid #e7e6f2;border-radius:50px;box-shadow:0 5px 19px #2924551a}
+:host(:not([data-heading])) #open,:host([data-docked]) #open{background:#fff;border:1px solid #e7e6f2;border-radius:50px;box-shadow:0 5px 19px #2924551a}
 #open span{position:absolute;right:88%;white-space:nowrap;border-radius:12px 12px 2px 12px;font-weight:550;background:#29253e;color:white;font-size:13px;padding:7px 12px;opacity:0;pointer-events:none;transition:opacity .15s}
 #open:hover span,#open:focus-visible span{opacity:1}
 [hidden]{display:none!important}
