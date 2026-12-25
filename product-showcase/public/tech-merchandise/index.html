@@ -30,6 +30,12 @@
       "url": "https://www.cyndiglobal.com/tech-merchandise/",
       "name": "Custom Swag & Merchandise for Tech Companies | Cyndi Global",
       "description": "Cyndi Global creates custom swag for tech companies and quant firms. Order branded merchandise, employee welcome kits and conference giveaways with global delivery.",
+      "hasPart": {
+        "@type": "WebPageElement",
+        "@id": "https://www.cyndiglobal.com/tech-merchandise/#swag-store",
+        "name": "Do we need an online swag store?",
+        "dateModified": "2026-12-25"
+      },
       "inLanguage": "en",
       "image": "https://www.cyndiglobal.com/home-v21/kit.jpg",
       "isPartOf": {
@@ -86,6 +92,17 @@
 #shipping-quote{margin-top:36px;border-top:1px solid var(--line);padding-top:24px}
 #shipping-quote h3{font-size:1.15em}
 #swag-store{scroll-margin-top:30px}
+#swag-store>div{min-width:0}
+#swag-store h2{max-width:16ch}
+#swag-store h3{font-size:clamp(21px,1.7vw,29px);margin-top:28px}
+#swag-store .reviewed{font-size:14px;color:var(--muted)}
+#swag-store .choice{margin:0}
+#swag-store table{width:100%;table-layout:fixed;border-collapse:collapse;margin-top:22px;font-size:clamp(15px,1.17vw,19px);line-height:1.5}
+#swag-store th,#swag-store td{text-align:left;vertical-align:top;padding:14px 0;overflow-wrap:anywhere;border-bottom:1px solid var(--line)}
+#swag-store th{font-weight:500}
+#swag-store th:first-child{width:36%;padding-right:15px}
+#swag-store thead th{color:#a3340d}
+#swag-store .underline{display:inline-block;margin-top:20px}
 @media(max-width:760px){.stock{grid-template-columns:1fr;gap:30px}.routes{font-size:14px;gap:10px 16px}.program h1{font-size:clamp(36px,10vw,56px)}}
 .quote-copy{display:block;min-height:44px;margin-top:5px;padding:0;border:0;background:none;color:var(--muted);font:500 15px/1.45 DM,sans-serif;cursor:pointer;text-align:left}
 .quote-copy:hover{color:#ae350f;text-decoration:underline}
@@ -152,19 +169,35 @@
 </div>
 <p style="margin-top:22px"><a class="underline" href="#quote">Get a quote for your selection ↓</a></p>
 </section>
+<section class="planning" id="swag-store" aria-labelledby="store-heading">
+  <div>
+    <h2 id="store-heading">Do we need an online swag store?</h2>
+    <p class="reviewed"><time datetime="2026-12-25">Updated 25 December 2026</time></p>
+  </div>
+  <div>
+    <p class="choice">For one round of new hire kits, personal redemption links are usually enough. Consider a company store when several teams order year-round and need separate budgets or approvals.</p>
+    <table aria-labelledby="store-heading">
+      <thead><tr><th scope="col">Option</th><th scope="col">What to ask before ordering</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Bulk delivery</th><td>For a venue or office, confirm carton counts, receiving hours and freight per stop.</td></tr>
+        <tr><th scope="row">Personal links</th><td>Employees choose sizes and enter addresses. Do you pay per invitation or shipment? What happens to unclaimed kits?</td></tr>
+        <tr><th scope="row">Company store</th><td>Can teams share stock and approve orders separately? Ask about setup, annual fees, minimum spend and pick-and-pack charges.</td></tr>
+      </tbody>
+    </table>
+    <h3>How do we compare global swag platform costs?</h3>
+    <p>Use the same kit, destinations and volumes for each quote. Add first-year fees, merchandise, storage, pick and pack, freight and duties or taxes. Divide by the number of kits you expect to deliver. Check whether recipients owe anything on arrival in each country.</p>
+    <p>For example, reserve 420 of 500 kits for the venue and office. If 60 of 80 invitees in Hong Kong and Singapore claim a kit and all 60 receive one, compare freight for 60 individual parcels. Ask what it costs to hold the remaining 20 kits.</p>
+    <a class="underline" href="#shipping-quote">Request an itemized fulfillment estimate ↓</a>
+    <p><strong>When should you reorder?</strong> Check each size separately. If employees claim 12 medium hoodies a month, replenishment takes two months and you want six spares, reorder when 30 are still available (12 × 2 + 6). Exclude stock reserved for events.</p>
+    <a class="underline" href="/quant-finance/fulfillment/#delivery">Compare bulk shipping, personal links and QR pickup ↗</a>
+  </div>
+</section>
 <section class="planning" id="buying-guide">
   <h2>Before you order</h2>
   <div>
     <details><summary>How much swag should we order for a trade show booth?</summary><p>Base your order on unique visitors who will collect a giveaway. For example, if 100 people stop by each day for three days and 20 return for a second visit, that’s 280 unique visitors. If each gets one gift and you want 10 spares, order 290. Count workshop participants only once if their kit is their gift.<br><a class="underline" href="#giveaway-calculator">Plan booth stock and workshop kits ↑</a></p></details>
     <details><summary>How do we choose custom promotional items for a recruiting event?</summary><p>Match the item to the time visitors have. At a career fair, hand out a finished keychain. For a longer session, let students assemble it with a recruiter. For example, 240 visitors in two hours means two handoffs a minute on average. Keep a separate pickup line so a workshop doesn’t hold up the queue. <a class="underline" href="/work/keyboard-workshop/">Watch the keyboard workshop ↗</a></p></details>
     <details><summary>What’s the minimum order for a small batch of onboarding kits?</summary><p>Minimums vary by item, color, decoration and packaging. If all 30 new hires get a tumbler and 12 also get a hoodie, ask for 30 tumblers and 12 hoodies. That makes 18 tumbler-only kits and 12 kits with both items. For each start date, list how many kits go to the office, how many ship to individuals and when they need to arrive.<br><a class="underline" href="#onboarding-quote">View the new hire kit quote template ↑</a></p></details>
-    <details id="swag-store"><summary>Do we need an online swag store for a global rollout?</summary>
-      <p>For a one-time shipment, you can use personal redemption links. In the 500-kit example, reserve 420 kits for the conference and office first. Send the other 80 employees individual links to select a size and enter a delivery address. Check stock by size before confirming dispatch.</p>
-      <p>For year-round orders, compare how global swag platforms and company stores handle shared inventory, approvals and shipping costs by country.</p>
-      <p><strong>When should you reorder?</strong> Check each size separately. If employees claim 12 medium hoodies a month, replenishment takes two months and you want six spares, reorder when 30 are still available (12 × 2 + 6). Exclude stock reserved for events.</p>
-      <p><a class="underline" href="/quant-finance/fulfillment/#delivery">Compare bulk shipping, personal links and QR pickup ↗</a></p>
-      <p><a class="underline" href="#shipping-quote">Request a shipping and restocking estimate ↓</a></p>
-    </details>
     <details><summary>How do I compare quotes for a 500-kit order?</summary><p>For the example above, ask for 500 kits at the same specifications, two bulk freight quotes and 80 individual deliveries. Separate sample and setup fees, packing, storage, duties and last-mile charges. Compare the delivered cost per kit by destination.</p></details>
     <details><summary>Can we order before we know everyone’s size?</summary><p>Choose the garment and approve the logo sample first. If you’re allocating existing stock, a personal link lets each recipient choose from available sizes. For a new production run, confirm the size breakdown and approval deadline before committing to a delivery date.</p></details>
     <details><summary>What do you need to staff a quant recruiting event?</summary><p>Share the floor plan, setup window and expected peak arrivals. For a campus talk, we can separate check-in from pickup, keep workshop supplies stocked and leave technical discussions to your researchers. <a class="underline" href="/quant-finance/campus-recruiting/#agenda">See a sample booth schedule ↗</a></p></details>
@@ -172,7 +205,7 @@
   </div>
 </section>
 <section class="planning" id="quote"><h2>Request a custom swag quote</h2><div><p>Send us the product, quantity, budget and currency, delivery cities and arrival dates. For example, “We need 300 keyboard keychains in Singapore by 12 May. Please quote assembled sets and workshop kits separately, including delivery.” If you need on-site support, include the venue hours and expected attendance.</p><a style="margin-top:22px" class="action" href="/contact-us/?topic=swag">Get a custom quote ↗</a>
-  <div id="shipping-quote"><h3>Shipping to multiple locations?</h3><p>List the kit contents, quantities and arrival dates by destination. For recurring orders, include opening stock and expected monthly demand by size so we can estimate when to reorder. No recipient names or home addresses are needed for an estimate.</p><a class="underline" href="mailto:info@cyndiglobal.com?subject=Merchandise%20fulfillment%20estimate&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20bulk%20and%20individual%20shipping%20separately%20for%20the%20following%20order.%0D%0A%0D%0AKit%20contents%3A%20%5Bitems%20and%20packaging%5D%0D%0AEvent%3A%20%5Bquantity%2C%20city%2C%20receiving%20window%5D%0D%0AOffice%3A%20%5Bquantity%2C%20city%2C%20arrival%20date%5D%0D%0AIndividual%20deliveries%3A%20%5Bquantity%20and%20deadline%20by%20country%5D%0D%0ASize%20selection%20needed%3A%20%5Byes%20or%20no%5D%0D%0APersonal%20redemption%20links%20%28optional%29%3A%20%5Brecipient%20count%20and%20redemption%20deadline%5D%0D%0AStorage%20%28optional%29%3A%20%5Bkits%20to%20hold%2C%20storage%20period%2C%20expected%20shipments%20per%20month%5D%0D%0ARestocking%20%28optional%29%3A%20%5Bopening%20stock%2C%20monthly%20demand%20and%20spare%20units%20by%20size%5D%0D%0A%0D%0APlease%20list%20storage%2C%20packing%2C%20freight%20and%20applicable%20duties%20separately.%20For%20repeat%20orders%2C%20please%20include%20reorder%20minimums%20and%20lead%20time%20to%20the%20warehouse.%20Thank%20you.">Open a shipping inquiry in your email app ↗</a></div>
+  <div id="shipping-quote"><h3>Shipping to multiple locations?</h3><p>List the kit contents, quantities and arrival dates by destination. For recurring orders, include opening stock and expected monthly demand by size so we can estimate when to reorder. No recipient names or home addresses are needed for an estimate.</p><a class="underline" href="mailto:info@cyndiglobal.com?subject=Merchandise%20fulfillment%20estimate&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20bulk%20and%20individual%20shipping%20separately%20for%20the%20following%20order.%0D%0A%0D%0AKit%20contents%3A%20%5Bitems%20and%20packaging%5D%0D%0AEvent%3A%20%5Bquantity%2C%20city%2C%20receiving%20window%5D%0D%0AOffice%3A%20%5Bquantity%2C%20city%2C%20arrival%20date%5D%0D%0AIndividual%20deliveries%3A%20%5Bquantity%20and%20deadline%20by%20country%5D%0D%0ASize%20selection%20needed%3A%20%5Byes%20or%20no%5D%0D%0APersonal%20redemption%20links%20%28optional%29%3A%20%5Brecipient%20count%20and%20redemption%20deadline%5D%0D%0AStorage%20%28optional%29%3A%20%5Bkits%20to%20hold%2C%20storage%20period%2C%20expected%20shipments%20per%20month%5D%0D%0ARestocking%20%28optional%29%3A%20%5Bopening%20stock%2C%20monthly%20demand%20and%20spare%20units%20by%20size%5D%0D%0A%0D%0APlease%20itemize%20setup%20and%20recurring%20fees%2C%20storage%20for%20unclaimed%20kits%2C%20pick%20and%20pack%2C%20shipping%2C%20taxes%20and%20duties%20by%20destination%2C%20including%20any%20charges%20due%20on%20delivery.%20For%20repeat%20orders%2C%20please%20include%20reorder%20minimums%20and%20lead%20time%20to%20the%20warehouse.%20Thank%20you.">Open a shipping inquiry in your email app ↗</a></div>
 </div></section>
 
 </main>
@@ -186,12 +219,7 @@
 (() => {
   const channel = document.documentElement.dataset.campaignChannel
   const alternate = document.querySelector('nav a[hreflang]')
-  const storeGuide = document.getElementById('swag-store')
-  document.querySelector('a[href="#swag-store"]').addEventListener('click', () => {
-    storeGuide.open = true
-  })
   function syncLanguageLink() {
-    if (location.hash === '#swag-store') storeGuide.open = true
     const dest = new URL(alternate.href)
     if (channel) dest.searchParams.set('utm_source', channel.toLowerCase())
     const id = location.hash.slice(1)
