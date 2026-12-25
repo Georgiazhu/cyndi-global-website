@@ -17,13 +17,15 @@ const instructions = [
 
 // Only provision this dedicated key after independently verifying a no-overage
 // funding source. A date and a key cannot establish a remaining credit balance.
-// The UTC cutoff is exclusive. A bare YYYY-MM-DD means 00:00:00Z on that day.
+// Stop before the current grant's expiry date begins in Asia/Shanghai.
+// An optional earlier cutoff can shorten but never extend this verified window.
+const verifiedUntil = '2027-01-12T16:00:00Z';
 function promoKey(env) {
-  const key = env.CYNDI_PROMO_OPENAI_KEY, until = env.CYNDI_PROMO_UNTIL;
+  const key = env.CYNDI_PROMO_OPENAI_KEY, until = env.CYNDI_PROMO_UNTIL ?? verifiedUntil;
   if (typeof key !== 'string' || !/^[\x21-\x7e]+$/.test(key) || typeof until !== 'string') return null;
   if (!/^\d{4}-\d{2}-\d{2}(?:T(?:[01]\d|2[0-3]):[0-5]\d:[0-5]\d(?:\.\d{1,3})?Z)?$/.test(until)) return null;
-  const end = Date.parse(until), remaining = end - Date.now();
-  if (!(remaining > 0 && remaining <= 32 * 86400000)) return null;
+  const end = Date.parse(until), remaining = Math.min(end, Date.parse(verifiedUntil)) - Date.now();
+  if (!(remaining > 15000 && remaining <= 32 * 86400000)) return null;
   return new Date(end).toISOString().slice(0, 10) === until.slice(0, 10) ? key : null;
 }
 
@@ -52,12 +54,16 @@ async function answer(question, key) {
       method: 'POST', redirect: 'error', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + key },
       body: JSON.stringify({
-        model: 'gpt-5-mini', store: false, max_output_tokens: 550,
-        reasoning: { effort: 'minimal' }, text: { verbosity: 'low' },
+        model: 'gpt-5.4-mini', store: false, max_output_tokens: 550,
+        reasoning: { effort: 'none' }, text: { verbosity: 'low' },
         instructions, input: question,
       }),
     });
-    if (response.status === 429) return fail('RATE_LIMITED', 429);
+    if (response.status === 429) {
+      const detail = await response.json().catch(() => null);
+      return ['credit_balance_exhausted', 'insufficient_quota'].includes(detail?.error?.code)
+        ? offline() : fail('RATE_LIMITED', 429);
+    }
     if (!response.ok) return offline();
     const result = await response.json();
     if (result.status !== 'completed' || result.error || !Array.isArray(result.output)) return offline();
