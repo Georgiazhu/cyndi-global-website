@@ -6,7 +6,7 @@
   const wrap = document.querySelector('body > .wrap');
   if (!catalog && !wrap) return;
   const base = '/portal/dashboard/';
-  const url = name => base + name + '?v=cyndi16';
+  const url = name => base + name + '?v=cyndi17';
   const getJSON = async (path, signal) => {
     const r = await fetch(path, { signal, credentials:'same-origin', cache:'no-store', redirect:'error' });
     if (!r.ok) throw Object.assign(new Error('Not available'), {status:r.status});
