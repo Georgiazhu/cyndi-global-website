@@ -6,7 +6,7 @@
   const wrap = document.querySelector('body > .wrap');
   if (!catalog && !wrap) return;
   const base = '/portal/dashboard/';
-  const url = name => base + name + '?v=cyndi15a';
+  const url = name => base + name + '?v=cyndi16';
   const getJSON = async (path, signal) => {
     const r = await fetch(path, { signal, credentials:'same-origin', cache:'no-store', redirect:'error' });
     if (!r.ok) throw Object.assign(new Error('Not available'), {status:r.status});
@@ -43,6 +43,10 @@
     <button id="open" type="button" aria-label="Ask Cyndi" aria-haspopup="dialog" aria-controls="panel" aria-expanded="false"><img alt="" width="112" height="84"><span>Ask Cyndi</span></button>
     <dialog id="panel" aria-labelledby="name">
       <header><img alt="" src="`+url('cyndi-still.webp')+`"><strong id="name">Ask Cyndi</strong>
+        <div id="languages" role="group" aria-label="Language">
+          <button type="button" id="en" lang="en" aria-label="English" aria-pressed="true">EN</button>
+          <button type="button" id="zh" lang="zh-CN" aria-label="中文" aria-pressed="false">中文</button>
+        </div>
         <button id="motion"></button><button id="reset">`+icon('reset')+`</button><button id="close">`+icon('close')+`</button>
       </header>
       <div id="chat"><div id="welcome"><h2></h2><p id="lead"></p><div id="suggest"></div></div>
@@ -62,7 +66,10 @@
     wrap.querySelectorAll('.view,#projectHeader').forEach(section=>observer.observe(section,{attributes:true,attributeFilter:['class']}));
   }
   const lowMotion=matchMedia('(prefers-reduced-motion: reduce)');
-  let paused=lowMotion.matches, lang=/^zh/i.test(navigator.language), busy=false, focus='', controller, lastContext='', turn=0;
+  const preference='cyndi.assistant.language';
+  let paused=lowMotion.matches, lang=false, busy=false, focus='', controller, lastContext='', turn=0;
+  // Only an explicit choice can override English. Keep it within this tab.
+  try { lang=sessionStorage.getItem(preference)==='zh'; } catch {}
   const t=(en,zh)=>lang?zh:en;
   const describe=(el,s)=>{el.title=s;el.setAttribute('aria-label',s);};
   function motion(){
@@ -82,6 +89,14 @@
       guides:['HRT','CYT'].includes(initial.client.code.toUpperCase()), insights:initial.client.code.toUpperCase()==='HRT'};
   };
   function labels(){
+    host.lang=lang?'zh-CN':'en';
+    const title=t('Ask Cyndi','问问 Cyndi');
+    $('#name').textContent=title;
+    $('#open span').textContent=title;
+    launcher.setAttribute('aria-label',title);
+    $('#languages').setAttribute('aria-label',t('Language','选择语言'));
+    $('#en').setAttribute('aria-pressed',String(!lang));
+    $('#zh').setAttribute('aria-pressed',String(lang));
     motion();
     describe($('#reset'),t('New conversation','新对话'));
     describe($('#close'),t('Close','关闭'));
@@ -98,7 +113,7 @@
     if(has('shortlist.view')) choices.push(['order',ctx.project?t('What’s the status of ','项目进度 ')+ctx.project+'?':t('What’s the status of my orders?','我的订单进度怎么样？')]);
     if(has('inventory.view')) choices.push(['cube',t('What’s in stock?','目前有哪些库存？')]);
     if(has('redemption.manage')){
-      choices.push(['truck',t('Track my shipments','我的出库单发货了吗？')]);
+      if(has('inventory.view'))choices.push(['truck',t('Track my shipments','我的出库单发货了吗？')]);
       choices.push(['link',ctx.sub==='public'?t('How do I create a public link?','如何创建公开领取链接？'):ctx.sub==='personal'?t('How do I send personal links?','如何发送个人领取链接？'):t('How do I create a shipping order?','如何创建出库单？')]);
     }
     if(has('mockup.approve'))choices.push(['check',t('How do I approve a mockup?','如何审核设计稿？')]);
@@ -112,12 +127,23 @@
     $('#welcome').hidden=false;
     labels();
   }
+  function chooseLanguage(chinese){
+    if(lang===chinese)return;
+    lang=chinese;
+    try { sessionStorage.setItem(preference,lang?'zh':'en'); } catch {}
+    // Preserve the draft and past replies. Never replay a request to translate it.
+    if($('#welcome').hidden)labels();else welcome();
+  }
+  $('#en').onclick=()=>chooseLanguage(false);
+  $('#zh').onclick=()=>chooseLanguage(true);
   function reset(){
     ++turn;controller?.abort();busy=false;focus='';input.value='';submit.disabled=true;list.replaceChildren();
+    $('#en').disabled=$('#zh').disabled=false;
     welcome(); if(panel.open)input.focus({preventScroll:true});
   }
   function append(text,kind='',links=[]){
     const el=document.createElement('div');el.className='entry '+kind;el.textContent=text;
+    el.lang=lang?'zh-CN':'en';
     const actions=document.createElement('div');actions.className='actions';
     for(const l of links.slice(0,5)){
       try{
@@ -140,7 +166,7 @@
   async function general(q,signal){
     if(sensitive.test(q)||dataIntent.test(q))return fallback();
     const res=await fetch('/api/client/assistant',{method:'POST',credentials:'same-origin',cache:'no-store',redirect:'error',
-      headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q}),signal});
+      headers:{'Content-Type':'application/json'},body:JSON.stringify({question:q,language:lang?'zh':'en'}),signal});
     if(res.status===401||res.status===403)throw Object.assign(new Error('Session'),{status:res.status});
     if(!res.ok){
       if(res.status===503||res.status===429)return {text:t('General AI is unavailable right now. I can still look up a product or order and walk you through the portal.','通用 AI 暂时不可用。可以继续问我产品、订单进度、库存或网站操作。')};
@@ -152,14 +178,13 @@
   async function ask(raw){
     const q=raw.trim().slice(0,500);
     if(!q||busy)return;
-    if(/[\u3400-\u9fff]/.test(q))lang=true;else if(/[a-z]{4}/i.test(q))lang=false;
-    labels();
     const id=++turn;
     controller=new AbortController();
     const signal=controller.signal;
     const active=controller;
     const timeout=setTimeout(()=>active.abort(),26000);
     $('#welcome').hidden=true;input.value='';busy=true;submit.disabled=true;
+    $('#en').disabled=$('#zh').disabled=true;
     append(q,'mine');
     const pending=append(t('Checking…','正在查询…'),'pending');
     try{
@@ -197,7 +222,7 @@
       }else append(t('I couldn’t retrieve a verified answer. Please try again or contact info@cyndiglobal.com.','暂时无法获取可靠信息。请稍后重试，或联系 info@cyndiglobal.com。'));
     }finally{
       clearTimeout(timeout);
-      if(id===turn){busy=false;submit.disabled=!input.value.trim();}
+      if(id===turn){busy=false;submit.disabled=!input.value.trim();$('#en').disabled=$('#zh').disabled=false;}
     }
   }
   $('form').onsubmit=e=>{e.preventDefault();ask(input.value);};
@@ -213,7 +238,10 @@
   };
   window.addEventListener('pagehide',()=>{if(panel.open)panel.close();reset();});
   const logout=document.getElementById('lg');
-  if(logout)logout.addEventListener('click',reset);
-  motion();
+  if(logout)logout.addEventListener('click',()=>{
+    try { sessionStorage.removeItem(preference); } catch {}
+    lang=false;reset();
+  });
+  labels();
   (wrap||document.body).append(host);
 })();

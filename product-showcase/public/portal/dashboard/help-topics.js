@@ -12,10 +12,10 @@
     public: ['Public link', '?view=requisitions&sub=public', 'redemption.manage'],
     team: ['Team', '?view=team', 'users.manage']
   };
-  const steps = {showcase:'Showcase', shortlist:'Shortlist', mockups:'Mockups', order:'Purchase order', invoice:'Invoice'};
+  const steps = {showcase:['Showcase','选品展示'], shortlist:['Shortlist','入选产品'], mockups:['Mockups','设计审核'], order:['Purchase order','采购单'], invoice:['Invoice','发票']};
   const roleNames = {
     projects:['Projects','项目'], mockups:['Mockups','设计审核'], inventory:['Inventory','库存'],
-    shipping:['Shipping orders','发货单'], personal:['Personal links','个人领取链接'],
+    shipping:['Shipping orders','出库单'], personal:['Personal links','个人领取链接'],
     public:['Public link','公开领取链接'], team:['Team','团队管理']
   };
   const how = /\b(?:how|guide|tutorial|steps?|instructions?|where (?:do|can|to|should)|can i|can we|could i|teach|explain|difference|which (?:one|link|option|method)|why|what (?:does|is a|are the|is the difference)|help|meaning|mean|cannot|can['’]t|unable|disabled|missing|button|create|set up|generate|approve|upload|invite|place|make|edit|change|cancel|download|send|share|open|navigate|add|submit|request changes|reopen|resend|reset|pause|activate|reject|close|delete|remove|reorder|return|export|review|view|access)\b|怎么|如何|怎样|在哪(?:里|儿)?[看找点查]|去哪里|找不到|不能|不了|无法|为何|为什么|不显示|灰色|入口|区别|差别|是什么意思|说明|教程|操作|流程|创建|新建|生成|提交|设置|开通|确认|审批|添加|上传|导入|邀请|发给|发送|分享|导出|重发|重置|修改|更改|取消|删除|下载|开启|激活|暂停|关闭|撤销|申请开票|能否|可以.{0,12}吗/;
@@ -30,11 +30,12 @@
     const link = (label, path) => ({label, href:home + path});
     const manual = chapter => guides && link(t('Help Manual','操作手册'), 'help/#en-' + chapter);
     function open(area, step) {
-      const [label, path, cap] = sections[area];
+      const [, path, cap] = sections[area];
+      const label = t(...roleNames[area]);
       if (!has(cap)) return null;
       if (area === 'mockups' && !has('shortlist.view')) return link(label, path);
-      if (project && step && steps[step] && has('shortlist.view')) return link(steps[step], '?project=' + project + '&step=' + step);
-      if (area === 'mockups') return link('Projects', '?view=projects');
+      if (project && step && steps[step] && has('shortlist.view')) return link(t(...steps[step]), '?project=' + project + '&step=' + step);
+      if (area === 'mockups') return link(t(...roleNames.projects), '?view=projects');
       return link(label, path);
     }
     const answer = (text,...links) => ({text,links:links.filter(Boolean)});
@@ -63,7 +64,7 @@
         '请发邮件至 info@cyndiglobal.com，简述问题并附项目号或订单号。页面异常可附遮住个人信息的截图，请勿提供密码或验证码。'));
     if (match(/(?:video|user|help|portal) (?:manual|guide)|\bmanual\b|video tutorial|watch .{0,12}video|操作手册|使用手册|视频教程|教学视频|帮助文档/))
       return guides ? answer(t('Open the Help Manual to search for a topic, or choose Video Guide in the sidebar to jump to a chapter.',
-        '打开 Help Manual 搜索操作步骤，或在侧栏的 Video Guide 中选择对应章节。'),manual('home'),link('Video Guide','portal-guide-v5.mp4')) :
+        '打开 Help Manual 搜索操作步骤，或在侧栏的 Video Guide 中选择对应章节。'),manual('home'),link(t('Video Guide','视频教程'),'portal-guide-v5.mp4')) :
         answer(t('Tell me what you want to do in the Portal and I’ll walk you through the steps available to your role.',
           '告诉我你想完成哪项操作，我会根据你的账号权限说明步骤。'));
     if (match(/^(?:hello|hi|hey|help|help me|start|how (?:do i|can i|to) (?:use|start using)(?: (?:this|the portal|you|this portal|the system))?|what can (?:you|i) do|what can you help (?:me )?with|how does (?:the |this )?portal work|getting started|你好|在吗|帮助|怎么用|如何使用|怎么使用|你是谁|你能做什么|你能干什么|你能帮我什么|怎么开始|新手入门|使用说明|怎么用这个系统|如何使用这个系统|如何使用门户)[?!。？！. ]*$/)) {
@@ -87,7 +88,7 @@
     if (match(/swag insights?|\binsights?\b|行业洞察|周边洞察|研究报告/)) {
       if (!ctx.insights) return null;
       return answer(t('Open Swag Insights in the sidebar and choose a report to read it. Select Swag Insights again to return to the collection.',
-        '在侧栏打开 Swag Insights，选择一期报告阅读。再次点击 Swag Insights 可回到合集。'),link('Swag Insights','?view=insights'));
+        '在侧栏打开 Swag Insights，选择一期报告阅读。再次点击 Swag Insights 可回到合集。'),link(t('Swag Insights','周边洞察'),'?view=insights'));
     }
     if (match(/log ?out|sign ?out|退出登录|登出/))
       return answer(t('Open your account menu and choose Logout.', '打开账号菜单，选择 Logout 即可退出。'));
