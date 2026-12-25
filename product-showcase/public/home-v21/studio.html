@@ -109,6 +109,26 @@ DAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
 FROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM
 OTHER DEALINGS IN THE FONT SOFTWARE.
 -->
+<script type="application/ld+json">
+{
+  "@context": "https://schema.org",
+  "@type": "WebPage",
+  "@id": "https://www.cyndiglobal.com/home-v21/studio#webpage",
+  "url": "https://www.cyndiglobal.com/home-v21/studio",
+  "name": "CyndiSwag — Custom merch for tech and quant teams",
+  "description": "Explore three custom merchandise kits and preview your logo on apparel. Adjust placement, save a concept image and request a sample from Cyndi Global.",
+  "inLanguage": "en",
+  "isPartOf": {
+    "@id": "https://www.cyndiglobal.com/#website"
+  },
+  "publisher": {
+    "@id": "https://www.cyndiglobal.com/#organization",
+    "@type": "Organization",
+    "name": "Cyndi Global",
+    "url": "https://www.cyndiglobal.com/"
+  }
+}
+</script>
 </head><body>
 <header><a class="brand" href="/"><img src="cyndiswag.webp" alt="CyndiSwag"></a><nav><a href="#kits">Collections</a><a href="#studio">Design studio</a><a href="#how">How it works</a><a href="/shop">Shop ↗</a></nav><button class="btn" onclick="briefOpen()">Start a project <span>↗</span></button><button class="menu" aria-label="Menu" onclick="document.querySelector('nav').classList.toggle('open')">☰</button></header>
 <main id="top"><div class="hero"><div class="copy"><div class="micro">Custom merch for tech &amp; quant</div><h1>Swag worth<br>keeping<em>.</em></h1><p>Turn your team’s ideas into custom apparel and collectibles for conferences, launches and recruiting.</p><div class="actions"><a class="btn" href="#studio">Build your kit <span>↘</span></a><button class="play" onclick="watch()"><i aria-hidden="true"></i> Watch film</button></div></div>
@@ -121,7 +141,7 @@ OTHER DEALINGS IN THE FONT SOFTWARE.
 <label class="field">Artwork size<input type="range" id="size" min="35" max="125" value="95" style="accent-color:#ef521e;padding:0"></label>
 <small id="hint">PNG, JPG or WebP · Artwork stays on your device.</small><br><button class="btn" onclick="briefOpen()">Request a sample <span>↗</span></button></div></div></section>
 <div class="cinema"><img loading="lazy" src="box.jpg" alt="Cyndi Global custom merchandise kit"><div><span class="micro">Product film &nbsp; 01:06</span><h2>Off the screen.</h2><button class="play" onclick="watch()"><i aria-hidden="true"></i>Play film</button></div></div>
-<section id="how"><div class="micro">How it works</div><h2>From brief to delivery.</h2><div class="process"><article><b>01</b><h3>Select the pieces</h3><p>Share your audience, budget and deadline. We’ll curate a shortlist for your team to review.</p></article><article><b>02</b><h3>Review a sample</h3><p>Check the artwork on each item. Approve the materials, colors and finish before production.</p></article><article><b>03</b><h3>Send it worldwide</h3><p>Keep your stock in one warehouse and ship kits to a venue, office or individual address.</p></article></div></section></main>
+<section id="how"><div class="micro">How it works</div><h2>From brief to delivery.</h2><div class="process"><article><b>01</b><h3>Select the pieces</h3><p>Share your audience, budget and deadline. We’ll curate a shortlist for your team to review.</p></article><article><b>02</b><h3>Review a sample</h3><p>Check the artwork on each item. Approve the materials, colors and finish before production.</p></article><article><b>03</b><h3>Send it worldwide</h3><p>Keep your stock in one warehouse and ship kits to a venue, office or individual address.</p><p><a class="under" href="/tech-merchandise/#delivery">See how technology teams plan merchandise delivery ↗</a></p></article></div></section></main>
 <footer><div class="row"><a href="#top" class="brand"><img src="cyndiswag.webp" alt="CyndiSwag"></a><div class="links"><a href="/services/shipping">Track a shipment ↗</a><a href="mailto:info@cyndiglobal.com">info@cyndiglobal.com ↗</a></div></div><div class="row"><small>© 2026 Cyndi Global Limited · Hong Kong</small><a href="#top">Back to top ↑</a></div></footer>
 <dialog id="player"><button class="close" aria-label="Close film" onclick="player.close()">×</button><video controls playsinline preload="none" src="film.mp4" poster="box.jpg" id="movie"></video></dialog>
 <dialog id="brief"><button class="close" aria-label="Close inquiry" onclick="brief.close()">×</button><h2>Project brief</h2><p id="summary"></p><form id="request"><label class="field">Company<input id="company" required maxlength="90"></label><div class="pair"><label>Kit quantity<input type="number" id="qty" min="1" required value="100"></label><label>Needed by<input type="date" id="due"></label></div><label class="field">Delivery city and country<input required id="city" maxlength="100"></label><div class="settings"><button type="button" onclick="download()">Save preview ↓</button><button class="btn">Open email draft ↗</button></div><small>Attach the saved preview in your email to info@cyndiglobal.com. Nothing is sent automatically.</small></form></dialog>
