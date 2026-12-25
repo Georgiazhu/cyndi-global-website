@@ -1,0 +1,14 @@
+#cyndi-assistant{display:block;position:fixed;right:16px;bottom:18px;width:76px;height:58px;z-index:48;isolation:isolate}
+body .wrap:has(>#cyndi-assistant){position:relative}
+body .wrap>#cyndi-assistant[data-heading]{position:absolute;right:var(--gutter,24px);top:6px;bottom:auto;width:112px;height:84px}
+body .wrap:has(>#cyndi-assistant[data-heading]) :is(#view-projects,#view-inventory)>.band h1,
+body .wrap:has(>#cyndi-assistant[data-heading]) #view-portals>.ways-head{padding-right:110px}
+@media(max-width:959px){
+ body .wrap>#cyndi-assistant[data-heading]{width:88px;height:66px;top:3px}
+}
+@media(max-width:520px){
+ body .wrap>#cyndi-assistant[data-heading]{width:72px;height:54px;top:8px}
+ body .wrap:has(>#cyndi-assistant[data-heading]) :is(#view-projects,#view-inventory)>.band h1,
+ body .wrap:has(>#cyndi-assistant[data-heading]) #view-portals>.ways-head{padding-right:69px}
+}
+@media print{#cyndi-assistant{display:none!important}}
