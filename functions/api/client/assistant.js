@@ -9,10 +9,9 @@ import { withDbTiming } from '../../_lib/db-timing.js';
 const fail = (code, status) => json({ code }, status, CLIENT_NO_STORE);
 const offline = () => fail('AI_OFFLINE', 503);
 const instructions = [
-  'Answer briefly in the language of the question, in plain text. Give general information only.',
+  'Answer briefly in plain text. Give general information only.',
   'You have no access to portal records, files, tools or live information. Never invent Cyndi policies, prices, status, links, guarantees or actions.',
   'For account, order, contact or project information, refer the user to the secure portal. Do not request or repeat private information. Do not include links.',
-  '中文问题请用简洁中文回答。涉及订单、账户或项目实际数据，请用户在站内查询。不得编造公司现状、网址或承诺。',
 ].join(' ');
 
 // Only provision this dedicated key after independently verifying a no-overage
@@ -46,7 +45,7 @@ const privatePatterns = [
   /\b(?:account|username|login id|user id|password|passcode|pin|otp|token|secret|authorization|bearer|credential|cookie|session id|api[\s_-]*key|bank|credit card|debit card|iban|swift code)\b|(?:sk|pk|rk|ghp|xoxb)[-_]|[a-z\d_-]{28,}|密钥|密码|验证码|秘钥|口令|令牌|账号|账户|用户[名号]|银行卡|卡号|税号|私人|隐私/i,
 ];
 
-async function answer(question, key) {
+async function answer(question, key, language) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 12000);
   try {
@@ -56,7 +55,10 @@ async function answer(question, key) {
       body: JSON.stringify({
         model: 'gpt-5.4-mini', store: false, max_output_tokens: 550,
         reasoning: { effort: 'none' }, text: { verbosity: 'low' },
-        instructions, input: question,
+        instructions: instructions + (language === 'zh'
+          ? ' Always reply in Simplified Chinese, regardless of the question language.'
+          : ' Always reply in English, regardless of the question language.'),
+        input: question,
       }),
     });
     if (response.status === 429) {
@@ -92,8 +94,9 @@ export async function onRequestPost(reqCtx) {
     try {
       const parsed = await readCappedJson(request, 4096);
       if (parsed.error) return fail(parsed.status === 413 ? 'BODY_TOO_LARGE' : 'INVALID_BODY', parsed.status);
-      const { question } = parsed.body;
-      if (Object.keys(parsed.body).length !== 1 || typeof question !== 'string' ||
+      const { question, language = 'en' } = parsed.body;
+      if (Object.keys(parsed.body).some(k => k !== 'question' && k !== 'language') ||
+          (language !== 'en' && language !== 'zh') || typeof question !== 'string' ||
           !question.trim() || Array.from(question).length > 500) return fail('INVALID_INPUT', 400);
       const clean = question.trim().normalize('NFKC');
       if (Array.from(clean).length > 500 || privatePatterns.some(re => re.test(clean))) return fail('PRIVATE', 400);
@@ -103,7 +106,7 @@ export async function onRequestPost(reqCtx) {
       ]);
       if (verdict) return verdict.status === 429 ? throttleResponse(json, verdict, CLIENT_NO_STORE) : offline();
       const key = promoKey(env);
-      return key ? await answer(question.trim(), key) : offline();
+      return key ? await answer(question.trim(), key, language) : offline();
     } catch {
       return offline();
     }

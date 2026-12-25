@@ -54,10 +54,10 @@ function main() {
   // Add tenant-scoped navigation to both the static Dashboard and the React Catalog.
   // Same signed-in assistant on the Dashboard and Catalog. Keep both loaders in sync.
   const assistantAssets = [
-    '<link rel="stylesheet" href="/portal/dashboard/assistant.css?v=cyndi15a">',
-    '<link rel="preload" as="style" href="/portal/dashboard/assistant-panel.css?v=cyndi15a">',
+    '<link rel="stylesheet" href="/portal/dashboard/assistant.css?v=cyndi16">',
+    '<link rel="preload" as="style" href="/portal/dashboard/assistant-panel.css?v=cyndi16">',
     ...['help-topics', 'order-answers', 'assistant'].map(file =>
-      '<script defer src="/portal/dashboard/' + file + '.js?v=cyndi15a"></script>'),
+      '<script defer src="/portal/dashboard/' + file + '.js?v=cyndi16"></script>'),
   ].join('\n')
   const guideAssets = assistantAssets + '\n' + '<script defer src="/portal/dashboard/insights-nav.js?v=7"></script><link rel="stylesheet" href="/portal/dashboard/guide.css?v=6"><script defer src="/portal/dashboard/guide.js?v=6"></script>'
   // Reassemble the public video outside the source tree. Serve a single seekable MP4.
