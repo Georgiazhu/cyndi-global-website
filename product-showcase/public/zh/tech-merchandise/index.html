@@ -94,7 +94,7 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
 .quote-status{display:block;max-width:46ch;font-size:15px;overflow-wrap:anywhere}
 .quote-text{display:block;width:100%;margin:10px 0 0;padding:12px;font:400 16px/1.5 DM,sans-serif;color:var(--ink);background:white;border:1px solid var(--muted);resize:vertical}
 
-#conference-swag{scroll-margin-top:20px}
+#conference-swag,#giveaway-calculator{scroll-margin-top:20px}
 .split{margin-top:16px;padding:0;border-block:1px solid var(--line)}
 .split summary{padding:12px 0;color:#a3340d;display:flex;justify-content:space-between;gap:12px}
 .split summary:hover{color:var(--ink)}
@@ -103,7 +103,7 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
 .split label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:15px}
 .split input{width:7em;max-width:52%;min-height:44px;border:1px solid #8b8981;background:white;padding:8px;color:inherit;font:inherit;font-size:16px}
 .split input:focus-visible{outline:2px solid #a3340d;outline-offset:1px}
-.split output{display:block;background:#ebeae4;margin:14px 0 10px;padding:12px;font-weight:500}
+.split output{display:block;white-space:pre-line;overflow-wrap:anywhere;background:#ebeae4;margin:14px 0 10px;padding:12px;font-weight:500}
 .split output.alert{color:#8e2500;background:#ffeadf}
 .split p{font-size:14px;margin:0 0 14px}
 #conference-swag [hidden]{display:none!important}
@@ -137,13 +137,14 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
 <div class="three">
 <article id="onboarding-kits"><img loading="lazy" class="sample" src="/home-v21/box.jpg" alt="含笔记本、随行杯、魔方和挂件的入职礼包"><h3 id="onboarding-quote">员工入职礼包定制</h3><p>笔记本、随行杯配一张欢迎卡，适合分批入职的新同事。若加配品牌卫衣，生产前先收齐尺码，再按到岗日期组套。送客户的商务礼品可选不分尺码的组合。</p>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=%E5%88%86%E6%89%B9%E5%85%A5%E8%81%8C%E7%A4%BC%E5%8C%85%E8%AF%A2%E4%BB%B7&amp;body=%E6%82%A8%E5%A5%BD%EF%BC%8C%E8%AF%B7%E6%8C%89%E5%85%A5%E8%81%8C%E6%89%B9%E6%AC%A1%E4%B8%BA%E4%BB%A5%E4%B8%8B%E7%A4%BC%E5%8C%85%E6%8A%A5%E4%BB%B7%E3%80%82%0D%0A%0D%0A%E5%90%84%E6%AC%BE%E7%A4%BC%E5%8C%85%EF%BC%9A%5B%E5%86%85%E5%AE%B9%E3%80%81%E5%8C%85%E8%A3%85%E3%80%81%E5%A5%97%E6%95%B0%5D%0D%0A%E6%AF%8F%E5%A5%97%E9%A2%84%E7%AE%97%E5%8F%8A%E5%B8%81%E7%A7%8D%EF%BC%9A%5B%E5%A1%AB%E5%86%99%5D%0D%0A%E6%9C%8D%E9%A5%B0%E5%B0%BA%E7%A0%81%EF%BC%9A%5B%E5%B7%B2%E7%A1%AE%E8%AE%A4%E3%80%81%E5%BE%85%E7%A1%AE%E8%AE%A4%E6%88%96%E6%97%A0%E9%9C%80%E5%B0%BA%E7%A0%81%5D%0D%0A%0D%0A%E6%AF%8F%E6%89%B9%E8%AF%B7%E6%8C%89%E7%9B%AE%E7%9A%84%E5%9C%B0%E5%88%86%E8%A1%8C%E5%A1%AB%E5%86%99%EF%BC%9A%0D%0A%5B%E5%85%A5%E8%81%8C%E6%97%A5%E3%80%81%E5%9F%8E%E5%B8%82%E5%92%8C%E5%9B%BD%E5%AE%B6%E3%80%81%E5%8A%9E%E5%85%AC%E5%AE%A4%E5%A5%97%E6%95%B0%E3%80%81%E4%B8%AA%E4%BA%BA%E5%AF%84%E9%80%81%E5%A5%97%E6%95%B0%E3%80%81%E6%9C%80%E6%99%9A%E5%88%B0%E8%B4%A7%E6%97%A5%5D%0D%0A%0D%0A%E8%AF%B7%E5%88%97%E5%87%BA%E5%90%84%E5%8D%95%E5%93%81%E5%8F%8A%E5%8C%85%E8%A3%85%E7%9A%84%E8%B5%B7%E8%AE%A2%E9%87%8F%E3%80%81%E6%AF%8F%E5%A5%97%E4%BB%B7%E6%A0%BC%E3%80%81%E4%BB%93%E5%82%A8%E8%B4%B9%E5%92%8C%E5%90%84%E6%89%B9%E6%AC%A1%E8%BF%90%E8%B4%B9%E3%80%82%E8%B0%A2%E8%B0%A2%EF%BC%81">邮件询价 · 分批入职礼包</a></article>
-<article id="conference-swag"><img loading="lazy" class="sample" src="/home-v21/play.jpg" alt="配彩色键帽的机械键盘挂件"><h3>开发者大会与展会礼品</h3><p>300 位访客每人领一份机械键盘挂件，展台和工作坊各备多少？4 场工作坊，每场 15 人，需要 60 份材料包。其余 240 份提前组装好，方便访客在展台直接领取。</p>
+<article id="conference-swag"><img loading="lazy" class="sample" src="/home-v21/play.jpg" alt="配彩色键帽的机械键盘挂件"><h3 id="giveaway-calculator">开发者大会与展会礼品</h3><p>预计有 300 人领取机械键盘挂件，其中 60 人参加工作坊（4 场，每场 15 人）。每人领一份，展台就准备 240 个成品，工作坊准备 60 份材料包。</p>
 <details class="split" hidden>
   <summary>计算展台和工作坊备货量</summary>
-  <label>预计总人数<input type="number" inputmode="numeric" min="1" max="999999" required value="300"></label>
-  <label>工作坊场次<input type="number" inputmode="numeric" min="0" max="999999" required value="4"></label>
-  <label>每场人数<input type="number" inputmode="numeric" min="1" max="999999" required value="15"></label>
-  <output aria-live="polite"></output>
+  <label>预计领取人数<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="1" max="999999" required value="300"></label>
+  <label>工作坊场次（可填 0）<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="0" max="999999" required value="4"></label>
+  <label>每场人数<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="1" max="999999" required value="15"></label>
+  <label>备用成品数<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="0" max="999999" required value="0"></label>
+  <output id="giveaway-result" aria-live="polite"></output>
   <p>下方的邮件草稿和询价模板已填入这些数量。收起计算器可恢复空白模板。</p>
 </details>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=%E5%B1%95%E4%BC%9A%E7%A4%BC%E5%93%81%E8%AF%A2%E4%BB%B7%EF%BC%88%E5%B1%95%E5%8F%B0%E6%88%90%E5%93%81%E5%8F%8A%E5%B7%A5%E4%BD%9C%E5%9D%8A%E6%9D%90%E6%96%99%E5%8C%85%EF%BC%89&amp;body=%E6%82%A8%E5%A5%BD%EF%BC%8C%E8%AF%B7%E4%B8%BA%E4%BB%A5%E4%B8%8B%E5%B1%95%E4%BC%9A%E7%A4%BC%E5%93%81%E6%8A%A5%E4%BB%B7%E3%80%82%0D%0A%0D%0A%E6%B4%BB%E5%8A%A8%E5%90%8D%E7%A7%B0%E3%80%81%E5%9F%8E%E5%B8%82%E5%8F%8A%E5%9B%BD%E5%AE%B6%E6%88%96%E5%9C%B0%E5%8C%BA%EF%BC%9A%5B%E5%A1%AB%E5%86%99%5D%0D%0A%E5%9C%BA%E9%A6%86%E6%94%B6%E8%B4%A7%E6%97%B6%E6%AE%B5%EF%BC%9A%5B%E5%BD%93%E5%9C%B0%E6%97%A5%E6%9C%9F%E5%92%8C%E6%97%B6%E9%97%B4%5D%0D%0A%E4%BA%A7%E5%93%81%E5%8F%8A%E6%A0%87%E5%BF%97%E5%AE%9A%E5%88%B6%E8%A6%81%E6%B1%82%EF%BC%9A%5B%E5%A1%AB%E5%86%99%5D%0D%0A%E6%80%BB%E6%95%B0%E9%87%8F%EF%BC%9A%5B%E6%88%90%E5%93%81%E4%BB%BD%E6%95%B0%5D%20%2B%20%5B%E5%B7%A5%E4%BD%9C%E5%9D%8A%E6%9D%90%E6%96%99%E5%8C%85%E4%BB%BD%E6%95%B0%5D%0D%0A%E9%A2%84%E7%AE%97%E5%8F%8A%E5%B8%81%E7%A7%8D%EF%BC%9A%5B%E5%A1%AB%E5%86%99%5D%0D%0A%E7%8E%B0%E5%9C%BA%E6%94%AF%E6%8C%81%EF%BC%9A%5B%E5%A6%82%E9%9C%80%E8%A6%81%EF%BC%8C%E8%AF%B7%E5%A1%AB%E5%86%99%E6%97%B6%E6%AE%B5%E5%8F%8A%E6%AF%8F%E5%9C%BA%E4%BA%BA%E6%95%B0%5D%0D%0A%0D%0A%E8%AF%B7%E5%88%86%E5%88%AB%E5%88%97%E5%87%BA%E6%88%90%E5%93%81%E5%92%8C%E6%9D%90%E6%96%99%E5%8C%85%E5%8D%95%E4%BB%B7%E3%80%81%E8%BF%90%E8%B4%B9%E5%8F%8A%E7%8E%B0%E5%9C%BA%E4%BA%BA%E5%91%98%E8%B4%B9%E7%94%A8%EF%BC%8C%E5%B9%B6%E5%91%8A%E7%9F%A5%E6%9C%80%E6%99%9A%E7%A1%AE%E8%AE%A4%E6%A0%B7%E5%93%81%E7%9A%84%E6%97%A5%E6%9C%9F%E3%80%82%E8%B0%A2%E8%B0%A2%EF%BC%81">邮件询价 · 展会礼品及工作坊</a></article>
@@ -155,6 +156,7 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
 <section class="planning" id="buying-guide">
   <h2>采购前常见问题</h2>
   <div>
+    <details><summary>参加展会，展台礼品要准备多少份？</summary><p>先估算每天会到展台领礼品的人数。比如展会持续 3 天，每天有 100 人到访，其中 20 人各来了两次，去重后是 280 人。每人领一份，再留 10 份备用，共需 290 份。参加工作坊的访客如果已领材料包，就不用再为他们预留展台成品。<br><a class="underline" href="#giveaway-calculator">查看展台成品和工作坊材料包备货方案 ↑</a></p></details>
     <details><summary>量化公司校招礼品怎么选，才能减少展台排队？</summary><p>双选会可以直接发拼好的键盘挂件，技术工作坊则让学生和招聘同事一起选键帽、拼装。假设两小时有 240 人到场，平均每分钟就要发出两份。把成品领取区和拼装区分开，赶时间的同学就不用等。<a class="underline" href="/zh/work/keyboard-workshop/">查看香港键盘工作坊 ↗</a></p></details>
     <details><summary>小批量入职礼包的起订量怎么算？</summary><p>起订量取决于款式、颜色、印绣工艺和包装。例如，30 位新员工每人领一个杯子，其中 12 人还领卫衣。采购清单写 30 个杯子、12 件卫衣，装箱清单写 18 套只装杯子，12 套装杯子和卫衣。每批注明入职日、办公室收货套数、寄给个人的套数和最晚到货日。<br><a class="underline" href="#onboarding-quote">查看分批入职礼包询价模板 ↑</a></p></details>
     <details id="swag-store"><summary>给全球员工发礼包，需要搭建企业周边商城吗？</summary>
@@ -261,19 +263,29 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
   const original = email.href
   const copy = card.querySelector('.quote-copy')
 
+  function openCalculator() {
+    if (location.hash === '#giveaway-calculator') panel.open = true
+  }
+  window.addEventListener('hashchange', openCalculator)
+  document.querySelector('a[href="#giveaway-calculator"]').addEventListener('click', () => {
+    panel.open = true
+  })
+
   function updateSplit() {
-    const [total, sessions, group] = fields.map(field => field.valueAsNumber)
+    const [total, sessions, group, spares] = fields.map(field => field.valueAsNumber)
     fields[2].disabled = sessions === 0
     const seats = sessions === 0 ? 0 : group
     const kits = sessions * seats
-    const booth = total - kits
+    const booth = total - kits + spares
     fields.forEach(field => field.setAttribute('aria-invalid', String(!field.validity.valid)))
     let error = ''
-    if (!fields[0].validity.valid || !fields[1].validity.valid) error = '请填入不超过 999,999 的整数，总人数至少为 1，场次可以为 0。'
+    if (!fields[0].validity.valid || !fields[1].validity.valid) error = '请填入不超过 999,999 的整数，领取人数至少为 1，场次可以为 0。'
     else if (sessions && !fields[2].validity.valid) error = '每场人数请填写 1 至 999,999 之间的整数。'
-    else if (kits > total) error = '工作坊名额超出总人数 ' + (kits - total) + ' 人，请调整人数或场次。'
+    else if (!fields[3].validity.valid) error = '备用成品数请填写 0 至 999,999 之间的整数。'
+    else if (kits > total) error = '工作坊名额超出预计领取人数 ' + (kits - total) + ' 人，请调整人数或场次。'
     result.classList.toggle('alert', Boolean(error))
-    result.textContent = error || ('展台成品 ' + booth + ' 份 · 工作坊材料包 ' + kits + ' 份')
+    const reserve = spares ? '（含备用 ' + spares + ' 份）' : ''
+    result.textContent = error || ('共 ' + (total + spares) + ' 份\n展台成品 ' + booth + ' 份' + reserve + '\n工作坊材料包 ' + kits + ' 份')
     panel.querySelector('p').hidden = Boolean(error)
     email.hidden = copy.hidden = panel.open && Boolean(error)
     card.querySelector('.quote-status').textContent = ''
@@ -281,13 +293,14 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
     email.href = original
     if (!panel.open || error) return
     const draft = new URL(original)
-    const quantities = result.textContent + ' · ' + ('共 ' + total + ' 份' + (sessions ? '（' + sessions + ' 场 × 每场 ' + seats + ' 人）' : ''))
+    const quantities = result.textContent.replaceAll('\n', '\r\n') + (sessions ? '（' + sessions + ' 场 × 每场 ' + seats + ' 人）' : '')
     const body = draft.searchParams.get('body').replace(/^总数量：[^\r\n]*/m, '总数量：' + quantities)
     draft.searchParams.set('body', body)
     email.href = draft.href.replaceAll('+', '%20')
   }
   panel.addEventListener('toggle', updateSplit)
   panel.addEventListener('input', updateSplit)
+  openCalculator()
   updateSplit()
   panel.hidden = false
 

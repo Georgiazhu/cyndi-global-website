@@ -93,7 +93,7 @@
 .quote-status{display:block;max-width:46ch;font-size:15px;overflow-wrap:anywhere}
 .quote-text{display:block;width:100%;margin:10px 0 0;padding:12px;font:400 16px/1.5 DM,sans-serif;color:var(--ink);background:white;border:1px solid var(--muted);resize:vertical}
 
-#conference-swag{scroll-margin-top:20px}
+#conference-swag,#giveaway-calculator{scroll-margin-top:20px}
 .split{margin-top:16px;padding:0;border-block:1px solid var(--line)}
 .split summary{padding:12px 0;color:#a3340d;display:flex;justify-content:space-between;gap:12px}
 .split summary:hover{color:var(--ink)}
@@ -102,7 +102,7 @@
 .split label{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:8px;font-size:15px}
 .split input{width:7em;max-width:52%;min-height:44px;border:1px solid #8b8981;background:white;padding:8px;color:inherit;font:inherit;font-size:16px}
 .split input:focus-visible{outline:2px solid #a3340d;outline-offset:1px}
-.split output{display:block;background:#ebeae4;margin:14px 0 10px;padding:12px;font-weight:500}
+.split output{display:block;white-space:pre-line;overflow-wrap:anywhere;background:#ebeae4;margin:14px 0 10px;padding:12px;font-weight:500}
 .split output.alert{color:#8e2500;background:#ffeadf}
 .split p{font-size:14px;margin:0 0 14px}
 #conference-swag [hidden]{display:none!important}
@@ -136,13 +136,14 @@
 <div class="three">
 <article id="onboarding-kits"><img loading="lazy" class="sample" src="/home-v21/box.jpg" alt="Welcome kit with a notebook, tumbler, puzzle cube and keychain"><h3 id="onboarding-quote">Employee onboarding kits</h3><p>Pack employee swag kits with a notebook for first-week training, a tumbler and a welcome card. For a branded hoodie, collect sizes before production and pack by start date. For corporate gifts going to clients, a size-free set keeps ordering simple.</p>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=New%20hire%20swag%20kit%20quote&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20welcome%20kits%20for%20our%20new%20hires.%0D%0A%0D%0AKit%20options%3A%20%5Bcontents%2C%20packaging%20and%20quantity%20for%20each%20version%5D%0D%0ABudget%20per%20kit%20and%20currency%3A%20%5Bamount%5D%0D%0AApparel%20sizes%3A%20%5Bconfirmed%2C%20pending%20or%20not%20needed%5D%0D%0A%0D%0AOne%20row%20per%20start%20date%20and%20destination%3A%0D%0A%5BStart%20date%2C%20city%2C%20country%2C%20kits%20to%20the%20office%2C%20kits%20to%20individual%20addresses%2C%20arrival%20deadline%5D%0D%0A%0D%0APlease%20list%20minimums%20for%20each%20item%20and%20packaging%2C%20packed%20kit%20prices%2C%20storage%20and%20shipping%20by%20batch.%20Thank%20you.">Email for a kit quote</a></article>
-<article id="conference-swag"><img loading="lazy" class="sample" src="/home-v21/play.jpg" alt="Mechanical keyboard keychain with colorful keycaps"><h3>Conference swag &amp; trade show giveaways</h3><p>Planning a developer conference for 300 guests? Allow one mechanical keyboard keychain per person. Reserve 60 kits for four workshops of 15 and set aside 240 assembled keychains for booth pickup.</p>
+<article id="conference-swag"><img loading="lazy" class="sample" src="/home-v21/play.jpg" alt="Mechanical keyboard keychain with colorful keycaps"><h3 id="giveaway-calculator">Conference swag &amp; trade show giveaways</h3><p>Planning one keyboard keychain each for 300 visitors? Four workshops of 15 need 60 kits. Assemble the other 240 keychains for booth pickup.</p>
 <details class="split" hidden>
   <summary>Calculate giveaway quantities</summary>
-  <label>Total guests<input type="number" inputmode="numeric" min="1" max="999999" required value="300"></label>
-  <label>Workshops<input type="number" inputmode="numeric" min="0" max="999999" required value="4"></label>
-  <label>Guests per workshop<input type="number" inputmode="numeric" min="1" max="999999" required value="15"></label>
-  <output aria-live="polite"></output>
+  <label>Expected recipients<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="1" max="999999" required value="300"></label>
+  <label>Workshops (0 if none)<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="0" max="999999" required value="4"></label>
+  <label>Guests per workshop<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="1" max="999999" required value="15"></label>
+  <label>Extra booth items<input type="number" inputmode="numeric" aria-describedby="giveaway-result" min="0" max="999999" required value="0"></label>
+  <output id="giveaway-result" aria-live="polite"></output>
   <p>Keep the calculator open to include these quantities in your email or copied template. Close it for a blank template.</p>
 </details>
 <a class="underline" style="display:inline-block;margin-top:14px" href="mailto:info@cyndiglobal.com?subject=Conference%20swag%20quote%20for%20booth%20giveaways%20and%20workshop%20kits&amp;body=Hi%20Cyndi%20Global%2C%0D%0A%0D%0APlease%20quote%20the%20following%20conference%20giveaways.%0D%0A%0D%0AEvent%2C%20city%20and%20country%3A%20%5Bdetails%5D%0D%0AVenue%20delivery%20window%3A%20%5Bdates%20and%20local%20times%5D%0D%0AProduct%20and%20logo%3A%20%5Bdetails%5D%0D%0AQuantities%3A%20%5Bnumber%20of%20assembled%20items%5D%20%2B%20%5Bnumber%20of%20workshop%20kits%5D%0D%0ABudget%20and%20currency%3A%20%5Bamount%5D%0D%0AOn-site%20support%3A%20%5Bhours%20and%20group%20sizes%2C%20if%20needed%5D%0D%0A%0D%0APlease%20list%20unit%20prices%20for%20each%20format%2C%20shipping%20and%20any%20on-site%20staffing%20fees%20separately.%20When%20would%20we%20need%20to%20approve%20the%20sample%3F%0D%0A%0D%0AThank%20you.">Email for a conference swag quote</a></article>
@@ -154,6 +155,7 @@
 <section class="planning" id="buying-guide">
   <h2>Before you order</h2>
   <div>
+    <details><summary>How much swag should we order for a trade show booth?</summary><p>Base your order on unique visitors who will collect a giveaway. For example, if 100 people stop by each day for three days and 20 return for a second visit, that’s 280 unique visitors. If each gets one gift and you want 10 spares, order 290. Count workshop participants only once if their kit is their gift.<br><a class="underline" href="#giveaway-calculator">Plan booth stock and workshop kits ↑</a></p></details>
     <details><summary>How do we choose custom promotional items for a recruiting event?</summary><p>Match the item to the time visitors have. At a career fair, hand out a finished keychain. For a longer session, let students assemble it with a recruiter. For example, 240 visitors in two hours means two handoffs a minute on average. Keep a separate pickup line so a workshop doesn’t hold up the queue. <a class="underline" href="/work/keyboard-workshop/">Watch the keyboard workshop ↗</a></p></details>
     <details><summary>What’s the minimum order for a small batch of onboarding kits?</summary><p>Minimums vary by item, color, decoration and packaging. If all 30 new hires get a tumbler and 12 also get a hoodie, ask for 30 tumblers and 12 hoodies. That makes 18 tumbler-only kits and 12 kits with both items. For each start date, list how many kits go to the office, how many ship to individuals and when they need to arrive.<br><a class="underline" href="#onboarding-quote">View the new hire kit quote template ↑</a></p></details>
     <details id="swag-store"><summary>Do we need an online swag store for a global rollout?</summary>
@@ -247,19 +249,29 @@
   const original = email.href
   const copy = card.querySelector('.quote-copy')
 
+  function openCalculator() {
+    if (location.hash === '#giveaway-calculator') panel.open = true
+  }
+  window.addEventListener('hashchange', openCalculator)
+  document.querySelector('a[href="#giveaway-calculator"]').addEventListener('click', () => {
+    panel.open = true
+  })
+
   function updateSplit() {
-    const [total, sessions, group] = fields.map(field => field.valueAsNumber)
+    const [total, sessions, group, spares] = fields.map(field => field.valueAsNumber)
     fields[2].disabled = sessions === 0
     const seats = sessions === 0 ? 0 : group
     const kits = sessions * seats
-    const booth = total - kits
+    const booth = total - kits + spares
     fields.forEach(field => field.setAttribute('aria-invalid', String(!field.validity.valid)))
     let error = ''
-    if (!fields[0].validity.valid || !fields[1].validity.valid) error = 'Enter whole numbers up to 999,999. Start with at least one guest.'
+    if (!fields[0].validity.valid || !fields[1].validity.valid) error = 'Enter whole numbers up to 999,999. Start with at least one recipient.'
     else if (sessions && !fields[2].validity.valid) error = 'Enter a whole number from 1 to 999,999 per workshop.'
-    else if (kits > total) error = 'Workshop seats exceed total guests by ' + (kits - total) + '. Adjust the numbers.'
+    else if (!fields[3].validity.valid) error = 'Enter a whole number from 0 to 999,999 for spare items.'
+    else if (kits > total) error = 'Workshop seats exceed expected recipients by ' + (kits - total) + '. Adjust the numbers.'
     result.classList.toggle('alert', Boolean(error))
-    result.textContent = error || (booth + ' assembled for booth pickup · ' + kits + (kits === 1 ? ' workshop kit' : ' workshop kits'))
+    const reserve = spares ? ' (including ' + spares + ' spare' + (spares === 1 ? '' : 's') + ')' : ''
+    result.textContent = error || ((total + spares) + ' total\n' + booth + ' assembled for booth pickup' + reserve + '\n' + kits + (kits === 1 ? ' workshop kit' : ' workshop kits'))
     panel.querySelector('p').hidden = Boolean(error)
     email.hidden = copy.hidden = panel.open && Boolean(error)
     card.querySelector('.quote-status').textContent = ''
@@ -267,13 +279,14 @@
     email.href = original
     if (!panel.open || error) return
     const draft = new URL(original)
-    const quantities = result.textContent + ' · ' + (total + ' total' + (sessions ? ' (sessions × guests per session = ' + sessions + ' × ' + seats + ')' : ''))
+    const quantities = result.textContent.replaceAll('\n', '\r\n') + (sessions ? ' (sessions × guests per session = ' + sessions + ' × ' + seats + ')' : '')
     const body = draft.searchParams.get('body').replace(/^Quantities: [^\r\n]*/m, 'Quantities: ' + quantities)
     draft.searchParams.set('body', body)
     email.href = draft.href.replaceAll('+', '%20')
   }
   panel.addEventListener('toggle', updateSplit)
   panel.addEventListener('input', updateSplit)
+  openCalculator()
   updateSplit()
   panel.hidden = false
 
