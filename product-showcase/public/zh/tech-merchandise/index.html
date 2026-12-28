@@ -265,6 +265,8 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
     }
   }
 
+  // Ignore clipboard results after another copy or a change to the quote.
+  let latestCopy = 0
   function addCopyButton(link, address, subject, body) {
     if (!link || !address || !subject || !body) return
     const template = () => '收件人：' + address + '\n主题：' + subject + '\n\n' + (link.protocol === 'mailto:' ? new URL(link.href).searchParams.get('body') : body)
@@ -280,11 +282,16 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
 
     let preview
     button.addEventListener('click', async () => {
+      const request = ++latestCopy
+      const text = template()
+      const stale = () => request !== latestCopy || button.hidden || text !== template()
       try {
-        await navigator.clipboard.writeText(template())
+        await navigator.clipboard.writeText(text)
+        if (stale()) return
         if (preview) preview.remove()
         status.textContent = '已复制。请在邮箱中补充需求，发送至 ' + address + '。'
       } catch {
+        if (stale()) return
         status.textContent = '请手动复制下方模板，补充需求后发送至 ' + address + '。'
         if (!preview) {
           preview = document.createElement('textarea')
@@ -293,7 +300,7 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
           preview.rows = 8
           preview.setAttribute('aria-label', subject)
         }
-        preview.value = template()
+        preview.value = text
         status.after(preview)
         preview.focus()
         preview.select()
