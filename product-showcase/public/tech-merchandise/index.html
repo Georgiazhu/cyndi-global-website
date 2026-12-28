@@ -243,6 +243,8 @@
   syncLanguageLink()
   window.addEventListener('hashchange', syncLanguageLink)
 
+  // Ignore clipboard results after another copy or a change to the quote.
+  let latestCopy = 0
   function addCopyButton(link, address, subject, body) {
     if (!link || !address || !subject || !body) return
     const template = () => 'To: ' + address + '\nSubject: ' + subject + '\n\n' + (link.protocol === 'mailto:' ? new URL(link.href).searchParams.get('body') : body)
@@ -258,11 +260,16 @@
 
     let preview
     button.addEventListener('click', async () => {
+      const request = ++latestCopy
+      const text = template()
+      const stale = () => request !== latestCopy || button.hidden || text !== template()
       try {
-        await navigator.clipboard.writeText(template())
+        await navigator.clipboard.writeText(text)
+        if (stale()) return
         if (preview) preview.remove()
         status.textContent = 'Copied. Fill in the details and email ' + address + '.'
       } catch {
+        if (stale()) return
         status.textContent = 'Copy the template below, fill it in and email ' + address + '.'
         if (!preview) {
           preview = document.createElement('textarea')
@@ -271,7 +278,7 @@
           preview.rows = 8
           preview.setAttribute('aria-label', subject)
         }
-        preview.value = template()
+        preview.value = text
         status.after(preview)
         preview.focus()
         preview.select()
