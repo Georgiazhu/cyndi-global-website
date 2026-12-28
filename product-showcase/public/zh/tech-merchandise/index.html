@@ -317,7 +317,10 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
     link.addEventListener('click', () => { panel.open = true })
   }
 
+  let lastInputs
+  const inputKey = () => fields.map(field => field.value).join('|')
   function updateSplit() {
+    lastInputs = inputKey()
     const [total, sessions, group, spares] = fields.map(field => field.valueAsNumber)
     fields[2].disabled = sessions === 0
     const seats = sessions === 0 ? 0 : group
@@ -346,6 +349,12 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
   }
   panel.addEventListener('toggle', updateSplit)
   panel.addEventListener('input', updateSplit)
+  // History navigation can restore inputs after pageshow without firing input.
+  window.addEventListener('pageshow', () => {
+    setTimeout(() => {
+      if (lastInputs !== inputKey()) updateSplit()
+    }, 0)
+  })
   openCalculator()
   updateSplit()
   panel.hidden = false
