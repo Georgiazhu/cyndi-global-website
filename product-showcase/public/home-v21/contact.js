@@ -24,9 +24,14 @@
     document.documentElement.lang = 'zh-Hans'
     document.querySelector('h1').textContent = '联系我们'
     document.querySelector('header > a:last-child').textContent = '← 首页'
-    const work = document.querySelector('main a[href^="/quant-finance/"]')
-    work.textContent = '量化行业服务和案例 ↗'
-    work.href = work.href.replace('/quant-finance/', '/zh/quant-finance/')
+    // referral.js may have expanded the link to an absolute URL with a campaign query.
+    const work = Array.from(document.querySelectorAll('main a[href]')).find(
+      link => link.origin === location.origin && link.pathname === '/quant-finance/'
+    )
+    if (work) {
+      work.textContent = '量化行业服务和案例 ↗'
+      work.pathname = '/zh/quant-finance/'
+    }
     form.querySelectorAll('label')[0].firstChild.textContent = '项目主题'
     form.querySelectorAll('label')[1].firstChild.textContent = '项目需求'
     subject.placeholder = '希望我们协助什么项目？'
