@@ -320,7 +320,7 @@
   }
 
   let lastInputs
-  const inputKey = () => fields.map(field => field.value).join('|')
+  const inputKey = () => [panel.open, ...fields.map(field => field.value)].join('|')
   function updateSplit() {
     lastInputs = inputKey()
     const [total, sessions, group, spares] = fields.map(field => field.valueAsNumber)
@@ -349,14 +349,18 @@
     draft.searchParams.set('body', body)
     email.href = draft.href.replaceAll('+', '%20')
   }
-  panel.addEventListener('toggle', updateSplit)
+  function syncSplit() {
+    if (lastInputs !== inputKey()) updateSplit()
+  }
+  // Keep the quote in sync before the browser dispatches the deferred toggle event.
+  if (typeof MutationObserver === 'function') {
+    new MutationObserver(syncSplit).observe(panel, { attributeFilter: ['open'] })
+  } else {
+    panel.addEventListener('toggle', syncSplit)
+  }
   panel.addEventListener('input', updateSplit)
   // History navigation can restore inputs after pageshow without firing input.
-  window.addEventListener('pageshow', () => {
-    setTimeout(() => {
-      if (lastInputs !== inputKey()) updateSplit()
-    }, 0)
-  })
+  window.addEventListener('pageshow', () => setTimeout(syncSplit, 0))
   openCalculator()
   updateSplit()
   panel.hidden = false
