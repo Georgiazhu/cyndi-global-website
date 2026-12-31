@@ -272,6 +272,7 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
 
   // Ignore clipboard results after another copy or a change to the quote.
   let latestCopy = 0
+  let clearCopyFeedback
   function addCopyButton(link, address, subject, body) {
     if (!link || !address || !subject || !body) return
     const template = () => '收件人：' + address + '\n主题：' + subject + '\n\n' + (link.protocol === 'mailto:' ? new URL(link.href).searchParams.get('body') : body)
@@ -288,6 +289,12 @@ html:lang(zh-Hans) .program h1{font-size:clamp(28px,4.6vw,84px)}@media(max-width
     let preview
     button.addEventListener('click', async () => {
       const request = ++latestCopy
+      // Only the most recently requested template should show feedback.
+      clearCopyFeedback?.()
+      clearCopyFeedback = () => {
+        status.textContent = ''
+        preview?.remove()
+      }
       const text = template()
       const stale = () => request !== latestCopy || button.hidden || text !== template()
       try {

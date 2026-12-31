@@ -250,6 +250,7 @@
 
   // Ignore clipboard results after another copy or a change to the quote.
   let latestCopy = 0
+  let clearCopyFeedback
   function addCopyButton(link, address, subject, body) {
     if (!link || !address || !subject || !body) return
     const template = () => 'To: ' + address + '\nSubject: ' + subject + '\n\n' + (link.protocol === 'mailto:' ? new URL(link.href).searchParams.get('body') : body)
@@ -266,6 +267,12 @@
     let preview
     button.addEventListener('click', async () => {
       const request = ++latestCopy
+      // Only the most recently requested template should show feedback.
+      clearCopyFeedback?.()
+      clearCopyFeedback = () => {
+        status.textContent = ''
+        preview?.remove()
+      }
       const text = template()
       const stale = () => request !== latestCopy || button.hidden || text !== template()
       try {
